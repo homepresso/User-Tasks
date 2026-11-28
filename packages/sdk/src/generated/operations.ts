@@ -2261,6 +2261,31 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "envelope": true
   },
   {
+    "operationId": "listWorkspaceDomains",
+    "method": "GET",
+    "path": "/workspace/domains",
+    "envelope": true,
+    "listKey": "domains"
+  },
+  {
+    "operationId": "addWorkspaceDomain",
+    "method": "POST",
+    "path": "/workspace/domains",
+    "envelope": true
+  },
+  {
+    "operationId": "verifyWorkspaceDomain",
+    "method": "POST",
+    "path": "/workspace/domains/{id}/verify",
+    "envelope": true
+  },
+  {
+    "operationId": "removeWorkspaceDomain",
+    "method": "DELETE",
+    "path": "/workspace/domains/{id}",
+    "envelope": true
+  },
+  {
     "operationId": "getDocumentOcr",
     "method": "GET",
     "path": "/document-ocr",

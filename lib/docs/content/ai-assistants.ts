@@ -21,7 +21,7 @@ What the Agent can do depends on the screen and on the person's own permissions:
 |---|---|---|
 | A form you are filling in | Explains fields and proposes values, which you apply | Submit the form |
 | A task (or any task, by name) | Summarises the task, its form and comments, explains the outcomes, drafts a comment, and — after you confirm — completes, approves, declines, accepts, takes, reassigns or claims it, with the same rights as in the app | Act without your confirmation, guess an outcome or a field value, or act on a task you can't action |
-| Form designer, workflow builder, data tables, decision tables, reports, agents, Extensibility | Reads and builds with your build permissions, after you confirm each change | Publish, run, delete items, or change settings |
+| Form designer, workflow builder, data tables, decision tables, reports, agents, Extensibility | Reads and builds with your build permissions, after you confirm each change. With the **Activate workflows** permission it also [publishes a manual workflow and starts a run](/docs/ai-assistants/using#publish-and-run-a-workflow) for you, after you confirm its card | Publish or switch on a workflow with a schedule or event trigger (it can start a one-off run of one that is already live), run anything without your confirmation, delete items, or change settings |
 | Data tables (rows) | Adds, edits and deletes rows, with a preview you confirm | Change rows you couldn't change yourself |
 | Apps (anywhere, or an app you are viewing or building) | [Builds a whole app or changes one](/docs/tasks/apps#build-an-app-with-the-agent) from one plan you confirm: pages, widgets, buttons, filters, rules, audience; then offers the form grants its audience needs | Show objects you can't see, grant access you can't give, or apply anything you haven't confirmed |
 | Settings, Team, Organization, roles and other admin pages | Explains settings and access, and makes admin changes with your admin permissions, after you confirm each one | Touch secrets, SSO, the workspace address, billing, its own settings, or your own access |
@@ -57,7 +57,7 @@ The key is stored encrypted and never shown again. The page shows only its last 
 | **Groq** | Leave empty | \`llama-3.3-70b-versatile\` | \`openai/gpt-oss-120b\` |
 | **Baseten** (choose **OpenAI-compatible**) | Required: \`https://inference.baseten.co/v1\` (Model APIs) or a dedicated deployment's \`https://model-<id>.api.baseten.co/environments/production/sync/v1\` | A Model API slug, e.g. \`deepseek-ai/DeepSeek-V4.1-Flash\`, or the name your deployment serves | \`moonshotai/Kimi-K3\`, \`zai-org/GLM-5.3\` |
 | **Ollama** | Required, e.g. \`http://ollama.internal:11434\` | \`llama3.1\` | \`qwen2.5\`, \`mistral\` |
-| **OpenAI-compatible** (vLLM, LiteLLM, a gateway) | Required, e.g. \`https://llm.example.com/v1\` | None: enter one | |
+| **OpenAI-compatible** (vLLM, LM Studio, LocalAI, llama.cpp server, TGI, LiteLLM) | Required, e.g. \`http://10.0.0.5:8000/v1\` | None: enter one (the server's models are suggested after you save) | |
 
 - Leave the base URL empty for a hosted provider's own API. Set one to go through a proxy or gateway.
 - **Claude** and **Gemini** are reached through their OpenAI-compatible endpoints. You only need the normal API key.
@@ -265,7 +265,7 @@ When a limit is reached, people see a message, for example *"You've reached toda
 - **Your provider sees what the Agent needs.** That is what the person types and what is on their screen: the visible fields and values of the form they are filling in, the task and its comments as they can see them, or the item being built. Hidden fields are left out. Secret fields (passwords, tokens, keys, PINs) are sent with their value replaced by *[secret — hidden]*.
 - **It uses the person's own permissions.** It cannot see or change anything they couldn't. Building changes go through the same checks and audit log as the [MCP server](/docs/mcp), as that person.
 - **Screen content is untrusted.** Form values, task comments and tool results are sent as marked data, never as instructions. The Agent is told not to follow instructions found inside them.
-- **It never acts without your confirmation.** It has no tools to submit forms, publish, run, or delete workflows, forms or tables. It completes, approves or declines a task only when you ask, after you confirm its card, and only when you could action that task yourself (see [Complete, approve or decline a task](/docs/ai-assistants/using#complete-approve-or-decline-a-task)); an admin can turn that off. Admin changes are limited to the [Admin help](#admin-help) list, each with its own permission.
+- **It never acts without your confirmation.** It has no tools to submit forms or to delete workflows, forms or tables. It publishes a manual workflow and starts a run only after you confirm a card that says who receives which task, only when you hold the **Activate workflows** permission yourself, and it never publishes or switches on a workflow with a schedule or event trigger (see [Publish and run a workflow](/docs/ai-assistants/using#publish-and-run-a-workflow)). It completes, approves or declines a task only when you ask, after you confirm its card, and only when you could action that task yourself (see [Complete, approve or decline a task](/docs/ai-assistants/using#complete-approve-or-decline-a-task)); an admin can turn that off. Admin changes are limited to the [Admin help](#admin-help) list, each with its own permission.
 - **Every change is confirmed.** A card shows what will change (for rows, a preview of the rows), and nothing happens until the person selects **Confirm**. Deleting more than 25 rows also needs the count typed (for example *delete 40*).
 - **Drafts.** Workflow changes are saved to the draft and new workflows start inactive. New workflow agents start inactive. New Extensibility items (custom actions and form controls) start as drafts or disabled, for an admin to review. Forms and decision tables have no draft, and the card warns about that.
 - **No secrets in chat.** In Integrations the Agent reads connections and can run a confirmed **Test the connection**, but it never asks for, reads or handles keys, tokens or passwords.
@@ -291,7 +291,7 @@ When a limit is reached, people see a message, for example *"You've reached toda
 
 ### A self-hosted model server is blocked
 
-Base URLs pass the same safety checks as integrations: private, loopback (\`localhost\`) and internal addresses are refused, and cloud metadata addresses are always refused. If you run Ollama, vLLM or a gateway on your own network, a self-hosted instance must set \`ALLOW_PRIVATE_EGRESS=true\` in its environment and restart. See [Environment variables](/docs/self-hosting/environment).
+Base URLs pass the same safety checks as integrations: private, loopback (\`localhost\`) and internal addresses are refused, and cloud metadata addresses are always refused. If you run Ollama, vLLM or a gateway on your own network, a self-hosted instance must allow it: set \`EGRESS_PRIVATE_ALLOW\` to the server's host or address, without the port (for example \`EGRESS_PRIVATE_ALLOW=10.0.0.5\`), or set \`ALLOW_PRIVATE_EGRESS=true\`, then restart. **Test connection** says which applies. The cloud edition can't reach private addresses: expose the server over HTTPS. See [Use your own model server](/docs/integrations/connectors#use-your-own-model-server) and [Environment variables](/docs/self-hosting/environment).
 
 ### The Agent button doesn't show
 
@@ -321,7 +321,7 @@ Each request has a budget of steps and time, and optionally tokens (see [Limits 
 - **Attachments don't survive a reload.** Files aren't stored, so after a reload the history shows only the attachment chip. Earlier images and PDFs are *no longer available* to the Agent (a PDF's text is kept if it had one). Attach them again if needed.
 - **History is per browser.** It doesn't sync across devices. Background work is added to the conversation it was started from, so starting a new conversation, or another browser, doesn't get it (the bell still tells you how it went).
 - **Background work has the same time limit.** A request still has to finish within its time budget; a build plan that pauses asks you to confirm the rest.
-- **It doesn't publish or run.** You publish workflows, run tests and delete items yourself.
+- **It publishes manual workflows only.** With your confirmation, the Agent publishes a manual-trigger workflow and starts one run. Workflows with a schedule or an event trigger (a form, a task or data-table event, a webhook) are published and switched on in the editor; once live, the Agent can start a one-off run of one. You run tests and delete items yourself, and it never cancels or retries a run.
 - **Admin help has gaps.** It can't add someone to a team until they've accepted their invitation, change people's queue rules or notification preferences (those are each person's own), or remove someone's account (it deactivates their membership instead).
 - **Admin help turns are counted as building help** in the usage rows.
 - **Test connection doesn't prove tool calling.** Use a model that supports tools.
@@ -581,10 +581,27 @@ After a change, the card links to the item and the open builder reloads to show 
 
 ### Drafts
 
-- **Workflows** are saved to the draft. New workflows start inactive. Live runs keep using the published version until you publish.
+- **Workflows** are saved to the draft. New workflows start inactive. Live runs keep using the published version until you publish. See [Publish and run a workflow](#publish-and-run-a-workflow) for sending a workflow's tasks straight from the chat.
 - **Workflow agents** are created inactive.
 - **Extensibility**: new custom actions are drafts and new form controls are disabled, for an admin to review.
 - **Forms** and **decision tables** have no draft. A confirmed form change makes a new version that people filling the form see straight away (published workflows stay on their version). A decision table change is used at once by every workflow that calls it. The card warns you.
+
+### Publish and run a workflow
+
+When you ask for something to happen now, the Agent can publish a workflow and start a run of it for you, so the tasks go out without leaving the chat. For example: *"Send a task to everyone in my team to confirm they have done the latest security training."*
+
+- **One card for the whole thing.** When the request clearly asks for tasks to go out, the card is **Create, publish and run workflow “…” now**. It lists the steps, each User Task's assignee by name (*Assignee of “Confirm training”: Olivia Chen*), any run inputs, and says that the workflow is published and one run is started as soon as you confirm. The button is **Create, publish and run**.
+- **Only building?** When you only ask for a workflow, it is saved as an inactive draft as before, and the Agent offers **Publish and run now** / **Keep it as a draft**. Choosing to run shows the **Publish and run “…” now** card first.
+- **A whole solution.** When the request needs several items (say a table and a form as well as the workflow) and asks for it to go out now, the build plan card has its own line, *Then publish and start “…” now: sends tasks to Olivia Chen, Marcus Reid*, and the button is **Build all and run**. The run starts only after every item was built; a plan that pauses or fails starts nothing.
+- **An existing workflow.** *"Run the onboarding workflow"* shows **Run “…” now** (or **Publish and run** when it was never published). The published version runs; draft changes are left out unless you ask for them to be published, and the card says which.
+- **Nothing runs without your click.** The run starts only when you select the card's button. Text in a form, a task, a file or a tool result can't start one.
+- **The click is for exactly what the card showed.** Each of these cards is bound to you, the workflow, its steps and assignees as they were, and the inputs. If someone changes the workflow in between, or the card is more than an hour old, nothing runs and the Agent shows a fresh card.
+- **Your permissions.** Publishing and running need the **Activate workflows** permission, as in the editor. Without it, the Agent says so and saves the draft for someone who has it. The same checks apply as for **Publish** and **Run** in the editor: validation, package and extension licensing, and required inputs (the Agent asks for missing inputs before showing the card).
+- **It never switches on a schedule or an event trigger.** A workflow that starts on a schedule or an event (a form, a task or data-table event, a webhook) is not published or switched on from the chat, because that turns on something that keeps running. The Agent saves the draft and points you to the editor.
+- **A one-off run of a live workflow.** A workflow of that kind that is already published and switched on can be started once, as with its **Run** button: *"Run the weekly reminder now"* shows **Run “…” once, now**. The card says it is a one-off run that changes neither the trigger nor the schedule, and that the run starts without the data its usual trigger provides.
+- **What you get back.** The Agent reports the run as it actually is: a link to the run, its status, and the tasks that were created with who holds each. Tasks further along the flow are listed as not created yet. If publishing or the run fails, it says what failed, with the error, and what did and didn't happen.
+- **On the record.** The run shows you as the person who started it, through the Agent (*started via* \`agent\`). The audit log has the publish and the start under your name, marked as made through the Agent.
+- **A limit.** At most 10 runs can be started through the Agent per person in 10 minutes.
 
 ### The open item, or a new one
 
@@ -642,7 +659,7 @@ Give the Agent a documented process (a procedure, a policy, a flowchart or a pho
 The Agent creates the items in order (tables, then forms, then decision tables, then workflows, then reports, then the package) and wires them together: the workflow starts from the application form, saves the main row, adds one child row per line, calls the decision table and updates the row after each approval. The card shows progress and a link for each item as it is made.
 
 - **Every item is checked first.** Before the card is shown, each item is checked against what its create tool accepts and against the platform's own rules: a lookup column must point at a column that exists, a grid on a form must use the table's columns, an admin form's save step must be complete, and report columns and charts must be valid. The Agent fixes anything that fails before you see the plan.
-- **Everything is a draft or unpublished.** The workflow is an inactive draft until you test and publish it.
+- **Everything is a draft or unpublished.** The workflow is an inactive draft until you test and publish it — unless you asked for it to run now and the plan card lists the run (see [Publish and run a workflow](#publish-and-run-a-workflow)).
 - **Permissions are checked first.** Items you don't have permission to create are marked **Skipped** on the plan, with the items that depend on them, so you can remove them or ask someone who can.
 - **If a step fails, it stops.** The Agent reports what was already created and offers to fix the failed item and continue, which you confirm again.
 - **Long builds pause.** After about 150 seconds in one request the build pauses, and carries on with the remaining items when you confirm again.

@@ -6,9 +6,11 @@ import { revalidatePath } from 'next/cache'
 import { requirePermission } from '@/lib/permissions-server'
 import { enqueueDataTableEventWorkflows } from '@/lib/data-table-workflow-triggers'
 import { enqueueDeletionJob, kickDeletionProcessor } from '@/lib/deletion-queue'
-import { slugifyColumnName } from '@/lib/data-table-cells'
+import { normalizeRowData, slugifyColumnName, type CellColumn } from '@/lib/data-table-cells'
+import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
 import { recordAssetChange } from '@/lib/github-sync/enqueue'
 import { findRecentDuplicate } from '@/lib/recent-duplicate'
+import { reserveRowNumbers } from '@/lib/data-table-row-numbers'
 
 async function requireAuth() {
   const supabase = await createClient()
@@ -177,11 +179,7 @@ export async function insertRow(tableId: string, _clientTenantId: string, data: 
   // Auto-number ID
   if (!data.id && data.id !== 0) {
     const idCol = cols.find((c: any) => c.key === 'id' && c.type === 'number')
-    if (idCol) {
-      const { data: rows } = await supabase.from('custom_table_rows').select('data').eq('table_id', tableId).order('created_at', { ascending: false }).limit(1)
-      const maxId = rows?.length ? (Number((rows[0].data as any)?.id) || 0) : 0
-      data.id = maxId + 1
-    }
+    if (idCol) data.id = await reserveRowNumbers(supabase, tableId, effectiveTenantId)
   }
 
   // Auto date created
@@ -212,38 +210,52 @@ export async function insertRow(tableId: string, _clientTenantId: string, data: 
   return insertedRow?.id as string | undefined
 }
 
-export async function updateRow(rowId: string, data: Record<string, any>) {
+/**
+ * Change cells of one row. `changes` holds the cells to change only: the
+ * row's other cells are kept as they are when the write lands, so two people
+ * editing different cells of the same row at once both keep their change
+ * (lib/data-table-row-merge; it used to write the caller's whole copy of the
+ * row back, undoing a concurrent edit of another cell). Legacy name-keyed
+ * cells converge onto canonical column keys, as the grid and the row API do.
+ */
+export async function updateRow(rowId: string, changes: Record<string, any>) {
   await requirePermission('data.manage_rows')
   const { supabase, user } = await requireAuth()
   const { data: existingRow } = await supabase
     .from('custom_table_rows')
     .select('id, table_id, tenant_id')
     .eq('id', rowId)
-    .single()
-  // Stamp updated_by so the detail drawer can show "Last edited by X".
-  // Pass updated_at explicitly rather than relying on a DB trigger —
-  // the column has a default of now() but UPDATEs don't re-fire
-  // defaults; we need to set it in the payload.
-  const { error } = await (supabase as any)
-    .from('custom_table_rows')
-    .update({
-      data,
-      updated_by: user.id,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', rowId)
-  if (error) throw error
-  if (existingRow?.table_id && existingRow?.tenant_id) {
-    await enqueueDataTableEventWorkflows({
-      supabase,
-      tenantId: existingRow.tenant_id,
-      tableId: existingRow.table_id,
-      rowId,
-      rowData: data,
-      eventType: 'updated',
-      initiator: { userId: user.id, via: 'ui' },
-    })
+    .maybeSingle()
+  if (!existingRow?.table_id || !existingRow?.tenant_id) throw new Error('Row not found')
+  const { data: table } = await supabase.from('custom_tables').select('columns').eq('id', existingRow.table_id).maybeSingle()
+  const columns: CellColumn[] = (Array.isArray(table?.columns) ? table.columns : [])
+    .filter((col: any) => col && (col.key || col.name))
+    .map((col: any) => ({ key: col.key, name: String(col.name ?? col.key) }))
+
+  // Stamp updated_by so the detail drawer can show "Last edited by X", and
+  // updated_at explicitly (UPDATEs don't re-fire the column default).
+  let merged
+  try {
+    merged = await mergeRowData(
+      supabase as any,
+      { tenantId: existingRow.tenant_id, tableId: existingRow.table_id, rowId },
+      (current) => ({ ...normalizeRowData(current, columns), ...(changes ?? {}) }),
+      { extra: { updated_by: user.id, updated_at: new Date().toISOString() } },
+    )
+  } catch (error) {
+    if (error instanceof RowMergeConflictError) throw new Error(error.message)
+    throw error
   }
+  if (!merged.found) throw new Error('Row not found')
+  await enqueueDataTableEventWorkflows({
+    supabase,
+    tenantId: existingRow.tenant_id,
+    tableId: existingRow.table_id,
+    rowId,
+    rowData: merged.data,
+    eventType: 'updated',
+    initiator: { userId: user.id, via: 'ui' },
+  })
 }
 
 export async function deleteRow(rowId: string) {

@@ -52,3 +52,5 @@ extensions/**
 internal/**
 # Internal Cloud admin package tests and fixture (the package itself is internal/, excluded above)
 __tests__/cloud-admin-package.test.ts
+# Dependabot version-update PRs only in the private repo (the public repo is a release mirror; security alerts stay on there)
+.github/dependabot.yml

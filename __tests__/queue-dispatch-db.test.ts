@@ -134,6 +134,11 @@ describe.skipIf(!DB_URL)('queue dispatch RPCs (local DB)', () => {
   })
 
   it('claim_jobs uses the claim index', async () => {
+    // A queue with a backlog and current statistics: on a near-empty table the
+    // planner may as well sort the few rows of any other partial index of
+    // runnable jobs (idx_queue_tenant_claim, 20270201120000).
+    await insertJobs(db, 3000, { scheduledOffset: '-1 hour' })
+    await db.query('ANALYZE public.workflow_queue')
     await db.query('SET LOCAL enable_seqscan = off')
     const { rows } = await db.query(
       `EXPLAIN SELECT id FROM public.workflow_queue

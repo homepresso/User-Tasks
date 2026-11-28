@@ -11,6 +11,7 @@
  */
 import { agentTableAllows, type AgentTableOperation } from '@/lib/agent-knowledge'
 import { AgentToolError, requireActingPermission, type AgentToolRuntime, type ToolResult } from './runtime'
+import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
 
 const COLUMN = /^[A-Za-z0-9_ -]{1,64}$/
 export const MAX_UPDATE_ROWS = 100
@@ -99,10 +100,15 @@ export async function runDataTool(runtime: AgentToolRuntime, name: string, args:
     }
     let updated = 0
     for (const row of rows ?? []) {
-      const { error: updateError } = await db.from('custom_table_rows').update({ data: { ...row.data, ...updates } })
-        .eq('id', row.id).eq('tenant_id', runtime.tenantId).eq('table_id', table.id)
-      if (updateError) throw new AgentToolError(updateError.message, 500)
-      updated++
+      // Conditional merge (lib/data-table-row-merge): a concurrent change to
+      // another column of the row is kept, not overwritten from our read.
+      try {
+        const merged = await mergeRowData(db as any, { tenantId: runtime.tenantId, tableId: table.id, rowId: row.id }, (current) => ({ ...current, ...updates }))
+        if (merged.found) updated++
+      } catch (mergeError) {
+        if (mergeError instanceof RowMergeConflictError) throw new AgentToolError(mergeError.message, 409)
+        throw new AgentToolError(mergeError instanceof Error ? mergeError.message : 'Failed to update row', 500)
+      }
     }
     return { success: true, table: table.name, updated }
   }

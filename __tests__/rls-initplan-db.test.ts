@@ -41,6 +41,13 @@ describe.skipIf(!DB_URL)('RLS initplan policies and SECURITY DEFINER hygiene (lo
       await db.query(`UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1`, [id, home])
     }
     await db.query(`INSERT INTO public.user_memberships (user_id, tenant_id, role) VALUES ($1, $2, 'member')`, [MATE, TENANT_A])
+    // The caller holds the workspace's Member role (tasks.create): since
+    // 20270201090000 create_task_with_subtasks asks for it, like the app does.
+    await db.query(
+      `INSERT INTO public.user_roles (tenant_id, user_id, role_id)
+       SELECT tenant_id, $1, id FROM public.roles WHERE tenant_id = $2 AND slug = 'member'`,
+      [USER, TENANT_A],
+    )
   })
   afterEach(async () => { await db.query('ROLLBACK') })
 

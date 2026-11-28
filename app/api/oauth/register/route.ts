@@ -5,6 +5,7 @@ import { OAUTH_SCOPES, requestsFirstPartyScope, withoutFirstPartyScopes } from '
 import { isRegistrableRedirectUri } from '@/lib/oauth/redirect'
 import { oauthError, oauthJson, oauthOptions, OAUTH_CORS_HEADERS } from '@/lib/oauth/errors'
 import { clientIp } from '@/lib/client-ip'
+import { readCappedBody } from '@/lib/api/body-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +23,11 @@ export const dynamic = 'force-dynamic'
 
 const PER_IP_HOURLY = 5
 const GLOBAL_HOURLY = 200
+/** Unauthenticated and persisted: the body, the name and the redirect URIs are bounded. */
+const REGISTER_MAX_BODY_BYTES = 64 * 1024
+const REGISTER_MAX_REDIRECT_URIS = 10
+const REGISTER_MAX_URI_LENGTH = 2048
+const REGISTER_MAX_NAME_LENGTH = 200
 
 function service() {
   return getServiceDb()
@@ -33,11 +39,18 @@ export async function OPTIONS() {
 
 export async function POST(request: NextRequest) {
   let body: any
+  const raw = await readCappedBody(request, REGISTER_MAX_BODY_BYTES)
+  if (!raw.ok) {
+    return raw.reason === 'too_large'
+      ? oauthError('invalid_client_metadata', `The registration request is larger than ${REGISTER_MAX_BODY_BYTES / 1024} KB`)
+      : oauthError('invalid_request', 'Could not read the request body')
+  }
   try {
-    body = await request.json()
+    body = JSON.parse(raw.text)
   } catch {
     return oauthError('invalid_request', 'Body must be JSON')
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return oauthError('invalid_request', 'Body must be a JSON object')
 
   const ip = clientIp(request) ?? 'unknown'
   const supabase = service()
@@ -56,9 +69,11 @@ export async function POST(request: NextRequest) {
     })
   }
 
-  const name = String(body.client_name ?? '').trim() || 'MCP client'
+  const name = String(body.client_name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, REGISTER_MAX_NAME_LENGTH) || 'MCP client'
   const redirectUris: string[] = Array.isArray(body.redirect_uris) ? body.redirect_uris.map((u: unknown) => String(u)) : []
   if (redirectUris.length === 0) return oauthError('invalid_request', 'redirect_uris is required')
+  if (redirectUris.length > REGISTER_MAX_REDIRECT_URIS) return oauthError('invalid_client_metadata', `At most ${REGISTER_MAX_REDIRECT_URIS} redirect_uris`)
+  if (redirectUris.some((u) => u.length > REGISTER_MAX_URI_LENGTH)) return oauthError('invalid_client_metadata', `A redirect_uri is longer than ${REGISTER_MAX_URI_LENGTH} characters`)
   const badUri = redirectUris.find((u) => !isRegistrableRedirectUri(u))
   if (badUri) return oauthError('invalid_request', `redirect_uri must be https (or http://localhost): ${badUri}`)
 

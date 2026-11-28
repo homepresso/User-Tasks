@@ -62,7 +62,7 @@ export const MCP_PACKAGE_TOOLS: ReadonlySet<string> = new Set([
   'form_controls_create', 'form_controls_import',
   'workflow_activities_upload', 'workflow_activities_import',
   'integrations_import_api_spec',
-  // Data-table import: the CLI and MCP send the file as base64 JSON (the importer's own cap, 10 MB of file, still applies).
+  // Data-table import: the CLI and MCP send the file as base64 JSON (the importer's own cap, 25 MB of file, still applies).
   'data_rows_import',
 ])
 

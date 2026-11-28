@@ -4,6 +4,8 @@ import { use, useEffect, useRef, useState } from 'react'
 import { serverRead } from '@/lib/server-read'
 import { useQuery } from '@tanstack/react-query'
 import { DataGrid } from '@/components/data/data-grid'
+import { MobileDataRows } from '@/components/data/mobile-data'
+import { useIsMobileNow } from '@/hooks/use-mobile'
 import { TableDesigner } from '@/components/data/table-designer'
 import { Table2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -100,6 +102,8 @@ export default function CustomTablePage({
   const [tagsOpen, setTagsOpen] = useState(false)
   const canEditTags = useCanEditTags('data_tables')
   const { can } = usePermissions()
+  // Phones: the rows as cards (components/data/mobile-data.tsx); the schema, access, import and tags are desktop work.
+  const mobile = useIsMobileNow()
 
   const { data: table, isLoading: isTableLoading } = useQuery({
     queryKey: ['custom-table', id],
@@ -159,7 +163,7 @@ export default function CustomTablePage({
             )}
           </>
         }
-        actions={
+        actions={mobile ? undefined : (
           <>
             {can('data.manage_rows') && (
               <Button variant="secondary" leadingIcon={<Upload />} onClick={() => setImportOpen(true)} data-testid="data-table-import">Import</Button>
@@ -173,8 +177,8 @@ export default function CustomTablePage({
                 tags={Array.isArray(table.tags) ? table.tags : []} invalidate={[['custom-table', id], ['custom-tables']]} />
             )}
           </>
-        }
-        tabs={
+        )}
+        tabs={mobile ? undefined : (
           <Tabs
             aria-label="Table"
             idBase="data-table"
@@ -186,12 +190,14 @@ export default function CustomTablePage({
               { value: 'access', label: 'Access' },
             ]}
           />
-        }
+        )}
       />
 
       {importOpen && <ImportWizard open onOpenChange={setImportOpen} table={{ id: table.id, name: table.name, columns: table.columns }} />}
 
-      {activeTab === 'rows' && (
+      {mobile && <MobileDataRows tableId={table.id} tenantId={table.tenant_id} columns={table.columns} onTotal={setRowTotal} />}
+
+      {!mobile && activeTab === 'rows' && (
         <TabPanel idBase="data-table" value="rows">
           <DataGrid
             tableId={table.id}
@@ -202,13 +208,13 @@ export default function CustomTablePage({
         </TabPanel>
       )}
 
-      {activeTab === 'schema' && (
+      {!mobile && activeTab === 'schema' && (
         <TabPanel idBase="data-table" value="schema">
           <TableDesigner tableId={table.id} columns={table.columns} />
         </TabPanel>
       )}
 
-      {activeTab === 'access' && (
+      {!mobile && activeTab === 'access' && (
         <TabPanel idBase="data-table" value="access" className="max-w-4xl space-y-8">
           <section className="space-y-3">
             <div>

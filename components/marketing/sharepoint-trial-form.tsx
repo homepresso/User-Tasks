@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Rocket } from 'lucide-react'
-import { TRIAL_REQUEST_PREFIX } from '@/lib/licensing/trial-request'
+import { TRIAL_REQUEST_PREFIX } from '@/lib/licensing/trial-constants'
 
 /**
  * The /sharepoint/trial form: name, work email, company, and the farm ID or

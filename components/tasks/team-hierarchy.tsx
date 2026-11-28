@@ -35,6 +35,8 @@ import { cn } from "@/lib/utils"
  * Anyone with View all tasks can pick another person as the root.
  */
 
+const EMPTY_IDS: ReadonlySet<string> = new Set()
+
 const SORT_KEYS: readonly TaskSortKey[] = ["title", "assignee", "status", "priority", "progress", "due", "updated", "created"]
 
 export interface TeamHierarchyFilters {
@@ -43,14 +45,19 @@ export interface TeamHierarchyFilters {
   includeClosed: boolean
   priority?: string[]
   search?: string
+  workflowId?: string | null
+  overdue?: boolean
+  slaBreached?: boolean
 }
 
-export function TeamHierarchy({ list, filters, readOnly }: {
+export function TeamHierarchy({ list, filters, readOnly, focus }: {
   /** Which list (remembered expansion and sort): "team" or "tracker". */
   list: string
   filters: TeamHierarchyFilters
   /** Phones: no Act on behalf / Reassign. */
   readOnly: boolean
+  /** A person picked elsewhere (a workload card, the Person filter): their line opens, they are marked and scrolled to. */
+  focus?: string | null
 }) {
   const { userId } = usePermissions()
   const mobile = useIsMobile()
@@ -88,6 +95,22 @@ export function TeamHierarchy({ list, filters, readOnly }: {
     return open
   }, [search, data])
 
+  // The focused person (a workload card / the Person filter): the path down to them opens (each
+  // step can still be closed; not remembered), they are marked and scrolled into view.
+  const focusPath = useMemo(() => (focus && data?.nodes[focus] ? pathTo(data.nodes, focus) : []), [focus, data])
+  const [focusClosed, setFocusClosed] = useState<{ focus: string | null; ids: Set<string> }>({ focus: null, ids: new Set() })
+  const closedForFocus = focusClosed.focus === (focus ?? null) ? focusClosed.ids : EMPTY_IDS
+  const focusKey = focusPath.join(",")
+  useEffect(() => {
+    if (!focus || !focusKey) return
+    const frame = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-team-node-toggle="${CSS.escape(focus)}"]`)
+      el?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+      el?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focus, focusKey])
+
   if (isPending && !data) {
     return (
       <div className="space-y-2" aria-busy="true" aria-label="Loading your reporting line">
@@ -101,11 +124,18 @@ export function TeamHierarchy({ list, filters, readOnly }: {
   if (!data) return null
 
   const allIds = Object.keys(data.nodes)
-  const isOpen = (id: string) => expanded.has(id) || searchOpen.has(id)
+  const isOpen = (id: string) => expanded.has(id) || searchOpen.has(id) || (focusPath.includes(id) && !closedForFocus.has(id))
   const toggle = (id: string) => {
     const next = new Set(expanded)
-    if (isOpen(id)) next.delete(id)
+    const closing = isOpen(id)
+    if (closing) next.delete(id)
     else next.add(id)
+    if (focusPath.includes(id)) {
+      const ids = new Set(closedForFocus)
+      if (closing) ids.add(id)
+      else ids.delete(id)
+      setFocusClosed({ focus: focus ?? null, ids })
+    }
     update(next)
   }
   const matches = search ? Object.values(data.nodes).filter((n) => n.match).length : null
@@ -144,7 +174,7 @@ export function TeamHierarchy({ list, filters, readOnly }: {
       ) : (
         <ul className="space-y-1" aria-label="Reporting line">
           {data.top.map((id) => (
-            <PersonNode key={id} id={id} data={data} root={root} isOpen={isOpen} toggle={toggle} filters={filters} readOnly={readOnly} sort={sort} />
+            <PersonNode key={id} id={id} data={data} root={root} isOpen={isOpen} toggle={toggle} filters={filters} readOnly={readOnly} sort={sort} focus={focus ?? null} />
           ))}
         </ul>
       )}
@@ -154,7 +184,7 @@ export function TeamHierarchy({ list, filters, readOnly }: {
 
 type Sort = ReturnType<typeof useListSort<TaskSortKey>>
 
-function PersonNode({ id, data, root, isOpen, toggle, filters, readOnly, sort }: {
+function PersonNode({ id, data, root, isOpen, toggle, filters, readOnly, sort, focus }: {
   id: string
   data: TeamHierarchyData
   root: string | null
@@ -163,6 +193,7 @@ function PersonNode({ id, data, root, isOpen, toggle, filters, readOnly, sort }:
   filters: TeamHierarchyFilters
   readOnly: boolean
   sort: Sort
+  focus: string | null
 }) {
   const node = data.nodes[id]
   if (!node) return null
@@ -174,10 +205,12 @@ function PersonNode({ id, data, root, isOpen, toggle, filters, readOnly, sort }:
         type="button"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
+        aria-current={focus === id ? true : undefined}
         onClick={() => toggle(id)}
         className={cn(
           "flex w-full min-w-0 items-center gap-2 rounded-md border bg-panel px-3 py-2 text-left transition-colors duration-[var(--ds-dur-fast)] hover:border-border-strong motion-reduce:transition-none",
-          node.match ? "border-primary" : "border-border",
+          node.match || focus === id ? "border-primary" : "border-border",
+          focus === id && "ring-2 ring-primary/30",
         )}
         data-team-node-toggle={id}
       >
@@ -199,7 +232,7 @@ function PersonNode({ id, data, root, isOpen, toggle, filters, readOnly, sort }:
           {node.reports.length > 0 && (
             <ul className="space-y-1" aria-label={`${node.name}’s reports`}>
               {node.reports.map((child) => (
-                <PersonNode key={child} id={child} data={data} root={root} isOpen={isOpen} toggle={toggle} filters={filters} readOnly={readOnly} sort={sort} />
+                <PersonNode key={child} id={child} data={data} root={root} isOpen={isOpen} toggle={toggle} filters={filters} readOnly={readOnly} sort={sort} focus={focus} />
               ))}
             </ul>
           )}
@@ -247,6 +280,7 @@ function PersonTasks({ node, root, filters, readOnly, sort, targets }: {
   const args = {
     indirect: true, person: node.id, root, status: filters.status, includeClosed: filters.includeClosed,
     priority: filters.priority, search: filters.search?.trim() || undefined,
+    workflowId: filters.workflowId || undefined, overdue: filters.overdue || undefined, slaBreached: filters.slaBreached || undefined,
   }
   const { data, isPending, error } = useQuery({
     queryKey: ["team-tasks", "person", args],

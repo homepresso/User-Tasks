@@ -8,6 +8,8 @@
  */
 
 import { isWriteReference } from '@/lib/custom-references/types'
+import { getConnectorDefinition } from '@/lib/connectors/registry'
+import { DESTRUCTIVE_CONFIRM_MESSAGE, referenceRisk, riskRequiresConfirmation } from '@/lib/connectors/reference-risk'
 import { executeReference as runReference } from '@/lib/reference-executor'
 import { captureResponseSample, normalizeResponseSchema, referenceResponseSchema } from '@/lib/response-schema'
 import { EgressBlockedError } from '@/lib/egress-guard'
@@ -299,11 +301,26 @@ export async function executeReference(
   ctx: ServiceContext,
   referenceId: string,
   inputs: Record<string, unknown> = {},
-  options: { captureSchema?: boolean } = {},
+  options: {
+    captureSchema?: boolean
+    /**
+     * MCP: a destructive reference (lib/connectors/reference-risk) runs only
+     * when the caller also passed confirm: true.
+     */
+    requireConfirmationForDestructive?: boolean
+    confirm?: boolean
+  } = {},
 ) {
   requirePerm(ctx, 'integrations.test')
   if (options.captureSchema) requirePerm(ctx, 'integrations.manage_references')
-  await requireOwnedReference(ctx, referenceId, 'id')
+  const owned = await requireOwnedReference(ctx, referenceId, 'id, request_config, integration:integrations(type)')
+  if (options.requireConfirmationForDestructive && options.confirm !== true) {
+    const type = owned?.integration?.type
+    const risk = referenceRisk(owned, type ? getConnectorDefinition(String(type)) : null)
+    if (riskRequiresConfirmation(risk)) {
+      throw new ServiceError('conflict', DESTRUCTIVE_CONFIRM_MESSAGE, { details: { code: 'confirmation_required', risk } })
+    }
+  }
   try {
     const result = await runReference({
       supabase: ctx.supabase,

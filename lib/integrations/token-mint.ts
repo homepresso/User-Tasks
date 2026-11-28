@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
 import { JWT } from 'google-auth-library'
 import { connectorFetch, providerErrorMessage, readCappedText } from './http'
+import { buildMicrosoftClientAssertion } from './ms-client-assertion'
 
 /**
  * Short-lived access tokens minted from stored connector credentials:
  *  - ms_client_credentials: Microsoft Entra client-credentials grant
- *    (Graph, Dataverse) — POST {authority}/{tenant}/oauth2/v2.0/token.
+ *    (Graph, Dataverse, Azure) — POST {authority}/{tenant}/oauth2/v2.0/token,
+ *    with a client secret or a certificate (signed client assertion).
  *  - box_ccg: Box Client Credentials Grant (enterprise or user subject).
  *  - google_service_account: Google service-account JWT (optional
  *    domain-wide delegation subject).
@@ -55,6 +57,16 @@ async function cached(key: string, mint: () => Promise<{ token: string; expiresI
   return p
 }
 
+/**
+ * The shared cache for a provider-specific mint (e.g. GitHub App installation
+ * tokens, lib/connectors/github/auth): same keying, expiry skew, in-flight
+ * sharing and invalidateMintedToken as the built-in mints.
+ */
+export async function cachedMint(kind: string, tenantId: string | null | undefined, parts: unknown[], mint: () => Promise<{ token: string; expiresInSec: number }>): Promise<MintResult> {
+  const key = cacheKey(kind, tenantId, parts)
+  return { token: await cached(key, mint), cacheKey: key }
+}
+
 export function invalidateMintedToken(key: string | null | undefined): void {
   if (key) cache.delete(key)
 }
@@ -98,17 +110,29 @@ export async function mintMicrosoftToken(authCfg: Record<string, any>, tenantId?
   const directoryId = String(authCfg.tenant_id ?? '').trim()
   const clientId = String(authCfg.client_id ?? '').trim()
   const clientSecret = String(authCfg.client_secret ?? '')
-  if (!directoryId || !clientId || !clientSecret) {
-    throw new Error('Microsoft connector is missing tenant ID, client ID or client secret')
+  // Certificate credentials (PEM with key + certificate): a signed client
+  // assertion instead of a secret (lib/integrations/ms-client-assertion).
+  const certificatePem = clientSecret ? '' : String(authCfg.certificate_private_key ?? '')
+  if (!directoryId || !clientId || (!clientSecret && !certificatePem)) {
+    throw new Error('Microsoft connector is missing tenant ID, client ID or client secret (or certificate)')
   }
   if (!/^[A-Za-z0-9.-]+$/.test(directoryId)) throw new Error('Microsoft tenant ID is not valid')
   const authority = String(authCfg.authority_host ?? 'login.microsoftonline.com').trim().toLowerCase()
   if (!MS_AUTHORITY_HOSTS.has(authority)) throw new Error(`Unsupported Microsoft authority host: ${authority}`)
   const scope = String(authCfg.scope || 'https://graph.microsoft.com/.default')
-  const key = cacheKey('ms', tenantId, [authority, directoryId, clientId, clientSecret, scope])
+  const tokenUrl = `https://${authority}/${encodeURIComponent(directoryId)}/oauth2/v2.0/token`
+  const key = certificatePem
+    ? cacheKey('ms-cert', tenantId, [authority, directoryId, clientId, certificatePem, String(authCfg.certificate_passphrase ?? ''), scope])
+    : cacheKey('ms', tenantId, [authority, directoryId, clientId, clientSecret, scope])
   const token = await cached(key, () => postTokenForm(
-    `https://${authority}/${encodeURIComponent(directoryId)}/oauth2/v2.0/token`,
-    { grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret, scope },
+    tokenUrl,
+    certificatePem
+      ? {
+          grant_type: 'client_credentials', client_id: clientId, scope,
+          client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+          client_assertion: buildMicrosoftClientAssertion({ clientId, tokenUrl, certificatePem, passphrase: authCfg.certificate_passphrase ? String(authCfg.certificate_passphrase) : null }),
+        }
+      : { grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret, scope },
     'Microsoft', fetchImpl,
   ))
   return { token, cacheKey: key }

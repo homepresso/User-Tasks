@@ -673,6 +673,17 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | update | `PATCH /workspace/sso` | `workspace_sso_update` | `workspace-sso update` | settings.edit; the identity providers themselves are instance settings (auth.sso_providers) |
 | delete | — | — | — | update back to the defaults (auto_sign_in true, sso_only false, idp null) |
 
+## Workspace email domains
+
+| Operation | REST (`/api/v1`) | MCP tool | CLI (`usertasks …`) | Notes |
+|---|---|---|---|---|
+| list | `GET /workspace/domains` | `workspace_domains_list` | `workspace-domains list` | settings.view |
+| get | — | — | — | list returns every domain with its record and state (at most 50) |
+| create | `POST /workspace/domains` | `workspace_domains_add` | `workspace-domains add` | settings.edit; returns the DNS TXT record to publish |
+| update | — | — | — | a domain has nothing to edit: verify checks its TXT record, or remove it and claim another |
+| delete | `DELETE /workspace/domains/{id}` | `workspace_domains_remove` | `workspace-domains remove` | settings.edit |
+| verify | `POST /workspace/domains/{id}/verify` | `workspace_domains_verify` | `workspace-domains verify` | settings.edit; a domain is verified by at most one workspace |
+
 ## Tags
 
 | Operation | REST (`/api/v1`) | MCP tool | CLI (`usertasks …`) | Notes |

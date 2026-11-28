@@ -114,7 +114,8 @@ describe('MCP task tools: assignees must belong to the workspace', () => {
   })
 
   it('tasks_escalate / tasks_redirect / tasks_update refuse a user of another workspace', async () => {
-    tables.tasks = [{ id: 'task-1', tenant_id: 'tenant-a', assignee_id: 'user-a', deleted_at: null }]
+    // allow_reassign / allow_escalate: the column defaults (true), so only the member check refuses.
+    tables.tasks = [{ id: 'task-1', tenant_id: 'tenant-a', assignee_id: 'user-a', deleted_at: null, allow_reassign: true, allow_escalate: true }]
     const calls: Array<[string, Record<string, unknown>]> = [
       ['tasks_escalate', { task_id: 'task-1', escalate_to: 'user-b' }],
       ['tasks_redirect', { task_id: 'task-1', redirect_to: 'user-b' }],
@@ -126,6 +127,26 @@ describe('MCP task tools: assignees must belong to the workspace', () => {
       expect(textOf(result as never), tool).toContain('member of this workspace')
     }
     expect(tables.tasks[0].assignee_id).toBe('user-a')
+  })
+
+  it('tasks_redirect / tasks_escalate keep the step\'s rules (allow redirect / escalate, open tasks only)', async () => {
+    const cases: Array<[Row, string, Record<string, unknown>, RegExp]> = [
+      [{ allow_reassign: false, allow_escalate: true, status: 'todo' }, 'tasks_redirect', { redirect_to: 'guest-a' }, /Redirect is not enabled/],
+      [{ allow_reassign: null, allow_escalate: true, status: 'todo' }, 'tasks_redirect', { redirect_to: 'guest-a' }, /Redirect is not enabled/],
+      [{ allow_reassign: true, allow_escalate: false, status: 'todo' }, 'tasks_escalate', { escalate_to: 'guest-a' }, /Escalation is not enabled/],
+      [{ allow_reassign: true, allow_escalate: true, status: 'completed' }, 'tasks_redirect', { redirect_to: 'guest-a' }, /already closed/],
+    ]
+    for (const [flags, tool, args, message] of cases) {
+      tables.tasks = [{ id: 'task-1', tenant_id: 'tenant-a', assignee_id: 'user-a', deleted_at: null, ...flags }]
+      const result = await server().callTool(tool, { task_id: 'task-1', ...args })
+      expect(result.isError, tool).toBe(true)
+      expect(textOf(result as never), tool).toMatch(message)
+      expect(tables.tasks[0].assignee_id, tool).toBe('user-a')
+    }
+    tables.tasks = [{ id: 'task-1', tenant_id: 'tenant-a', assignee_id: 'user-a', deleted_at: null, allow_reassign: true, allow_escalate: true, status: 'todo' }]
+    const ok = await server().callTool('tasks_redirect', { task_id: 'task-1', redirect_to: 'guest-a' })
+    expect(ok.isError, textOf(ok as never)).toBeFalsy()
+    expect(tables.tasks[0].assignee_id).toBe('guest-a')
   })
 
   it('a deactivated membership does not count', async () => {

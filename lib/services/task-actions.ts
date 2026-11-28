@@ -17,7 +17,9 @@
  */
 
 import { authorizeTaskAction, isWorkflowTask, TaskAuthzError, type AuthorizedTaskAction } from '@/lib/task-authz'
-import { recordTaskResponse } from '@/lib/task-completion'
+import { recordTaskResponse, TaskAlreadyClosedError } from '@/lib/task-completion'
+import { TaskRuleRefusedError } from '@/lib/tasks/task-rules-runtime'
+import { recordIgnoredResponse } from '@/lib/tasks/task-rules-sweep'
 import { mergeTaskFieldValuesChecked } from '@/lib/forms/task-values'
 import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { writeAudit } from '@/lib/audit-log'
@@ -114,7 +116,7 @@ export interface CompleteWorkflowTaskInput extends OnBehalfInput {
 
 export type CompleteWorkflowTaskResult =
   | { status: 'invalid'; errors: Record<string, string> }
-  | { status: 'waiting'; responses: number; needed: number; acted_as: string; on_behalf_of: string | null }
+  | { status: 'waiting'; responses: number; needed: number; rule?: { summary: string; waiting_on: string[]; counted: boolean; note: string | null }; acted_as: string; on_behalf_of: string | null }
   | {
       status: 'completed'; outcome: string; responses: number
       workflow_resumed: boolean; workflow_error: string | null; run_id: string | null
@@ -130,7 +132,14 @@ export async function completeWorkflowTaskAction(ctx: ServiceContext, taskId: st
   const outcome = typeof input.outcome === 'string' ? input.outcome.trim() : ''
   if (!outcome || outcome.length > 200) throw ServiceError.validation('outcome is required (at most 200 characters)')
   const db = await serviceRoleClient(ctx)
-  const access = await authorizeTaskForContext(ctx, db, taskId, { ...input, columns: '*' })
+  const access = await authorizeTaskForContext(ctx, db, taskId, { ...input, columns: '*' }).catch(async (error: unknown) => {
+    // A response after a task rule decided the task: recorded in its timeline, not counted (lib/tasks/task-rules-sweep.ts).
+    if (error instanceof ServiceError && error.code === 'conflict' && ctx.actorId) {
+      const decided = await recordIgnoredResponse(db as any, { taskId, tenantId: ctx.tenantId, userId: ctx.actorId, actorId: ctx.actorId, outcome, via: options.via })
+      if (decided !== null) throw ServiceError.conflict(`This task was already decided${decided ? ` (${decided})` : ''}: your response was recorded but not counted`)
+    }
+    throw error
+  })
   const task = access.task
   if (!isWorkflowTask(task)) throw ServiceError.validation('Not a workflow task — complete it as a standard task')
   const outcomes = Array.isArray(task.available_outcomes) ? (task.available_outcomes as string[]) : []
@@ -149,6 +158,12 @@ export async function completeWorkflowTaskAction(ctx: ServiceContext, taskId: st
     buttonId: input.buttonId ?? null,
     onBehalf,
     actedAs: access.mode === 'credential' ? 'credential' : null,
+  }).catch((error: unknown) => {
+    // Closed by someone else since this request loaded it: the same 409 as a task that was already closed.
+    if (error instanceof TaskAlreadyClosedError) throw ServiceError.conflict(error.message)
+    // The task rules refuse it (changes off, separation of duties): nothing was recorded.
+    if (error instanceof TaskRuleRefusedError) throw error.reason === 'changes_off' ? ServiceError.conflict(error.message) : ServiceError.forbidden(error.message)
+    throw error
   })
   if (result.status === 'invalid') return result
 
@@ -156,7 +171,7 @@ export async function completeWorkflowTaskAction(ctx: ServiceContext, taskId: st
   if (onBehalf) await afterOnBehalf(ctx, db, task, onBehalf, { onBehalfOf: access.onBehalfOf, outcome: result.status === 'completed' ? result.outcome : outcome, completed: result.status === 'completed', via: options.via })
 
   if (result.status === 'waiting') {
-    return { status: 'waiting', responses: result.responses, needed: result.needed, acted_as: access.mode, on_behalf_of: onBehalf ? access.onBehalfOf : null }
+    return { status: 'waiting', responses: result.responses, needed: result.needed, ...(result.rule ? { rule: result.rule } : {}), acted_as: access.mode, on_behalf_of: onBehalf ? access.onBehalfOf : null }
   }
 
   let workflowResumed = true

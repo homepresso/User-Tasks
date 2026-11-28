@@ -39,6 +39,8 @@ export const NAV_ITEMS = [
     href: "/tasks/assigned",
     icon: "Eye" as const,
     enabled: true,
+    // Phones: "where is my request?" (followed processes and shared tasks), from the More menu.
+    mobileVisible: true,
     requiredPermission: "tasks.view_own" as const,
   },
   {
@@ -54,6 +56,8 @@ export const NAV_ITEMS = [
     href: "/data",
     icon: "Database" as const,
     enabled: true,
+    // Phones: find a record (rows as cards, components/data/mobile-data.tsx), from the More menu.
+    mobileVisible: true,
     requiredPermission: "data.view" as const,
   },
   {
@@ -61,6 +65,7 @@ export const NAV_ITEMS = [
     href: "/reports",
     icon: "FileBarChart" as const,
     enabled: true,
+    // Phones: in the More menu (not a tab — the tab bar is lib/mobile/tab-bar.ts).
     mobileVisible: true,
     requiredPermission: "reports.view" as const,
   },

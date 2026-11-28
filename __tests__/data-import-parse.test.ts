@@ -8,7 +8,8 @@ import {
   checkFileSize, DATA_IMPORT_LIMITS, decodeText, detectDelimiter, formatFromName, ImportFileError,
   parseDelimited, parseTextFile, uniqueHeaders,
 } from '@/lib/data-import/parse'
-import { parseXlsx } from '@/lib/data-import/xlsx'
+import { parseXlsx as parseWholeXlsx } from '@/lib/data-import/xlsx'
+import { parseXlsxStreaming } from '@/lib/data-import/xlsx-stream'
 import { buildWorkbook, workbookToBuffer } from '@/lib/excel'
 
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -93,9 +94,9 @@ describe('detectDelimiter / parseDelimited', () => {
 })
 
 describe('limits', () => {
-  it('file size: 10 MB, and empty files', () => {
-    expect(DATA_IMPORT_LIMITS.maxBytes).toBe(10 * 1024 * 1024)
-    expect(() => checkFileSize(DATA_IMPORT_LIMITS.maxBytes + 1)).toThrow(/limit is 10 MB/)
+  it('file size: 25 MB, and empty files', () => {
+    expect(DATA_IMPORT_LIMITS.maxBytes).toBe(25 * 1024 * 1024)
+    expect(() => checkFileSize(DATA_IMPORT_LIMITS.maxBytes + 1)).toThrow(/limit is 25 MB/)
     expect(() => checkFileSize(0)).toThrow(/empty/)
     expect(() => checkFileSize(1024)).not.toThrow()
   })
@@ -121,7 +122,8 @@ describe('limits', () => {
   })
 })
 
-describe('.xlsx', () => {
+// The browser preview's whole-workbook reader and the server's streaming one.
+describe.each([['whole workbook', parseWholeXlsx], ['streaming', parseXlsxStreaming]] as const)('.xlsx (%s reader)', (_label, parseXlsx) => {
   async function workbook() {
     const wb = buildWorkbook([
       { name: 'Summary', arrays: [['Total'], [1]] },

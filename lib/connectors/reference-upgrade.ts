@@ -89,6 +89,7 @@ export function currentConnectorReference<T extends { request_config?: any; inpu
       base_url: template.baseUrl,
       typed_placeholders: true,
       connector_template: { key: template.key, hash: currentHash },
+      ...(template.risk ? { risk: template.risk } : {}),
     },
   }
 }

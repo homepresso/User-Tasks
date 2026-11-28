@@ -242,6 +242,10 @@ describe('team requests service: instance admins only', () => {
     expect(ors).toContain(`created_at.lt."2026-11-16T10:00:00.5+00:00",and(created_at.eq."2026-11-16T10:00:00.5+00:00",id.lt.${ROW_ID})`)
     expect(ors).toHaveLength(2)
     await expect(listTeamRequests(viewer, { cursor: Buffer.from(JSON.stringify(['x', 'id),or(1.eq.1'])).toString('base64url') })).rejects.toMatchObject({ code: 'validation_error' })
+    // Date.parse accepts `Jan 1 2026 (anything)`, quotes included: a strict ISO timestamp only.
+    for (const createdAt of ['Jan 1 2026 (a"),id.gt.0', '2026-11-16T10:00:00Z (x)', 'Jan 1 2026']) {
+      await expect(listTeamRequests(viewer, { cursor: encodeCursor({ created_at: createdAt, id: ROW_ID }) }), createdAt).rejects.toMatchObject({ code: 'validation_error' })
+    }
     await expect(listTeamRequests(viewer, { kind: 'bogus' as never })).rejects.toMatchObject({ code: 'validation_error' })
   })
 

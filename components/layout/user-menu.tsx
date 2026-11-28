@@ -45,7 +45,7 @@ export function UserMenu({ user, currentTenantId }: UserMenuProps) {
           type="button"
           aria-label={label}
           data-user-menu-trigger
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-subtle data-[state=open]:bg-subtle"
+          className="inline-flex size-8 min-h-[var(--ds-touch-min)] min-w-[var(--ds-touch-min)] shrink-0 items-center justify-center rounded-full hover:bg-subtle data-[state=open]:bg-subtle"
         >
           <Avatar name={user.display_name} src={user.avatar_url} size="md" aria-hidden role={undefined} aria-label={undefined} />
         </button>

@@ -9,7 +9,7 @@
  * org conditions don't match.
  */
 
-import { buildReportingIndex, listReports, managerChain, type ReportingLine } from '@/lib/reporting-lines'
+import { buildReportingIndex, listReports, loadReportingLines, managerChain, type ReportingLine } from '@/lib/reporting-lines'
 import {
   decideAcceptance, queueRulesOrgNeeds, resolveQueueRules,
   type QueueEvalContext, type QueueOrgContext, type QueueTaskFacts,
@@ -25,23 +25,31 @@ export interface AssigneeProfile {
 const uniqueIds = (ids: ReadonlyArray<string | null | undefined>) =>
   [...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0))]
 
-/** Each assignee's users.preferences and time zone (one read). Unknown ids are absent. */
+/** ids per profile read. */
+export const PROFILE_CHUNK = 200
+
+/** Each assignee's users.preferences and time zone (one read per PROFILE_CHUNK ids). Unknown ids are absent. */
 export async function loadAssigneeProfiles(db: any, assigneeIds: ReadonlyArray<string | null | undefined>): Promise<Map<string, AssigneeProfile>> {
   const ids = uniqueIds(assigneeIds)
   const out = new Map<string, AssigneeProfile>()
   if (!ids.length) return out
-  try {
-    const { data, error } = await db.from('users').select('id, preferences, timezone').in('id', ids)
-    if (error) throw error
-    for (const row of (data ?? []) as Array<{ id: string; preferences: unknown; timezone?: string | null }>) {
-      out.set(String(row.id), { preferences: row.preferences ?? null, timeZone: row.timezone ?? null })
-    }
-  } catch {
-    // Older schemas without users.timezone: preferences only.
+  // In chunks: a task given to everyone in a large workspace has thousands of
+  // assignees — one in() list would break the URL / hit max_rows.
+  for (let i = 0; i < ids.length; i += PROFILE_CHUNK) {
+    const part = ids.slice(i, i + PROFILE_CHUNK)
     try {
-      const { data } = await db.from('users').select('id, preferences').in('id', ids)
-      for (const row of (data ?? []) as Array<{ id: string; preferences: unknown }>) out.set(String(row.id), { preferences: row.preferences ?? null, timeZone: null })
-    } catch { /* default rules */ }
+      const { data, error } = await db.from('users').select('id, preferences, timezone').in('id', part)
+      if (error) throw error
+      for (const row of (data ?? []) as Array<{ id: string; preferences: unknown; timezone?: string | null }>) {
+        out.set(String(row.id), { preferences: row.preferences ?? null, timeZone: row.timezone ?? null })
+      }
+    } catch {
+      // Older schemas without users.timezone: preferences only.
+      try {
+        const { data } = await db.from('users').select('id, preferences').in('id', part)
+        for (const row of (data ?? []) as Array<{ id: string; preferences: unknown }>) out.set(String(row.id), { preferences: row.preferences ?? null, timeZone: null })
+      } catch { /* default rules */ }
+    }
   }
   return out
 }
@@ -75,7 +83,8 @@ export async function loadQueueOrgContexts(db: any, input: {
   try {
     const [lines, teamRows, unitRows, unitTree, projectRows] = await Promise.all([
       needs.reporting
-        ? rows(db.from('user_memberships').select('user_id, manager_user_id').eq('tenant_id', tenantId).eq('is_active', true))
+        // Every line (keyset pages): one select stops at the data API's 1,000 rows.
+        ? loadReportingLines(db, tenantId)
         : Promise.resolve([]),
       (needs.teams || needs.projects) && assignerId
         ? rows(db.from('user_teams').select('team_id').eq('user_id', assignerId))
@@ -104,7 +113,7 @@ export async function loadQueueOrgContexts(db: any, input: {
       let depth = 0
       while (id && !assignerUnits.has(id) && depth++ < 64) { assignerUnits.add(id); id = parentOf.get(id) ?? null }
     }
-    const index = buildReportingIndex(lines.map((l): ReportingLine => ({ user_id: String(l.user_id), manager_user_id: l.manager_user_id ? String(l.manager_user_id) : null })))
+    const index = buildReportingIndex(lines as ReportingLine[])
     const out = new Map<string, QueueOrgContext>()
     for (const id of input.assigneeIds) {
       out.set(id, {

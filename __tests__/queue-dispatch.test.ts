@@ -17,6 +17,7 @@ vi.mock('@/lib/workflow-engine', () => ({
   executeWorkflow: executeWorkflowMock,
   resumeTimedPause: vi.fn(),
   recoverRunFromCheckpoint: recoverRunMock,
+  releaseUnstartedResume: vi.fn(async () => false),
 }))
 
 import { coalescedKick, kickQueueProcessor, queueWorkerContext, resetQueueKickState } from '@/lib/process-queue'

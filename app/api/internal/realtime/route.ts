@@ -55,11 +55,23 @@ export async function GET(request: NextRequest) {
   const db = ctx.db ?? ctx.supabase
 
   if ((openStreams.get(userId) ?? 0) >= MAX_STREAMS_PER_USER) return fail(429, 'Too many realtime connections')
-
-  const { accepted, rejected } = await authorizeSubscriptions({ userId, permissions: ctx.permissions, db }, keys)
-  const audience = await loadAudience(db, userId)
-
+  // Counted before the awaits below: counted after them, a burst of requests
+  // all passed the check while the first ones were still authorising.
   openStreams.set(userId, (openStreams.get(userId) ?? 0) + 1)
+  const release = () => {
+    const n = (openStreams.get(userId) ?? 1) - 1
+    if (n <= 0) openStreams.delete(userId)
+    else openStreams.set(userId, n)
+  }
+  let accepted, rejected, audience
+  try {
+    ;({ accepted, rejected } = await authorizeSubscriptions({ userId, permissions: ctx.permissions, db }, keys))
+    audience = await loadAudience(db, userId)
+  } catch (error) {
+    release()
+    throw error
+  }
+
   const stream = createRealtimeStream({
     hub: getRealtimeHub(),
     subscriptions: accepted,
@@ -69,11 +81,7 @@ export async function GET(request: NextRequest) {
     lastEventId: resume ? Number(resume) : null,
     signal: request.signal,
     maxMs: maxDuration * 1000 - STREAM_END_MARGIN_MS,
-    onClose: () => {
-      const n = (openStreams.get(userId) ?? 1) - 1
-      if (n <= 0) openStreams.delete(userId)
-      else openStreams.set(userId, n)
-    },
+    onClose: release,
   })
   return new NextResponse(stream, { status: 200, headers: SSE_HEADERS })
 }

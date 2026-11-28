@@ -144,6 +144,46 @@ describe.skipIf(!DB_URL || !HAS_NODE_SAML || !HAS_OPENSSL)('SAML sign-in (test I
     expect(await provider.getSessionUser()).toBeNull()
   })
 
+  it('login CSRF: an SP-initiated response completes only in the browser that started it', async () => {
+    // The attacker starts a sign-in in their own browser and gets a valid response for their account…
+    const redirect = await provider.startSso('corp', { redirect: '/reports', org: null, origin: 'https://app.test' })
+    const request = readAuthnRequest(redirect)
+    const { email } = user('csrf.attacker')
+    const SAMLResponse = await buildSamlResponse({ issuer: IDP_ISSUER, audience: SP_ENTITY, acsUrl: ACS, nameId: email, inResponseTo: request.id, attributes: { email } })
+    // …and posts it from the victim's browser (no binding cookie there): refused, nobody signed in.
+    resetRequest()
+    expect(await acs({ SAMLResponse, RelayState: request.relayState })).toBe('/login?error=sso_failed')
+    expect(await provider.getSessionUser()).toBeNull()
+    // Dropping the RelayState doesn't turn it into an IdP-initiated sign-in either.
+    resetRequest()
+    const again = await provider.startSso('corp', { redirect: '/reports', org: null, origin: 'https://app.test' })
+    const second = readAuthnRequest(again)
+    resetRequest()
+    expect(await acs({ SAMLResponse: await buildSamlResponse({ issuer: IDP_ISSUER, audience: SP_ENTITY, acsUrl: ACS, nameId: email, inResponseTo: second.id, attributes: { email } }) })).toBe('/login?error=sso_failed')
+    expect(await provider.getSessionUser()).toBeNull()
+  })
+
+  it('the ACS route parks the IdP\'s POST and finishes on a same-site GET that carries the binding cookie', async () => {
+    const route = await import('@/app/auth/saml/[idp]/acs/route')
+    const redirect = await provider.startSso('corp', { redirect: '/data', org: null, origin: 'https://app.test' })
+    const request = readAuthnRequest(redirect)
+    const { email } = user('acs.route')
+    const SAMLResponse = await buildSamlResponse({ issuer: IDP_ISSUER, audience: SP_ENTITY, acsUrl: ACS, nameId: email, inResponseTo: request.id, attributes: { email } })
+    const params = { params: Promise.resolve({ idp: 'corp' }) }
+    const { NextRequest } = await import('next/server')
+    const posted = await route.POST(new NextRequest(ACS, { method: 'POST', body: new URLSearchParams({ SAMLResponse, RelayState: request.relayState ?? "" }).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } }), params)
+    expect(posted.status).toBe(303)
+    const next = posted.headers.get('location')!
+    expect(next).toMatch(/^https:\/\/app\.test\/auth\/saml\/corp\/acs\?r=/)
+    expect(await provider.getSessionUser()).toBeNull()
+    const done = await route.GET(new NextRequest(next), params)
+    expect(done.headers.get('location')).toBe('https://app.test/data')
+    expect((await provider.getSessionUser())?.email).toBe(email)
+    // The parked key is single-use.
+    resetRequest()
+    expect((await route.GET(new NextRequest(next), params)).headers.get('location')).toBe('https://app.test/login?error=sso_failed')
+  })
+
   it('IdP-initiated: accepted when allowed; RelayState only redirects to local paths', async () => {
     const { email } = user('idp.initiated')
     const make = () => buildSamlResponse({ issuer: IDP_ISSUER, audience: SP_ENTITY, acsUrl: ACS, nameId: email, attributes: { email } })

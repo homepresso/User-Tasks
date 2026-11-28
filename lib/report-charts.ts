@@ -207,11 +207,19 @@ export function validTimeZone(tz: unknown): string | null {
   }
 }
 
+/** Formatters kept per zone name (cleared when full, as lib/format/date.ts does). */
+export const FORMATTER_CACHE_MAX = 200
 const formatters = new Map<string, Intl.DateTimeFormat>()
+/** Test hook: how many formatters the two caches hold. */
+export function formatterCacheSizes(): { parts: number; offsets: number } {
+  return { parts: formatters.size, offsets: offsetFormatters.size }
+}
 function partsFormatter(tz: string) {
   let f = formatters.get(tz)
   if (!f) {
     f = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23', weekday: 'short' })
+    // Zone names match case-insensitively ("europe/london", "EUROPE/London", …), so a caller can mint keys without end.
+    if (formatters.size >= FORMATTER_CACHE_MAX) formatters.clear()
     formatters.set(tz, f)
   }
   return f
@@ -296,6 +304,7 @@ function tzOffsetMs(date: Date, tz: string): number {
   let f = offsetFormatters.get(tz)
   if (!f) {
     f = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' })
+    if (offsetFormatters.size >= FORMATTER_CACHE_MAX) offsetFormatters.clear()
     offsetFormatters.set(tz, f)
   }
   const p: Record<string, number> = {}

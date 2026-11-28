@@ -4,6 +4,7 @@ import { runImport, type DataImportOptions, type ImportReport, type ImportState 
 import { DATA_IMPORT_LIMITS } from '@/lib/data-import/parse'
 import { toCsv } from '@/lib/org/csv'
 import { defineJobKind } from '../define'
+import { deleteJobInput } from '../store'
 
 /*
  * Data-table import (the import wizard, POST /data-tables/{id}/rows/import
@@ -70,13 +71,16 @@ export const dataImportJob = defineJobKind({
   params: dataImportParams,
   title: (p) => `Import ${p.file_name} into ${p.table_name}`,
   authorize: authorizeImport,
-  async run({ ctx, params, readInput, checkpoint, progress, timeLeft }) {
+  async run({ job, ctx, params, readInput, checkpoint, progress, timeLeft }) {
     const input = await readInput()
     if (!input) throw ServiceError.validation('The uploaded file is missing')
     await progress(checkpoint ? 5 : 1, checkpoint ? 'Resuming' : 'Reading the file')
     const step = await runImport(ctx, params.table_id, input, importOptionsOf(params), (checkpoint as ImportState | null) ?? null, { progress, timeLeft })
     if (!step.done) return { continue: step.state, progress: step.progress, message: step.message }
     const r = step.report
+    // Imported: the uploaded file is not needed any more (a failed import keeps
+    // it for Retry until the job expires; user-jobs-cleanup deletes it then).
+    await deleteJobInput(job.tenant_id, job.id).catch(() => undefined)
     const output: { data: ImportReport; counts: Record<string, number>; summary: string; file?: { name: string; contentType: string; body: string } } = {
       data: r,
       counts: { inserted: r.counts.inserted, updated: r.counts.updated, skipped: r.counts.skipped, failed: r.counts.failed, deleted: r.counts.deleted },

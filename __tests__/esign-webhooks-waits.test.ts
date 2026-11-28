@@ -100,6 +100,11 @@ describe('webhook verification', () => {
     // urlencoded form too
     expect(a.verifyWebhook({ req: req(new URLSearchParams({ json: valid }).toString(), { headers: { 'content-type': 'application/x-www-form-urlencoded' } }), secrets: { api_key: 'hs-api-key' }, now: NOW }).events).toHaveLength(1)
     expect(() => a.verifyWebhook({ req: req(multipart(payload(hex(`${time}signature_request_downloadable`, 'other-key'))), { headers: { 'content-type': 'multipart/form-data; boundary=XyZ' } }), secrets: { api_key: 'hs-api-key' }, now: NOW })).toThrow(/hash mismatch/)
+    // The hash signs time + type only: the same hash with another body (another
+    // request / signer) is the same delivery, so it dedupes instead of firing again.
+    const forged = JSON.stringify({ event: { event_time: time, event_type: 'signature_request_downloadable', event_hash: hex(`${time}signature_request_downloadable`, 'hs-api-key'), event_metadata: { related_signature_id: 'sig-9' } }, signature_request: { signature_request_id: 'sr-other', signatures: [{ signature_id: 'sig-9', signer_email_address: 'mallory@example.com', signer_name: 'Mallory' }] } })
+    const replayed = a.verifyWebhook({ req: req(forged, { headers: { 'content-type': 'application/json' } }), secrets: { api_key: 'hs-api-key' }, now: NOW })
+    expect(replayed.events[0].dedupe_key).toBe(ok.events[0].dedupe_key)
     // all_signed is acknowledged but not an event (the files are not ready yet)
     const allSigned = payload(hex(`${time}signature_request_all_signed`, 'hs-api-key'), 'signature_request_all_signed')
     expect(a.verifyWebhook({ req: req(allSigned, { headers: { 'content-type': 'application/json' } }), secrets: { api_key: 'hs-api-key' }, now: NOW }).events).toEqual([])
@@ -294,6 +299,28 @@ describe('waits: webhook and polling paths', () => {
     await processEsignEvents(loaded, [{ ...ev('recipient_signed', 'r1'), recipient: { email: 'ada@example.com' } }], { db: db as never })
     const last = db.rpcCalls.filter((c) => c.name === 'enqueue_workflow').at(-1)!
     expect(last.args.p_trigger_data).toMatchObject({ esign_event: 'recipient_signed', esign_recipient: { email: 'ada@example.com', name: 'Ada', role: 'Client' } })
+  })
+
+  it('nothing fires without the provider\'s read-back: an unreadable envelope triggers nothing and the delivery can be retried', async () => {
+    db.tables.workflows = [{ id: 'wf-any', tenant_id: TENANT, is_active: true, trigger_type: 'esign_event', nodes: [{ type: 'esign_event', config: {} }] }]
+    await register()
+    const failing = { ...loaded, adapter: { ...loaded.adapter, getEnvelope: async () => { throw new Error('404 not found') } } } as LoadedEsign
+    for (const type of ['recipient_signed', 'envelope_completed'] as const) {
+      await expect(processEsignEvents(failing, [{ ...ev(type, `u-${type}`), recipient: { email: 'mallory@example.com' } }], { db: db as never })).rejects.toThrow(/read the docusign envelope back/)
+    }
+    expect(db.rpcCalls.filter((c) => c.name === 'enqueue_workflow')).toHaveLength(0)
+    expect(resumes.calls).toHaveLength(0)
+    // Forgotten, so the provider's retry is processed once the envelope can be read.
+    state.status = 'completed'
+    const retry = await processEsignEvents(loaded, [ev('envelope_completed', 'u-envelope_completed')], { db: db as never })
+    expect(retry).toMatchObject({ processed: 1, duplicates: 0, resumed: 1 })
+  })
+
+  it('a terminal event fires its trigger only when the envelope is in that state', async () => {
+    db.tables.workflows = [{ id: 'wf-any', tenant_id: TENANT, is_active: true, trigger_type: 'esign_event', nodes: [{ type: 'esign_event', config: {} }] }]
+    state.status = 'sent'
+    await processEsignEvents(loaded, [ev('envelope_completed', 'f1'), ev('envelope_declined', 'f2')], { db: db as never })
+    expect(db.rpcCalls.filter((c) => c.name === 'enqueue_workflow')).toHaveLength(0)
   })
 
   it('a failed resume (run gone) cancels the wait', async () => {

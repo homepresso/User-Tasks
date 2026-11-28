@@ -214,6 +214,14 @@ export async function actOnQueueJob(
   if (!RETRYABLE_QUEUE_STATUSES.includes(job.status)) {
     throw ServiceError.validation(`Cannot retry a job with status '${job.status}'. Only failed or dead jobs can be retried.`)
   }
+  // A person's Retry starts the job afresh: forget the run an earlier attempt
+  // started (the processor does not start a job's workflow again while the
+  // job still names a finished run). Before the job becomes claimable, and
+  // best effort: the column is newer than this action (migration
+  // 20270124090000), and a missing column only returns an error here.
+  await db.from('workflow_queue').update({ run_id: null }).eq('id', job.id).eq('tenant_id', ctx.tenantId)
+    .in('status', RETRYABLE_QUEUE_STATUSES as unknown as string[])
+    .then(() => undefined, () => undefined)
   const { error } = await db.from('workflow_queue').update({
     status: 'pending',
     error: null,

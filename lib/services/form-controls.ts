@@ -196,6 +196,25 @@ export async function getFormControlVersion(ctx: ServiceContext, idOrTag: string
   return { control: row, version: data as FormControlVersionRow & { bundle?: string } }
 }
 
+/** The newest stored version with the same major as `pinned` and not older than it (null when none). */
+export function pickCompatibleVersion(pinned: string, available: readonly string[]): string | null {
+  const major = pinned.split('.')[0]
+  const candidates = available.filter((v) => isSemver(v) && v.split('.')[0] === major && compareSemver(v, pinned) >= 0)
+  return candidates.sort((a, b) => compareSemver(b, a))[0] ?? null
+}
+
+async function compatibleControlVersion(db: AnySupabaseClient, tenantId: string, controlId: string, pinned: string) {
+  const { data: rows, error } = await (db as any).from('form_control_versions').select('version')
+    .eq('tenant_id', tenantId).eq('control_id', controlId)
+  if (error) throw dbError(error)
+  const chosen = pickCompatibleVersion(pinned, ((rows ?? []) as Array<{ version: string }>).map((r) => String(r.version)))
+  if (!chosen) return null
+  const { data, error: readError } = await (db as any).from('form_control_versions').select('version, manifest, bundle, sha256')
+    .eq('tenant_id', tenantId).eq('control_id', controlId).eq('version', chosen).maybeSingle()
+  if (readError) throw dbError(readError)
+  return data ?? null
+}
+
 /**
  * The frame route's read: a version's manifest and module for a signed-in
  * member, with the control's enabled / trusted / approved hosts. Service
@@ -207,9 +226,13 @@ export async function loadControlForFrame(ctx: ServiceContext, tag: string, vers
   const db = await serviceRoleClient(ctx)
   const row = await loadControl(db, ctx.tenantId, tag)
   if (!row.enabled) throw ServiceError.forbidden(`The form control "${row.name}" is disabled in this workspace`)
-  const { data, error } = await (db as any).from('form_control_versions').select('version, manifest, bundle, sha256')
+  const { data: exact, error } = await (db as any).from('form_control_versions').select('version, manifest, bundle, sha256')
     .eq('tenant_id', ctx.tenantId).eq('control_id', row.id).eq('version', version).maybeSingle()
   if (error) throw dbError(error)
+  // A form pins the version it was designed with. When that exact version isn't in the library
+  // (a package shipped a newer build of the control than its forms name), the newest installed
+  // version with the same major that is not older is compatible under semver: serve that.
+  const data = exact ?? await compatibleControlVersion(db, ctx.tenantId, row.id, version)
   if (!data) throw ServiceError.notFound(`Version ${version} of ${tag} is not in this workspace's library`)
   // Defence in depth: the stored module must still match its checksum.
   if (sha256Hex(String(data.bundle)) !== data.sha256) throw new ServiceError('internal', 'The stored module does not match its checksum')

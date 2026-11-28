@@ -179,6 +179,7 @@ async function forgetEvent(db: SupabaseClient, loaded: LoadedEsign, key: string)
 }
 
 const TERMINAL_EVENT: Partial<Record<EsignEventType, true>> = { envelope_completed: true, envelope_declined: true, envelope_voided: true, envelope_expired: true }
+const TERMINAL_EVENT_STATUS: Partial<Record<EsignEventType, string>> = { envelope_completed: 'completed', envelope_declined: 'declined', envelope_voided: 'voided', envelope_expired: 'expired' }
 
 /**
  * Process verified webhook events: refuse replays (same delivery key), read
@@ -201,8 +202,15 @@ export async function processEsignEvents(loaded: LoadedEsign, events: EsignWebho
         })
         envelopes.set(ev.envelope_id, envelope)
       }
-      if (envelope) result.resumed += await resolveWaitsForEnvelope(db, loaded, envelope)
-      result.triggered += await fireTriggerOnce(db, loaded, ev.type, ev.envelope_id, envelope, ev.recipient ?? null, ev.dedupe_key)
+      // Nothing is acted on without the provider's own word: an envelope we
+      // could not read back fires no trigger and resumes nothing — the
+      // delivery is forgotten (below) so the provider's retry tries again.
+      if (!envelope) throw new Error(`could not read the ${loaded.provider} envelope back`)
+      result.resumed += await resolveWaitsForEnvelope(db, loaded, envelope)
+      // A terminal event fires only when the envelope really is in that state.
+      if (!TERMINAL_EVENT[ev.type] || TERMINAL_EVENT_STATUS[ev.type] === envelope.status) {
+        result.triggered += await fireTriggerOnce(db, loaded, ev.type, ev.envelope_id, envelope, ev.recipient ?? null, ev.dedupe_key)
+      }
       result.processed++
     } catch (error) {
       // Not processed: let the provider's retry try again.

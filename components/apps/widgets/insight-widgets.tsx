@@ -16,7 +16,7 @@ import type { SurveyStat } from "@/lib/forms/survey-stats"
 import { cn } from "@/lib/utils"
 import { ACCENT_VAR } from "@/lib/apps/colors"
 import { AppIconGlyph } from "../app-icon"
-import { bucketRange, useBoxHeight } from "./chart-view"
+import { bucketRange, useBoxHeight } from "./chart-utils"
 import { Empty, KpiTile, Truncated, WidgetError, WidgetSkeleton, hoursText, isActive, useClickThrough, useWidgetData, type DataOf, type WidgetContext } from "./kit"
 
 const TrendChart = dynamic(() => import("./chart-view").then((m) => m.TrendChart), { ssr: false, loading: () => <Skeleton className="h-full min-h-24 w-full" /> })

@@ -40,7 +40,7 @@ async function pickerOptions(ctx: ServiceContext, appKey: string) {
     db.from('reports').select('id, name').eq('tenant_id', t).order('name').limit(500),
     db.from('teams').select('id, name').eq('tenant_id', t).order('name').limit(500),
     db.from('roles').select('id, name').eq('tenant_id', t).order('name').limit(200),
-    db.from('user_memberships').select('user_id, user:users(id, display_name, email)').eq('tenant_id', t).eq('is_active', true).limit(1000),
+    db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', t).eq('is_active', true).limit(1000),
   ])
   const list = (r: any) => ((r.data ?? []) as any[]).map((x) => ({ id: String(x.id), name: String(x.name ?? 'Untitled') }))
   return {
@@ -78,7 +78,7 @@ async function filterOptions(ctx: ServiceContext, appKey: string) {
     people
       ? db.from('teams').select('id, name').eq('tenant_id', t).order('name').limit(500)
       : db.from('user_teams').select('team:teams!inner(id, name, tenant_id)').eq('user_id', ctx.actorId).eq('team.tenant_id', t),
-    people ? db.from('user_memberships').select('user_id, user:users(id, display_name, email)').eq('tenant_id', t).eq('is_active', true).limit(1000) : none,
+    people ? db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', t).eq('is_active', true).limit(1000) : none,
   ])
   const list = (r: any) => ((r.data ?? []) as any[]).map((x) => ({ id: String(x.id), name: String(x.name ?? 'Untitled') }))
   return {

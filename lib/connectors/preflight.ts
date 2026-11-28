@@ -28,7 +28,7 @@ export function runConnectorPreflight(
     }
   }
 
-  if (['gmail', 'google_drive', 'google_docs', 'google_tasks'].includes(connectorKey)) {
+  if (['gmail', 'google_drive', 'google_docs', 'google_tasks', 'gcp'].includes(connectorKey)) {
     const rawJson = credentials.service_account_json
     // Encrypted-at-rest values (`enc:v1:…` / `enc:v2:…`) can reach client-side preflight via
     // edit-form round-trips; skip JSON checks for those (server decrypts first).

@@ -16,6 +16,7 @@
  */
 
 import type { DirectoryUser } from './types'
+import { keysetAll } from '@/lib/jobs/keyset-pages'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped client rows */
 
@@ -59,12 +60,13 @@ export function planManagerChanges(input: ManagerPlanInput): ManagerChange[] {
 /** Apply the directory's manager attributes to the tenant's reporting lines. Returns how many changed. */
 export async function syncDirectoryManagers(supabase: any, tenantId: string, provider: string, users: DirectoryUser[]): Promise<number> {
   if (!users.some((u) => u.manager !== undefined)) return 0
-  const { data: links } = await supabase.from('directory_links')
-    .select('external_id, local_id').eq('tenant_id', tenantId).eq('provider', provider).eq('object_type', 'user')
+  // Every link and member (keyset pages): one select stops at the data API's 1,000 rows.
+  const links = await keysetAll<{ id: string; external_id: string; local_id: string }>(() => supabase.from('directory_links')
+    .select('id, external_id, local_id').eq('tenant_id', tenantId).eq('provider', provider).eq('object_type', 'user'))
   const localIdByExternalId = new Map<string, string>(((links ?? []) as any[]).map((l) => [String(l.external_id), String(l.local_id)]))
 
-  const { data: members } = await supabase.from('user_memberships')
-    .select('user_id, manager_user_id, manager_source').eq('tenant_id', tenantId).eq('is_active', true)
+  const members = await keysetAll<{ id: string; user_id: string; manager_user_id: string | null; manager_source: string | null }>(() => supabase.from('user_memberships')
+    .select('id, user_id, manager_user_id, manager_source').eq('tenant_id', tenantId).eq('is_active', true))
   const current = new Map<string, { manager_user_id: string | null; manager_source: string | null }>()
   for (const m of (members ?? []) as any[]) current.set(String(m.user_id), { manager_user_id: m.manager_user_id ?? null, manager_source: m.manager_source ?? null })
 

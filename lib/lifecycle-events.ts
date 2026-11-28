@@ -13,6 +13,8 @@ export type TaskLifecycleEventType =
   | 'completed' | 'cancelled' | 'reopened' | 'comment_added'
   /** Task attachments (20261222000000_task_attachments.sql). */
   | 'attachment_added' | 'attachment_deleted'
+  /** Task rules (20270203140000_task_rules.sql, lib/tasks/task-rules.ts). */
+  | 'task_rule_decided' | 'task_rule_stage' | 'task_rule_impossible' | 'task_rule_deadline' | 'task_rule_resume_failed' | 'task_response_ignored'
 
 /**
  * Canonical lifecycle-event writer. Historically two different row shapes

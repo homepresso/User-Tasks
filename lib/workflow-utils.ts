@@ -4,6 +4,7 @@ import { dataTableLabel, type TableNames } from "@/lib/workflow-table-refs"
 import { isMediaNodeType } from "@/lib/media/catalog"
 import { mediaOutputVar } from "@/lib/media/schemas"
 import { setVariableSummary } from "@/lib/workflow-set-variable"
+import { assigneeTargetsOf, describeAssigneeTarget, mayResolveToSeveral, usesAssigneeList } from './tasks/multi-assignee'
 
 /** Names of referenced records, so summaries show names rather than ids. */
 export interface SummaryLookups {
@@ -162,8 +163,12 @@ export function getNodeConfigSummary(node: { type: string; config: Record<string
     case 'user_task': {
       const parts: string[] = []
       if (c.task_title) parts.push(c.task_title.slice(0, 25))
-      if (c.assignment_type === 'team') parts.push('→ team')
-      if (c.assignment_type === 'aad_group') parts.push(`→ AAD ${c.aad_group_name ? String(c.aad_group_name).slice(0, 25) : 'group'}${c.aad_group_mode === 'everyone' ? ' (everyone)' : ''}`)
+      if (usesAssigneeList(c)) {
+        const targets = assigneeTargetsOf(c)
+        const first = targets[0] ? describeAssigneeTarget(targets[0]) : ''
+        parts.push(`→ ${first.slice(0, 25)}${targets.length > 1 ? ` +${targets.length - 1}` : ''}${mayResolveToSeveral(targets) && c.assignees_mode === 'everyone' ? ' (everyone)' : ''}`)
+      } else if (c.assignment_type === 'team') parts.push('→ team')
+      if (!usesAssigneeList(c) && c.assignment_type === 'aad_group') parts.push(`→ AAD ${c.aad_group_name ? String(c.aad_group_name).slice(0, 25) : 'group'}${c.aad_group_mode === 'everyone' ? ' (everyone)' : ''}`)
       if (c.allow_redirect) parts.push('redirect')
       if (c.allow_redirect && c.redirect_assignment_mode === 'many') parts.push('many')
       if (c.allow_redirect && c.redirect_assignment_mode === 'many' && c.redirect_recipient_limit_mode === 'capped' && c.redirect_recipient_limit) {

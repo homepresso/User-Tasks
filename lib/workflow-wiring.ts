@@ -48,6 +48,7 @@ import {
 import { DATA_FILTER_OPERATORS, canonicalDataFilterOperator } from './workflow-node-handlers'
 import { layoutFormRules } from './forms/form-rules'
 import { allActions } from './forms/field-buttons'
+import { assigneeTargetsOf, MULTI_ASSIGNMENT, usesAssigneeList } from './tasks/multi-assignee'
 
 export interface WiringWarning {
   node_id: string
@@ -693,6 +694,8 @@ const filledText = (v: unknown) => typeof v === 'string' ? v.trim() !== '' : v !
 export function userTaskIsUnassigned(config: Record<string, any> | null | undefined): boolean {
   const c = config ?? {}
   const type = String(c.assignment_type ?? 'individual')
+  // Several assignees (lib/tasks/multi-assignee.ts): the list, when there is one, replaces the fields below.
+  if (usesAssigneeList(c) || type === MULTI_ASSIGNMENT) return assigneeTargetsOf(c).length === 0
   if (type === 'team') return !filledText(c.team_id)
   if (type === 'aad_group') return !filledText(c.aad_group_id)
   return !filledText(c.assignee_id) && !filledText(c.assignee_variable)
@@ -818,7 +821,7 @@ export const CONFIG_KEY_ALIASES: Record<string, Record<string, KeyAlias>> = {
     row: { to: 'column_values' },
   },
   user_task: {
-    assignee_mode: { to: 'assignment_type', note: 'assignment_type is individual (assignee_id or assignee_variable), team (team_id), role or aad_group; a person from a variable goes in assignee_variable, e.g. {{submitted_by_manager_id}}' },
+    assignee_mode: { to: 'assignment_type', note: 'assignment_type is individual (assignee_id or assignee_variable), team (team_id), role or aad_group; a person from a variable goes in assignee_variable, e.g. {{submitted_by_manager_id}}. Several people / teams / roles / everyone: an assignees list, with assignees_mode claim or everyone' },
     assign_mode: { to: 'assignment_type' },
     assignment_mode: { to: 'assignment_type' },
     assigned_to: { to: 'assignee_id', note: 'a user id goes in assignee_id; a {{variable}} holding a user id goes in assignee_variable' },
@@ -886,7 +889,7 @@ const OUTPUT_VAR_TYPES = new Set(['math', 'modify_string', 'text_template', 'for
  */
 const KNOWN_CONFIG_KEYS: Record<string, readonly string[]> = {
   update_data_table: ['table_id', 'operation', 'column_values', 'field_mappings', 'data', 'values', 'filters', 'limit', 'offset', 'sort_column', 'sort_direction', 'row_id', 'row_match_field', 'row_match_value', 'match_column', 'match_value', 'output_row_id_var', 'output_row_var', 'output_rows_var', 'output_count_var', 'live_reference', 'auto_create_columns', 'apply_retention_policy', 'retention_policy_id'],
-  user_task: ['task_title', 'task_description', 'task_priority', 'outcomes', 'assignment_type', 'assignee_id', 'assignee_variable', 'team_id', 'form_id', 'form_version', 'field_values', 'form_params', 'due_date', 'due_date_mode', 'due_offset_amount', 'due_offset_unit', 'completion_rule', 'min_responses', 'notification_template_id', 'notification_template_variables', 'queue_behaviour', 'allow_redirect', 'allow_invite_on_redirect', 'reminders', 'escalation_enabled', 'escalation_type', 'escalation_user_id', 'escalation_team_id', 'escalate_after_minutes'],
+  user_task: ['task_title', 'task_description', 'task_priority', 'outcomes', 'assignment_type', 'assignee_id', 'assignee_variable', 'team_id', 'assignees', 'assignees_mode', 'form_id', 'form_version', 'field_values', 'form_params', 'due_date', 'due_date_mode', 'due_offset_amount', 'due_offset_unit', 'completion_rule', 'min_responses', 'custom_rule_expression', 'custom_rule_outcome', 'task_rules', 'notification_template_id', 'notification_template_variables', 'queue_behaviour', 'allow_redirect', 'allow_invite_on_redirect', 'reminders', 'escalation_enabled', 'escalation_type', 'escalation_user_id', 'escalation_team_id', 'escalate_after_minutes'],
   send_email: ['to', 'subject', 'body', 'from', 'reply_to', 'attachments', 'email_template_id', 'template_variables', 'content_type', 'output_var'],
   set_variable: ['name', 'expression', 'assignments'],
   date_math: ['date', 'date2', 'amount', 'unit', 'operation', 'output_var'],

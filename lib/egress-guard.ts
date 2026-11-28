@@ -28,10 +28,28 @@ import { egressFetch, installEgressAddressCheck } from '@/lib/egress-transport'
  * Server-only (uses node:dns) — do not import from client components.
  */
 
+/**
+ * Why a target was refused, for messages that tell the admin what to do
+ * (lib/agents/model-egress.ts). `category`: the class of the address (or
+ * `internal_name` for localhost / .local / .internal refused by name);
+ * `address`: the address that decided it; `mode`: the edition.
+ */
+export interface EgressRefusal {
+  category: 'metadata' | 'private' | 'loopback' | 'link_local' | 'unspecified' | 'internal_name' | 'other'
+  address?: string
+  mode?: EgressPolicy['mode']
+}
+
 export class EgressBlockedError extends Error {
-  constructor(target: string, reason: string) {
+  readonly target: string
+  readonly reason: string
+  readonly refusal: EgressRefusal
+  constructor(target: string, reason: string, refusal: EgressRefusal = { category: 'other' }) {
     super(`Connection to ${target} is not allowed: ${reason}`)
     this.name = 'EgressBlockedError'
+    this.target = target
+    this.reason = reason
+    this.refusal = refusal
   }
 }
 
@@ -118,9 +136,9 @@ function isInternalName(lower: string): boolean {
  * One address `host` resolved to → how it is allowed, or the reason it is
  * blocked. `hostListed`: the hostname matches EGRESS_PRIVATE_ALLOW.
  */
-function decideAddress(address: string, policy: EgressPolicy, hostListed: boolean): { ok: true; via: EgressCheck['private'] } | { ok: false; reason: string } {
+function decideAddress(address: string, policy: EgressPolicy, hostListed: boolean): { ok: true; via: EgressCheck['private'] } | { ok: false; reason: string; refusal: EgressRefusal } {
   const cls = classifyAddress(address)
-  if (cls === 'metadata') return { ok: false, reason: 'cloud metadata endpoints are blocked' }
+  if (cls === 'metadata') return { ok: false, reason: 'cloud metadata endpoints are blocked', refusal: { category: 'metadata', address, mode: policy.mode } }
   if (cls === 'public') return { ok: true, via: null }
   // Loopback / link-local / unspecified: only a CIDR entry that covers them.
   const cidrListed = addressInRules(address, policy.privateAllow)
@@ -130,7 +148,7 @@ function decideAddress(address: string, policy: EgressPolicy, hostListed: boolea
   if (policy.allowAllPrivate && !(cls === 'link_local' && net.isIPv4(address))) return { ok: true, via: 'allow_all' }
   const what = cls === 'private' ? 'a private address' : cls === 'loopback' ? 'a loopback address' : cls === 'link_local' ? 'a link-local address' : 'an unspecified address'
   const extra = cls !== 'private' && hostListed && policy.mode !== 'cloud' ? ' (a hostname entry does not cover loopback / link-local addresses: list the address as a CIDR)' : ''
-  return { ok: false, reason: `${what} (${address}) is blocked${extra}; ${privateAllowHint(policy)}` }
+  return { ok: false, reason: `${what} (${address}) is blocked${extra}; ${privateAllowHint(policy)}`, refusal: { category: cls, address, mode: policy.mode } }
 }
 
 function merge(a: EgressCheck['private'], b: EgressCheck['private']): EgressCheck['private'] {
@@ -148,7 +166,7 @@ export async function assertSafeEgressHost(host: string): Promise<EgressCheck> {
   if (!target) throw new EgressBlockedError(host, 'empty host')
 
   if (isMetadataName(target)) {
-    throw new EgressBlockedError(target, 'cloud metadata endpoints are blocked')
+    throw new EgressBlockedError(target, 'cloud metadata endpoints are blocked', { category: 'metadata' })
   }
 
   const policy = await loadEgressPolicy()
@@ -156,7 +174,7 @@ export async function assertSafeEgressHost(host: string): Promise<EgressCheck> {
 
   if (net.isIP(target)) {
     const verdict = decideAddress(target, policy, false)
-    if (!verdict.ok) throw new EgressBlockedError(target, verdict.reason)
+    if (!verdict.ok) throw new EgressBlockedError(target, verdict.reason, verdict.refusal)
     return { private: verdict.via }
   }
 
@@ -166,7 +184,7 @@ export async function assertSafeEgressHost(host: string): Promise<EgressCheck> {
   // listed, ALLOW_PRIVATE_EGRESS is on, or a CIDR entry could cover their
   // addresses (no slow mDNS lookups for names that can't be allowed anyway).
   if (internal && !hostListed && !policy.allowAllPrivate && !policy.privateAllow.some((r) => r.kind === 'cidr')) {
-    throw new EgressBlockedError(target, `internal hostnames are blocked; ${privateAllowHint(policy)}`)
+    throw new EgressBlockedError(target, `internal hostnames are blocked; ${privateAllowHint(policy)}`, { category: 'internal_name', mode: policy.mode })
   }
 
   // DNS name — resolve all addresses and check each.
@@ -178,7 +196,7 @@ export async function assertSafeEgressHost(host: string): Promise<EgressCheck> {
     // attempt produce the natural error. Internal names stay blocked unless
     // listed (or ALLOW_PRIVATE_EGRESS).
     if (internal && !hostListed && !policy.allowAllPrivate) {
-      throw new EgressBlockedError(target, `internal hostnames are blocked; ${privateAllowHint(policy)}`)
+      throw new EgressBlockedError(target, `internal hostnames are blocked; ${privateAllowHint(policy)}`, { category: 'internal_name', mode: policy.mode })
     }
     return { private: null }
   }
@@ -186,14 +204,14 @@ export async function assertSafeEgressHost(host: string): Promise<EgressCheck> {
   for (const { address } of addresses) {
     const verdict = decideAddress(address, policy, hostListed)
     if (!verdict.ok) {
-      throw new EgressBlockedError(target, verdict.reason.startsWith('cloud') ? verdict.reason : `resolves to ${verdict.reason}`)
+      throw new EgressBlockedError(target, verdict.reason.startsWith('cloud') ? verdict.reason : `resolves to ${verdict.reason}`, verdict.refusal)
     }
     via = merge(via, verdict.via)
   }
   // An internal name (.local, .internal, localhost) that resolves to public
   // addresses is still an internal name: allowed only when listed.
   if (internal && via === null && !hostListed && !policy.allowAllPrivate) {
-    throw new EgressBlockedError(target, `internal hostnames are blocked; ${privateAllowHint(policy)}`)
+    throw new EgressBlockedError(target, `internal hostnames are blocked; ${privateAllowHint(policy)}`, { category: 'internal_name', mode: policy.mode })
   }
   return { private: via }
 }
@@ -209,7 +227,7 @@ export function assertSafeResolvedAddress(host: string, address: string): void {
   const policy = getEgressPolicy()
   const verdict = decideAddress(address, policy, hostMatchesRules(host, policy.privateAllow))
   if (!verdict.ok) {
-    throw new EgressBlockedError(host, verdict.reason.startsWith('cloud') ? verdict.reason : `resolves to ${verdict.reason}`)
+    throw new EgressBlockedError(host, verdict.reason.startsWith('cloud') ? verdict.reason : `resolves to ${verdict.reason}`, verdict.refusal)
   }
 }
 
@@ -218,6 +236,26 @@ installEgressAddressCheck(assertSafeResolvedAddress)
 
 /** fetch() whose socket connects only to addresses the egress policy allows (lib/egress-transport). */
 export { egressFetch }
+
+/**
+ * fetch() for AI model endpoints (agent connectors, the assistant, the PDF
+ * importer): the base URL is admin-configured, so it gets the same egress
+ * policy as integration traffic. The URL is checked first (protocol,
+ * internal names, metadata, private ranges; loads the instance policy), then
+ * sent over the pinned transport, which re-checks every address it connects
+ * to, redirects included. Init (signal, streaming body) passes through.
+ */
+export const modelFetch: typeof fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+  await assertSafeEgressUrl(url)
+  try {
+    return await egressFetch(input, init)
+  } catch (error) {
+    // A connect-time refusal by the pinned transport, wrapped by fetch.
+    const cause = (error as { cause?: unknown } | null)?.cause
+    throw cause instanceof EgressBlockedError ? cause : error
+  }
+}
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 

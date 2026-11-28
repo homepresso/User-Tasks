@@ -21,10 +21,11 @@ vi.mock('@/lib/workflow-engine', () => ({
   executeWorkflow: executeWorkflowMock,
   resumeTimedPause: vi.fn(),
   recoverRunFromCheckpoint: recoverRunMock,
+  releaseUnstartedResume: vi.fn(async () => false),
 }))
 vi.mock('@/lib/workflow-resume-queue', () => ({ runQueuedResume: runQueuedResumeMock }))
 
-import { closeInterruptedRun, leaseSeconds, processWorkflowQueueBatch, startLeaseKeeper, type JobLease } from '@/lib/workflow-queue-processor'
+import { closeInterruptedRun, leaseSeconds, processWorkflowQueueBatch, runAlreadyStarted, startLeaseKeeper, type JobLease } from '@/lib/workflow-queue-processor'
 import { createFakeSupabase } from './helpers/fake-supabase'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- fake rows */
@@ -37,6 +38,7 @@ const savedEnv = { ...process.env }
 beforeEach(() => {
   executeWorkflowMock.mockReset()
   runQueuedResumeMock.mockReset()
+  recoverRunMock.mockClear()
   process.env.NEXT_PUBLIC_APP_URL = 'http://app.test'
   delete process.env.WORKFLOW_LEASE_SECONDS
 })
@@ -181,6 +183,60 @@ describe('processWorkflowQueueBatch with leases', () => {
     expect(runQueuedResumeMock).not.toHaveBeenCalled()
     expect(fake.tables.workflow_runs[0].status).toBe('failed')
     expect(fake.tables.workflow_queue[0]).toMatchObject({ status: 'completed', result: { status: 'failed', run_id: RUN } })
+  })
+
+  it.each(['completed', 'waiting_for_event', 'failed'])(
+    'a start job retried after a lost lease whose run is already %s is not started again',
+    async (status) => {
+      const fake = leasedQueue([{ id: 'job-1', run_id: RUN, lease_lost_count: 1, attempts: 1 }])
+      Object.assign(fake.tables.workflow_runs[0], { status, error: status === 'failed' ? 'step blew up' : null })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const result = await processWorkflowQueueBatch({ batchSize: 5 })
+      warn.mockRestore()
+      expect(executeWorkflowMock).not.toHaveBeenCalled()
+      expect(result.results[0]).toMatchObject({ status: 'completed', run_status: status, already_started: true })
+      expect(fake.tables.workflow_queue[0]).toMatchObject({ status: 'completed', result: { status, run_id: RUN } })
+      expect(fake.tables.workflow_runs[0].status).toBe(status)
+    },
+  )
+
+  it('a start job retried after an earlier attempt failed mid-run closes the run it left running', async () => {
+    // The engine threw after the run had started (no lost lease): attempts > 1 and the job names the run.
+    const fake = leasedQueue([{ id: 'job-1', run_id: RUN, lease_lost_count: 0, attempts: 1 }])
+    executeWorkflowMock.mockResolvedValue({ status: 'completed', run_id: 'new-run', node_results: {} })
+    await processWorkflowQueueBatch({ batchSize: 5 })
+    expect(recoverRunMock).toHaveBeenCalledWith(RUN, expect.anything(), expect.anything())
+    expect(fake.tables.workflow_runs[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/^Interrupted/) })
+  })
+
+  it('a run closed as interrupted by an earlier attempt does not stop the retry', async () => {
+    const fake = leasedQueue([{ id: 'job-1', run_id: RUN, lease_lost_count: 2, attempts: 1 }])
+    Object.assign(fake.tables.workflow_runs[0], { status: 'failed', error: 'Interrupted: the worker running this run was lost; the queue job was retried.' })
+    executeWorkflowMock.mockResolvedValue({ status: 'completed', run_id: 'new-run', node_results: {} })
+    await processWorkflowQueueBatch({ batchSize: 5 })
+    expect(executeWorkflowMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a resume job is never short-cut by the run it names (the wait is re-checked instead)', async () => {
+    const fake = leasedQueue([{ id: 'job-1', run_id: RUN, lease_lost_count: 1, trigger_type: 'task_resume', trigger_data: { _task_resume: { run_id: RUN } } }])
+    Object.assign(fake.tables.workflow_runs[0], { status: 'waiting_for_event' })
+    runQueuedResumeMock.mockResolvedValue({ status: 'completed', run_id: RUN, node_results: {} })
+    await processWorkflowQueueBatch({ batchSize: 5 })
+    expect(runQueuedResumeMock).toHaveBeenCalledTimes(1)
+    expect(await runAlreadyStarted(fake.client, { ...fake.tables.workflow_queue[0], lease_lost_count: 1 } as any)).toBeNull()
+  })
+
+  it('a failed write of the job result is tried again before the job is given up as lost', async () => {
+    const fake = leasedQueue([{ id: 'job-1' }])
+    executeWorkflowMock.mockResolvedValue({ status: 'completed', run_id: RUN, node_results: {} })
+    const complete = fake.rpcs.complete_leased_job
+    let failures = 2
+    fake.rpcs.complete_leased_job = (args) => (failures-- > 0 ? { error: { message: 'fetch failed', code: '' } } : complete(args))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const result = await processWorkflowQueueBatch({ batchSize: 5 })
+    warn.mockRestore()
+    expect(result.lease_lost).toBe(0)
+    expect(fake.tables.workflow_queue[0]).toMatchObject({ status: 'completed', result: { run_id: RUN } })
   })
 
   it('a first attempt never touches a running run', async () => {

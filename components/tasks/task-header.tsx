@@ -30,6 +30,8 @@ import { TaskAcceptanceBanner } from './task-acceptance-banner'
 import { useOnBehalf } from './on-behalf'
 import { TaskInviteControls } from './invite-viewers'
 import { CollaboratorBar } from './collaborator-bar'
+import { TaskRuleProgressLine } from './task-rule-progress'
+import { joinList } from '@/lib/tasks/multi-assignee'
 import { formatAbsolute, formatRelative } from '@/lib/format/date'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -90,6 +92,12 @@ function outcomeTone(outcome: string): Tone {
   if (outcome === 'rejected') return 'danger'
   if (outcome === 'deferred') return 'warning'
   return 'brand'
+}
+
+/** The step's assignee list as text, when the task came from one (tasks.metadata.assignees). */
+function assigneeTargetsText(task: unknown): string | null {
+  const targets = (task as { metadata?: { assignees?: { targets?: unknown } } })?.metadata?.assignees?.targets
+  return Array.isArray(targets) && targets.length ? joinList(targets.map(String)) : null
 }
 
 export function TaskHeader({ task, tenant, assigneeName, assignerName, collaborators, fields, fieldValues, onFieldErrors, formLayout, showDescription = true, mobileActionsTarget = null, onCompleted }: TaskHeaderProps) {
@@ -238,13 +246,29 @@ export function TaskHeader({ task, tenant, assigneeName, assignerName, collabora
   )
   // An invited viewer reads the task; reopening is for the people working on it.
   const viewerOnly = Boolean(access?.viewer)
-  const actions = !isDone ? (
+  // Secondary actions (read state, follow, invite, process view, timeline) and the primary ones
+  // (the outcomes, More). Desktop shows them together in the header; phones pin the primary ones
+  // in a bar at the foot of the page (mobileActionsTarget) and keep the rest in a row under the title.
+  const secondary = (
     <>
       {/* Unread tasks: the page marked it read on open; put the dot back for later. */}
-      {!viewerOnly && <TaskPageReadToggle taskId={task.id} />}
+      {!isDone && !viewerOnly && <TaskPageReadToggle taskId={task.id} />}
       {follow}
       {viewFlow}
       {timelineButton}
+    </>
+  )
+  // Phones: what tells you where the request is comes first.
+  const secondaryMobile = (
+    <>
+      {viewFlow}
+      {timelineButton}
+      {follow}
+      {!isDone && !viewerOnly && <TaskPageReadToggle taskId={task.id} />}
+    </>
+  )
+  const primary = !isDone ? (
+    <>
       <TaskOutcomeDialog
         taskId={task.id}
         taskTitle={task.title}
@@ -285,15 +309,18 @@ export function TaskHeader({ task, tenant, assigneeName, assignerName, collabora
     </>
   ) : (
     <>
-      {follow}
-      {viewFlow}
-      {timelineButton}
       {task.outcome && <Badge tone={outcomeTone(task.outcome)} pill dot>{outcomeLabel(task.outcome)}</Badge>}
       {!viewerOnly && (
         <Button variant="secondary" size="sm" onClick={handleReopen} loading={completing} leadingIcon={<RotateCcw />}>
           Reopen
         </Button>
       )}
+    </>
+  )
+  const actions = (
+    <>
+      {secondary}
+      {primary}
     </>
   )
 
@@ -342,7 +369,18 @@ export function TaskHeader({ task, tenant, assigneeName, assignerName, collabora
         }
         actions={<div className={`${mobileActionsTarget ? 'hidden md:flex' : 'flex'} flex-wrap items-center justify-end gap-2`}>{actions}</div>}
       />
-      {mobileActionsTarget && createPortal(actions, mobileActionsTarget)}
+      {mobileActionsTarget && (
+        <div className="-mx-4 -mt-1 flex flex-nowrap items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:hidden [&>*]:shrink-0" data-task-mobile-secondary>
+          {secondaryMobile}
+        </div>
+      )}
+      {mobileActionsTarget && createPortal(
+        // The primary actions fill the bar: outcome buttons share the width, 44px tall; More stays square.
+        <div className="flex w-full min-w-0 items-center gap-2 [&>div:first-child]:min-w-0 [&>div:first-child]:flex-1 [&>div:first-child]:items-stretch [&_[data-task-outcomes]]:flex-nowrap [&_button:not([data-task-more])]:h-11 [&_button:not([data-task-more])]:min-w-0 [&_button:not([data-task-more])]:flex-1 [&_button:not([data-task-more])]:text-sm [&_[data-task-more]]:size-11" data-task-mobile-primary>
+          {primary}
+        </div>,
+        mobileActionsTarget,
+      )}
       {reopenError && <InlineNotice tone="danger">{reopenError}</InlineNotice>}
       {canManagerReassign && (
         <AssignTaskDialog taskIds={[task.id]} open={assignOpen} onOpenChange={setAssignOpen} currentAssignee={assigneeName ?? null} onDone={setRoutingMessage} />
@@ -421,7 +459,11 @@ export function TaskHeader({ task, tenant, assigneeName, assignerName, collabora
           </dt>
           <dd className="truncate text-ui font-medium text-fg">
             {collaborators && collaborators.length > 0 ? (
-              <CollaboratorBar collaborators={collaborators} />
+              <span className="flex min-w-0 items-center gap-2">
+                <CollaboratorBar collaborators={collaborators} />
+                {/* A task given to a whole group: "Everyone in the workspace", "Finance (team) and Alex Doe". */}
+                {assigneeTargetsText(task) && <span className="truncate text-xs font-normal text-fg-muted" data-assignee-targets-label>{assigneeTargetsText(task)}</span>}
+              </span>
             ) : (
               assigneeName ?? 'Unassigned'
             )}
@@ -438,6 +480,7 @@ export function TaskHeader({ task, tenant, assigneeName, assignerName, collabora
           </div>
         )}
       </dl>
+      {collaborators && collaborators.length > 1 && <div className="mt-2"><TaskRuleProgressLine taskId={task.id} status={task.status} /></div>}
 
       {showDescription && task.description && (
         <TaskDescription value={task.description} className="text-sm leading-relaxed text-fg-muted" />

@@ -1347,9 +1347,20 @@ AD FS send no such claim, so set `allowedDomains` (or `trustEmail`).
 
 #### SAML 2.0
 
-SP-initiated (signed `AuthnRequest` ids are remembered and the response's
-`InResponseTo` must match one, once) and IdP-initiated sign-in
-(`allowIdpInitiated`, default true). Assertions must be signed
+SP-initiated: the `AuthnRequest` id is remembered and the response's
+`InResponseTo` must match it, once; the response is also accepted only in
+the browser that started the sign-in (a short-lived binding cookie, as for
+OIDC). The ACS takes the IdP's POST, then finishes on a same-site redirect
+that carries that cookie.
+
+IdP-initiated sign-in (an unsolicited response) is opt-in:
+`"allowIdpInitiated": true`. It can't be tied to a browser, so anyone with an
+account at the IdP could sign someone else's browser into their own account
+(login CSRF); turn it on only if users start from the IdP's portal. A
+connection saved through the instance settings gets an explicit value: false
+when it is new, true when it existed before (connections written before
+2027-02 without the key keep the old default, on, and the log says so — set
+the key to make the choice explicit). Assertions must be signed
 (`wantAssertionsSigned`, default true); audience, `NotBefore` /
 `NotOnOrAfter` and the subject confirmation are checked with
 `acceptedClockSkewMs` (default 60000); each assertion id is accepted once.

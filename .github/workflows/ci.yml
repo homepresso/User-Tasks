@@ -23,9 +23,9 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: 1
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -73,6 +73,9 @@ jobs:
           # Two static-page workers (~0.9 GB each), as in the Docker build: the
           # runner died of memory starvation in 0.4.1 ("lost communication").
           NEXT_BUILD_CPUS: 2
+          # next build runs its own type check, which needs more than Node's
+          # default ~4 GB heap (the 0.4.2 check job died there).
+          NODE_OPTIONS: --max-old-space-size=6144
 
       # Per-route function size (150 MB budget), the files routes read at
       # runtime, and every server chunk compiling (check:server-chunks).
@@ -133,9 +136,9 @@ jobs:
       LDAP_TEST_BIND_PASSWORD: admin-pass
       LDAP_TEST_BASE_DN: dc=acme,dc=test
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -220,9 +223,9 @@ jobs:
       NEXT_TELEMETRY_DISABLED: 1
       ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

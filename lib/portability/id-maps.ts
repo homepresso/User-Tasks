@@ -81,6 +81,9 @@ export function remapKnownIds<T>(value: T, idMaps: AssetIdMaps): T {
     return value.map((item) => remapKnownIds(item, idMaps)) as T
   }
   if (!value || typeof value !== 'object') return value
+  // A User Task assignee entry for a role ({ type: 'role', id }): the installed role.
+  const entry = value as Record<string, unknown>
+  if (entry.type === 'role' && typeof entry.id === 'string' && idMaps.role?.[entry.id]) return { ...entry, id: idMaps.role[entry.id] } as T
 
   const output: Record<string, unknown> = {}
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {

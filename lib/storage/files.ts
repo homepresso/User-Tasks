@@ -101,10 +101,57 @@ export async function fetchFile(url: string, init?: RequestInit, options: { tena
   }
   // The app's own storage / file routes (configured origins) as before;
   // anything else a workflow names is egress-guarded on every redirect hop.
-  if (isFirstPartyUrl(target)) return fetch(target, init)
+  if (isFirstPartyUrl(target)) return fetchFirstParty(target, init)
   const { safeFetch } = await import('@/lib/egress-guard')
   // Capped (WORKFLOW_DOWNLOAD_MAX_BYTES): callers read the body into memory.
   return capResponseBody(await safeFetch(target, init, { maxRedirects: 5 }))
+}
+
+const FIRST_PARTY_MAX_REDIRECTS = 5
+
+/**
+ * A plain fetch for the app's own origins, but redirects are followed by
+ * hand: a hop that stays on the app's origins is fetched the same way, and
+ * the first hop that leaves them goes through the egress guard (safeFetch,
+ * capped). Plain fetch() followed every redirect itself, so an own URL that
+ * bounces elsewhere (the OAuth authorize endpoint redirects errors to a
+ * registered client's redirect_uri: any https host, or http://localhost on
+ * any port) reached loopback and internal services past the guard.
+ */
+async function fetchFirstParty(target: string, init?: RequestInit): Promise<Response> {
+  let current = target
+  let currentInit: RequestInit = { ...init, redirect: 'manual' }
+  for (let hop = 0; hop <= FIRST_PARTY_MAX_REDIRECTS; hop++) {
+    const res = await fetch(current, currentInit)
+    const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get('location') : null
+    if (!location) return res
+    await res.body?.cancel().catch(() => {})
+    const next = new URL(location, current).toString()
+    // 303 (and 301/302 after POST) continue as GET without a body, as fetch does.
+    const verb = String(currentInit.method ?? 'GET').toUpperCase()
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && verb === 'POST')) {
+      const { body: _body, ...rest } = currentInit
+      currentInit = { ...rest, method: 'GET' }
+    }
+    if (!isFirstPartyUrl(next)) {
+      const { safeFetch } = await import('@/lib/egress-guard')
+      // Credentials meant for the app's own origin never leave it.
+      const { redirect: _redirect, ...rest } = currentInit
+      return capResponseBody(await safeFetch(next, { ...rest, headers: withoutCredentials(rest.headers) }, { maxRedirects: Math.max(0, FIRST_PARTY_MAX_REDIRECTS - hop - 1) }))
+    }
+    current = next
+  }
+  throw new Error(`Too many redirects fetching ${new URL(target).origin}`)
+}
+
+/** Header names that carry credentials: never forwarded off the app's own origins. */
+const CREDENTIAL_HEADER_RE = /^(authorization|cookie|proxy-authorization|apikey|x-api-key|api-key)$/i
+
+function withoutCredentials(headers: HeadersInit | undefined): Record<string, string> {
+  const entries = headers instanceof Headers ? [...headers.entries()] : Array.isArray(headers) ? headers : Object.entries(headers ?? {})
+  const out: Record<string, string> = {}
+  for (const [k, v] of entries) if (!CREDENTIAL_HEADER_RE.test(k)) out[k] = String(v)
+  return out
 }
 
 /** Same origin as the configured Supabase URL or APP_URL (the app's own storage and file routes). */

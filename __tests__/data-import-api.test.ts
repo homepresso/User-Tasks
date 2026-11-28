@@ -108,6 +108,31 @@ describe('REST endpoint', () => {
     expect(spy.events).toEqual([])
   })
 
+  it('25 MB files (2026-11-28): a 20 MB file passes every size check on the multipart and JSON paths; over the cap is a 413 before the body is read', async () => {
+    authAs(['data.manage_rows'])
+    // 20 MB of CSV whose only problem is its rows (so the size checks are what is tested).
+    const big = 'Order No,Amount\n' + 'X'.repeat(20 * 1024 * 1024) + ',1\n'
+    const form = new FormData()
+    form.set('file', new File([big], 'big.csv', { type: 'text/csv' }))
+    form.set('dry_run', 'true')
+    const viaForm = await importRoute(new NextRequest(`https://app.test/api/v1/data-tables/${TABLE}/rows/import`, { method: 'POST', body: form, headers: { authorization: 'Bearer ut_x' } }), { params: Promise.resolve({ id: TABLE }) } as any)
+    expect(JSON.stringify(await viaForm.json())).not.toMatch(/larger than|the limit is \d+ MB/)
+    const viaJson = await importRoute(new NextRequest(`https://app.test/api/v1/data-tables/${TABLE}/rows/import`, {
+      method: 'POST', body: JSON.stringify({ file_base64: Buffer.from(big).toString('base64'), file_name: 'big.csv', dry_run: true }),
+      headers: { authorization: 'Bearer ut_x', 'content-type': 'application/json' },
+    }), { params: Promise.resolve({ id: TABLE }) } as any)
+    expect(viaJson.status).not.toBe(413)
+    expect(JSON.stringify(await viaJson.json())).not.toMatch(/larger than|the limit is \d+ MB/)
+    // Declared over the endpoint's multipart cap: refused unread.
+    const over = await importRoute(new NextRequest(`https://app.test/api/v1/data-tables/${TABLE}/rows/import`, {
+      method: 'POST', body: form, headers: { authorization: 'Bearer ut_x', 'content-length': String(27 * 1024 * 1024) },
+    }), { params: Promise.resolve({ id: TABLE }) } as any)
+    expect(over.status).toBe(413)
+    expect(importRowsEndpoint.multipart?.maxBytes).toBe(26 * 1024 * 1024)
+    // Only the data import carries the larger multipart cap.
+    expect(API_ENDPOINTS.filter((e) => e.multipart?.maxBytes !== undefined).map((e) => e.operationId)).toEqual(['importDataRows'])
+  }, 60_000)
+
   it('row errors are a 400 with the errors; nothing written', async () => {
     authAs(['data.manage_rows'])
     const res = await importRoute(new NextRequest(`https://app.test/api/v1/data-tables/${TABLE}/rows/import`, {
@@ -144,7 +169,7 @@ describe('background job kind', () => {
   it('data.import takes a file input and can be started from the UI', () => {
     const kind = getJobKind('data.import')!
     expect(kind).toBeTruthy()
-    expect(kind.input?.maxBytes).toBeGreaterThanOrEqual(10 * 1024 * 1024)
+    expect(kind.input?.maxBytes).toBeGreaterThanOrEqual(25 * 1024 * 1024)
     expect(kind.effect).toBe('change')
     expect(isUiJobKind('data.import')).toBe(true)
     const p = dataImportParams.parse({ table_id: TABLE, file_name: 'orders.csv' })

@@ -18,6 +18,11 @@
  *   - creation is rate-limited per caller and per tenant, and audited.
  * The plaintext key is returned once by create and is never stored (only a
  * bcrypt hash and an 8-character lookup prefix).
+ *
+ * Writes run with the service role (serviceRoleClient) after these checks:
+ * end users hold no INSERT / UPDATE / DELETE on api_keys (migration
+ * 20270202100000), because a row-level policy cannot express the ceiling.
+ * Reads keep the caller's client (RLS).
  */
 
 import bcrypt from 'bcryptjs'
@@ -27,7 +32,7 @@ import { normalizeApiKeyScopes } from '@/lib/api-key-permissions'
 import { PERMISSION_KEYS, isStorablePermission } from '@/lib/permissions'
 import { rateLimit } from '@/lib/rate-limit'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
-import { applyPage, audit, dbError, type Page } from './_shared'
+import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
 import { userRolePermissions } from './roles'
 import { memberPermissions, permissionsBeyond } from './members'
 
@@ -224,7 +229,8 @@ export async function createApiKey(ctx: ServiceContext, input: ApiKeyCreateInput
   await enforceRateLimit(ctx)
 
   const key = `ut_${randomBytes(32).toString('hex')}`
-  const { data, error } = await (ctx.supabase as any).from('api_keys').insert({
+  const db = await serviceRoleClient(ctx)
+  const { data, error } = await (db as any).from('api_keys').insert({
     tenant_id: ctx.tenantId,
     name,
     key_prefix: key.slice(0, 8),
@@ -261,7 +267,8 @@ export async function revokeApiKey(ctx: ServiceContext, keyId: string) {
   requireKeysWriteScope(ctx)
   const existing = await loadKey(ctx, keyId)
   if (!existing.is_revoked) {
-    const { error } = await (ctx.supabase as any).from('api_keys').update({ is_revoked: true }).eq('id', keyId).eq('tenant_id', ctx.tenantId)
+    const db = await serviceRoleClient(ctx)
+    const { error } = await (db as any).from('api_keys').update({ is_revoked: true }).eq('id', keyId).eq('tenant_id', ctx.tenantId)
     // Even a failed update may have landed; never keep serving a cached validation.
     await invalidateCredentialCache()
     if (error) throw dbError(error, 'Failed to revoke API key')
@@ -276,7 +283,8 @@ export async function deleteApiKeys(ctx: ServiceContext, keyIds: string[]) {
   const ids = Array.from(new Set(keyIds.map((id) => String(id ?? '').trim()).filter(Boolean)))
   if (ids.length === 0) return { deleted: 0, ids: [] as string[] }
   if (ids.length > 500) throw ServiceError.validation('Delete at most 500 keys at a time')
-  const { data, error } = await (ctx.supabase as any).from('api_keys')
+  const db = await serviceRoleClient(ctx)
+  const { data, error } = await (db as any).from('api_keys')
     .delete().in('id', ids).eq('tenant_id', ctx.tenantId).select('id, name')
   await invalidateCredentialCache()
   if (error) throw dbError(error, 'Failed to delete API keys')

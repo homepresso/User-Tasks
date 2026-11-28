@@ -170,6 +170,31 @@ export function createRealtimeStream(options: RealtimeStreamOptions): ReadableSt
     {
       start(controller) {
         controllerRef = controller
+        // The client left while the route was still authorising it: the
+        // request's signal is already aborted, so no abort event will come
+        // and nobody will read or cancel this stream. Subscribing now would
+        // leave the hub listener, both intervals and the caller's
+        // open-stream count behind for the life of the process.
+        if (stop.signal.aborted) {
+          close()
+          return
+        }
+        try {
+          setup()
+        } catch (error) {
+          // Nothing half-set-up stays behind (listener, timers, onClose).
+          cleanup()
+          throw error
+        }
+      },
+      cancel() {
+        cleanup()
+      },
+    },
+    new CountQueuingStrategy({ highWaterMark: options.maxQueued ?? 256 }),
+  )
+
+  function setup() {
         const startedAt = now()
         write(`retry: ${retryMs}\n\n`)
         send('ready', {
@@ -214,11 +239,5 @@ export function createRealtimeStream(options: RealtimeStreamOptions): ReadableSt
           }, audienceRefreshMs))
         }
         stop.signal.addEventListener('abort', () => close(), { once: true })
-      },
-      cancel() {
-        cleanup()
-      },
-    },
-    new CountQueuingStrategy({ highWaterMark: options.maxQueued ?? 256 }),
-  )
+  }
 }

@@ -102,6 +102,14 @@ export function scanAssetReferences(asset: unknown): { refs: FoundRef[]; activit
       value.forEach((item, index) => walk(item, [...path, index], depth + 1))
       return
     }
+    // A User Task assignee entry (config.assignees — lib/tasks/multi-assignee.ts) or a task rule
+    // qualifier (task_rules.groups[].any_of, deadline escalate_to — lib/tasks/task-rules.ts): { type, id }.
+    const entry = value as Record<string, unknown>
+    if (['assignees', 'any_of', 'escalate_to'].includes(String(path[path.length - 2])) && typeof entry.type === 'string' && typeof entry.id === 'string' && isUuid(entry.id)) {
+      if (entry.type === 'user' || entry.type === 'team') people.push({ kind: entry.type, id: entry.id, path: [...path, 'id'] })
+      else if (entry.type === 'role') refs.push({ type: 'role', id: entry.id, path: [...path, 'id'] })
+      return
+    }
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
       const childPath = [...path, key]
       const mapped = ID_KEY_TO_MAP[key] as string | undefined

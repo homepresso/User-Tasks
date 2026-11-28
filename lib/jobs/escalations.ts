@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/cron-auth'
+import { keysetPages } from './keyset-pages'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
+import { processTaskRuleChecks } from '@/lib/tasks/task-rules-sweep'
 
 /**
  * Process task escalations.
@@ -12,18 +14,21 @@ export async function processTaskEscalations(options: { supabase?: SupabaseClien
 
   const now = new Date()
 
-  // Find unescalated escalation configs
-  const { data: escalations, error } = await supabase
+  // Unescalated escalation configs, all of them, in id keyset pages (one
+  // unpaged select was cut at the data API's 1,000 rows, in no order: due
+  // escalations past the cut never ran).
+  const pages = keysetPages<any>(() => supabase
     .from("task_escalations")
     .select(`*, task:tasks(id, assignee_id, tenant_id, status, acceptance_status, ${QUEUE_TASK_COLUMNS})`)
-    .eq("is_escalated", false)
-
-  if (error) throw new Error(error.message)
+    .eq("is_escalated", false))
 
   let escalated = 0
   let skipped = 0
+  let total = 0
 
-  for (const esc of escalations ?? []) {
+  for await (const escalations of pages) {
+  total += escalations.length
+  for (const esc of escalations) {
     const task = esc.task as any
     if (!task || !task.due_date) { skipped++; continue }
 
@@ -143,5 +148,17 @@ export async function processTaskEscalations(options: { supabase?: SupabaseClien
     }
   }
 
-  return { ok: true as const, escalated, skipped, total: escalations?.length ?? 0 }
+  }
+
+  // Task rules (lib/tasks/task-rules-sweep.ts): rechecks (someone taking part
+  // was deactivated, the rule was impossible at the start) and due dates
+  // (fallback outcome, decide on the responses so far, escalate).
+  let rules: Awaited<ReturnType<typeof processTaskRuleChecks>> | { error: string }
+  try {
+    rules = await processTaskRuleChecks({ supabase })
+  } catch (error) {
+    rules = { error: error instanceof Error ? error.message : String(error) }
+  }
+
+  return { ok: true as const, escalated, skipped, total, rules }
 }

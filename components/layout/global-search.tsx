@@ -412,7 +412,7 @@ function ResultRow({ row, onSelect }: { row: Row; onSelect: () => void }) {
       value={row.key}
       onSelect={onSelect}
       data-search-kind={row.kind}
-      className="group/row flex h-9 cursor-default items-center gap-3 rounded-md px-2 text-left data-[selected=true]:bg-subtle"
+      className="group/row flex h-[max(2.25rem,var(--ds-touch-min))] cursor-default items-center gap-3 rounded-md px-2 text-left data-[selected=true]:bg-subtle"
     >
       <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />
       <span className="flex min-w-0 flex-1 items-baseline gap-2">

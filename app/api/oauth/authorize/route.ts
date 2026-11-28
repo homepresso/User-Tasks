@@ -60,19 +60,25 @@ export async function GET(request: NextRequest) {
     return errorPage('The redirect_uri does not match a registered URI for this client.')
   }
 
+  // From here, validation errors redirect back to the (validated) client —
+  // except a dynamically registered one: anyone can register a client with
+  // any https redirect_uri (RFC 7591, no review), so an error redirect for it
+  // would make this server an open redirector (a link on our domain that
+  // lands on the registrant's site without the user doing anything). Its
+  // request errors are shown here instead (OAuth 2.0 Security BCP, RFC 9700
+  // §4.11.2). After the user has seen the consent page, a denial still
+  // returns to the client.
+  const back = (error: string, description?: string) => client.is_dynamic === true
+    ? errorPage(`The application's sign-in request is not valid (${description ?? error}).`)
+    : NextResponse.redirect(buildClientRedirect(redirectUri, {
+      error, ...(description ? { error_description: description } : {}), state,
+    }))
+
   // 3. RFC 8707 resource, if present, must name our API/MCP surface.
   if (resource) {
     const base = appBaseUrl()
-    if (resource !== base && !resource.startsWith(`${base}/api/`)) {
-      return NextResponse.redirect(buildClientRedirect(redirectUri, { error: 'invalid_target', state }))
-    }
+    if (resource !== base && !resource.startsWith(`${base}/api/`)) return back('invalid_target')
   }
-
-  // From here, validation errors CAN redirect back to the (validated) client.
-  const back = (error: string, description?: string) =>
-    NextResponse.redirect(buildClientRedirect(redirectUri, {
-      error, ...(description ? { error_description: description } : {}), state,
-    }))
 
   if (responseType !== 'code') return back('unsupported_response_type')
   if (!codeChallenge || codeChallengeMethod !== 'S256') {

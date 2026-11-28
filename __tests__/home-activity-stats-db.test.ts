@@ -126,6 +126,9 @@ describe.skipIf(!DB_URL)('home activity stats (local stack)', () => {
     await q(`INSERT INTO public.task_responses (task_id, tenant_id, user_id, outcome, responded_at) VALUES ($1, $2, $3, 'Approve', now() - interval '90 minutes'), ($1, $2, $4, 'Reject', now() - interval '1 hour')`,
       [id(0x707), A, ME, OTHER])
     await q(`INSERT INTO public.task_responses (task_id, tenant_id, user_id, outcome) VALUES ($1, $2, $3, 'Approve')`, [id(0x70d), A, OTHER])
+    // The responders are the collaborative tasks' collaborators (task_assignees), as in real runs —
+    // since 20270202110000 that is what lets them see those tasks (task visibility rule).
+    await q(`INSERT INTO public.task_assignees (task_id, tenant_id, user_id) VALUES ($1, $2, $3), ($1, $2, $4), ($5, $2, $4)`, [id(0x707), A, ME, OTHER, id(0x70d)])
     await q(`INSERT INTO public.lifecycle_events (tenant_id, task_id, event_type, created_at) VALUES ($1, $2, 'reassigned', now() - interval '3 hours'), ($1, $2, 'reassigned', now() + interval '1 hour')`, [A, id(0x705)])
 
     // Submissions (ME unless noted): completed 2 h and 4 h end-to-end, running, failed, cancelled, no process, task-form, OTHER's, old.

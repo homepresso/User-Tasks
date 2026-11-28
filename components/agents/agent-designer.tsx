@@ -3,6 +3,7 @@
 import { toastError } from '@/lib/toast'
 import { useAssistantChanges, useDesignerContext, type AssistantChange } from '@/lib/assistants/client-registry'
 import { isCustomReference, isWriteReference } from '@/lib/custom-references/types'
+import { referenceRisk } from '@/lib/connectors/reference-risk'
 import { WritesDataBadge } from '@/components/integrations/writes-data-badge'
 import { useState, useCallback, useMemo, useRef } from 'react'
 import { useSubmitGuard } from '@/hooks/use-submit-guard'
@@ -231,6 +232,16 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
     return provider && (provider.capabilities.includes('transcribe') || provider.capabilities.includes('analyze_image')) ? [{ ...i, providerLabel: provider.label }] : []
   }), [integrations])
   const selectedIntegration = aiIntegrations.find(i => i.id === agent.integration_id)
+  // Self-hosted model servers (Ollama, OpenAI-compatible): the models the server lists, as suggestions (free text stays allowed).
+  const selfHostedProvider = selectedIntegration?.provider === 'ollama' || selectedIntegration?.provider === 'other'
+  const { data: serverModels } = useQuery({
+    queryKey: ['agent-provider-models', selectedIntegration?.id],
+    enabled: Boolean(selectedIntegration?.id) && selfHostedProvider,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: () => serverQuery('agents.providerModels', { integrationId: selectedIntegration!.id }),
+  })
+  const modelSuggestions = Array.from(new Set([...(selectedIntegration?.models ?? []), ...(serverModels?.models ?? [])]))
 
   // Auto-generate system prompt from structured fields
   const generatedPrompt = useMemo(() => {
@@ -333,15 +344,21 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
   }
 
   function addReferenceTool(ref: typeof references[0]) {
+    const risk = referenceRisk(ref as { request_config?: unknown })
+    const writes = isWriteReference(ref as { request_config?: unknown }) || risk === 'write' || risk === 'destructive'
     const tool: AgentTool = {
       id: crypto.randomUUID(), type: 'reference',
       name: ref.name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
-      description: isWriteReference(ref as { request_config?: unknown })
-        ? `${ref.description || `Call ${ref.name}`} (side-effecting: writes data)`
-        : ref.description || `Call ${ref.name}`,
+      description: risk === 'destructive'
+        ? `${ref.description || `Call ${ref.name}`} (destructive: a person approves every call)`
+        : writes
+          ? `${ref.description || `Call ${ref.name}`} (side-effecting: writes data)`
+          : ref.description || `Call ${ref.name}`,
       referenceId: ref.id, inputSchema: [],
       // A write reference changes data: it waits for a person's approval until the designer turns that off.
-      ...(isWriteReference(ref as { request_config?: unknown }) ? { requiresApproval: true } : {}),
+      // A destructive one always does (lib/connectors/reference-risk).
+      ...(writes ? { requiresApproval: true } : {}),
+      ...(risk ? { risk } : {}),
     }
     update({ tools: [...agent.tools, tool] })
     setShowAddTool(false)
@@ -633,11 +650,12 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
                 {aiIntegrations.map(i => <option key={i.id} value={i.id}>{i.name} ({i.type})</option>)}
               </Select>
             </Field>
-            <Field label="Model" labelAside={selectedIntegration ? <Tag mono>{selectedIntegration.type}</Tag> : undefined}>
-              <Input aria-label="Model" list="agent-model-options" value={agent.model} onChange={e => update({ model: e.target.value })} placeholder={selectedIntegration?.models?.[0] ?? 'model id'} className="font-mono" />
+            <Field label="Model" labelAside={selectedIntegration ? <Tag mono>{selectedIntegration.type}</Tag> : undefined}
+              description={selfHostedProvider && serverModels && !serverModels.ok && serverModels.message ? <span data-testid="agent-model-discovery-error">Couldn&apos;t list the server&apos;s models: {serverModels.message}</span> : undefined}>
+              <Input aria-label="Model" list="agent-model-options" value={agent.model} onChange={e => update({ model: e.target.value })} placeholder={modelSuggestions[0] ?? 'model id'} className="font-mono" />
             </Field>
             <datalist id="agent-model-options">
-              {(selectedIntegration?.models ?? []).map(m => <option key={m} value={m} />)}
+              {modelSuggestions.map(m => <option key={m} value={m} />)}
             </datalist>
           </CardBody>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle px-4 py-3">

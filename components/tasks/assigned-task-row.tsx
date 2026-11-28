@@ -1,5 +1,6 @@
 "use client"
 
+import { assigneesLabel } from "@/lib/tasks/multi-assignee"
 import { useId, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -83,6 +84,9 @@ interface AssignedTaskRowProps {
       acceptance_status: string
       user?: { display_name?: string | null; email?: string | null } | null
     }[]
+    /** People on it in total when `collaborators` lists only some (a task given to many). */
+    collaborator_total?: number
+    metadata?: { assignees?: { targets?: string[]; count?: number } | null } | null
   }
   /** Do I follow this task (Following tab)? undefined while the page's follow state loads. */
   following?: boolean
@@ -132,7 +136,7 @@ export function AssignedTaskRow({ task, following }: AssignedTaskRowProps) {
   ].filter(Boolean)
   const toggle = () => setExpanded((v) => !v)
   const close = () => { setExpanded(false); toggleRef.current?.focus() }
-  const assigneeLabel = task.assignee?.display_name ?? (task.assigned_team ? `${task.assigned_team.name} team` : "Unassigned")
+  const assigneeLabel = rowAssigneeLabel(task)
 
   if (mobile) {
     // Phones: one card per task (the table header is hidden); tapping opens the task.
@@ -264,6 +268,19 @@ export function AssignedTaskRow({ task, following }: AssignedTaskRowProps) {
   )
 }
 
+const COLLABORATORS_SHOWN = 6
+
+/** Who has it: one person, a team, or for a task given to many "Everyone in the workspace" / "Alex and 36 others". */
+export function rowAssigneeLabel(task: Pick<AssignedTaskRowProps["task"], "assignee" | "assigned_team" | "collaborators" | "collaborator_total" | "metadata">): string {
+  const summary = task.metadata?.assignees
+  const total = Math.max(task.collaborator_total ?? 0, summary?.count ?? 0, task.collaborators?.length ?? 0)
+  if (total > 1) {
+    const names = [task.assignee?.display_name, ...(task.collaborators ?? []).map((c) => c.user?.display_name ?? c.user?.email ?? "")].filter((n): n is string => Boolean(n))
+    return assigneesLabel({ names: [...new Set(names)], total, targets: summary?.targets ?? null })
+  }
+  return task.assignee?.display_name ?? (task.assigned_team ? `${task.assigned_team.name} team` : "Unassigned")
+}
+
 /** Team / collaborative tasks: list order and who has accepted (the tracker's own facts). */
 function QueueSummary({ task }: { task: AssignedTaskRowProps["task"] }) {
   const collaborators = task.collaborators ?? []
@@ -274,12 +291,15 @@ function QueueSummary({ task }: { task: AssignedTaskRowProps["task"] }) {
       {task.acceptance_summary && (
         <span>Team acceptance: <span className="font-medium text-fg">{task.acceptance_summary.accepted} accepted, {task.acceptance_summary.pending} pending</span></span>
       )}
-      {collaborators.map((c) => (
+      {collaborators.slice(0, COLLABORATORS_SHOWN).map((c) => (
         <span key={c.id} className="inline-flex items-center gap-1">
           <UserCheck className="size-3.5" aria-hidden />
           <span className="font-medium text-fg">{c.user?.display_name ?? c.user?.email ?? "User"}</span> {statusLabel(c.acceptance_status)}
         </span>
       ))}
+      {Math.max(task.collaborator_total ?? 0, collaborators.length) > COLLABORATORS_SHOWN && (
+        <span data-collaborators-more>and {(Math.max(task.collaborator_total ?? 0, collaborators.length) - COLLABORATORS_SHOWN).toLocaleString("en-US")} more</span>
+      )}
     </div>
   )
 }

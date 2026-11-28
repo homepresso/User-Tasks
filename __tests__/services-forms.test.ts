@@ -349,3 +349,35 @@ describe('forms in manifests', () => {
     expect(normalized).not.toHaveProperty('version')
   })
 })
+
+describe('forms service: usages in a workspace with more than 1,000 workflows', () => {
+  /** Like PostgREST: never more than 1,000 rows per read. */
+  function capped<T extends { from: (table: string) => any }>(db: T): T {
+    const from = db.from.bind(db)
+    db.from = (table: string) => {
+      const q: any = from(table)
+      const then = q.then.bind(q)
+      q.then = (resolve: any, reject: any) => then((res: any) => resolve(Array.isArray(res?.data) ? { ...res, data: res.data.slice(0, 1000) } : res), reject)
+      return q
+    }
+    return db
+  }
+
+  it('finds a usage in workflow 1,200 and refuses to delete the form', async () => {
+    const FORM = '44444444-4444-4444-8444-444444444444'
+    const pad = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    const workflows = Array.from({ length: 1300 }, (_, i) => ({
+      id: pad(i), tenant_id: 'tenant-a', name: `Workflow ${i}`, trigger_config: null,
+      nodes: i === 1200 ? [{ id: 'n1', type: 'user_task', label: 'Approve', config: { form_id: FORM } }] : [],
+    }))
+    const db = capped(seed({
+      forms: [{ id: FORM, tenant_id: 'tenant-a', name: 'Approval', description: null, tags: [], fields: FIELDS, layout: null, theme: { source: 'workspace' }, version: 1, created_at: '2026-01-01', updated_at: '2026-01-01' }],
+      workflows,
+    }))
+    const ctx = context(db)
+    const usages = await forms.getFormUsages(ctx, FORM)
+    expect(usages).toEqual([expect.objectContaining({ workflow_id: pad(1200), node_id: 'n1', where: 'draft' })])
+    await expect(forms.deleteForm(ctx, FORM)).rejects.toMatchObject({ status: 409 })
+    expect(db.tables.forms.some((f: any) => f.id === FORM)).toBe(true)
+  })
+})

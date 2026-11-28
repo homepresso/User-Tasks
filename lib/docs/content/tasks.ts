@@ -430,6 +430,43 @@ Each field has a \`key\` (defaults to the label in snake_case), a \`label\`, \`r
 
 ## Several assignees
 
+A User Task can go to any number of people and groups. In the designer, **Assign to** takes any mix of:
+
+- people;
+- **From a variable**: a user id, an email, or a list of them (for example \`{{form.approvers}}\`);
+- teams, roles (for example everyone with the Manager role) and directory (Entra ID) groups;
+- **Starter's manager**: the manager of the person who started the workflow;
+- **Everyone in the workspace** and **All teams** (every member of any team).
+
+There is no limit on the count. When the task is created the list is resolved: duplicates are removed, only active members of the workspace are kept, and entries that reach nobody (an unknown email, someone who left) are listed as warnings in the run log. The designer shows a preview such as "Goes to about 37 people".
+
+When the list reaches more than one person, choose how they share it:
+
+| Mode (\`assignees_mode\`) | What happens |
+|---|---|
+| **One person claims it** (\`claim\`, the default) | One task. Everyone on the list sees it as Queued with **Claim**; the first to claim it becomes the assignee and it leaves the others' lists. |
+| **Everyone gets it** (\`everyone\`) | One shared task. Each person responds, and the completion rule below decides when it is done. |
+
+A list that resolves to one person makes an ordinary task for that person, and a list of exactly one team makes an ordinary team task. Everyone on the list can see the task and act on it; nobody else gains access. Task lists show the group: "Everyone in the workspace", "Finance (team)", or "Alex and 36 others".
+
+In the workflow JSON (MCP, import / export) the list is \`config.assignees\`:
+
+\`\`\`json
+{
+  "assignees": [
+    { "type": "user", "id": "<user id>" },
+    { "type": "variable", "value": "{{form.approvers}}" },
+    { "type": "team", "id": "<team id>" },
+    { "type": "role", "id": "manager" },
+    { "type": "initiator_manager" }
+  ],
+  "assignees_mode": "everyone",
+  "completion_rule": "all_complete"
+}
+\`\`\`
+
+Other entry types: \`{ "type": "directory_group", "id": "<Entra group id>" }\`, \`{ "type": "everyone" }\` and \`{ "type": "all_teams" }\`. Workflows saved with a single assignee (\`assignment_type\` with \`assignee_id\`, \`assignee_variable\`, \`team_id\` or \`aad_group_id\`) keep working unchanged; the designer shows them as one entry and saves the list once you edit it.
+
 When a task is assigned to several people, \`completion_rule\` decides when it is done:
 
 | Rule | Completes when |
@@ -441,6 +478,125 @@ When a task is assigned to several people, \`completion_rule\` decides when it i
 | \`custom\` | \`custom_rule_expression\` evaluates true |
 
 Every response is kept (\`{{task.responses}}\`, \`{{task.outcome_counts}}\`), and the rule is applied the same way whether people respond in the app, through the API or through an agent.
+
+For anything more — "5 people must approve", "2 directors or VPs", "1 from Finance and 1 from Legal", vetoes, approval levels, weights, deadlines — use [Task rules](/docs/tasks/task-rules). A step's \`completion_rule\` keeps working unchanged: it runs as the equivalent task rule.
+`,
+  },
+  {
+    slug: 'tasks/task-rules',
+    title: 'Task rules',
+    description: 'Decide a User Task that several people respond to: counts, percentages, majority and two thirds, unanimous and consensus, per-outcome thresholds, qualified approvers (roles, teams, job titles, directory groups, the starter\'s manager chain), AND / OR, vetoes, approval levels, weighted votes, and explicit handling of ties, abstentions, impossible rules, people who leave, redirects, self-approval and deadlines.',
+    body: `
+Task rules decide **when** a User Task that several people respond to is done, and **with which outcome**. They apply when the step's assignees are set to **Everyone gets it** (\`assignees_mode: "everyone"\`). With task rules set, even a list that resolves to one person or one team is a shared task that the rule decides.
+
+Open the User Task step, choose **Task rules** and start from a preset, then refine it in the advanced builder. A live sentence describes the rule ("Approved when 2 of Directors choose Approved. If it can no longer be met: Rejected."), and warnings appear when it cannot work, e.g. *Only 3 people match Directors; the rule needs 5*.
+
+## Presets
+
+| Preset | Means |
+|---|---|
+| **Any one** | The first response decides. |
+| **All must approve** | Everyone must choose the approve outcome; any other response decides at once ("any reject rejects"). |
+| **Majority** | More than half of the people decide; a tie follows the tie setting. |
+| **N of M** | N people must approve; rejected once that can no longer happen. |
+| **Consensus** | Everyone must choose the same outcome; while they disagree it stays open (people can change their response). |
+| **N from a group** | N people from a role, team or job title must approve — "2 directors or VPs". |
+
+## How a rule is built
+
+- **Groups** — named sets of qualified responders, each "anyone who matches one of": a person, a role, a team (optionally with its sub-teams), a job title (equals or contains, from the person's profile), a directory group (Entra ID), the starter's manager (or their manager's manager, or anyone up the chain to a level), people managers (anyone with a direct report), or people from a \`{{variable}}\`. Groups pick people **among the task's assignees**: put the directors on the Assign to list too.
+- **Decisions** — an ordered list "*outcome* when *condition*". The first decision whose condition holds decides. A veto is a decision listed first: "Rejected as soon as anyone in Legal chooses Rejected".
+- **Conditions** — a threshold (a count, a percentage, a majority, two thirds, three quarters or everyone; of the eligible people or of the votes cast, with an optional quorum; optionally weighted; optionally within a group), "the most chosen outcome", "everyone has responded", and AND / OR groups of these, nested.
+- **Stages** (optional) — approval levels in order. Each person takes part in the first stage whose groups they match; a later stage's people get the task only when that stage opens. A stage passes when its condition holds (counting that stage's people), and the last stage passing decides the stages outcome. Decisions still apply at every stage, so a veto works at any level.
+- **Weights** (optional) — a group can carry a vote weight (the CFO counts 3); weighted thresholds sum weights.
+
+## Edge cases — all explicit
+
+| Setting | Choices |
+|---|---|
+| **When to decide** | As soon as a decision holds (default) · only once the outcome can no longer change · once everyone has responded |
+| **No-opinion outcomes** | Outcomes that count as a response but for nothing; they leave the base of percentages unless you keep them in |
+| **Changing a response** | Allowed until the task is decided (default), or off |
+| **Cannot be met any more** | Keep waiting (until the due date / an admin) or decide a fallback outcome. When it is already impossible as the task is created: a run-log warning, or fail the step |
+| **Ties** | The outcome listed first · the latest responder's outcome · a fixed outcome · keep waiting |
+| **Someone in several groups** | Counts in each group (default) or towards one group only |
+| **Self-approval** | The person who started the workflow (and a requester you name, e.g. \`{{form.requester_email}}\`) may respond, their response does not count, or they cannot respond |
+| **Redirected people** | Take over the original person's groups and weight (default), or count as themselves |
+| **People added later** | Count by their own groups (default), or not at all |
+| **People who leave** | Waiting on them stops either way (deactivated, removed); their response keeps counting (default) or is dropped |
+| **At the due date** | Nothing · a fallback outcome · decide on the responses so far · escalate to people (a person, role, the starter's manager…) whose response decides |
+
+Early decisions are automatic: once no decision can be reached any more (not enough qualified people left, a unanimous vote broken) the fallback runs straight away instead of waiting for everyone; once the task is decided, the remaining people's work is closed with it. A manager acting on behalf of an assignee responds **as that assignee** (their groups count). A response that arrives after the decision is refused, recorded in the task's history as *not counted*.
+
+## Seeing where it stands
+
+The task page and the Process view show the rule's state in plain words, e.g. **Approved: 3 of 5 · Legal (Approved): 0 of 1 · waiting on Legal**. When it is decided, the history records which condition decided it ("Rejected as soon as anyone in Legal chooses Rejected") with the counts, and the step's next steps can read it as \`{{rule_decision.condition}}\`, \`{{rule_decision.summary}}\` and \`{{rule_decision.counts}}\`.
+
+## Examples
+
+**Purchase over USD 50,000: 2 directors or VPs, Finance can veto, the requester cannot approve their own request:**
+
+\`\`\`json
+{
+  "assignees": [{ "type": "role", "id": "director" }, { "type": "role", "id": "vp" }, { "type": "team", "id": "<finance team id>" }],
+  "assignees_mode": "everyone",
+  "outcomes": ["Approved", "Rejected"],
+  "task_rules": {
+    "groups": [
+      { "id": "leaders", "label": "Directors or VPs", "any_of": [{ "type": "role", "id": "director" }, { "type": "role", "id": "vp" }] },
+      { "id": "finance", "label": "Finance", "any_of": [{ "type": "team", "id": "<finance team id>" }] }
+    ],
+    "decisions": [
+      { "outcome": "Rejected", "when": { "type": "threshold", "outcome": "Rejected", "count": 1, "group": "finance" } },
+      { "outcome": "Approved", "when": { "type": "threshold", "outcome": "Approved", "count": 2, "group": "leaders" } }
+    ],
+    "options": {
+      "self_approval": "blocked",
+      "requester": "{{form.requester_email}}",
+      "on_impossible": { "action": "outcome", "outcome": "Rejected" },
+      "deadline": { "action": "escalate", "escalate_to": [{ "type": "starter_manager", "level": 2 }] }
+    }
+  }
+}
+\`\`\`
+
+**(3 approvals AND 1 from Legal) OR the CFO approves:**
+
+\`\`\`json
+{ "outcome": "Approved", "when": { "type": "or", "any": [
+  { "type": "and", "all": [
+    { "type": "threshold", "outcome": "Approved", "count": 3 },
+    { "type": "threshold", "outcome": "Approved", "count": 1, "group": "legal" }
+  ] },
+  { "type": "threshold", "outcome": "Approved", "count": 1, "group": "cfo" }
+] } }
+\`\`\`
+
+**Two levels: the manager first, then 2 of the finance committee; a two-thirds majority of the votes cast with a quorum of 4:**
+
+\`\`\`json
+{
+  "groups": [
+    { "id": "mgr", "label": "Manager", "any_of": [{ "type": "starter_manager" }] },
+    { "id": "committee", "label": "Finance committee", "any_of": [{ "type": "job_title", "value": "Committee member", "match": "contains" }] }
+  ],
+  "decisions": [{ "outcome": "Rejected", "when": { "type": "threshold", "outcome": "Rejected", "count": 1, "group": "mgr" } }],
+  "stages": [
+    { "label": "Manager", "groups": ["mgr"], "pass": { "type": "threshold", "outcome": "Approved", "count": 1 } },
+    { "label": "Committee", "groups": ["committee"], "pass": { "type": "threshold", "outcome": "Approved", "fraction": "two_thirds", "of": "votes", "quorum": 4 } }
+  ],
+  "stages_outcome": "Approved"
+}
+\`\`\`
+
+Special decision outcomes: \`"$met"\` (the outcome that met a \`"outcome": "*"\` — "same outcome" — threshold) and \`"$leading"\` (the most chosen outcome). Old \`completion_rule\` values run as: \`first_response\` → any one, \`all_complete\` → everyone responds and the most chosen wins, \`consensus\` → a clear leader after \`min_responses\`, \`unanimous\` → everyone the same (else the most chosen, recorded as not unanimous), \`custom\` → its expression. One difference: a tie under \`all_complete\` / \`consensus\` now goes to the outcome listed first on the step.
+
+## Limits
+
+- Qualifications are fixed when a person is added to the task: a role or team change afterwards does not move them between groups (deactivation does count).
+- Job titles come from people's profiles (\`job_title\`); there is no seniority level field, so "director or above" is a list of titles or roles.
+- With "counts towards one group only", weighted thresholds and votes-cast percentages still count in each group.
+- "Only once the outcome can no longer change" treats responses already given as final.
 `,
   },
   {

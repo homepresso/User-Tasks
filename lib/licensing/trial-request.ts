@@ -12,7 +12,9 @@
 
 import { normaliseFarmId } from './trial-policy'
 
-export const TRIAL_REQUEST_PREFIX = 'UTTRIAL1-'
+import { TRIAL_REQUEST_PREFIX } from './trial-constants'
+
+export { TRIAL_REQUEST_PREFIX }
 
 export interface TrialRequest {
   v: 1

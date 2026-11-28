@@ -8,6 +8,8 @@ import { PageHeader } from '@/components/ui/page-header'
 import { EmptyState } from '@/components/ui/empty-state'
 import { CreateTableDialog } from '@/components/data/create-table-dialog'
 import { DataTableList } from '@/components/data/data-table-list'
+import { MobileTableList } from '@/components/data/mobile-data'
+import { useIsMobileNow } from '@/hooks/use-mobile'
 import { ImportConfigButton } from '@/components/shared/config-transfer'
 import { usePermissions } from '@/lib/permissions-context'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
@@ -16,6 +18,8 @@ import { Database, ShieldCheck } from 'lucide-react'
 export default function DataStorePage() {
   const queryClient = useQueryClient()
   const { can } = usePermissions()
+  // Phones: find a table and its rows; creating tables and policies is desktop work.
+  const mobile = useIsMobileNow()
 
   const { data: tables, isLoading } = useQuery({
     queryKey: ['custom-tables'],
@@ -33,8 +37,8 @@ export default function DataStorePage() {
     <div>
       <PageHeader
         title="Data"
-        description="Tables your workflows, forms and agents read and write. Open a table to browse its rows or edit its schema."
-        actions={
+        description={mobile ? "Open a table to find a record." : "Tables your workflows, forms and agents read and write. Open a table to browse its rows or edit its schema."}
+        actions={mobile ? undefined : (
           <>
             <Button asChild variant="secondary">
               <Link href="/settings/governance?tab=retention"><ShieldCheck className="size-4" aria-hidden="true" />Configure policies</Link>
@@ -44,7 +48,7 @@ export default function DataStorePage() {
             )}
             <CreateTableDialog />
           </>
-        }
+        )}
       />
 
       {!tables?.length ? (
@@ -57,7 +61,7 @@ export default function DataStorePage() {
           />
         </div>
       ) : (
-        <DataTableList tables={tables} />
+        mobile ? <MobileTableList tables={tables} /> : <DataTableList tables={tables} />
       )}
     </div>
   )

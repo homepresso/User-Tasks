@@ -156,7 +156,7 @@ describe('the tree view', () => {
       ...over,
     }
   }
-  function render(search?: string, personTasks: Record<string, any[]> = {}) {
+  function render(search?: string, personTasks: Record<string, any[]> = {}, focus?: string) {
     const client = new QueryClient()
     const filters = { status: ['todo'], includeClosed: false, priority: [], search }
     client.setQueryData(['team-tasks', 'hierarchy', { root: null, search: search?.trim() || undefined }], data())
@@ -165,7 +165,7 @@ describe('the tree view', () => {
       client.setQueryData(['team-tasks', 'person', args], { tasks, reports: [], truncated: false })
     }
     return renderToStaticMarkup(createElement(PermissionsProvider, { permissions: ['tasks.view_own'], userId: 'ceo', children: null },
-      createElement(QueryClientProvider, { client }, createElement(TeamHierarchy, { list: 'team', filters, readOnly: false }))))
+      createElement(QueryClientProvider, { client }, createElement(TeamHierarchy, { list: 'team', filters, readOnly: false, focus }))))
   }
 
   it('starts collapsed: level 1 only, each with its counts and a closed disclosure', () => {
@@ -190,6 +190,17 @@ describe('the tree view', () => {
     expect(html).toContain('data-team-task="task-eng"')
     expect(html).toContain('data-team-node-no-tasks') // VP A has none of their own
     expect(html).not.toContain('data-team-node-tasks="vpb"')
+  })
+
+  it('a person picked on a workload card opens the reporting line down to them and marks them (indirect reports too)', () => {
+    const html = render(undefined, {}, 'eng')
+    expect(html).toContain('data-team-node="dira"') // the path opens: VP A → Director → Engineer
+    expect(html).toContain('data-team-node="eng"')
+    expect(html).toMatch(/aria-current="true"[^>]*data-team-node-toggle="eng"/)
+    expect(html).not.toContain('aria-current="true" data-team-node-toggle="vpa"')
+    const team = read('app/(dashboard)/tasks/team/page.tsx')
+    expect(team).toContain('focus={person || null}') // card clicks and the Person filter reach the tree
+    expect(team).toContain('workflowId, overdue, slaBreached }}') // and so do the other filters
   })
 
   it('is the default layout on My team and the tracker\'s Team members tab, the flat list still there', () => {

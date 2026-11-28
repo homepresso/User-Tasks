@@ -32,6 +32,11 @@ const OUTCOME_ICONS: Record<string, any> = {
   escalated: AlertTriangle,
 }
 
+/** The icon for an outcome, whatever its case ("Rejected" and "rejected" both get the thumbs-down). */
+function outcomeIcon(outcome: string) {
+  return OUTCOME_ICONS[outcome] ?? OUTCOME_ICONS[outcome.trim().toLowerCase()] ?? Check
+}
+
 /** "need_more_information" → "Need more information" (sentence case). */
 export function outcomeLabel(outcome: string): string {
   const s = outcome.replace(/_/g, " ").trim()
@@ -96,10 +101,27 @@ export function TaskOutcomeDialog({
     if (fieldsInvalid) onFieldErrors?.(fieldErrors)
   }
 
+  /**
+   * Required fields missing: mark them, then bring the first one into view and focus it — on a
+   * phone the form is long and the action bar is at the foot of the screen, so a dialog that only
+   * says "fill in Cost centre" leaves people hunting. Resolves false when the form isn't on screen
+   * (another tab is open), and the dialog explains instead.
+   */
+  async function revealMissingFields(): Promise<boolean> {
+    if (!fieldsInvalid) return false
+    onFieldErrors?.(fieldErrors)
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const target = document.querySelector<HTMLElement>('#task-form [aria-invalid="true"]')
+    if (!target) return false
+    target.scrollIntoView({ block: "center", behavior: "smooth" })
+    target.focus({ preventScroll: true })
+    return true
+  }
+
   async function submitOutcome(outcome: string) {
     await submitGuard.run(async () => {
       if (fieldsInvalid) {
-        onFieldErrors?.(fieldErrors)
+        await revealMissingFields()
         return
       }
       if (onBehalf.needsNote) {
@@ -194,7 +216,7 @@ export function TaskOutcomeDialog({
       {outcomes.length <= 3 ? (
         <div className="flex flex-wrap items-center gap-2" data-task-outcomes>
           {outcomes.map((outcome, idx) => {
-            const Icon = OUTCOME_ICONS[outcome] ?? Check
+            const Icon = outcomeIcon(outcome)
             return (
               <Button
                 key={outcome}
@@ -202,7 +224,12 @@ export function TaskOutcomeDialog({
                 variant={idx === 0 ? "primary" : "secondary"}
                 disabled={submitting}
                 leadingIcon={<Icon />}
-                onClick={() => { setSelectedOutcome(outcome); setOpen(true); flagFieldErrors() }}
+                onClick={async () => {
+                  setSelectedOutcome(outcome)
+                  if (await revealMissingFields()) return
+                  setOpen(true)
+                  flagFieldErrors()
+                }}
                 data-task-outcome={outcome}
               >
                 {outcomeLabel(outcome)}
@@ -230,7 +257,7 @@ export function TaskOutcomeDialog({
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Outcome">
             {outcomes.map((outcome) => {
-              const Icon = OUTCOME_ICONS[outcome] ?? Check
+              const Icon = outcomeIcon(outcome)
               const isSelected = selectedOutcome === outcome
               return (
                 <button

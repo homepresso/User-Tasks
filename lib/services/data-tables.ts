@@ -26,6 +26,8 @@ import { auditUnavailable, isAuditMissing } from './data-table-audit'
 import { applyPage, audit, dbError, ilikeTerm, queueDeletion, queueDeletions, syncChange, type Page } from './_shared'
 import { isMissingTagsColumn, selectWithTags, tagsNotApplied, tagsSafeWrite, validTags } from './tags-column'
 import { tagFilterValues } from '@/lib/tags/normalize'
+import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
+import { hasSystemIdColumn, needsRowNumber, reserveRowNumbers } from '@/lib/data-table-row-numbers'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- jsonb columns and row data are free-form */
 
@@ -497,14 +499,11 @@ export async function upsertRows(ctx: ServiceContext, tableId: string, rows: Row
   }
 
   // System cells, as the data grid fills them in.
-  const idColumn = columns.some((col: any) => col?.key === 'id' && col?.type === 'number')
   const dateColumn = columns.some((col: any) => col?.key === 'date_created')
   let nextNumber: number | null = null
-  if (idColumn && prepared.some((row) => !row.row_id && (row.data.id === undefined || row.data.id === null || row.data.id === ''))) {
-    const { data: latest } = await (ctx.supabase as any).from('custom_table_rows')
-      .select('data').eq('table_id', tableId).eq('tenant_id', ctx.tenantId).order('created_at', { ascending: false }).limit(1)
-    nextNumber = (Array.isArray(latest) && latest.length ? Number(latest[0]?.data?.id) || 0 : 0) + 1
-  }
+  const toNumber = hasSystemIdColumn(columns) ? prepared.filter((row) => !row.row_id && needsRowNumber(row.data)).length : 0
+  // Reserved in one statement: inserts at the same moment never share a number.
+  if (toNumber) nextNumber = await reserveRowNumbers(ctx.supabase, tableId, ctx.tenantId, toNumber)
   const today = new Date().toISOString().split('T')[0]
 
   const results: RowWriteResult[] = []
@@ -527,7 +526,7 @@ export async function upsertRows(ctx: ServiceContext, tableId: string, rows: Row
         continue
       }
       const data: Record<string, any> = { ...row.data }
-      if (nextNumber !== null && (data.id === undefined || data.id === null || data.id === '')) data.id = nextNumber++
+      if (nextNumber !== null && needsRowNumber(data)) data.id = nextNumber++
       if (dateColumn && !data.date_created) data.date_created = today
       const { data: inserted, error } = await (ctx.supabase as any).from('custom_table_rows').insert({
         table_id: tableId,
@@ -552,15 +551,27 @@ export async function updateRow(ctx: ServiceContext, tableId: string, rowId: str
   requirePerm(ctx, 'data.manage_rows')
   const table = await loadTable(ctx, tableId, 'id, columns')
   const prepared = prepareCells(Array.isArray(table.columns) ? table.columns : [], cells)
-  const existing = await loadRow(ctx, tableId, rowId)
+  // Not found / not this table's row: refused before anything is written.
+  await loadRow(ctx, tableId, rowId)
   const columns: CellColumn[] = (Array.isArray(table.columns) ? table.columns : []).filter((col: any) => col && (col.key || col.name)).map((col: any) => ({ key: col.key, name: String(col.name ?? col.key) }))
   // Legacy name-keyed cells converge onto canonical keys as the grid does.
-  const data = { ...normalizeRowData(existing.data ?? {}, columns), ...prepared }
-  const { data: updated, error } = await (ctx.supabase as any).from('custom_table_rows')
-    .update({ data, updated_by: ctx.actorId, updated_at: new Date().toISOString() })
-    .eq('id', rowId).eq('table_id', tableId).eq('tenant_id', ctx.tenantId)
-    .select(ROW_COLUMNS).single()
-  if (error || !updated) throw dbError(error, 'Failed to update row')
+  // Merged against the row as it is when written (not as it was read
+  // above): two callers changing different cells at once both keep theirs.
+  let merged
+  try {
+    merged = await mergeRowData(
+      ctx.supabase as any,
+      { tenantId: ctx.tenantId, tableId, rowId },
+      (current) => ({ ...normalizeRowData(current, columns), ...prepared }),
+      { extra: { updated_by: ctx.actorId, updated_at: new Date().toISOString() }, returning: ROW_COLUMNS },
+    )
+  } catch (error) {
+    if (error instanceof RowMergeConflictError) throw ServiceError.conflict(error.message)
+    throw dbError(error as { message?: string }, 'Failed to update row')
+  }
+  if (!merged.found || !merged.row) throw dbError(null, 'Failed to update row')
+  const data = merged.data
+  const updated = merged.row
   await fireTriggers(ctx, tableId, [{ rowId, rowData: data, eventType: 'updated' }])
   return updated
 }

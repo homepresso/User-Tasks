@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils'
 import { Avatar } from '@/components/ui/avatar'
 import { CheckCircle, Clock, PauseCircle, XCircle } from 'lucide-react'
 import { useState } from 'react'
+import { assigneesLabel } from '@/lib/tasks/multi-assignee'
 
 interface Collaborator {
   id: string
@@ -11,6 +12,8 @@ interface Collaborator {
   role: string
   acceptance_status: string
   user: { id: string; display_name: string; avatar_url: string | null; email: string }
+  /** How many collaborators the task has in all (tasks.collaborators lists only the first ones of a big task). */
+  collaborator_total?: number
 }
 
 interface CollaboratorBarProps {
@@ -31,6 +34,8 @@ export function CollaboratorBar({ collaborators, compact }: CollaboratorBarProps
 
   if (!collaborators.length) return null
   const shown = compact ? 3 : 5
+  const total = Math.max(collaborators[0]?.collaborator_total ?? 0, collaborators.length)
+  const names = collaborators.map((c) => c.user?.display_name || c.user?.email || '')
 
   return (
     <div className="relative">
@@ -39,7 +44,7 @@ export function CollaboratorBar({ collaborators, compact }: CollaboratorBarProps
         type="button"
         onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
-        aria-label={`${collaborators.length} collaborators: ${collaborators.map((c) => `${c.user?.display_name || c.user?.email || ''} (${c.acceptance_status})`).join(', ')}`}
+        aria-label={total > collaborators.length ? `${total.toLocaleString('en-US')} collaborators: ${assigneesLabel({ names, total })}` : `${collaborators.length} collaborators: ${collaborators.map((c) => `${c.user?.display_name || c.user?.email || ''} (${c.acceptance_status})`).join(', ')}`}
         className="flex items-center -space-x-1.5 transition-opacity hover:opacity-80"
       >
         {collaborators.slice(0, shown).map((c) => {
@@ -52,18 +57,18 @@ export function CollaboratorBar({ collaborators, compact }: CollaboratorBarProps
             </span>
           )
         })}
-        {collaborators.length > shown && (
+        {total > shown && (
           <span className="num flex size-7 items-center justify-center rounded-full bg-muted text-2xs font-medium text-fg-muted ring-2 ring-panel">
-            +{collaborators.length - shown}
+            +{(total - shown).toLocaleString('en-US')}
           </span>
         )}
       </button>
 
       {/* Expanded list */}
       {expanded && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-64 max-w-[calc(100vw-2rem)] space-y-0.5 rounded-lg bg-elevated p-1.5 shadow-elev-2 max-md:left-0 max-md:right-auto">
+        <div className="absolute right-0 top-full z-50 mt-1 max-h-96 w-64 max-w-[calc(100vw-2rem)] space-y-0.5 overflow-y-auto rounded-lg bg-elevated p-1.5 shadow-elev-2 max-md:left-0 max-md:right-auto">
           <p className="px-2 py-1 text-xs font-medium text-fg-muted">
-            Collaborators <span className="num">({collaborators.length})</span>
+            Collaborators <span className="num">({total.toLocaleString('en-US')})</span>
           </p>
           {collaborators.map((c) => {
             const name = c.user?.display_name || c.user?.email || ''
@@ -83,6 +88,9 @@ export function CollaboratorBar({ collaborators, compact }: CollaboratorBarProps
               </div>
             )
           })}
+          {total > collaborators.length && (
+            <p className="px-2 py-1 text-xs text-fg-muted" data-collaborators-more>and {(total - collaborators.length).toLocaleString('en-US')} more</p>
+          )}
         </div>
       )}
     </div>

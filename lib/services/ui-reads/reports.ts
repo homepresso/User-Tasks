@@ -3,6 +3,7 @@ import { selectWithTags } from '../tags-column'
 import { getDb, hasPerm, type ServiceContext } from '../context'
 import * as analytics from '../report-analytics'
 import { normalizeTaskSummary, summarizeTasks, type TaskSummary } from '@/lib/reports/task-summary'
+import { canRunReportConfig } from '@/lib/mcp/tools/reports'
 
 const isMissingFunction = (error: any) => ['PGRST202', '42883'].includes(String(error?.code ?? '')) || /could not find the function|does not exist/i.test(String(error?.message ?? ''))
 import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
@@ -157,7 +158,9 @@ export const reads = {
         .select(columns)
         .or(visibleTo(ctx))
         .order('updated_at', { ascending: false }))
-      return (data ?? []) as any[]
+      // Only reports this person can run: a shared report on a source their role can't read
+      // (e.g. Workflow runs without workflows.view_runs) would only open to "Couldn't run this report".
+      return ((data ?? []) as any[]).filter((report) => canRunReportConfig(report.config ?? {}, ctx.permissions))
     },
   }),
 

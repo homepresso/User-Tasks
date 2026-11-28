@@ -39,12 +39,14 @@
  * theirs (or a report's).
  */
 
-import { isInManagerChain, loadReportingIndex, type ReportingIndex } from '@/lib/reporting-lines'
+import { isInManagerChain, listReports, loadReportingIndex, type ReportingIndex } from '@/lib/reporting-lines'
 import { isWorkflowManager } from '@/lib/workflow-grants'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped client rows */
 
 export const COMPLETE_ANY_PERMISSION = 'tasks.complete_any'
+/** Collaborators loadTaskActorFacts lists (the actor's own row and their reports are looked up past it). */
+export const ASSIGNEE_FACTS_LIMIT = 1000
 export const ON_BEHALF_NOTE_MAX = 2000
 
 export interface AuthzTask {
@@ -235,19 +237,26 @@ export function decideTaskAction(input: {
 /** Load the facts decideTaskAction needs (tenant-filtered reads). */
 export async function loadTaskActorFacts(db: any, task: AuthzTask, actorId: string | null, options: { index?: ReportingIndex; loadIndex?: () => Promise<ReportingIndex>; workflowManagerOf?: boolean } = {}): Promise<TaskActorFacts> {
   const tenantId = String(task.tenant_id)
-  const { data: collaborators } = await db
-    .from('task_assignees')
-    .select('user_id')
-    .eq('tenant_id', tenantId)
-    .eq('task_id', task.id)
+  // A task given to everyone in a large workspace has thousands of
+  // collaborators: the list read stops at ASSIGNEE_FACTS_LIMIT (and the data
+  // API's max_rows), so the actor's own row is looked up directly.
+  const [{ data: collaborators }, own] = await Promise.all([
+    db.from('task_assignees').select('user_id').eq('tenant_id', tenantId).eq('task_id', task.id).limit(ASSIGNEE_FACTS_LIMIT),
+    actorId && actorId !== String(task.assignee_id ?? '')
+      ? db.from('task_assignees').select('user_id').eq('tenant_id', tenantId).eq('task_id', task.id).eq('user_id', actorId).limit(1)
+      : Promise.resolve({ data: [] }),
+  ])
+  const collaboratorIds = ((collaborators ?? []) as any[]).map((row) => String(row.user_id ?? '')).filter(Boolean)
+  const truncated = collaboratorIds.length >= ASSIGNEE_FACTS_LIMIT
+  const ownRow = ((own?.data ?? []) as any[]).length > 0
   const assigneeIds = Array.from(new Set([
     ...(task.assignee_id ? [String(task.assignee_id)] : []),
-    ...((collaborators ?? []) as any[]).map((row) => String(row.user_id ?? '')).filter(Boolean),
+    ...collaboratorIds,
   ]))
 
   if (!actorId) return { isAssignee: false, isTeamMember: false, assigneeIds, managedAssigneeId: null }
 
-  const isAssignee = assigneeIds.includes(actorId)
+  const isAssignee = assigneeIds.includes(actorId) || ownRow
   let isTeamMember = false
   if (!isAssignee && task.assigned_team_id && !task.assignee_id) {
     const { data: member } = await db
@@ -263,6 +272,14 @@ export async function loadTaskActorFacts(db: any, task: AuthzTask, actorId: stri
   if (!isAssignee && !isTeamMember && assigneeIds.length) {
     const index = options.index ?? (options.loadIndex ? await options.loadIndex() : await loadReportingIndex(db, tenantId))
     managedAssigneeId = assigneeIds.find((id) => isInManagerChain(index, actorId, id)) ?? null
+    if (!managedAssigneeId && truncated) {
+      // Past the list read: is one of the actor's reports on the task?
+      const reports = listReports(index, actorId, { indirect: true }).map((r) => r.user_id)
+      for (let i = 0; i < reports.length && !managedAssigneeId; i += 200) {
+        const { data } = await db.from('task_assignees').select('user_id').eq('tenant_id', tenantId).eq('task_id', task.id).in('user_id', reports.slice(i, i + 200)).limit(1)
+        managedAssigneeId = ((data ?? []) as any[])[0]?.user_id ? String((data as any[])[0].user_id) : null
+      }
+    }
   }
   let workflowManager = false
   if (!isAssignee && !isTeamMember && !managedAssigneeId) {
@@ -547,15 +564,78 @@ export async function findTaskViewerGrant(db: any, tenantId: string, userId: str
   }
 }
 
+/* ── TASK VISIBILITY: who may SEE a task ───────────────────────────────────
+ *
+ * The one read rule, enforced twice with the same branches: in the database
+ * (RLS tasks_select and the task child tables, task_view_access,
+ * task_visible_ids — supabase/migrations/20270202110000_task_read_scope.sql)
+ * and in the app (canViewTask below; filterVisibleTaskIds for service-role
+ * reads made on someone's behalf). A person sees a task of a workspace they
+ * are an active member of when any of these holds:
+ *   1. task oversight there: tasks.view_all, tasks.manage_queue or
+ *      tasks.complete_any (Owner / Admin / Manager by default). A workspace
+ *      that wants everyone to see every task gives its Member role
+ *      tasks.view_all — there is no other "open" mode;
+ *   2. they are its assignee or its assigner;
+ *   3. they are in the manager chain of its assignee or a collaborator;
+ *   4. they are a collaborator;
+ *   5. they are a member of its assigned team (claimed or not);
+ *   6. they were invited to view it (task_viewers; a parent's invite with
+ *      include_subtasks counts);
+ *   7. they manage its workflow (explicit Edit grant, lib/workflow-grants);
+ *   8. one of its parent tasks (5 levels) is visible to them by 1–7.
+ * Everyone who may action a task (decideTaskAction) can therefore see it. A
+ * peer — same workspace, none of the above — cannot. Unassigned tasks are
+ * seen by oversight holders, workflow managers and the assigner.
+ * Credentials with no person behind them (tenant API keys, the engine) are
+ * bounded by their permissions, not by this rule.
+ */
+
+export const TASK_OVERSIGHT_PERMISSIONS = ['tasks.view_all', 'tasks.manage_queue', COMPLETE_ANY_PERMISSION] as const
+
+/** Branch 1: holds task oversight (permissions null = an unrestricted internal context). */
+export function hasTaskOversight(permissions: ReadonlySet<string> | null): boolean {
+  return TASK_OVERSIGHT_PERMISSIONS.some((p) => hasPermission(permissions, p))
+}
+
 /**
- * Read access to a task: anyone who can reach it (canReachTask — assignee,
- * collaborator, team member, the assignee's managers, a manager of the
- * workflow, the assigner, tasks.view_all, or the parent of a subtask they
- * can reach) or an invited viewer. Reads only — writes keep canReachTask.
+ * Read access to a task (TASK VISIBILITY above): anyone who can reach it
+ * (canReachTask — assignee, collaborator, the assignee's managers, a manager
+ * of the workflow, the assigner, tasks.view_all, or the parent of a subtask
+ * they can reach), task oversight, a member of its assigned team, or an
+ * invited viewer. Reads only — writes keep canReachTask.
  */
 export async function canViewTask(db: any, params: { tenantId: string; taskId: string; actorId: string | null; permissions: ReadonlySet<string> | null }): Promise<boolean> {
+  if (hasTaskOversight(params.permissions)) return true
   if (await canReachTask(db, params)) return true
+  if (params.actorId && await isAssignedTeamMember(db, params.tenantId, params.actorId, params.taskId)) return true
   return Boolean(await findTaskViewerGrant(db, params.tenantId, params.actorId, params.taskId))
+}
+
+/** Branch 5: a member of the task's assigned team, whether or not someone has claimed it. */
+async function isAssignedTeamMember(db: any, tenantId: string, userId: string, taskId: string): Promise<boolean> {
+  const { data: task } = await db.from('tasks').select('assigned_team_id')
+    .eq('id', taskId).eq('tenant_id', tenantId).is('deleted_at', null).maybeSingle()
+  if (!task?.assigned_team_id) return false
+  const { data: member } = await db.from('user_teams').select('user_id')
+    .eq('team_id', task.assigned_team_id).eq('user_id', userId).maybeSingle()
+  return Boolean(member)
+}
+
+/**
+ * The ids among `taskIds` this person may see (TASK VISIBILITY), for reads
+ * made with the service role on their behalf (user-bound API keys, MCP).
+ * Oversight holders see them all; without a person (`userId` null) the
+ * caller's permissions decide, so the ids come back unchanged. One
+ * set-based query (task_visible_ids); fails closed.
+ */
+export async function filterVisibleTaskIds(db: any, params: { userId: string | null; permissions: ReadonlySet<string> | null; taskIds: string[] }): Promise<Set<string>> {
+  const ids = [...new Set(params.taskIds.filter(Boolean).map(String))]
+  if (!ids.length) return new Set()
+  if (!params.userId || hasTaskOversight(params.permissions)) return new Set(ids)
+  const { data, error } = await db.rpc('task_visible_ids', { p_user_id: params.userId, p_task_ids: ids })
+  if (error || !Array.isArray(data)) return new Set()
+  return new Set((data as unknown[]).map((row) => String(typeof row === 'object' && row !== null ? Object.values(row)[0] : row)))
 }
 
 /** Who may invite viewers to a task and remove them. */

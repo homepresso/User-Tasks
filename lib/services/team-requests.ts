@@ -17,6 +17,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- team_requests is not in the generated Database types */
 
+import { isStrictIsoTimestamp } from '@/lib/zod-datetime'
 import { z } from 'zod'
 import { ilikeOrFilter } from '@/lib/utils'
 import {
@@ -123,7 +124,7 @@ export function encodeCursor(row: { created_at: string; id: string }): string {
 export function decodeCursor(cursor: string): { createdAt: string; id: string } {
   try {
     const [createdAt, id] = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
-    if (typeof createdAt === 'string' && !Number.isNaN(Date.parse(createdAt)) && typeof id === 'string' && UUID.test(id)) return { createdAt, id }
+    if (isStrictIsoTimestamp(createdAt) && typeof id === 'string' && UUID.test(id)) return { createdAt, id }
   } catch { /* invalid below */ }
   throw ServiceError.validation('Invalid page cursor')
 }

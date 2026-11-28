@@ -3,9 +3,11 @@ import { isoDateTime } from '@/lib/zod-datetime'
 import { QUEUE_PRIORITIES, type QueuePriority } from '@/lib/tasks/queue-rules'
 import { getDb, hasPerm, ServiceError, type ServiceContext } from '../context'
 import * as tasksService from '../tasks'
+import { serviceRoleClient } from '../_shared'
 import { enrichTrackerTasks, searchTrackerTasks, TRACKER_TASK_SELECT } from '../task-tracker'
 import { withUnread } from '../task-reads'
 import { activeMemberUsers, check, defineRead, id, NO_ARGS, type UiRead } from './define'
+import { getTaskRuleProgress } from '../task-rules'
 import { CLAIM_CANDIDATE_ROLE, displayStatus, matchesStatusFilter, QUEUED_STATUS, queueActionFor, queuedFirst, storedStatusesFor } from '@/lib/tasks/unified-list'
 import { invalidTaskStatusMessage } from '@/lib/tasks/status-filter'
 
@@ -67,8 +69,31 @@ function embeddedTask(row: any, key: string): TaskRef | null {
   return t ? { id: t.id, title: t.title, status: t.status } : null
 }
 
+/** Shown for a blocker the caller may not open (task visibility rule: RLS hides its row). */
+export const HIDDEN_BLOCKER_TITLE = "A task you can't open"
+
+/**
+ * Blockers of a task the caller can see whose own row RLS hides (the task
+ * visibility rule, 20270202110000): the dependency still holds, so they are
+ * listed — status only, no title — instead of silently dropped. The rows come
+ * from the caller's RLS read of task_dependencies (visible only when the
+ * task itself is), so only those blocker ids are looked up.
+ */
+async function withHiddenBlockers(ctx: ServiceContext, rows: any[]): Promise<TaskRef[]> {
+  const visible = rows.map((r) => embeddedTask(r, 'blocker')).filter(Boolean) as TaskRef[]
+  const hidden = rows.filter((r) => !embeddedTask(r, 'blocker') && r.depends_on_task_id).map((r) => String(r.depends_on_task_id))
+  if (!hidden.length) return visible
+  const admin = await serviceRoleClient(ctx) as any
+  let query = admin.from('tasks').select('id, status').in('id', hidden).is('deleted_at', null)
+  if (ctx.tenantId) query = query.eq('tenant_id', ctx.tenantId)
+  const { data } = await query
+  return [...visible, ...((data ?? []) as any[]).map((t) => ({ id: String(t.id), title: HIDDEN_BLOCKER_TITLE, status: String(t.status) }))]
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MINE_LIMIT = 250
+/** Collaborators tasks.collaborators lists (plus the caller's own row). */
+const COLLABORATORS_SHOWN = 50
 
 /** The teams the user belongs to (user_teams, plus the legacy users.team_id), in this workspace when one is set. */
 async function myTeamIds(db: any, userId: string, tenantId: string | null): Promise<string[]> {
@@ -276,16 +301,32 @@ export const reads = {
     },
   }),
 
+  /** The task rule's state in plain words, counts and who it waits on (lib/services/task-rules.ts); null when it has none. */
+  'tasks.ruleProgress': defineRead({
+    args: z.object({ taskId: id }),
+    perm: TASK_VIEW,
+    run: (ctx, { taskId }) => getTaskRuleProgress(ctx, taskId),
+  }),
+
   'tasks.collaborators': defineRead({
     args: z.object({ taskId: id }),
     perm: TASK_VIEW,
+    // Bounded: a task given to everyone has thousands of collaborators. The
+    // first COLLABORATORS_SHOWN, the caller's own row wherever it is, and on
+    // each row `collaborator_total` (how many there are in all).
     run: async (ctx, { taskId }) => {
-      const { data } = await (getDb(ctx) as any)
-        .from('task_assignees')
-        .select('*, user:users(id, display_name, avatar_url, email)')
-        .eq('task_id', taskId)
-        .order('created_at')
-      return (data ?? []) as any[]
+      const db = getDb(ctx) as any
+      const [{ data }, { count }, mineResult] = await Promise.all([
+        db.from('task_assignees').select('*, user:users(id, display_name, avatar_url, email)').eq('task_id', taskId).order('created_at').order('id').limit(COLLABORATORS_SHOWN),
+        db.from('task_assignees').select('id', { count: 'exact', head: true }).eq('task_id', taskId),
+        ctx.actorId
+          ? db.from('task_assignees').select('*, user:users(id, display_name, avatar_url, email)').eq('task_id', taskId).eq('user_id', ctx.actorId).limit(1)
+          : Promise.resolve({ data: [] }),
+      ])
+      const rows = (data ?? []) as any[]
+      for (const own of (mineResult.data ?? []) as any[]) if (!rows.some((r) => r.id === own.id)) rows.push(own)
+      const total = Math.max(count ?? 0, rows.length)
+      return rows.map((r) => ({ ...r, collaborator_total: total }))
     },
   }),
 
@@ -320,7 +361,7 @@ export const reads = {
           .eq('depends_on_task_id', taskId),
       ])
       return {
-        blockedBy: ((up ?? []) as any[]).map((r) => embeddedTask(r, 'blocker')).filter(Boolean) as TaskRef[],
+        blockedBy: await withHiddenBlockers(ctx, (up ?? []) as any[]),
         blocks: ((down ?? []) as any[]).map((r) => embeddedTask(r, 'blocked')).filter(Boolean) as TaskRef[],
       }
     },
@@ -333,11 +374,10 @@ export const reads = {
     run: async (ctx, { taskId }) => {
       const { data } = await (getDb(ctx) as any)
         .from('task_dependencies')
-        .select('blocker:tasks!task_dependencies_depends_on_task_id_fkey(id, title, status)')
+        .select('depends_on_task_id, blocker:tasks!task_dependencies_depends_on_task_id_fkey(id, title, status)')
         .eq('task_id', taskId)
-      return ((data ?? []) as any[])
-        .map((r) => embeddedTask(r, 'blocker'))
-        .filter((t): t is TaskRef => !!t && !['completed', 'cancelled'].includes(t.status))
+      return (await withHiddenBlockers(ctx, (data ?? []) as any[]))
+        .filter((t) => !['completed', 'cancelled'].includes(t.status))
         .map((t) => ({ id: t.id, title: t.title }))
     },
   }),
@@ -637,12 +677,18 @@ export const reads = {
       const has = (key: string) => ctx.permissions === null || ctx.permissions.has(key)
       const [access, assigneesResult, membershipResult] = await Promise.all([
         describeTaskAccess(db, { tenantId, taskId, actorId, permissions: ctx.permissions }),
-        db.from('task_assignees').select('user_id, acceptance_status').eq('tenant_id', tenantId).eq('task_id', taskId),
+        // My row and how many people are on it (a task given to everyone has thousands).
+        Promise.all([
+          db.from('task_assignees').select('user_id, acceptance_status').eq('tenant_id', tenantId).eq('task_id', taskId).eq('user_id', actorId).limit(1),
+          db.from('task_assignees').select('user_id').eq('tenant_id', tenantId).eq('task_id', taskId).limit(2),
+          db.from('task_assignees').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('task_id', taskId),
+        ]).then(([mineRows, someRows, counted]: any[]) => ({ data: [...(mineRows.data ?? []), ...(someRows.data ?? [])], total: counted.count ?? 0 })),
         db.from('user_memberships').select('manager_user_id').eq('tenant_id', tenantId).eq('user_id', actorId).eq('is_active', true).maybeSingle(),
       ])
       const assignees = (assigneesResult.data ?? []) as Array<{ user_id: string; acceptance_status: string | null }>
       const mine = assignees.find((row) => String(row.user_id) === actorId) ?? null
       const participants = new Set([...(task.assignee_id ? [String(task.assignee_id)] : []), ...assignees.map((row) => String(row.user_id))])
+      const participantCount = Math.max(participants.size, (assigneesResult as any).total + (task.assignee_id && !assignees.some((r) => String(r.user_id) === String(task.assignee_id)) ? 1 : 0))
       const managerId = membershipResult.data?.manager_user_id ? String(membershipResult.data.manager_user_id) : null
       let manager: { id: string; name: string } | null = null
       if (managerId) {
@@ -655,7 +701,7 @@ export const reads = {
         canViewRuns: has('workflows.view_runs'),
         mode: access?.mode ?? null,
         collaborator: mine ? { acceptance_status: mine.acceptance_status ?? null } : null,
-        participantCount: participants.size,
+        participantCount,
         manager,
       })
     },

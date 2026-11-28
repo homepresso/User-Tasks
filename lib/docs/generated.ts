@@ -286,6 +286,24 @@ export function connectorReferenceBlocks(): DocBlock[] {
   return blocks
 }
 
+/** `::connector-actions <key>`: every action of one connector — request, risk, inputs and outputs. */
+export function connectorActionBlocks(key?: string): DocBlock[] {
+  const connector = CONNECTOR_CATALOG.find((c) => c.key === key)
+  if (!connector) return [{ kind: 'paragraph', text: `Unknown connector ${key ?? ''}.` }]
+  const risk = { read: 'Read', write: 'Write', destructive: '**Destructive**' } as const
+  return [{
+    kind: 'table',
+    head: ['Action', 'Request', 'Risk', 'Inputs (* required)', 'Outputs'],
+    rows: connector.referenceTemplates.map((t) => [
+      `**${t.name}**: ${t.description}`,
+      code(`${t.method} ${t.pathTemplate}`),
+      t.risk ? risk[t.risk] : '',
+      t.inputs.map((i) => `${code(i.name)}${i.required ? '*' : ''}`).join(', ') || '(none)',
+      t.outputs.map((o) => code(o.name)).join(', ') || '(provider response)',
+    ]),
+  }]
+}
+
 /* ── Report sources and agent tools ── */
 
 export function reportSourceBlocks(): DocBlock[] {
@@ -564,6 +582,7 @@ export const GENERATED_DIRECTIVES: Record<string, (args: string[]) => DocBlock[]
   'cli-commands': () => cliCommandReferenceBlocks(),
   'api-endpoints': () => apiEndpointBlocks(),
   connectors: () => connectorReferenceBlocks(),
+  'connector-actions': ([key]) => connectorActionBlocks(key),
   'report-sources': () => reportSourceBlocks(),
   'agent-tools': () => agentToolBlocks(),
   'env-vars': () => envVarReferenceBlocks(),

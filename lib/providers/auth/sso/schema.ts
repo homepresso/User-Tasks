@@ -117,8 +117,13 @@ export const SamlIdpSchema = z.object({
   wantAssertionsSigned: z.boolean().default(true),
   /** The Response envelope must be signed too (default false). */
   wantAuthnResponseSigned: z.boolean().default(false),
-  /** Accept unsolicited (IdP-initiated) responses (default true). */
-  allowIdpInitiated: z.boolean().default(true),
+  /**
+   * Accept unsolicited (IdP-initiated) responses. Opt-in: connections saved
+   * through the settings get an explicit false when new; a connection without
+   * the key predates the change and keeps the old default (on) —
+   * ./idp-initiated.ts.
+   */
+  allowIdpInitiated: z.boolean().optional(),
   acceptedClockSkewMs: z.number().int().min(0).max(600_000).default(60_000),
   identifierFormat: z.string().optional(),
   /** Attribute names; presets set the usual ones. NameID is used for email when it is one. */

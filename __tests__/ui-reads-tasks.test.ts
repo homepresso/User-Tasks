@@ -4,6 +4,13 @@
  * asserted by id / toMatchObject.
  */
 import { describe, expect, it, vi } from 'vitest'
+
+const hoisted = vi.hoisted(() => ({ admin: null as any }))
+vi.mock('@/lib/services/_shared', async (orig) => {
+  const actual = await orig() as any
+  return { ...actual, serviceRoleClient: async (ctx: any) => hoisted.admin ?? actual.serviceRoleClient(ctx) }
+})
+
 import { runUiRead } from '@/lib/services/ui-reads'
 import type { ServiceContext } from '@/lib/services/context'
 import { createMemorySupabase } from './fixtures/supabase-memory'
@@ -196,6 +203,21 @@ describe('task detail reads', () => {
     })
     expect(await runUiRead(ctx(memory(seed()), VIEW), { name: 'tasks.openBlockers', args: { taskId: 't1' } }))
       .toEqual({ ok: true, data: [{ id: 't3', title: 'Other org' }] })
+  })
+
+  it('a blocker the caller may not open (RLS hides its row) is still listed, by status, without its title', async () => {
+    const data = seed()
+    // t7 is Bob's: the caller's RLS read embeds no blocker row for it.
+    data.task_dependencies.push({ task_id: 't1', depends_on_task_id: 't7', blocker: null } as any)
+    hoisted.admin = memory(seed())
+    try {
+      const deps = await runUiRead(ctx(memory(data), VIEW), { name: 'tasks.dependencies', args: { taskId: 't1' } }) as any
+      expect(deps.data.blockedBy).toContainEqual({ id: 't7', title: "A task you can't open", status: 'todo' })
+      expect(await runUiRead(ctx(memory(data), VIEW), { name: 'tasks.openBlockers', args: { taskId: 't1' } }))
+        .toEqual({ ok: true, data: [{ id: 't3', title: 'Other org' }, { id: 't7', title: "A task you can't open" }] })
+    } finally {
+      hoisted.admin = null
+    }
   })
 
   it('dependency candidates (task oversight): open, not the task itself, newest first, searchable', async () => {

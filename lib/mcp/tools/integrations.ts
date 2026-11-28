@@ -414,13 +414,18 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     return { deleted: true, object_id: args.object_id, deleted_reference_count: result.deleted_reference_count }
   }))
 
-  server.tool('integrations_execute_reference', 'Execute an integration API reference', {
+  server.tool('integrations_execute_reference', 'Execute an integration API reference. A destructive reference (deletes, terminates, changes access or writes secrets) runs only with confirm: true — confirm with the user first.', {
     reference_id: z.string().describe('Integration reference ID'),
     inputs: z.record(z.string(), z.any()).optional().describe('Input parameters'),
     capture_schema: z.boolean().optional().describe("Fold a successful response into the reference's response model (what the workflow data picker browses) and return it"),
+    confirm: z.boolean().optional().describe('Required (true) to run a destructive reference; ignored for others'),
   }, async (args) => {
     try {
-      const result: Record<string, any> = await references.executeReference(writeCtx(), args.reference_id, args.inputs ?? {}, { captureSchema: args.capture_schema === true })
+      const result: Record<string, any> = await references.executeReference(writeCtx(), args.reference_id, args.inputs ?? {}, {
+        captureSchema: args.capture_schema === true,
+        requireConfirmationForDestructive: true,
+        confirm: args.confirm === true,
+      })
       return mcpOk({ status: result.status, data: result.data, ...(result.response_schema ? { response_schema: result.response_schema } : {}) })
     } catch (err) {
       const message = messageOf(err, 'unknown error')

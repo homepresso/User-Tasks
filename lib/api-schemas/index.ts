@@ -41,6 +41,7 @@ import { workspaceAddressEndpoints, workspaceEmbeddingEndpoints } from './worksp
 import { taskCompletionEndpoints } from './task-completion'
 import { formSignInPageEndpoints } from './form-sign-in-page'
 import { workspaceSsoEndpoints } from './workspace-sso'
+import { workspaceDomainsEndpoints } from './workspace-domains'
 import { documentOcrEndpoints } from './document-ocr'
 import { querySettingsEndpoints } from './query-settings'
 import { instanceAdminEndpoints } from './instance-admin'
@@ -85,6 +86,7 @@ export const API_ENDPOINTS: readonly EndpointDef[] = [
   ...taskCompletionEndpoints,
   ...formSignInPageEndpoints,
   ...workspaceSsoEndpoints,
+  ...workspaceDomainsEndpoints,
   ...documentOcrEndpoints,
   ...querySettingsEndpoints,
   ...apiKeyEndpoints,

@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getCachedUser } from '@/lib/supabase/server'
 import { joinInvitedTenant } from '@/lib/providers/auth/provisioning'
 import { getAuthProvider } from '@/lib/providers/auth'
+import { readCappedBody } from '@/lib/api/body-limit'
 
 export async function POST(request: NextRequest) {
   try {
-    const { slug, inviteToken } = await request.json()
+    // { slug, inviteToken }: read with a cap (parsed before the session check).
+    const raw = await readCappedBody(request, 16 * 1024)
+    if (!raw.ok) return NextResponse.json({ error: 'Invalid request' }, { status: raw.reason === 'too_large' ? 413 : 400 })
+    const { slug, inviteToken } = JSON.parse(raw.text || '{}') ?? {}
 
     if (!slug || typeof slug !== 'string' || slug.length > 100) {
       return NextResponse.json({ error: 'Invalid request' }, { status: 400 })

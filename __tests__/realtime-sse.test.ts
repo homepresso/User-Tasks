@@ -295,6 +295,32 @@ describe('SSE stream', () => {
     await reader.cancel()
   })
 
+  it('a client that left before the stream was created leaves nothing behind (no listener, timer or open-stream count)', async () => {
+    const { createRealtimeStream } = await import('@/lib/realtime/stream')
+    const hub = new FakeHub()
+    const gone = new AbortController()
+    gone.abort()
+    const onClose = vi.fn()
+    const refreshAudience = vi.fn(async () => audience)
+    createRealtimeStream({ hub, subscriptions: [sub('tasks||*')], audience, maxMs: 60_000, signal: gone.signal, onClose, refreshAudience, audienceRefreshMs: 1_000 })
+    // The request was already aborted while the route authorised it: nobody will ever read or cancel the stream.
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(hub.listeners.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(refreshAudience).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a stream whose setup throws releases its open-stream count', async () => {
+    const { createRealtimeStream } = await import('@/lib/realtime/stream')
+    const hub = new FakeHub()
+    vi.spyOn(hub, 'replaySince').mockImplementation(() => { throw new Error('buffer gone') })
+    const onClose = vi.fn()
+    expect(() => createRealtimeStream({ hub, subscriptions: [sub('tasks||*')], audience, maxMs: 60_000, lastEventId: 5, onClose })).toThrow('buffer gone')
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('closes with fatal when the session can no longer be read', async () => {
     const refreshAudience = vi.fn(async () => { throw new Error('JWT expired') })
     const { reader, onClose } = await open({ refreshAudience, audienceRefreshMs: 1_000 })
@@ -537,5 +563,14 @@ describe('GET /api/internal/realtime', () => {
     open[0].abort()
     expect((await route.GET(req('s=tasks%7C%7C*').request)).status).toBe(200)
     for (const a of open) a.abort()
+  })
+
+  it('caps a burst of streams opened at the same moment too (2026-11-28 review)', async () => {
+    const { route } = await loadRoute({ actorId: ME })
+    const requests = Array.from({ length: 20 }, () => req('s=tasks%7C%7C*'))
+    const statuses = (await Promise.all(requests.map((r) => route.GET(r.request)))).map((res) => res.status)
+    expect(statuses.filter((s) => s === 200)).toHaveLength(12)
+    expect(statuses.filter((s) => s === 429)).toHaveLength(8)
+    for (const r of requests) r.abort.abort()
   })
 })

@@ -861,7 +861,7 @@ Have a paper version of the form, or a sketch of the process? Attach it in the A
 
 1. Read the workflow in the builder. Ask the Agent *Explain what this workflow does* or *Check this workflow for problems*.
 2. Select **Save & test** and run a test case (see [step 8 of the approval tutorial](/docs/tutorials/approval-workflow#8-save--test)).
-3. When you are happy, select **Publish**. The Agent never publishes, runs or deletes anything.
+3. When you are happy, select **Publish**. The Agent never deletes anything, and it never publishes or switches on a workflow with a schedule or an event trigger like this one. (For a manual workflow it can [publish and start a run](/docs/ai-assistants/using#publish-and-run-a-workflow) when you ask, after you confirm.)
 
 ## 7. When a test fails
 

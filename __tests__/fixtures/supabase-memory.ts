@@ -12,6 +12,14 @@
 type Row = Record<string, any>
 type Filter = (row: Row) => boolean
 
+
+/** jsonb @> containment. */
+function jsonContains(have: unknown, want: unknown): boolean {
+  if (Array.isArray(want)) return Array.isArray(have) && want.every((w) => have.some((h) => jsonContains(h, w)))
+  if (want && typeof want === 'object') return !!have && typeof have === 'object' && Object.entries(want as Record<string, unknown>).every(([k, v]) => jsonContains((have as Record<string, unknown>)[k], v))
+  return have === want
+}
+
 export interface MemoryCall { table: string; op: string; payload?: unknown }
 
 export function createMemorySupabase(seed: Record<string, Row[]> = {}, options: { uuids?: boolean } = {}) {
@@ -133,7 +141,15 @@ export function createMemorySupabase(seed: Record<string, Row[]> = {}, options: 
         return api
       },
       /** Array column contains every value (PostgREST `cs`). */
-      contains(field: string, values: unknown[]) { state.filters.push((row) => Array.isArray(row[field]) && values.every((v) => row[field].includes(v))); return api },
+      // A string value is JSON (jsonb @>, as PostgREST reads it for a jsonb column).
+      contains(field: string, values: unknown) {
+        if (typeof values === 'string') {
+          const want = JSON.parse(values)
+          state.filters.push((row) => jsonContains(row[field], want))
+          return api
+        }
+        state.filters.push((row) => Array.isArray(row[field]) && (values as unknown[]).every((v) => row[field].includes(v))); return api
+      },
       /** Array column shares a value with `values` (PostgREST `ov`). */
       overlaps(field: string, values: unknown[]) { state.filters.push((row) => Array.isArray(row[field]) && values.some((v) => row[field].includes(v))); return api },
       /** not(field, 'is', null) / not(field, 'eq', value). */

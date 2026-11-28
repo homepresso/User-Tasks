@@ -23,6 +23,7 @@ function fakeDb(tables: Record<string, Row[]>) {
       select: () => q,
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q },
       is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return q },
+      neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return q },
       order: () => q,
       limit: () => q,
       update: (v: Row) => { op = 'update'; values = v; return q },

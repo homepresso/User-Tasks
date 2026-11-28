@@ -52,7 +52,7 @@ async function taskForAgent(runtime: AgentToolRuntime, taskId: string) {
   }
   const { data: task } = await db
     .from('tasks')
-    .select(`id, status, completed_at, assignee_id, event_id, ${QUEUE_TASK_COLUMNS}`)
+    .select(`id, status, completed_at, assignee_id, event_id, allow_reassign, allow_escalate, ${QUEUE_TASK_COLUMNS}`)
     .eq('id', taskId)
     .eq('tenant_id', tenantId)
     .is('deleted_at', null)
@@ -170,6 +170,10 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
       const reason = str(args.reason)
       if (!target) throw new AgentToolError(`${action === 'escalate_task' ? 'escalate_to' : 'redirect_to'} is required`)
       const task = await taskForAgent(runtime, taskId)
+      // The step's own rules, as the task screen and REST apply them.
+      if (task.status === 'completed' || task.status === 'cancelled') throw new AgentToolError('This task is already closed', 409)
+      if (action === 'redirect_task' && task.allow_reassign !== true) throw new AgentToolError('Redirect is not enabled for this task', 403)
+      if (action === 'escalate_task' && task.allow_escalate === false) throw new AgentToolError('Escalation is not enabled for this task', 403)
       await requireTenantMember(runtime, target, 'The new assignee')
       // The new assignee's queue rules: Queued (pending) or added (accepted).
       const acceptance = await acceptanceForAssignee(db, target,

@@ -24,6 +24,10 @@ import { INFOPATH_IMPORT_PAGE } from './content/infopath-import'
 import { NINTEX_IMPORT_PAGE } from './content/nintex-import'
 import { PDF_IMPORT_PAGE } from './content/pdf-import'
 import { INTEGRATION_PAGES } from './content/integrations'
+import { GITHUB_CONNECTOR_PAGE } from './content/connector-github'
+import { AZURE_CONNECTOR_PAGE } from './content/azure-connector'
+import { AWS_CONNECTOR_PAGE } from './content/connector-aws'
+import { GCP_CONNECTOR_PAGE } from './content/connector-gcp'
 import { BUILDING_BLOCK_PAGES } from './content/building-blocks'
 import { GOVERNANCE_PAGES } from './content/governance'
 import { AI_ASSISTANT_PAGES } from './content/ai-assistants'
@@ -53,12 +57,16 @@ const SOURCES: Array<[DocPageDef | DocPageDef[], string]> = [
   [INFOPATH_IMPORT_PAGE, `${CONTENT}/infopath-import.ts`],
   [NINTEX_IMPORT_PAGE, `${CONTENT}/nintex-import.ts`],
   [PDF_IMPORT_PAGE, `${CONTENT}/pdf-import.ts`],
+  [GITHUB_CONNECTOR_PAGE, `${CONTENT}/connector-github.ts`],
+  [AWS_CONNECTOR_PAGE, `${CONTENT}/connector-aws.ts`],
+  [GCP_CONNECTOR_PAGE, `${CONTENT}/connector-gcp.ts`],
   [GETTING_STARTED_PAGES, `${CONTENT}/getting-started.ts`],
   [WORKFLOW_PAGES, `${CONTENT}/workflows.ts`],
   [DOCUMENT_PAGES, `${CONTENT}/documents.ts`],
   [MEDIA_PAGES, `${CONTENT}/media.ts`],
   [TASK_PAGES, `${CONTENT}/tasks.ts`],
   [INTEGRATION_PAGES, `${CONTENT}/integrations.ts`],
+  [AZURE_CONNECTOR_PAGE, `${CONTENT}/azure-connector.ts`],
   [BUILDING_BLOCK_PAGES, `${CONTENT}/building-blocks.ts`],
   [GOVERNANCE_PAGES, `${CONTENT}/governance.ts`],
   [AI_ASSISTANT_PAGES, `${CONTENT}/ai-assistants.ts`],

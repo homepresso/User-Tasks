@@ -3703,7 +3703,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "file_base64",
           "type": "string",
           "required": true,
-          "description": "The file, base64: .csv, .tsv or .xlsx, at most 10 MB and 50,000 data rows. A JSON body is capped at API_MAX_BODY_BYTES (default 5 MiB; hosted instances about 4.5 MB): send larger files as multipart/form-data, in the `file` field."
+          "description": "The file, base64: .csv, .tsv or .xlsx, at most 25 MB and 50,000 data rows. A JSON body is capped at API_MAX_BODY_BYTES (default 5 MiB; hosted instances about 4.5 MB): send larger files as multipart/form-data, in the `file` field."
         },
         {
           "name": "file_name",
@@ -12203,6 +12203,88 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "paginated": false,
     "envelope": true,
     "destructive": false
+  },
+  {
+    "operationId": "listWorkspaceDomains",
+    "method": "GET",
+    "path": "/workspace/domains",
+    "resource": "workspace-domains",
+    "verb": "list",
+    "summary": "List the workspace's email domains and their verification state",
+    "permission": "settings.view",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "listKey": "domains",
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "addWorkspaceDomain",
+    "method": "POST",
+    "path": "/workspace/domains",
+    "resource": "workspace-domains",
+    "verb": "add",
+    "summary": "Claim an email domain (verification pending until its TXT record is published)",
+    "permission": "settings.edit",
+    "positional": [],
+    "bodyPositional": [
+      "domain"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "domain",
+          "type": "string",
+          "required": true,
+          "description": "e.g. acme.com"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "verifyWorkspaceDomain",
+    "method": "POST",
+    "path": "/workspace/domains/{id}/verify",
+    "resource": "workspace-domains",
+    "verb": "verify",
+    "summary": "Check the domain's TXT record now; verified when it carries this workspace's value",
+    "permission": "settings.edit",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "removeWorkspaceDomain",
+    "method": "DELETE",
+    "path": "/workspace/domains/{id}",
+    "resource": "workspace-domains",
+    "verb": "remove",
+    "summary": "Remove a claimed or verified domain",
+    "permission": "settings.edit",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
   },
   {
     "operationId": "getDocumentOcr",

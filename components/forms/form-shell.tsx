@@ -161,7 +161,7 @@ export function FormButtonBar({ buttons, placement = 'right', sticky = false, va
   if (!shown.length) return null
   return (
     <div
-      className={cn('mt-5 flex flex-wrap gap-2', placement === 'left' && 'justify-start', placement === 'right' && 'justify-end', placement === 'full' && 'flex-col sm:flex-row', sticky && 'sticky bottom-0 z-10 -mx-1 border-t border-border bg-card px-1 py-3')}
+      className={cn('mt-5 flex flex-wrap gap-2 max-sm:[&>button]:min-h-11 max-sm:[&>button]:flex-1', placement === 'left' && 'justify-start', placement === 'right' && 'justify-end', placement === 'full' && 'flex-col sm:flex-row', sticky && 'sticky bottom-0 z-10 -mx-1 border-t border-border bg-card px-1 py-3')}
       data-form-buttons={placement}
       data-form-buttons-sticky={sticky || undefined}
       data-agent-bar={sticky ? '' : undefined}

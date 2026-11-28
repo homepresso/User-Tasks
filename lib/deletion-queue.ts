@@ -1,4 +1,5 @@
 import { getServiceDb } from '@/lib/providers/db'
+import { keysetPages } from '@/lib/jobs/keyset-pages'
 import { enqueueDataTableEventWorkflows, invalidateDataTableTriggerCache } from '@/lib/data-table-workflow-triggers'
 import { deactivateWorkflowsReferencingAgent } from '@/lib/agent-references'
 import { internalAppUrl, processorSecret } from '@/lib/config/bootstrap'
@@ -39,7 +40,8 @@ export function kickDeletionProcessor() {
         ? { 'X-Processor-Secret': processorSecret()! }
         : {}),
     },
-    body: JSON.stringify({ batch_size: 5 }),
+    // A kicked pass drains for a while and kicks the next one while jobs are left (app/api/deletions/process).
+    body: JSON.stringify({ batch_size: DELETION_KICK.batchSize, budget_ms: DELETION_KICK.budgetMs, concurrency: DELETION_KICK.concurrency, continue: true }),
   }).catch(() => {
     // Best effort only. Scheduled processing can catch up.
   })
@@ -81,65 +83,80 @@ async function removeTaskFiles(supabase: SupabaseStorageClient, paths: string[])
   }
 }
 
-async function hardDeleteCustomTable(supabase: any, tableId: string) {
-  const { data: rows } = await (supabase as any).from('custom_table_rows').select('data').eq('table_id', tableId)
-  const filePathsToDelete: string[] = []
-  for (const row of rows ?? []) {
-    if (row.data && typeof row.data === 'object') {
-      for (const value of Object.values(row.data as Record<string, any>)) {
-        if (value && typeof value === 'object' && value.path && value.url) {
-          filePathsToDelete.push(value.path)
-        }
+/**
+ * The worker runs with the service role and a job's target_id / payload are
+ * whatever was queued (deletion_queue accepts inserts from signed-in members
+ * who hold a delete permission, so a row can be written straight through the
+ * REST API). Every hard delete is therefore scoped to the job's tenant, and
+ * stored files are only removed from the folder of a table of that tenant.
+ */
+function fileKeysOf(data: unknown, tableId: string): string[] {
+  const prefix = `data-tables/${tableId}/`
+  const keys: string[] = []
+  if (data && typeof data === 'object') {
+    for (const value of Object.values(data as Record<string, any>)) {
+      if (value && typeof value === 'object' && typeof value.path === 'string' && value.url && value.path.startsWith(prefix)) {
+        keys.push(value.path)
       }
     }
   }
-  await removeTaskFiles(supabase, filePathsToDelete)
-  await (supabase as any).from('custom_table_rows').delete().eq('table_id', tableId)
-  const { error } = await (supabase as any).from('custom_tables').delete().eq('id', tableId)
+  return keys
+}
+
+async function hardDeleteCustomTable(supabase: any, tenantId: string, tableId: string) {
+  const { data: table } = await (supabase as any).from('custom_tables').select('id').eq('id', tableId).eq('tenant_id', tenantId).maybeSingle()
+  if (!table) return
+  // Stored files of every row, a page at a time: one unpaged select was cut
+  // at the data API's 1,000 rows, so the files of later rows were left in
+  // storage with nothing pointing at them.
+  const pages = keysetPages<{ id: string; data: unknown }>(() =>
+    (supabase as any).from('custom_table_rows').select('id, data').eq('table_id', tableId).eq('tenant_id', tenantId))
+  for await (const rows of pages) {
+    const filePathsToDelete: string[] = []
+    for (const row of rows) filePathsToDelete.push(...fileKeysOf(row.data, tableId))
+    await removeTaskFiles(supabase, filePathsToDelete)
+  }
+  await (supabase as any).from('custom_table_rows').delete().eq('table_id', tableId).eq('tenant_id', tenantId)
+  const { error } = await (supabase as any).from('custom_tables').delete().eq('id', tableId).eq('tenant_id', tenantId)
   if (error) throw error
 }
 
 async function hardDeleteDataRow(supabase: any, tenantId: string, rowId: string, payload?: any) {
-  const rowData = payload?.row_data && typeof payload.row_data === 'object' ? payload.row_data as Record<string, any> : null
-  const tableId = typeof payload?.table_id === 'string' ? payload.table_id : null
+  // The stored row (of this tenant) decides what is deleted. The queued
+  // payload is only used when the row is already gone (replace-all imports
+  // delete first), and then only for a table of this tenant.
+  const { data: stored } = await (supabase as any)
+    .from('custom_table_rows')
+    .select('table_id, tenant_id, data')
+    .eq('id', rowId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle()
 
-  const row = rowData && tableId
-    ? { table_id: tableId, tenant_id: tenantId, data: rowData }
-    : await (async () => {
-      const { data } = await (supabase as any)
-        .from('custom_table_rows')
-        .select('table_id, tenant_id, data')
-        .eq('id', rowId)
-        .maybeSingle()
-      return data
-    })()
-
-  if (!row) return
-
-  const filePathsToDelete: string[] = []
-  if (row.data && typeof row.data === 'object') {
-    for (const value of Object.values(row.data as Record<string, any>)) {
-      if (value && typeof value === 'object' && value.path && value.url) {
-        filePathsToDelete.push(value.path)
-      }
-    }
+  let row: { table_id: string; data: Record<string, any> } | null = stored?.table_id
+    ? { table_id: String(stored.table_id), data: (stored.data as Record<string, any>) ?? {} }
+    : null
+  if (!row) {
+    const rowData = payload?.row_data && typeof payload.row_data === 'object' ? payload.row_data as Record<string, any> : null
+    const tableId = typeof payload?.table_id === 'string' ? payload.table_id : null
+    if (!rowData || !tableId) return
+    const { data: table } = await (supabase as any).from('custom_tables').select('id').eq('id', tableId).eq('tenant_id', tenantId).maybeSingle()
+    if (!table) return
+    row = { table_id: tableId, data: rowData }
   }
 
-  await removeTaskFiles(supabase, filePathsToDelete)
+  await removeTaskFiles(supabase, fileKeysOf(row.data, row.table_id))
 
-  const { error } = await (supabase as any).from('custom_table_rows').delete().eq('id', rowId)
+  const { error } = await (supabase as any).from('custom_table_rows').delete().eq('id', rowId).eq('tenant_id', tenantId)
   if (error) throw error
 
-  if (row.table_id && row.tenant_id) {
-    await enqueueDataTableEventWorkflows({
-      supabase,
-      tenantId: row.tenant_id,
-      tableId: row.table_id,
-      rowId,
-      rowData: (row.data as Record<string, any>) ?? {},
-      eventType: 'deleted',
-    })
-  }
+  await enqueueDataTableEventWorkflows({
+    supabase,
+    tenantId,
+    tableId: row.table_id,
+    rowId,
+    rowData: row.data,
+    eventType: 'deleted',
+  })
 }
 
 async function hardDeleteIntegration(supabase: any, tenantId: string, integrationId: string) {
@@ -159,9 +176,10 @@ async function hardDeleteAgent(supabase: any, tenantId: string, agentId: string)
   if (error) throw error
 }
 
-async function processDeletionJob(supabase: any, job: DeletionJob) {
+export async function processDeletionJob(supabase: any, job: DeletionJob) {
+  if (!job.tenant_id || !job.target_id) return
   if (job.target_type === 'data_table') {
-    await hardDeleteCustomTable(supabase, job.target_id)
+    await hardDeleteCustomTable(supabase, job.tenant_id, job.target_id)
     return
   }
 
@@ -194,7 +212,7 @@ async function processDeletionJob(supabase: any, job: DeletionJob) {
 
   const table = directTableMap[job.target_type]
   if (table) {
-    const { error } = await (supabase as any).from(table).delete().eq('id', job.target_id)
+    const { error } = await (supabase as any).from(table).delete().eq('id', job.target_id).eq('tenant_id', job.tenant_id)
     if (error) throw error
   }
 }
@@ -224,34 +242,62 @@ async function hardDeleteWorkflow(supabase: any, tenantId: string, workflowId: s
     .is('deleted_at', null)
   if (tasksError) throw new Error(`Soft-delete workflow tasks failed: ${tasksError.message}`)
 
-  const { error } = await supabase.from('workflows').delete().eq('id', workflowId)
+  const { error } = await supabase.from('workflows').delete().eq('id', workflowId).eq('tenant_id', tenantId)
   if (error) throw error
   invalidateDataTableTriggerCache(tenantId)
 }
 
-export async function processDeletionQueueBatch(options?: { batchSize?: number; workerId?: string }) {
+/** Jobs one kicked pass may run, its time budget and its parallel lanes (see kickDeletionProcessor). */
+export const DELETION_KICK = { batchSize: 1_000, budgetMs: 25_000, concurrency: 4 } as const
+
+/**
+ * Runs queued deletions: up to `batchSize` jobs, `concurrency` at a time
+ * (claims are FOR UPDATE SKIP LOCKED, so lanes and other processors never
+ * share a job), until the queue is empty or `budgetMs` is spent. `more` says
+ * pending jobs were (probably) left: the caller should run another pass.
+ *
+ * Before: 10 jobs per pass, one at a time — with the 10-minute schedule and
+ * 5 per kick that is ~1,440 jobs a day for the whole instance, while one
+ * bulk delete or replace-import queues up to thousands of row jobs (and
+ * every workspace's deletions wait behind them, first in first out).
+ */
+export async function processDeletionQueueBatch(options?: { batchSize?: number; workerId?: string; budgetMs?: number; concurrency?: number }) {
   const supabase = createServiceClient()
-  const batchSize = options?.batchSize ?? 10
+  const batchSize = Math.max(1, Math.floor(Number(options?.batchSize) || 10))
+  const concurrency = Math.min(8, Math.max(1, Math.floor(Number(options?.concurrency) || 1)))
+  const budgetMs = Number(options?.budgetMs)
+  const deadline = Number.isFinite(budgetMs) && budgetMs > 0 ? Date.now() + budgetMs : Number.POSITIVE_INFINITY
   const workerId = options?.workerId ?? `deletion-worker-${Date.now()}`
   const results: Array<Record<string, unknown>> = []
+  let started = 0
+  let drained = false
 
-  for (let index = 0; index < batchSize; index += 1) {
-    const { data: job, error: claimError } = await supabase.rpc('claim_next_deletion_job', { p_worker_id: workerId })
-    if (claimError || !job || !(job as any).id) break
+  const lane = async () => {
+    while (!drained && started < batchSize && Date.now() < deadline) {
+      started += 1
+      const { data: job, error: claimError } = await supabase.rpc('claim_next_deletion_job', { p_worker_id: workerId })
+      if (claimError || !job || !(job as any).id) {
+        drained = true
+        break
+      }
 
-    try {
-      await processDeletionJob(supabase, job as DeletionJob)
-      await supabase.rpc('complete_deletion_job', { p_job_id: (job as any).id })
-      results.push({ job_id: (job as any).id, status: 'completed', target_type: (job as any).target_type })
-    } catch (error: any) {
-      await supabase.rpc('fail_deletion_job', { p_job_id: (job as any).id, p_error: error?.message ?? 'Deletion failed' })
-      results.push({ job_id: (job as any).id, status: 'failed', error: error?.message ?? 'Deletion failed' })
+      try {
+        await processDeletionJob(supabase, job as DeletionJob)
+        await supabase.rpc('complete_deletion_job', { p_job_id: (job as any).id })
+        results.push({ job_id: (job as any).id, status: 'completed', target_type: (job as any).target_type })
+      } catch (error: any) {
+        await supabase.rpc('fail_deletion_job', { p_job_id: (job as any).id, p_error: error?.message ?? 'Deletion failed' })
+        results.push({ job_id: (job as any).id, status: 'failed', error: error?.message ?? 'Deletion failed' })
+      }
     }
   }
+  await Promise.all(Array.from({ length: concurrency }, lane))
 
   return {
     processed: results.length,
     results,
     worker_id: workerId,
+    /** Stopped at the job limit or the time budget, not at an empty queue. */
+    more: !drained,
   }
 }

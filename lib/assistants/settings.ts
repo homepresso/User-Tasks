@@ -15,6 +15,9 @@
 import type { ThinkingLevel } from '@/lib/agents/reasoning'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptSecret } from '@/lib/secret-crypto'
+import { modelFetch } from '@/lib/egress-guard'
+import { modelEgressMessageFor } from '@/lib/agents/model-egress'
+import { networkDetail } from '@/lib/agents/model-discovery'
 import { decryptSensitiveFields } from '@/lib/secret-fields'
 import { chatBodyParams, isAiProviderIntegration, resolveAgentEndpoint, type AgentProviderKind } from '@/lib/agents/provider'
 import { keyHint, normalizeAgentSettings, normalizeLimits, normalizeProvider, providerDefaults, type AvailabilitySettings } from './config'
@@ -77,7 +80,7 @@ export async function loadAssistantSettings(db: SupabaseClient, tenantId: string
 }
 
 /** The integration a row points at (same workspace, an AI provider), decrypted — or null. */
-async function loadIntegration(db: SupabaseClient, tenantId: string, integrationId: string | null): Promise<{ id: string; type: string; config: Record<string, any> } | null> {
+export async function loadIntegration(db: SupabaseClient, tenantId: string, integrationId: string | null): Promise<{ id: string; type: string; config: Record<string, any> } | null> {
   if (!integrationId) return null
   const { data } = await (db as any).from('integrations').select('id, type, config, tenant_id, is_active')
     .eq('id', integrationId).eq('tenant_id', tenantId).maybeSingle()
@@ -108,6 +111,8 @@ export interface AssistantConnection {
   baseUrl: string
   /** The thinking level for this request (lib/agents/reasoning.ts); absent = the provider's default. */
   thinking?: ThinkingLevel
+  /** The connection's own output limit (a self-hosted server's "Max output tokens"); caps each call. */
+  maxOutputTokens?: number
 }
 
 export class AssistantConfigError extends Error {
@@ -127,7 +132,8 @@ export async function resolveConnection(db: SupabaseClient, row: AssistantSettin
       throw new AssistantConfigError('The chosen Integrations connection has no API key')
     }
     const model = row.model.trim() || String(integration.config.default_model ?? '') || providerDefaults(normalizeProvider(endpoint.kind)).model
-    return { provider: endpoint.kind, model, url: endpoint.url, headers: endpoint.headers, baseUrl: String(integration.config.base_url ?? '') }
+    const maxOutput = Math.floor(Number(integration.config.max_output_tokens) || 0)
+    return { provider: endpoint.kind, model, url: endpoint.url, headers: endpoint.headers, baseUrl: String(integration.config.base_url ?? ''), ...(maxOutput > 0 ? { maxOutputTokens: maxOutput } : {}) }
   }
   let key = ''
   if (row.api_key) {
@@ -206,7 +212,7 @@ export function presentSettings(row: AssistantSettingsRow | null): AssistantSett
 }
 
 /** A one-line request proving the key, base URL and model work (no tools). */
-export async function testConnection(conn: AssistantConnection, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string }> {
+export async function testConnection(conn: AssistantConnection, fetchImpl: typeof fetch = modelFetch): Promise<{ ok: boolean; message: string }> {
   const body = {
     model: conn.model,
     messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
@@ -223,7 +229,10 @@ export async function testConnection(conn: AssistantConnection, fetchImpl: typeo
     const content = json?.choices?.[0]?.message?.content
     return { ok: true, message: `Connected — ${conn.model} answered${typeof content === 'string' && content.trim() ? ` “${content.trim().slice(0, 40)}”` : ''}` }
   } catch (error) {
+    // The egress policy refused the address: say what to allow (never a generic fetch error).
+    const egress = modelEgressMessageFor(error, conn.url)
+    if (egress) return { ok: false, message: egress }
     const e = error as Error
-    return { ok: false, message: e?.name === 'TimeoutError' ? 'The provider did not answer within 20 seconds' : `Could not reach the provider: ${e?.message ?? 'network error'}` }
+    return { ok: false, message: e?.name === 'TimeoutError' ? 'The provider did not answer within 20 seconds' : `Could not reach the provider: ${networkDetail(e)}` }
   }
 }

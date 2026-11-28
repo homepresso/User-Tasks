@@ -31,6 +31,19 @@ import { createActorServiceClient } from '@/lib/cron-auth'
 const taskWriter = (actorId: string | null | undefined) => createActorServiceClient(actorId) as any
 
 
+/** The ids of a client-supplied assignee list, each checked against the people the caller's own session can read. */
+async function visibleAssigneeIds(supabase: Awaited<ReturnType<typeof createClient>>, raw: unknown): Promise<string[]> {
+  if (raw == null) return []
+  if (!Array.isArray(raw) || raw.some((id) => typeof id !== 'string' || !id || id.length > 64)) throw new Error('Invalid assignees payload')
+  const ids = [...new Set(raw as string[])]
+  if (ids.length === 0) return []
+  if (ids.length > 200) throw new Error('Assign a task to at most 200 people')
+  const { data } = await supabase.from('users').select('id').in('id', ids)
+  const visible = new Set(((data ?? []) as Array<{ id: string }>).map((row) => String(row.id)))
+  if (ids.some((id) => !visible.has(id))) throw new Error('Assignee not found')
+  return ids
+}
+
 export async function createTask(formData: FormData) {
   await requirePermission('tasks.create')
   const supabase = await createClient()
@@ -78,6 +91,13 @@ export async function createTask(formData: FormData) {
     .select('current_tenant_id, tenant_id, preferences')
     .eq('id', user.id)
     .single()
+
+  // assignee_ids is client JSON and the assignment writes below use the
+  // service role: every id must be a person this user can see (their own
+  // session, RLS) before anything is written. An unknown or foreign id would
+  // otherwise put the task, and a notification carrying its title, in front
+  // of someone in another workspace.
+  const requestedAssigneeIds = await visibleAssigneeIds(supabase, parseJson(assigneeIdsJson, 'assignees', []))
 
   // A repeated submit (double click, retry) opens the task this user just
   // created (create_task_with_subtasks sets assigner_id = auth.uid()).
@@ -140,10 +160,7 @@ export async function createTask(formData: FormData) {
   }
 
   // Resolve assignee list
-  let assigneeIds: string[] = []
-  if (assigneeIdsJson) {
-    try { assigneeIds = JSON.parse(assigneeIdsJson) } catch { /* ignore */ }
-  }
+  let assigneeIds: string[] = requestedAssigneeIds
   // Fallback to single assignee_id
   if (assigneeIds.length === 0 && assigneeId) {
     assigneeIds = [assigneeId]
@@ -152,14 +169,16 @@ export async function createTask(formData: FormData) {
   // it until a member claims it — the same semantics as Assign to… a team
   // and a workflow User Task assigned to a team (lib/services/home claimTask).
   const teamQueue = assignmentMode === 'team' && Boolean(assignedTeamId)
-  if (teamQueue) {
+  // Any team id (team queue or "assign to a team's members") must be a team of this workspace:
+  // it is written to the task with the service role below.
+  if (assignedTeamId) {
     const { data: team } = await supabase.from('teams').select('id').eq('id', assignedTeamId).eq('tenant_id', createTenantId ?? '').maybeSingle()
     if (!team) {
       await restoreTenantView()
       throw new Error('Team not found')
     }
-    assigneeIds = []
   }
+  if (teamQueue) assigneeIds = []
   // If team selected but no explicit user list, resolve from team
   if (!teamQueue && assigneeIds.length === 0 && assignedTeamId) {
     const { data: members } = await supabase

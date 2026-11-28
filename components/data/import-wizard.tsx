@@ -34,6 +34,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table'
 import { useJobs } from '@/components/jobs/jobs-provider'
 import { createTableFromFileAction } from '@/app/actions/data-import'
+import { createImportUploadAction } from '@/app/actions/user-jobs'
 import { DATA_IMPORT_LIMITS, formatFromName, formatLimitBytes, ImportFileError, parseTextFile, type ImportDelimiter, type ImportEncoding, type ParsedImportFile } from '@/lib/data-import/parse'
 import {
   autoMatchHeaders, checkUpsertKeys, DETECTED_LABELS, detectDateOrder, errorRowsTable, inferColumns, isImportableColumn, validateRows,
@@ -111,6 +112,26 @@ async function uploadPayload(bytes: Uint8Array, format: string): Promise<string>
   let binary = ''
   for (let i = 0; i < body.length; i += 0x8000) binary += String.fromCharCode(...body.subarray(i, i + 0x8000))
   return btoa(binary)
+}
+
+/**
+ * How the file reaches the import job: large files go straight to storage
+ * (a signed upload URL; hosted request bodies stop at ~4.5 MB) and the job
+ * gets the upload's token; small files, and providers without signed uploads
+ * (local disk), travel with the job as before.
+ */
+const DIRECT_UPLOAD_FROM_BYTES = 2 * 1024 * 1024
+async function importFileTransport(file: File, bytes: Uint8Array, format: string): Promise<{ input: { base64: string } } | { uploadToken: string }> {
+  if (bytes.byteLength >= DIRECT_UPLOAD_FROM_BYTES) {
+    const target = await createImportUploadAction({ file_name: file.name, size: bytes.byteLength, content_type: file.type || null })
+    if (!target.ok) throw new Error(target.error)
+    if (target.data.mode === 'direct') {
+      const res = await fetch(target.data.url, { method: target.data.method, headers: target.data.headers, body: bytes as BodyInit })
+      if (!res.ok) throw new Error(`The file could not be uploaded (${res.status})`)
+      return { uploadToken: target.data.token }
+    }
+  }
+  return { input: { base64: await uploadPayload(bytes, format) } }
 }
 
 function cellText(value: unknown): string {
@@ -363,7 +384,7 @@ export function ImportWizard({ open, onOpenChange, table, createName }: {
       }, {
         effect: 'change',
         quiet: true,
-        input: { base64: await uploadPayload(loaded.bytes, parsed.format) },
+        ...(await importFileTransport(loaded.file, loaded.bytes, parsed.format)),
       })
       if (!started) throw new Error('The import could not be started')
       setJob(started)

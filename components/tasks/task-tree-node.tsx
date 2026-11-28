@@ -113,6 +113,8 @@ export function TaskTreeNode({
           disabled={isToggling || !canEdit}
           className={cn(
             'mt-px w-5 h-5 rounded-full border-[1.5px] shrink-0',
+            // Touch screens: a 44px hit area around the 20px circle (the look is unchanged).
+            "relative [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-3 [@media(pointer:coarse)]:before:content-['']",
             'flex items-center justify-center transition-all',
             canEdit && 'hover:scale-110 active:scale-95',
             isDone && 'border-primary bg-primary',

@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- RPCs added by migrations newer than database.types.ts */
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { getServiceDb } from "@/lib/providers/db"
-import { executeWorkflow, recoverRunFromCheckpoint, resumeTimedPause } from "@/lib/workflow-engine"
+import { executeWorkflow, recoverRunFromCheckpoint, releaseUnstartedResume, resumeTimedPause } from "@/lib/workflow-engine"
 import { queueWorkerContext } from "@/lib/process-queue"
+import { runUnderLease } from "@/lib/workflow-lease-context"
 import { runQueuedResume } from "@/lib/workflow-resume-queue"
 import { QUEUED_INITIATOR_KEY, resolveQueuedInitiator } from "@/lib/workflow-initiator"
 import { ENGINE_CALL_KEY, ENGINE_CALL_TRIGGER_TYPE, runEngineCall } from "@/lib/processing/dispatch"
@@ -90,6 +91,9 @@ function newClaimState(): ClaimState {
 }
 
 const MISSING_FUNCTION = new Set(["PGRST202", "42883"])
+/** Extra tries (and the pause before each, × the try number) when the write of a job's result fails. */
+const FINISH_JOB_RETRIES = 2
+const FINISH_JOB_RETRY_MS = process.env.VITEST ? 1 : 500
 
 /** How a job's run is finished: who holds it, and whether its lease was lost meanwhile. */
 export type JobLease = {
@@ -110,13 +114,25 @@ async function finishJob(
   lease: JobLease | undefined,
   state: ClaimState | undefined,
   outcome: { result: Record<string, unknown> } | { error: string },
+  attempt = 0,
 ): Promise<boolean> {
   if (lease && state?.fenced !== false) {
     const { data, error } = "result" in outcome
       ? await (supabase.rpc as any)("complete_leased_job", { p_job_id: job.id, p_worker_id: lease.workerId, p_result: outcome.result })
       : await (supabase.rpc as any)("fail_leased_job", { p_job_id: job.id, p_worker_id: lease.workerId, p_error: outcome.error })
     if (!error) return data !== false
-    if (!MISSING_FUNCTION.has(String(error.code))) return false
+    if (!MISSING_FUNCTION.has(String(error.code))) {
+      // A failed write is not a lost lease. Unrecorded, the job would sit in
+      // `processing` until its lease expires and then be retried, so try
+      // again before giving up (the retry then finds the run it started).
+      if (attempt < FINISH_JOB_RETRIES) {
+        console.warn(`[workflow-queue] job ${job.id}: could not record its result (${error.message ?? error.code}); trying again`)
+        await new Promise((resolve) => setTimeout(resolve, FINISH_JOB_RETRY_MS * (attempt + 1)))
+        return finishJob(supabase, job, lease, state, outcome, attempt + 1)
+      }
+      console.error(`[workflow-queue] job ${job.id}: could not record its result after ${attempt + 1} tries (${error.message ?? error.code})`)
+      return false
+    }
     if (state) state.fenced = false
   }
   if ("result" in outcome) await supabase.rpc("complete_job", { p_job_id: job.id, p_result: outcome.result as any })
@@ -177,8 +193,59 @@ export function jobRunRef(job: Job): string | null {
   return typeof runId === "string" && RUN_ID_RE.test(runId) ? runId : null
 }
 
+/**
+ * Is this a retry of a job whose earlier attempt may have left a run behind?
+ * Its worker was lost (lease_lost_count), or an earlier attempt created the
+ * run (run_id, written by attachRun as soon as the run exists) and then
+ * failed the job — the engine threw after the run had started, e.g. the
+ * database refused a write. Either way the run is nobody's any more.
+ */
+function isRetryWithRun(job: Job): boolean {
+  if (Number(job.lease_lost_count) > 0) return true
+  return Number(job.attempts) > 1 && typeof job.run_id === "string" && RUN_ID_RE.test(job.run_id)
+}
+
+/** Does this job start a run (as opposed to resuming one)? Resume jobs are re-checked against the run's wait instead. */
+function startsRun(job: Job): boolean {
+  if (job.trigger_type === TASK_RESUME_TRIGGER || job.trigger_type === "delay_resume") return false
+  if (job.trigger_type !== ENGINE_CALL_TRIGGER_TYPE) return true
+  try {
+    const data = (typeof job.trigger_data === "string" ? JSON.parse(job.trigger_data) : job.trigger_data) as Record<string, any> | null
+    const call = data?.[ENGINE_CALL_KEY]?.call
+    return typeof call === "string" && JSON.parse(call)?.op === "start"
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The run an earlier attempt of this start job created, when that run is no
+ * longer running: it completed, failed, or reached a wait — but the job's
+ * own result was never written (the write failed, or the lease had been
+ * lost by then), so the job came back for a retry. Starting it again would
+ * run the whole workflow a second time (every email, task and request sent
+ * twice). Null when there is no such run, it is still `running` (recovered
+ * from its checkpoint instead), or it was closed as interrupted (the retry
+ * is meant to run).
+ */
+export async function runAlreadyStarted(
+  supabase: SupabaseClient,
+  job: Job,
+): Promise<{ id: string; status: string; error: string | null } | null> {
+  if (typeof job.run_id !== "string" || !RUN_ID_RE.test(job.run_id)) return null
+  if (!isRetryWithRun(job) || !startsRun(job)) return null
+  const { data, error } = await (supabase.from("workflow_runs") as any)
+    .select("id, status, error")
+    .eq("id", job.run_id)
+    .eq("tenant_id", job.tenant_id)
+    .maybeSingle()
+  if (error || !data || data.status === "running") return null
+  if (data.status === "failed" && typeof data.error === "string" && data.error.startsWith("Interrupted")) return null
+  return { id: String(data.id), status: String(data.status), error: typeof data.error === "string" ? data.error : null }
+}
+
 export async function closeInterruptedRun(supabase: SupabaseClient, job: Job): Promise<string | null> {
-  if (!(Number(job.lease_lost_count) > 0)) return null
+  if (!isRetryWithRun(job)) return null
   const runId = jobRunRef(job)
   if (!runId) return null
   const { data } = await (supabase.from("workflow_runs") as any)
@@ -196,7 +263,7 @@ export async function closeInterruptedRun(supabase: SupabaseClient, job: Job): P
 
 /** A lost worker's run continued from its checkpoint, or null (no checkpoint / not running / first attempt). */
 async function recoverInterruptedRun(supabase: SupabaseClient, job: Job): Promise<Record<string, unknown> | null> {
-  if (!(Number(job.lease_lost_count) > 0)) return null
+  if (!isRetryWithRun(job)) return null
   const runId = jobRunRef(job)
   if (!runId) return null
   const result = await recoverRunFromCheckpoint(runId, { tenantId: job.tenant_id, workflowId: job.workflow_id }, { supabase })
@@ -248,6 +315,23 @@ export async function runJob(supabase: SupabaseClient, job: Job, lease?: JobLeas
     if (recovered) {
       const applied = await finishJob(supabase, job, lease, state, { result: slimResult(recovered) })
       return { job_id: job.id, workflow_id: job.workflow_id, status: applied ? "completed" : "lease_lost", run_status: recovered.status, recovered: true }
+    }
+    // The earlier attempt's run finished or reached a wait, only the job's
+    // result was lost: record it now; never start the workflow again.
+    const earlier = await runAlreadyStarted(supabase, job)
+    if (earlier) {
+      console.warn(`[workflow-queue] job ${job.id}: its run ${earlier.id} is already ${earlier.status} (an earlier attempt's result was not recorded); not started again`)
+      const applied = await finishJob(supabase, job, lease, state, {
+        result: { status: earlier.status, run_id: earlier.id, ...(earlier.error ? { error: earlier.error } : {}), reason: "Run already started by an earlier attempt of this job" },
+      })
+      return { job_id: job.id, workflow_id: job.workflow_id, status: applied ? "completed" : "lease_lost", run_status: earlier.status, already_started: true }
+    }
+    // A resume whose worker was lost after claiming the run but before it
+    // started: the run still holds its pause state. Hand it back to its wait;
+    // this job then resumes it as normal (not failed as interrupted).
+    const resumeRunId = !startsRun(job) && isRetryWithRun(job) ? jobRunRef(job) : null
+    if (resumeRunId && await releaseUnstartedResume(supabase, resumeRunId, job.tenant_id)) {
+      console.warn(`[workflow-queue] job ${job.id}: run ${resumeRunId} was claimed by a lost worker before it resumed; handed back to its wait`)
     }
     const interruptedRunId = await closeInterruptedRun(supabase, job)
     if (interruptedRunId && job.run_id === interruptedRunId) job.run_id = null
@@ -351,6 +435,7 @@ export async function processWorkflowQueueBatch(options?: {
   let budgetExhausted = false
   let more = false
 
+  try {
   await queueWorkerContext.run(worker, async () => {
     const pending: Job[] = []
     const running = new Set<Promise<void>>()
@@ -361,7 +446,8 @@ export async function processWorkflowQueueBatch(options?: {
       started++
       const lease: JobLease = { workerId }
       leases.set(job.id, lease)
-      const task: Promise<void> = runJob(supabase, job, lease, claimState).then((r) => {
+      // Under the lease: the engine stops at the next step once it is lost.
+      const task: Promise<void> = runUnderLease(lease, () => runJob(supabase, job, lease, claimState)).then((r) => {
         results.push(r)
         leases.delete(job.id)
         running.delete(task)
@@ -414,7 +500,12 @@ export async function processWorkflowQueueBatch(options?: {
     }
     await Promise.all(running)
   })
-  keeper.stop()
+  } finally {
+    // Always: a batch that throws (a claim or release the client rejects)
+    // must not leave its renewal timer — and with it the database client
+    // and the lease map — alive for the life of the process.
+    keeper.stop()
+  }
 
   return {
     processed: results.length,

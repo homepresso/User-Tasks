@@ -3,6 +3,9 @@ import { getProviderConfig } from '@/lib/config'
 import { ConfigError } from '@/lib/config/schema'
 import { isSecretRef, resolveSecretRef, secretTtlMs } from '@/lib/config/secret-refs'
 import { writeSsoFrameSources } from './frame-sources'
+import { implicitIdpInitiated } from './idp-initiated'
+
+const warnedImplicit = new Set<string>()
 
 /**
  * SSO identity providers (AUTH_SSO_PROVIDERS / instance setting
@@ -170,6 +173,11 @@ export function parseSsoProviders(raw: unknown): SsoIdpConfig[] {
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
     throw new ConfigError(`AUTH_SSO_PROVIDERS: ${issue?.path.join('.') || 'entry'}: ${issue?.message ?? 'invalid'}`)
+  }
+  const implicit = implicitIdpInitiated(list)
+  if (implicit.length && !warnedImplicit.has(implicit.join(','))) {
+    warnedImplicit.add(implicit.join(','))
+    console.warn(`[auth] SAML connection(s) ${implicit.join(', ')} accept IdP-initiated sign-in only through the old default; set "allowIdpInitiated": true to keep it, or false to turn it off (IdP-initiated responses can't be tied to the browser).`)
   }
   const ids = new Set<string>()
   for (const idp of parsed.data) {

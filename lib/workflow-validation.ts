@@ -8,6 +8,8 @@ import { setVariableValidationErrors } from './workflow-set-variable'
 import { taskDataFieldSlug } from './task-data'
 import { unmappedRequiredVariables } from './email-editor/variables'
 import { aadGroupValidationErrors } from './tasks/aad-group-assignment'
+import { assigneeListValidationErrors, assigneeTargetsOf, MULTI_ASSIGNMENT, usesAssigneeList } from './tasks/multi-assignee'
+import { taskRulesProblems } from './tasks/task-rules'
 import { AUDIO_FORMATS, IMAGE_FEATURES, MEDIA_BACKGROUND_NODE_TYPES, MEDIA_TOOL_OPERATIONS, REDACT_TARGETS, TRANSCRIPT_FORMATS, VIDEO_FEATURES, VIDEO_FORMATS, isMediaNodeType } from './media/catalog'
 import { workflowDataFields } from './agents/workflow-data'
 
@@ -362,9 +364,20 @@ export function validateNode(node: WorkflowNode, env: WorkflowValidationEnv = {}
     }
     case 'user_task':
       if (!(c.task_title ?? c.title)) errors.push('Task title required')
-      if ((c.assignment_type ?? 'individual') === 'individual' && !c.assignee_id && !c.assignee_variable && !c.assign_to_user_id && !c.assign_to_user_variable) errors.push('Assignee required')
-      if (c.assignment_type === 'team' && !c.team_id && !c.assign_to_team_id) errors.push('Team required')
+      if (usesAssigneeList(c) || c.assignment_type === MULTI_ASSIGNMENT) {
+        // Several assignees (lib/tasks/multi-assignee.ts): the list replaces the single-assignee fields.
+        if (!assigneeTargetsOf(c).length) errors.push('Assignee required')
+        errors.push(...assigneeListValidationErrors(c, env))
+      } else {
+        if ((c.assignment_type ?? 'individual') === 'individual' && !c.assignee_id && !c.assignee_variable && !c.assign_to_user_id && !c.assign_to_user_variable) errors.push('Assignee required')
+        if (c.assignment_type === 'team' && !c.team_id && !c.assign_to_team_id) errors.push('Team required')
+      }
       errors.push(...aadGroupValidationErrors(c, env))
+      // Task rules (lib/tasks/task-rules.ts): errors only (capacity warnings are the designer's).
+      if (c.task_rules !== undefined && c.task_rules !== null) {
+        const outcomes = Array.isArray(c.outcomes) ? (c.outcomes as unknown[]).map((o) => String(o ?? '')).filter(Boolean) : []
+        for (const p of taskRulesProblems(c.task_rules, outcomes)) if (p.level === 'error') errors.push(`Task rules: ${p.message}`)
+      }
       if (c.notification_template_id) errors.push(...templateVariableErrors(c._notification_template_variables, c.notification_template_variables, 'Notification template'))
       if (c.allow_invite_on_redirect && !c.allow_redirect) errors.push('Enable redirect before invite on redirect')
       if (c.queue_behaviour !== undefined && c.queue_behaviour !== null && c.queue_behaviour !== '' && !['rules', 'queue', 'add'].includes(c.queue_behaviour)) {

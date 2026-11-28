@@ -41,6 +41,12 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // The phone's status bar / browser chrome matches the top bar (the default theme's light and dark
+  // top bar); in the app, components/layout/theme-color-sync.tsx follows the workspace theme instead.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#FFFFFF" },
+    { media: "(prefers-color-scheme: dark)", color: "#121110" },
+  ],
 }
 
 export const metadata: Metadata = {

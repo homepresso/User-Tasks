@@ -150,6 +150,17 @@ describe('frame route', () => {
     expect(disabled.headers.get('content-security-policy')).toContain('sandbox')
   })
 
+  it('serves the newest compatible installed version when the pinned one is missing (a package shipped a newer build)', async () => {
+    // The workspace has only 1.2.0; a form designed with 1.0.0 still loads (same major, not older).
+    db.tables.form_control_versions[0].version = '1.2.0'
+    session.ctx = sessionCtx(db, 'tenant-a')
+    expect((await serveControlFrame(frameReq('/x'), 'ut-star-rating', '1.0.0')).status).toBe(200)
+    expect((await serveControlFrame(frameReq('/x'), 'ut-star-rating', '1.2.0')).status).toBe(200)
+    // Never a newer pin than what is installed, and never across a major version.
+    expect((await serveControlFrame(frameReq('/x'), 'ut-star-rating', '1.3.0')).status).toBe(404)
+    expect((await serveControlFrame(frameReq('/x'), 'ut-star-rating', '2.0.0')).status).toBe(404)
+  })
+
   it('adds approved hosts to connect-src', async () => {
     db.tables.form_control_versions[0].manifest = { ...db.tables.form_control_versions[0].manifest, capabilities: ['network'], network: { allowed_hosts: ['api.example.com'] } }
     db.tables.form_controls[0].approved_hosts = ['api.example.com']

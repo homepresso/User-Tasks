@@ -119,12 +119,12 @@ export const PROVIDER_PRESETS: Record<AssistantProvider, ProviderPreset> = {
   ollama: {
     label: 'Ollama', defaultBaseUrl: 'http://localhost:11434', baseUrl: 'required', defaultModel: 'llama3.1',
     models: ['llama3.1', 'qwen2.5', 'mistral'], keyRequired: false, keyPlaceholder: 'Optional',
-    help: 'Your Ollama server\'s address. The model must support tool calling.',
+    help: 'Your Ollama server\'s address, e.g. http://10.0.0.5:11434. The model must support tool calling.',
   },
   other: {
     label: 'OpenAI-compatible', defaultBaseUrl: null, baseUrl: 'required', defaultModel: '',
     models: [], keyRequired: false, keyPlaceholder: 'Optional',
-    help: 'Any server with an OpenAI-compatible /chat/completions endpoint and tool calling (vLLM, LiteLLM, a gateway…). Enter its base URL, e.g. https://llm.example.com/v1.',
+    help: 'Your own model server with an OpenAI-compatible /chat/completions endpoint and tool calling — vLLM, LM Studio, LocalAI, llama.cpp server, Hugging Face TGI, LiteLLM or another gateway. Enter its base URL with /v1, e.g. http://10.0.0.5:8000/v1. (Or add it once under Integrations → Connectors → Self-hosted model and pick that connection.)',
   },
 }
 
@@ -400,7 +400,7 @@ export interface ChatRequest {
     admin?: { area: AdminArea } | null
   }
   /** The person's decision on a write the Agent asked to make. */
-  decision?: { tool_call_id: string; approved: boolean } | null
+  decision?: { tool_call_id: string; approved: boolean; ticket?: string | null } | null
 }
 
 export interface ProposedValue {
@@ -427,6 +427,12 @@ export interface ConfirmCard {
   confirm_label?: string
   /** The person must type this text to confirm (bulk deletes). */
   typed_confirm?: string
+  /**
+   * An opaque, server-signed token binding this card to the exact action it shows (lib/assistants/tools/workflow-run.ts:
+   * the person, the call, the workflow as it was, the inputs, an expiry). The panel sends it back with the decision; the
+   * tool refuses to act without a valid one.
+   */
+  ticket?: string
   /** A task action (complete / respond / save values): the panel shows it as a task summary (lib/assistants/tools/task-actions.ts). */
   task?: TaskActionCard | null
 }

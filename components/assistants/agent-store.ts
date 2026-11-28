@@ -498,7 +498,7 @@ export async function syncAgentJobs(): Promise<void> {
   }
 }
 
-async function run(body: { text?: string; display?: string; decision?: { tool_call_id: string; approved: boolean } }) {
+async function run(body: { text?: string; display?: string; decision?: { tool_call_id: string; approved: boolean; ticket?: string } }) {
   if (abort || state.job) return
   const ctx = contextProvider?.() ?? { form_id: null, task_id: null, designer: null, screen: null, readForm: false }
   if (body.text !== undefined) {
@@ -734,7 +734,10 @@ export function retryAgent(itemId: string) {
 export function decideAgentChange(itemId: string, toolCallId: string, approved: boolean) {
   if (abort || state.job) return
   setItems((prev) => prev.map((it) => (it.id === itemId && it.kind === 'confirm' ? { ...it, state: approved ? 'approved' : 'declined' } : it)))
-  void run({ decision: { tool_call_id: toolCallId, approved } })
+  // A card bound to its exact action carries a ticket (ConfirmCard.ticket): it goes back with the decision.
+  const item = state.items.find((it) => it.id === itemId && it.kind === 'confirm')
+  const ticket = item && item.kind === 'confirm' ? item.card.ticket : undefined
+  void run({ decision: { tool_call_id: toolCallId, approved, ...(ticket ? { ticket } : {}) } })
 }
 
 /** Stop: cancel the job (it stops at its next step), then stop watching. */

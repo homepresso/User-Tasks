@@ -32,25 +32,25 @@ const PROVIDER_ARG = { name: 'INCLUDE_PROVIDER_SDKS', default: true }
 const OCR_ARG = { name: 'INCLUDE_OCR', default: false }
 
 export const OPTIONAL_PACKAGES = {
-  'snowflake-sdk': { version: '^2.4.0', feature: 'Snowflake connector', group: 'database', dockerArg: DB_ARG },
+  'snowflake-sdk': { version: '^2.4.3', feature: 'Snowflake connector', group: 'database', dockerArg: DB_ARG },
   oracledb: { version: '^6.10.0', feature: 'Oracle connector', group: 'database', dockerArg: DB_ARG },
-  mongodb: { version: '^7.1.1', feature: 'MongoDB connector', group: 'database', dockerArg: DB_ARG },
-  '@aws-sdk/client-s3': { version: '^3.1156.0', feature: 'STORAGE_PROVIDER=s3', group: 'storage', dockerArg: STORAGE_ARG },
-  '@aws-sdk/s3-request-presigner': { version: '^3.1156.0', feature: 'STORAGE_PROVIDER=s3 (signed URLs)', group: 'storage', dockerArg: STORAGE_ARG },
+  mongodb: { version: '^7.9.1', feature: 'MongoDB connector', group: 'database', dockerArg: DB_ARG },
+  '@aws-sdk/client-s3': { version: '^3.1178.0', feature: 'STORAGE_PROVIDER=s3', group: 'storage', dockerArg: STORAGE_ARG },
+  '@aws-sdk/s3-request-presigner': { version: '^3.1178.0', feature: 'STORAGE_PROVIDER=s3 (signed URLs)', group: 'storage', dockerArg: STORAGE_ARG },
   '@azure/storage-blob': { version: '^12.32.0', feature: 'STORAGE_PROVIDER=azure_blob', group: 'storage', dockerArg: STORAGE_ARG },
   '@google-cloud/storage': { version: '^7.22.0', feature: 'STORAGE_PROVIDER=gcs', group: 'storage', dockerArg: STORAGE_ARG },
-  nodemailer: { version: '^10.2.1', feature: 'EMAIL_PROVIDER=smtp', group: 'provider', dockerArg: PROVIDER_ARG },
-  '@aws-sdk/client-sesv2': { version: '^3.1156.0', feature: 'EMAIL_PROVIDER=ses', group: 'provider', dockerArg: PROVIDER_ARG },
+  nodemailer: { version: '^10.6.1', feature: 'EMAIL_PROVIDER=smtp', group: 'provider', dockerArg: PROVIDER_ARG },
+  '@aws-sdk/client-sesv2': { version: '^3.1178.0', feature: 'EMAIL_PROVIDER=ses', group: 'provider', dockerArg: PROVIDER_ARG },
   '@azure/communication-email': { version: '^1.1.0', feature: 'EMAIL_PROVIDER=azure_communication', group: 'provider', dockerArg: PROVIDER_ARG },
-  '@aws-sdk/client-secrets-manager': { version: '^3.1156.0', feature: 'SECRETS_PROVIDER=aws_secrets_manager', group: 'provider', dockerArg: PROVIDER_ARG },
+  '@aws-sdk/client-secrets-manager': { version: '^3.1178.0', feature: 'SECRETS_PROVIDER=aws_secrets_manager', group: 'provider', dockerArg: PROVIDER_ARG },
   '@azure/keyvault-secrets': { version: '^4.11.2', feature: 'SECRETS_PROVIDER=azure_key_vault', group: 'provider', dockerArg: PROVIDER_ARG },
   '@google-cloud/secret-manager': { version: '^6.3.0', feature: 'SECRETS_PROVIDER=gcp_secret_manager', group: 'provider', dockerArg: PROVIDER_ARG },
-  '@aws-sdk/client-kms': { version: '^3.1156.0', feature: 'KMS_PROVIDER=aws_kms', group: 'provider', dockerArg: PROVIDER_ARG },
-  '@aws-sdk/rds-signer': { version: '^3.1156.0', feature: 'DATABASE_AUTH=aws (RDS IAM auth)', group: 'provider', dockerArg: PROVIDER_ARG },
-  '@aws-sdk/credential-providers': { version: '^3.1156.0', feature: 'AWS IAM credentials (ElastiCache IAM auth, CloudWatch Logs instance role)', group: 'provider', dockerArg: PROVIDER_ARG },
+  '@aws-sdk/client-kms': { version: '^3.1178.0', feature: 'KMS_PROVIDER=aws_kms', group: 'provider', dockerArg: PROVIDER_ARG },
+  '@aws-sdk/rds-signer': { version: '^3.1178.0', feature: 'DATABASE_AUTH=aws (RDS IAM auth)', group: 'provider', dockerArg: PROVIDER_ARG },
+  '@aws-sdk/credential-providers': { version: '^3.1178.0', feature: 'AWS IAM credentials (ElastiCache IAM auth, CloudWatch Logs instance role)', group: 'provider', dockerArg: PROVIDER_ARG },
   // Always in the image: the SQL Server driver (tedious) depends on it too.
   '@azure/keyvault-keys': { version: '^4.10.2', feature: 'KMS_PROVIDER=azure_key_vault', group: 'provider', dockerArg: null },
-  '@node-saml/node-saml': { version: '^5.1.0', feature: 'SAML sign-in', group: 'provider', dockerArg: null },
+  '@node-saml/node-saml': { version: '^5.2.0', feature: 'SAML sign-in', group: 'provider', dockerArg: null },
   // OCR for scanned PDFs and images in the document actions (WebAssembly, no native code; ~45 MB).
   'tesseract.js': { version: '7.0.0', feature: 'OCR in Read / Extract / Convert document (DOCUMENT_OCR_PROVIDER=tesseract)', group: 'document', dockerArg: OCR_ARG },
 } as const satisfies Record<string, OptionalPackage>

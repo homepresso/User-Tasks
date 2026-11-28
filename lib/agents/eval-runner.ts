@@ -6,6 +6,7 @@
  * written to agent_eval_runs as they complete.
  */
 import { after } from 'next/server'
+import { modelFetch } from '@/lib/egress-guard'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { recordAgentRun } from '@/lib/agent-run-service'
 import { checkExpectations, normalizeExpectations, parseRubricVerdict, rubricPrompt, type EvalCaseResult, type EvalCheck } from './evals'
@@ -27,7 +28,7 @@ async function gradeRubric(params: EvalRunnerParams, loaded: Awaited<ReturnType<
   const endpoint = resolveAgentEndpoint(loaded.integration)
   const model = String(loaded.agent.model ?? '').trim()
   try {
-    const res = await (params.fetchImpl ?? fetch)(endpoint.url, {
+    const res = await (params.fetchImpl ?? modelFetch)(endpoint.url, {
       method: 'POST',
       headers: endpoint.headers,
       body: JSON.stringify({ model, messages: [{ role: 'user', content: rubricPrompt(rubric, input, response) }], ...chatBodyParams(endpoint.kind, model, { maxTokens: 300, temperature: 0 }) }),

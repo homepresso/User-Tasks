@@ -29,7 +29,7 @@ export async function appViewerProfile(ctx: ServiceContext, appKey: string): Pro
   let manager: Viewer['manager'] = null
   if (u?.manager_id) {
     // Only a manager who is a member of this workspace.
-    const { data: m } = await db.from('user_memberships').select('user:users(id, display_name, email)').eq('tenant_id', ctx.tenantId).eq('user_id', u.manager_id).eq('is_active', true).maybeSingle()
+    const { data: m } = await db.from('user_memberships').select('user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', ctx.tenantId).eq('user_id', u.manager_id).eq('is_active', true).maybeSingle()
     if (m?.user) manager = { id: String(m.user.id), name: m.user.display_name ?? null, email: m.user.email ?? null }
   }
   const one = (x: any) => (Array.isArray(x) ? x[0] : x)

@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getServiceDb } from '@/lib/providers/db'
 import { startRun } from '@/lib/processing/dispatch'
+import { kickQueueProcessor } from '@/lib/process-queue'
+import { chunked, keysetPages } from '@/lib/jobs/keyset-pages'
 
 const ACTIVE_RUN_STATUSES = ['running', 'paused', 'waiting_for_event'] as const
 
@@ -56,7 +58,8 @@ function buildVariables(run: any, workflow: any, eventType: WorkflowSlaEventType
   }
 }
 
-async function evaluateRun(supabase: SupabaseClient, run: any, nowIso: string) {
+/** A run's next SLA state: the row changes, the events to fire, and whether anything but the evaluation time changed. */
+function evaluateRun(run: any, nowIso: string) {
   const now = new Date(nowIso)
   const dueAt = run.sla_due_at ? new Date(run.sla_due_at) : null
   const warningAt = run.sla_warning_at ? new Date(run.sla_warning_at) : null
@@ -82,72 +85,140 @@ async function evaluateRun(supabase: SupabaseClient, run: any, nowIso: string) {
     events.push('breached')
   }
 
-  await supabase.from('workflow_runs').update(updates as any).eq('id', run.id)
-  return { ...run, ...updates, events }
+  const changed = events.length > 0 || nextStatus !== (run.sla_status || 'none')
+  return { run: { ...run, ...updates }, updates, events, changed }
+}
+
+/**
+ * Queue an SLA handler workflow (trigger type workflow_sla; the event's
+ * details are its start data), awaited. The sweep used to start it as an
+ * unawaited run inside the tick: on a serverless platform the invocation
+ * ends when the tick answers, so the handler stopped part-way (its run left
+ * `running`) while the run's SLA event was already marked as triggered. Run
+ * here only when the queue refuses the job.
+ */
+async function fireSlaWorkflow(
+  supabase: SupabaseClient,
+  workflowId: string,
+  tenantId: string,
+  variables: Record<string, unknown>,
+): Promise<'queued' | 'ran' | 'failed'> {
+  const { error } = await (supabase.rpc as any)('enqueue_workflow', {
+    p_workflow_id: workflowId,
+    p_tenant_id: tenantId,
+    p_trigger_type: 'workflow_sla',
+    p_trigger_data: variables,
+    p_priority: 0,
+  })
+  if (!error) return 'queued'
+  try {
+    await startRun({ supabase, workflowId, tenantId, variables, initiator: { userId: null, via: 'event' }, wait: false })
+    return 'ran'
+  } catch (startError) {
+    console.error(`[workflow-sla] could not start SLA workflow ${workflowId}: ${error.message}; ${(startError as Error)?.message ?? startError}`)
+    return 'failed'
+  }
 }
 
 export async function processWorkflowSlaTriggers(options?: { supabase?: SupabaseClient }) {
   const supabase = options?.supabase ?? createServiceRoleClient()
   const nowIso = new Date().toISOString()
+  const db = supabase as any
 
-  const { data: activeRuns, error: runsError } = await (supabase as any)
+  // Every active run with an SLA, in id keyset pages: one unpaged select was
+  // cut at the data API's 1,000 rows (in no order), so runs past the cut
+  // never warned or breached.
+  const pages = keysetPages<any>(() => db
     .from('workflow_runs')
     .select('id, tenant_id, workflow_id, task_id, title, status, sla_label, sla_due_at, sla_warning_at, sla_status, sla_warning_triggered_at, sla_breached_triggered_at, sla_last_evaluated_at, sla_metadata')
     .in('status', [...ACTIVE_RUN_STATUSES])
-    .not('sla_due_at', 'is', null)
+    .not('sla_due_at', 'is', null))
 
-  if (runsError) throw new Error(runsError.message)
-  const runs = activeRuns ?? []
-  if (runs.length === 0) return { ok: true, evaluated: 0, triggered: 0, warnings: 0, breaches: 0 }
-
-  const workflowIds = [...new Set(runs.map((run: any) => run.workflow_id).filter(Boolean))]
-  const tenantIds = [...new Set(runs.map((run: any) => run.tenant_id).filter(Boolean))]
-
-  const [{ data: workflows, error: workflowsError }, { data: slaWorkflows, error: triggerError }] = await Promise.all([
-    (supabase as any).from('workflows').select('id, tenant_id, name').in('id', workflowIds),
-    (supabase as any).from('workflows').select('id, tenant_id, name, nodes, trigger_config, published_version_id').in('tenant_id', tenantIds).eq('trigger_type', 'workflow_sla').eq('is_active', true),
-  ])
-  if (workflowsError) throw new Error(workflowsError.message)
-  if (triggerError) throw new Error(triggerError.message)
-
-  const versionIds = [...new Set((slaWorkflows ?? []).map((workflow: any) => workflow.published_version_id).filter(Boolean))]
-  const { data: versions, error: versionsError } = versionIds.length
-    ? await (supabase as any).from('workflow_versions').select('id, nodes, trigger_config').in('id', versionIds)
-    : { data: [], error: null }
-  if (versionsError) throw new Error(versionsError.message)
-
-  const workflowMap = new Map((workflows ?? []).map((workflow: any) => [workflow.id, workflow]))
-  const versionMap = new Map((versions ?? []).map((version: any) => [version.id, version]))
+  // Looked up once per sweep, as pages need them (.in() lists in chunks).
+  const workflowMap = new Map<string, any>()
   const triggerMap = new Map<string, any[]>()
-  for (const workflow of slaWorkflows ?? []) {
-    const list = triggerMap.get(workflow.tenant_id) ?? []
-    list.push(workflow)
-    triggerMap.set(workflow.tenant_id, list)
+  const versionMap = new Map<string, any>()
+
+  const loadLookups = async (runs: any[]) => {
+    const workflowIds = [...new Set<string>(runs.map((run: any) => run.workflow_id).filter(Boolean))].filter((id) => !workflowMap.has(id))
+    const tenantIds = [...new Set<string>(runs.map((run: any) => run.tenant_id).filter(Boolean))].filter((id) => !triggerMap.has(id))
+    const slaWorkflows: any[] = []
+    await Promise.all([
+      ...chunked(workflowIds).map(async (ids) => {
+        const { data, error } = await db.from('workflows').select('id, tenant_id, name').in('id', ids)
+        if (error) throw new Error(error.message)
+        for (const workflow of data ?? []) workflowMap.set(workflow.id, workflow)
+      }),
+      ...chunked(tenantIds).map(async (ids) => {
+        const { data, error } = await db.from('workflows').select('id, tenant_id, name, nodes, trigger_config, published_version_id').in('tenant_id', ids).eq('trigger_type', 'workflow_sla').eq('is_active', true)
+        if (error) throw new Error(error.message)
+        slaWorkflows.push(...(data ?? []))
+      }),
+    ])
+    for (const id of tenantIds) triggerMap.set(id, [])
+    for (const workflow of slaWorkflows) triggerMap.get(workflow.tenant_id)?.push(workflow)
+    const versionIds = [...new Set<string>(slaWorkflows.map((workflow: any) => workflow.published_version_id).filter(Boolean))].filter((id) => !versionMap.has(id))
+    await Promise.all(chunked(versionIds).map(async (ids) => {
+      const { data, error } = await db.from('workflow_versions').select('id, nodes, trigger_config').in('id', ids)
+      if (error) throw new Error(error.message)
+      for (const version of data ?? []) versionMap.set(version.id, version)
+    }))
   }
 
+  let evaluated = 0
   let triggered = 0
+  let queued = 0
   let warnings = 0
   let breaches = 0
 
-  for (const run of runs) {
-    const updatedRun = await evaluateRun(supabase, run, nowIso)
-    if (!updatedRun.events.length) continue
+  for await (const runs of pages) {
+    evaluated += runs.length
+    const evaluations = runs.map((run: any) => evaluateRun(run, nowIso))
 
-    const sourceWorkflow = workflowMap.get(run.workflow_id)
-    const triggerWorkflows = triggerMap.get(run.tenant_id) ?? []
-    for (const eventType of updatedRun.events as WorkflowSlaEventType[]) {
-      for (const triggerWorkflow of triggerWorkflows) {
-        const config = normalizeTriggerNodeConfig(triggerWorkflow, versionMap.get(triggerWorkflow.published_version_id))
-        if (!matchesConfiguredWorkflow(config, run)) continue
-        if (!matchesConfiguredEvent(config, eventType)) continue
-        startRun({ workflowId: triggerWorkflow.id, tenantId: run.tenant_id, variables: buildVariables(updatedRun, sourceWorkflow, eventType), initiator: { userId: null, via: 'event' }, wait: false }).catch(() => {})
-        triggered += 1
+    // Runs whose state did not change only get their evaluation time, in one
+    // UPDATE per chunk (it was one round trip per run, every sweep).
+    const unchangedIds = evaluations.filter((e) => !e.changed).map((e) => String(e.run.id))
+    for (const ids of chunked(unchangedIds)) {
+      await db.from('workflow_runs').update({ sla_last_evaluated_at: nowIso }).in('id', ids)
+    }
+
+    const changed = evaluations.filter((e) => e.changed)
+    if (changed.some((e) => e.events.length)) await loadLookups(changed.filter((e) => e.events.length).map((e) => e.run))
+
+    for (const { run: updatedRun, updates, events } of changed) {
+      // An event fires only for the sweep whose write set its "triggered"
+      // mark: two sweeps at once (the tick and a manual run of the endpoint)
+      // both read the run before either wrote, and both used to fire it.
+      let write = db.from('workflow_runs').update(updates).eq('id', updatedRun.id)
+      if (events.includes('warning')) write = write.is('sla_warning_triggered_at', null)
+      if (events.includes('breached')) write = write.is('sla_breached_triggered_at', null)
+      if (!events.length) {
+        await write
+        continue
       }
+      const { data: marked, error: markError } = await write.select('id')
+      if (markError) throw new Error(markError.message)
+      if (!marked?.length) continue
 
-      if (eventType === 'warning') warnings += 1
-      if (eventType === 'breached') breaches += 1
+      const sourceWorkflow = workflowMap.get(updatedRun.workflow_id)
+      const triggerWorkflows = triggerMap.get(updatedRun.tenant_id) ?? []
+      for (const eventType of events as WorkflowSlaEventType[]) {
+        for (const triggerWorkflow of triggerWorkflows) {
+          const config = normalizeTriggerNodeConfig(triggerWorkflow, versionMap.get(triggerWorkflow.published_version_id))
+          if (!matchesConfiguredWorkflow(config, updatedRun)) continue
+          if (!matchesConfiguredEvent(config, eventType)) continue
+          const outcome = await fireSlaWorkflow(supabase, triggerWorkflow.id, updatedRun.tenant_id, buildVariables(updatedRun, sourceWorkflow, eventType))
+          if (outcome === 'queued') queued += 1
+          if (outcome !== 'failed') triggered += 1
+        }
+
+        if (eventType === 'warning') warnings += 1
+        if (eventType === 'breached') breaches += 1
+      }
     }
   }
 
-  return { ok: true, evaluated: runs.length, triggered, warnings, breaches }
+  if (queued > 0) kickQueueProcessor()
+
+  return { ok: true, evaluated, triggered, warnings, breaches }
 }

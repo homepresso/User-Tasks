@@ -2,6 +2,11 @@ import { z } from 'zod'
 import { isoDateTime } from '@/lib/zod-datetime'
 import type { RunTask } from '@/lib/run-tasks'
 import { getDb } from '../context'
+import { serviceRoleClient } from '../_shared'
+import { resolveAssigneeTargets as resolveRuleAssignees } from '@/lib/tasks/multi-assignee-runtime'
+import { assigneeTargetsOf } from '@/lib/tasks/multi-assignee'
+import { resolveRuleGroups } from '@/lib/tasks/task-rules-runtime'
+import { normaliseTaskRules } from '@/lib/tasks/task-rules'
 import { normalizeAgentSettings } from '@/lib/assistants/config'
 import { canDesignObject } from '../design-access'
 import { getDirectoryCapabilities, searchDirectoryEntraGroups } from '../directory-groups'
@@ -11,6 +16,31 @@ import { normalizeScheduleConfig, type ScheduleConfig } from '@/lib/workflow-sch
 import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
 import { applyWorkflowListQuery, MAX_WORKFLOW_SEARCH } from '@/lib/automations/workflow-list-page'
 import { MAX_QUEUE_SEARCH, STATUS_CHIPS, TRIGGER_GROUPS, type QueueTriggerGroup } from '@/lib/automations/queue-filters'
+
+type RunTimes = { id: string; started_at?: string | null; completed_at?: string | null }
+
+/**
+ * The completed sibling run to compare a run with: the one whose duration is
+ * closest to the run's (the most recent one when the run has no duration
+ * yet; the first sibling when none has a duration).
+ */
+export function closestDurationRun<T extends RunTimes>(run: RunTimes, siblings: T[]): T | null {
+  if (!siblings.length) return null
+  const durationFor = (candidate: RunTimes) => {
+    if (!candidate?.started_at || !candidate?.completed_at) return null
+    return new Date(candidate.completed_at).getTime() - new Date(candidate.started_at).getTime()
+  }
+  const currentDuration = durationFor(run)
+  const candidates = siblings
+    .map((candidate) => ({ candidate, duration: durationFor(candidate) }))
+    .filter((entry) => entry.duration != null)
+  if (!candidates.length) return siblings[0] ?? null
+  return candidates.sort((a, b) => {
+    const aDelta = Math.abs((a.duration ?? 0) - (currentDuration ?? a.duration ?? 0))
+    const bDelta = Math.abs((b.duration ?? 0) - (currentDuration ?? b.duration ?? 0))
+    return aDelta - bDelta
+  })[0]?.candidate ?? null
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
@@ -462,10 +492,14 @@ export const reads = {
       }
 
       if (run) {
+        // Completed sibling runs with their times only: the closest in
+        // duration is picked here and only that one's trace and results are
+        // read. (All 25 used to come with execution_trace and node_results —
+        // megabytes per poll of this view, every 2 s while the run is live.)
         const [{ data: logData }, { data: siblingRuns }] = await Promise.all([
           db.from('workflow_logs').select('*').eq('run_id', run.id).order('created_at', { ascending: true }),
           applyScope(db.from('workflow_runs')
-            .select('id, workflow_id, status, started_at, completed_at, error, title, execution_trace, node_results')
+            .select('id, started_at, completed_at')
             .eq('workflow_id', run.workflow_id), runScopeFilter(scope))
             .neq('id', run.id)
             .eq('status', 'completed')
@@ -475,24 +509,14 @@ export const reads = {
         ])
         logs = logData ?? []
 
-        const durationFor = (candidate: any) => {
-          if (!candidate?.started_at || !candidate?.completed_at) return null
-          return new Date(candidate.completed_at).getTime() - new Date(candidate.started_at).getTime()
-        }
-        const currentDuration = durationFor(run)
-        if (siblingRuns && siblingRuns.length > 0) {
-          const candidates = (siblingRuns as any[])
-            .map((candidate) => ({ candidate, duration: durationFor(candidate) }))
-            .filter((entry) => entry.duration != null)
-          if (candidates.length > 0) {
-            compareRun = candidates.sort((a, b) => {
-              const aDelta = Math.abs((a.duration ?? 0) - (currentDuration ?? a.duration ?? 0))
-              const bDelta = Math.abs((b.duration ?? 0) - (currentDuration ?? b.duration ?? 0))
-              return aDelta - bDelta
-            })[0]?.candidate ?? null
-          } else {
-            compareRun = siblingRuns[0] ?? null
-          }
+        const closest = closestDurationRun(run, (siblingRuns ?? []) as RunTimes[])
+        if (closest) {
+          const { data: compareData } = await applyScope(db.from('workflow_runs')
+            .select('id, workflow_id, status, started_at, completed_at, error, title, execution_trace, node_results')
+            .eq('workflow_id', run.workflow_id), runScopeFilter(scope))
+            .eq('id', closest.id)
+            .maybeSingle()
+          compareRun = compareData ?? null
         }
       }
 
@@ -676,6 +700,64 @@ export const reads = {
     // Searching the directory through the workspace's Graph credentials is a design-time picker.
     perm: ['workflows.edit', 'workflows.create', 'settings.view'],
     run: (ctx, args) => searchDirectoryEntraGroups(ctx, { search: args.search ?? null, cursor: args.cursor ?? null, limit: 25 }),
+  }),
+
+  /**
+   * The User Task designer's preview line ("Goes to about 37 people"): how
+   * many distinct active people of this workspace the step's fixed targets
+   * reach (people, teams, roles, everyone, all teams). Variables, the
+   * starter's manager and directory groups are only known at run time and
+   * are not counted. A number only — never who.
+   */
+  'automations.assigneeEstimate': defineRead({
+    args: z.object({
+      targets: z.array(z.object({
+        type: z.enum(['user', 'team', 'role', 'everyone', 'all_teams']),
+        id: z.string().max(200).optional(),
+      })).max(500),
+    }),
+    perm: ['workflows.edit', 'workflows.create'],
+    run: async (ctx, { targets }) => {
+      if (!ctx.tenantId || !targets.length) return { count: 0 }
+      const [{ serviceRoleClient }, { resolveAssigneeTargets }, { assigneeTargetsOf }] = await Promise.all([
+        import('../_shared'), import('@/lib/tasks/multi-assignee-runtime'), import('@/lib/tasks/multi-assignee'),
+      ])
+      const db = await serviceRoleClient(ctx)
+      const fixed = assigneeTargetsOf({ assignees: targets })
+      const { userIds } = await resolveAssigneeTargets(db as any, ctx.tenantId, fixed, { resolveValue: () => null })
+      return { count: userIds.length }
+    },
+  }),
+
+  /**
+   * The task rules builder's capacity warnings ("only 3 people match
+   * Directors; the rule needs 5"): how many of the people the step's fixed
+   * targets reach match each rule group. Groups using run-time qualifiers
+   * (the starter's manager, variables, directory groups) are null (unknown).
+   * Numbers only — never who.
+   */
+  'automations.taskRuleEstimate': defineRead({
+    args: z.object({
+      targets: z.array(z.object({
+        type: z.enum(['user', 'team', 'role', 'everyone', 'all_teams']),
+        id: z.string().max(200).optional(),
+      })).max(500),
+      groups: z.array(z.object({ id: z.string().max(100), any_of: z.array(z.record(z.string(), z.unknown())).max(50) })).max(50),
+    }),
+    perm: ['workflows.edit', 'workflows.create'],
+    run: async (ctx, { targets, groups }) => {
+      if (!ctx.tenantId || !targets.length) return { people: 0, groups: {} as Record<string, number | null> }
+      const db = await serviceRoleClient(ctx)
+      const { userIds } = await resolveRuleAssignees(db as any, ctx.tenantId, assigneeTargetsOf({ assignees: targets }), { resolveValue: () => null })
+      const rules = normaliseTaskRules({ groups: groups.map((g) => ({ ...g, label: g.id })), decisions: [] })!
+      const runtimeOnly = new Set(['starter_manager', 'variable', 'directory_group'])
+      const known = { ...rules, groups: rules.groups.filter((g) => !g.any_of.some((q) => runtimeOnly.has(q.type))) }
+      const groupsOf = await resolveRuleGroups(db as any, ctx.tenantId, known, userIds, { resolveValue: () => null })
+      const counts: Record<string, number | null> = {}
+      for (const g of rules.groups) counts[g.id] = known.groups.some((k) => k.id === g.id) ? 0 : null
+      for (const set of groupsOf.values()) for (const id of set) counts[id] = (counts[id] ?? 0) + 1
+      return { people: userIds.length, groups: counts }
+    },
   }),
 
   'automations.roleOptions': defineRead({

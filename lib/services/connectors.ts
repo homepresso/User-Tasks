@@ -20,6 +20,7 @@ import { runConnectorPreflight } from '@/lib/connectors/preflight'
 import { buildConnectorTestResult } from '@/lib/connectors/test-diagnostics'
 import { resolveConnectorProbeUrl, runConnectorProbe } from '@/lib/connectors/test-probes'
 import { GITHUB_CONNECTOR_KEY } from '@/lib/github-sync/connection'
+import { providerForConnectorKey } from '@/lib/directory-sync/connection'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, maskSecrets, resolveSecretPlaceholders, SECRET_PLACEHOLDER, syncChange, type Page } from './_shared'
@@ -51,7 +52,7 @@ export async function listConnectorCatalog(ctx: ServiceContext, filters: { categ
       credential_fields: connector.credentialFields,
       reference_template_count: connector.referenceTemplates.length,
       // Keys for reference_mode 'selected' on create.
-      reference_templates: connector.referenceTemplates.map((template) => ({ key: template.key, name: template.name, method: template.method })),
+      reference_templates: connector.referenceTemplates.map((template) => ({ key: template.key, name: template.name, method: template.method, ...(template.risk ? { risk: template.risk } : {}) })),
     }))
   return { connectors, count: connectors.length }
 }
@@ -114,6 +115,8 @@ function referenceRowsFor(definition: ConnectorDefinition, ctx: ServiceContext, 
       // Untouched generated references follow later template fixes (lib/connectors/reference-upgrade).
       connector_template: { key: template.key, hash: templateHash(template) },
       ...(template.baseUrl ? { base_url: template.baseUrl } : {}),
+      // read / write / destructive: agents and MCP gate destructive calls (lib/connectors/reference-risk).
+      ...(template.risk ? { risk: template.risk } : {}),
       // The catalogue's declared outputs are the response's top-level fields.
       ...(template.outputs.length ? { response_schema: { version: 1, source: 'connector', root: schemaFromOutputs(template.outputs.map((output) => ({ ...output, path: output.name }))) } } : {}),
     },
@@ -130,6 +133,21 @@ async function loadOwned(ctx: ServiceContext, connectorId: string) {
   if (error) throw dbError(error)
   if (!data || data.connector_key === GITHUB_CONNECTOR_KEY) throw ServiceError.notFound('Connector not found')
   return data as any
+}
+
+/**
+ * loadOwned for a write that needs no catalogue definition (enable/disable,
+ * delete). Directory connectors (LDAP bind login, Entra, Okta, Google, SCIM)
+ * belong to directory sync (settings.edit, lib/services/directory-sync), not
+ * to integrations.* — the database refuses end-user writes to them too
+ * (migration 20270202100000).
+ */
+async function loadOwnedForWrite(ctx: ServiceContext, connectorId: string) {
+  const connector = await loadOwned(ctx, connectorId)
+  if (providerForConnectorKey(String(connector.connector_key))) {
+    throw ServiceError.forbidden('Directory connectors are managed in Settings > SSO & directory, not as integrations')
+  }
+  return connector
 }
 
 /** Connector row for responses: config/credentials masked, never decrypted. */
@@ -444,7 +462,7 @@ export async function updateConnector(
 /** Enable/disable the connector and its backing integration. */
 export async function setConnectorEnabled(ctx: ServiceContext, connectorId: string, enabled: boolean) {
   requirePerm(ctx, 'integrations.edit')
-  const connector = await loadOwned(ctx, connectorId)
+  const connector = await loadOwnedForWrite(ctx, connectorId)
   const { error } = await ctx.supabase.from('tenant_connectors')
     .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
     .eq('id', connectorId).eq('tenant_id', ctx.tenantId)
@@ -466,7 +484,7 @@ export async function setConnectorEnabled(ctx: ServiceContext, connectorId: stri
 /** Delete the connector, its generated references and its backing integration. */
 export async function deleteConnector(ctx: ServiceContext, connectorId: string) {
   requirePerm(ctx, 'integrations.delete')
-  const connector = await loadOwned(ctx, connectorId)
+  const connector = await loadOwnedForWrite(ctx, connectorId)
   if (connector.integration_id) {
     const { error } = await ctx.supabase.from('integration_references')
       .delete().eq('integration_id', connector.integration_id).eq('tenant_id', ctx.tenantId)
@@ -589,6 +607,8 @@ export async function testConnector(
       }
       const probe = await runConnectorProbe(input.connector_key, config, credentials, integrationConfig, { tenantId: ctx.tenantId })
       result = buildConnectorTestResult(input.connector_key, probe.message, probe.ok ? 'success' : 'error', probe.statusCode) as ConnectorTestResult
+      // Model servers: the models found (the agent / Agent model fields suggest them too).
+      if (probe.models) result.models = probe.models
     }
   } catch (error: any) {
     result = buildConnectorTestResult(input.connector_key, error?.message || 'Connection failed') as ConnectorTestResult

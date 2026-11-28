@@ -22,7 +22,8 @@ import { CsvError, parseCsv } from '@/lib/org/csv'
  * database call; imports above `syncRows` run as a background job.
  */
 export const DATA_IMPORT_LIMITS = {
-  maxBytes: 10 * 1024 * 1024,
+  /** File size (unpacked). 25 MB: a 50,000-row x 60-column .xlsx is ~18 MB. */
+  maxBytes: 25 * 1024 * 1024,
   maxRows: 50_000,
   maxColumns: 200,
   maxCellLength: 32_000,

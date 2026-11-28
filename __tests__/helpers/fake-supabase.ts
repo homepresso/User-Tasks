@@ -169,10 +169,16 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
         filters.push((r) => re.test(String(r[col] ?? '')))
         return api
       },
-      contains(col: string, val: unknown) { filters.push((r) => containsValue(r[col], val)); return api },
+      // A string value is JSON (jsonb @>, as PostgREST reads it for a jsonb column).
+      contains(col: string, val: unknown) { const want = typeof val === 'string' ? JSON.parse(val) : val; filters.push((r) => containsValue(r[col], want)); return api },
       not(col: string, operator: string, val: unknown) {
         if (operator === 'is') filters.push((r) => (columnValue(r, col) ?? null) !== val)
         else if (operator === 'eq') filters.push((r) => columnValue(r, col) !== val)
+        else if (operator === 'in') {
+          // PostgREST list syntax: "(a,b,c)"; a NULL column never matches NOT IN, as in SQL.
+          const list = String(val).replace(/^\(|\)$/g, '').split(',').map((v) => v.trim().replace(/^"|"$/g, ''))
+          filters.push((r) => columnValue(r, col) != null && !list.includes(String(columnValue(r, col))))
+        }
         return api
       },
       // PostgREST logic trees are not evaluated: every row passes (tests filter with eq / in / is).

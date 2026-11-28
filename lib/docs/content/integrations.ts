@@ -1,4 +1,5 @@
 import type { DocPageDef } from '../types'
+import { GCP_CONNECTOR_PAGE } from './connector-gcp'
 
 export const INTEGRATION_PAGES: DocPageDef[] = [
   {
@@ -388,6 +389,35 @@ You use your own Baseten account and API key (Baseten dashboard → **Settings �
 
 The connector adds **Chat Completion** and **JSON Completion** references for workflows. **JSON Completion** sends \`response_format: json_object\`, which works on every Model API model except Muse Spark Open. Agents and the Agent assistant can use the same connection, and runs on Model APIs are priced from Baseten's list prices. Baseten is a cloud service, so it isn't available on air-gapped installs.
 
+## Use your own model server
+
+The **Self-hosted model (OpenAI-compatible)** connector connects agents and the Agent assistant to a model server you run, on premises or in your own cloud. Ollama keeps its own **Ollama (Local)** connector.
+
+1. Go to **Integrations → Connectors → AI** and choose **Self-hosted model (OpenAI-compatible)**.
+2. Enter the **Base URL**. This is the server's OpenAI-compatible API root, which usually ends in \`/v1\`. If you enter only the host, \`/v1\` is added for you.
+3. Enter the **Default model**: the name the server serves. Add an **API key** only if the server or gateway asks for one. Set **Max output tokens** if the server has a small context window. Agents and the Agent never ask for more than this.
+4. Click **Test connection**. The test lists the server's models (\`GET {base}/models\`, the same address agents call). Ollama's test uses \`/v1/models\`, and falls back to \`/api/tags\` on older servers.
+
+| Server | Example base URL |
+|---|---|
+| vLLM | \`http://10.0.0.5:8000/v1\` |
+| Hugging Face TGI | \`http://10.0.0.5:8080/v1\` |
+| LM Studio | \`http://10.0.0.5:1234/v1\` |
+| LocalAI | \`http://10.0.0.5:8080/v1\` |
+| llama.cpp server | \`http://10.0.0.5:8080/v1\` |
+| LiteLLM proxy | \`http://10.0.0.5:4000/v1\` |
+| Ollama (its own connector) | \`http://10.0.0.5:11434\` |
+
+On the agent and in **Settings → Agent**, the **Model** field suggests the models the server lists. You can still type any name.
+
+**Private addresses.** A server on a private or loopback address (\`10.x\`, \`192.168.x\`, \`localhost\`) is refused until the instance allows it. On a self-hosted install, set \`EGRESS_PRIVATE_ALLOW=10.0.0.5\` (a host, an address or a CIDR such as \`10.0.0.0/24\`, without the port) or \`ALLOW_PRIVATE_EGRESS=true\`, then restart. A loopback server needs its address (\`127.0.0.1\`), because a hostname entry does not cover loopback. The cloud edition can't reach private addresses: expose the server over HTTPS on a public address, behind authentication. Cloud metadata addresses are always blocked. The test and the agent's run error tell you which of these applies.
+
+**Tool calling.** Agents that use tools, and the Agent, need a model and server with tool calling. vLLM needs \`--enable-auto-tool-choice\` and a \`--tool-call-parser\`. llama.cpp server needs \`--jinja\`. On Ollama, use a model tagged *tools*. If the server can't call tools, the run stops with an error that says so. An agent without tools works on any server. A server that doesn't stream is used without streaming.
+
+## Google Cloud
+
+The **Google Cloud** connector manages Compute Engine, Cloud Run, Cloud Functions, GKE, Cloud SQL, Cloud Storage buckets, IAM, Pub/Sub, Secret Manager, Logging, Monitoring and Billing with a service account key and optional impersonation. See [Google Cloud connector](/docs/integrations/google-cloud) for setup, permissions, safety and every action.
+
 ## How connector calls behave
 
 - **Retries:** a 429 answer is retried after the provider's \`Retry-After\`. 502, 503 and 504 answers are retried only for reads and for writes that carry an idempotency key; Stripe calls always carry one. All attempts share the call's timeout.
@@ -730,4 +760,5 @@ Add a second instance (**Add instance**: another one-time token) on another serv
 Settings shows each gateway as **online**, **offline** or **not connected yet**, each instance's version, last contact and load, the last 24 hours of requests (failures, p50 / p95 latency) and the events. A connection through an offline gateway fails at once with "gateway offline". When a newer gateway is available the instance logs it and Settings says **Update available**: run \`Install-UserTasksGateway.ps1 -Upgrade\` (or pull the new image), one instance at a time.
 `,
   },
+  GCP_CONNECTOR_PAGE,
 ]

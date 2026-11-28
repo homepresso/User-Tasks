@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Bell, BellOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { assigneesLabel } from "@/lib/tasks/multi-assignee"
 import { IconButton } from "@/components/ui/icon-button"
 import { SearchInput } from "@/components/ui/input"
 import { StatusPill, type Tone } from "@/components/ui/badge"
@@ -79,7 +80,7 @@ export function StagePopover({ stages, fallback = "—" }: { stages: RunStage[];
               <li key={`${s.node_id ?? "x"}-${i}`}>
                 <p className="font-medium text-fg">{s.name}</p>
                 <p className="text-fg-muted">
-                  With {s.assignees.length ? s.assignees.map((a) => a.name).join(", ") : s.team ? `the ${s.team} team` : "no one yet (an automatic step)"}
+                  With {s.assignees.length ? stagePeopleLabel(s) : s.team ? `the ${s.team} team` : "no one yet (an automatic step)"}
                 </p>
                 {s.since && <p className="text-fg-muted">Since {formatRelative(s.since)} · {formatAbsolute(s.since)}</p>}
                 {s.due_date && <p className="text-fg-muted">Due {formatRelative(s.due_date)}</p>}
@@ -189,4 +190,11 @@ export function rowClass(extra?: string) {
     "md:grid md:min-h-[var(--theme-density-row-height)] md:items-center md:gap-3 md:py-1.5",
     extra,
   )
+}
+
+/** "Alex, Sam", or for a task given to many "Alex and 36 others" / "Everyone in the workspace". */
+export function stagePeopleLabel(s: RunStage): string {
+  const total = s.assignee_count ?? s.assignees.length
+  if (total <= 3 && !s.targets?.length) return s.assignees.map((a) => a.name).join(", ")
+  return assigneesLabel({ names: s.assignees.map((a) => a.name), total, targets: s.targets })
 }

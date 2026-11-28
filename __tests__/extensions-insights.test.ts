@@ -196,6 +196,13 @@ describe('ctx.workflows.history', () => {
     const { encodeCursor, decodeCursor, COUNT_CAP } = await import('@/lib/extensions/insights-host')
     expect(decodeCursor(encodeCursor('2026-11-14T10:00:00Z', run(1)))).toEqual({ t: '2026-11-14T10:00:00Z', id: run(1) })
     expect(decodeCursor(Buffer.from(JSON.stringify({ t: 'x', id: run(1) })).toString('base64url'))).toBeNull()
+    // Date.parse accepts parenthesised text: never let it into the or() filter.
+    for (const t of ['Jan 1 2026 (x),id.gt.0', 'Jan 1 2026', '2026-11-14T10:00:00Z (x)', '2026-02-30T10:00:00Z', '2026-11-14 10:00:00Z']) {
+      expect(decodeCursor(Buffer.from(JSON.stringify({ t, id: run(1) })).toString('base64url')), t).toBeNull()
+    }
+    for (const t of ['2026-11-14T10:00:00.123456+00:00', '2026-11-14T10:00:00-05:30', '2026-11-14T10:00Z']) {
+      expect(decodeCursor(encodeCursor(t, run(1))), t).toEqual({ t, id: run(1) })
+    }
     expect(COUNT_CAP).toBe(10_000)
   })
 

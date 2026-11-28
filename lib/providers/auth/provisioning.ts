@@ -1,5 +1,6 @@
 import { getServiceDb, type ServiceDb } from '@/lib/providers/db'
 import type { AuthDb } from './builtin/db'
+import { writeAudit } from '@/lib/audit-log'
 
 /**
  * Account provisioning shared by every auth provider.
@@ -117,6 +118,44 @@ export async function inviteTokenMatches(token: string | null | undefined, email
   return Boolean(data && !data.accepted_at && (!data.expires_at || new Date(data.expires_at) >= new Date()))
 }
 
+/** Shown when a directory-created account tries to join another workspace on an invitation without its link. */
+export const INVITE_LINK_REQUIRED_MESSAGE =
+  'Your account was set up by another organisation\'s directory. Open the invitation link from your email to join this workspace.'
+
+/**
+ * True when another workspace's directory created or vouches for the account
+ * (a directory_links user row, or a reconciled SCIM user, in a workspace other
+ * than `tenantId`). Such accounts are email-confirmed by the directory, which
+ * only speaks for its own workspace: they join a DIFFERENT workspace on an
+ * invitation only with the invitation's token (the link from the email), not
+ * by the address alone. End users cannot write either table (migration
+ * 20270202100000 for directory_links; scim_resources is service-role only).
+ * A failed lookup counts as true (the token path still works).
+ */
+export async function isDirectoryAccountElsewhere(userId: string, tenantId: string, service: ServiceDb = getServiceDb()): Promise<boolean> {
+  const db = service as any
+  try {
+    const [links, scim] = await Promise.all([
+      db.from('directory_links').select('id').eq('object_type', 'user').eq('local_id', userId).neq('tenant_id', tenantId).limit(1),
+      db.from('scim_resources').select('id').eq('resource_type', 'User').eq('local_id', userId).neq('tenant_id', tenantId).limit(1),
+    ])
+    if (links.error || scim.error) return true
+    return Boolean((links.data ?? []).length || (scim.data ?? []).length)
+  } catch {
+    return true
+  }
+}
+
+/** Audit a refused invitation join in the workspace that was to be joined (as LDAP refusals are). */
+async function auditInviteLinkRefusal(service: ServiceDb, tenantId: string, userId: string, email: string | null, via: string): Promise<void> {
+  await writeAudit({
+    supabase: service as any, tenantId, actorId: null,
+    objectType: 'member', objectId: userId, action: 'grant',
+    summary: `Invitation join refused for ${email ?? userId}: the account belongs to another organisation's directory and the invitation link was not used`,
+    metadata: { refused: true, reason: 'directory_account_without_invite_token', via },
+  }).catch(() => undefined)
+}
+
 /**
  * Join the verified user to organisation `slug` when they are a member or
  * invited: profile row, invitation acceptance, invited role. Identity comes
@@ -166,6 +205,12 @@ export async function joinInvitedTenant(
   if (!isMember) return { ok: false, status: 403, error: 'Access denied. Ask an admin to invite you.' }
   if (!hasAccess && options.requireInviteToken && !(email && await inviteTokenMatches(inviteToken, email, service))) {
     return { ok: false, status: 403, error: 'Open the invitation link from your email to join this workspace.' }
+  }
+  // Another workspace's directory account: the invitation token, not the address alone.
+  if (!hasAccess && !options.requireInviteToken && await isDirectoryAccountElsewhere(userId, tenant.id, service)
+    && !(email && await inviteTokenMatches(inviteToken, email, service))) {
+    await auditInviteLinkRefusal(service, tenant.id, userId, email, 'join')
+    return { ok: false, status: 403, error: INVITE_LINK_REQUIRED_MESSAGE }
   }
 
   const { data: existingProfile } = await supabase.from('users').select('id').eq('id', userId).single()
@@ -220,7 +265,7 @@ export async function applyOrgOnSignIn(
   user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> },
   orgSlug: string,
   service: ServiceDb = getServiceDb(),
-): Promise<'ok' | 'no_invite'> {
+): Promise<'ok' | 'no_invite' | 'invite_link_required'> {
   try {
     const db = service as any
     const { data: tenant } = await db.from('tenants').select('id').eq('slug', orgSlug.toLowerCase()).single()
@@ -248,6 +293,12 @@ export async function applyOrgOnSignIn(
     const { data: invitation } = await db.from('invitations').select('id')
       .eq('email', userEmail).eq('tenant_id', tenant.id).limit(1).maybeSingle()
     if (!invitation) return 'no_invite'
+    // SSO carries no invitation token: another workspace's directory account
+    // joins here only through the link from its invitation email.
+    if (await isDirectoryAccountElsewhere(user.id, tenant.id, service)) {
+      await auditInviteLinkRefusal(service, tenant.id, user.id, userEmail || null, 'sso')
+      return 'invite_link_required'
+    }
 
     await db.from('users').insert({
       id: user.id,

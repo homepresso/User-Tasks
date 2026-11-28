@@ -21,7 +21,7 @@
  */
 
 import { getDb, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
-import { dbError } from './_shared'
+import { dbError, serviceRoleClient } from './_shared'
 import { enrichTrackerTasks, searchTrackerTasks, TRACKER_TASK_SELECT } from './task-tracker'
 import { withUnread } from './task-reads'
 import { TASK_PRIORITIES } from '@/lib/reports/task-summary'
@@ -227,19 +227,29 @@ export async function listFollowedTasks(ctx: ServiceContext, filters: FollowedTa
   if (filters.sharedOnly) ids.splice(0, ids.length, ...ids.filter((taskId) => shared.has(taskId)))
   if (!ids.length) return []
 
+  // Followed and shared tasks are visible to me, so the session's RLS reads them. The tasks of a run
+  // I follow are a run-level summary (list_followed_run_tasks: a run I may see — like the run's task
+  // list; opening one still applies canViewTask), which tasks_select (task visibility rule) would
+  // drop: those ids alone are read with the service role.
   const db = getDb(ctx)
+  const runOnly = ids.filter((taskId) => viaRun.has(taskId))
+  const direct = ids.filter((taskId) => !viaRun.has(taskId))
   const tasks: any[] = []
-  // .in() lists stay well under URL limits in chunks.
-  for (let i = 0; i < ids.length; i += 200) {
-    let query = (db as any).from('tasks').select(TRACKER_TASK_SELECT).in('id', ids.slice(i, i + 200)).is('deleted_at', null)
-    if (tenantId) query = query.eq('tenant_id', tenantId)
-    if (filters.status?.length) query = query.in('status', filters.status)
-    if (filters.priority?.length) query = query.in('priority', filters.priority)
-    if (filters.hideCompleted) query = query.not('status', 'in', `(${CLOSED.join(',')})`)
-    const { data, error } = await query
-    if (error) throw dbError(error)
-    tasks.push(...((data ?? []) as any[]))
+  const load = async (client: AnySupabaseClient, list: string[]) => {
+    // .in() lists stay well under URL limits in chunks.
+    for (let i = 0; i < list.length; i += 200) {
+      let query = (client as any).from('tasks').select(TRACKER_TASK_SELECT).in('id', list.slice(i, i + 200)).is('deleted_at', null)
+      if (tenantId) query = query.eq('tenant_id', tenantId)
+      if (filters.status?.length) query = query.in('status', filters.status)
+      if (filters.priority?.length) query = query.in('priority', filters.priority)
+      if (filters.hideCompleted) query = query.not('status', 'in', `(${CLOSED.join(',')})`)
+      const { data, error } = await query
+      if (error) throw dbError(error)
+      tasks.push(...((data ?? []) as any[]))
+    }
   }
+  await load(db, direct)
+  if (runOnly.length) await load(await serviceRoleClient(ctx), runOnly)
 
   const workflowNames = await runWorkflowNames(db, [...viaRun.values()])
   const enriched = (await enrichTrackerTasks(db, tasks, tenantId))

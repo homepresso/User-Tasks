@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { keysetAll, keysetPages } from '@/lib/jobs/keyset-pages'
 
 type ReviewTargetType = 'data_table' | 'data_row' | 'role' | 'form'
 
@@ -74,33 +75,52 @@ function resolveExecutionDate(policy: any, appliedAt?: string | null, createdAt?
   return isoDay(dueAt)
 }
 
+/**
+ * Every record of `table` bound to a retention policy (optionally one
+ * workspace's), in id keyset pages. One unpaged select was cut at the data
+ * API's 1,000 rows — by the (tenant_id, retention_policy_id) index order, so
+ * past 1,000 policy-bound records the same workspaces were always the ones
+ * left out and their reviews and purges never came due.
+ */
+function policyBound(supabase: SupabaseClient, table: string, columns: string, tenantId?: string) {
+  return () => {
+    const query = (supabase as any).from(table).select(columns).not('retention_policy_id', 'is', null)
+    return tenantId ? query.eq('tenant_id', tenantId) : query
+  }
+}
+
+/** As before paging: a table that cannot be read (e.g. a column not migrated yet) contributes nothing, and says so. */
+async function allPolicyBound(supabase: SupabaseClient, table: string, columns: string, tenantId?: string): Promise<any[]> {
+  try {
+    return await keysetAll<any>(policyBound(supabase, table, columns, tenantId))
+  } catch (error) {
+    console.warn(`[retention] could not list ${table} under retention:`, (error as Error).message)
+    return []
+  }
+}
+
+async function eachPolicyBoundRow(supabase: SupabaseClient, tenantId: string | undefined, visit: (record: any) => void): Promise<void> {
+  try {
+    // Rows a page at a time: the caller keeps only the due ones (each row carries its whole `data`).
+    for await (const rows of keysetPages<any>(policyBound(supabase, 'custom_table_rows', ROW_POLICY_COLUMNS, tenantId))) {
+      for (const record of rows) visit(record)
+    }
+  } catch (error) {
+    console.warn('[retention] could not list custom_table_rows under retention:', (error as Error).message)
+  }
+}
+
+const ROW_POLICY_COLUMNS = 'id, tenant_id, created_at, data, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)'
+const rowName = (record: any) => String(record?.data?.name ?? record?.data?.title ?? record?.data?.id ?? record.id)
+
 export async function listDueRetentionReviews(supabase: SupabaseClient, tenantId?: string) {
   const now = new Date()
   const due: DueRetentionReview[] = []
 
-  const tenantFilter = tenantId ? { tenant_id: tenantId } : null
-
-  const [tables, rows, roles, forms] = await Promise.all([
-    (supabase as any)
-      .from('custom_tables')
-      .select('id, tenant_id, name, created_at, retention_applied_at, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)')
-      .not('retention_policy_id', 'is', null)
-      .match(tenantFilter ?? {}),
-    (supabase as any)
-      .from('custom_table_rows')
-      .select('id, tenant_id, created_at, data, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)')
-      .not('retention_policy_id', 'is', null)
-      .match(tenantFilter ?? {}),
-    (supabase as any)
-      .from('roles')
-      .select('id, tenant_id, name, created_at, retention_applied_at, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)')
-      .not('retention_policy_id', 'is', null)
-      .match(tenantFilter ?? {}),
-    (supabase as any)
-      .from('forms')
-      .select(`id, tenant_id, name, created_at, retention_applied_at, ${FORM_POLICY}`)
-      .not('retention_policy_id', 'is', null)
-      .match(tenantFilter ?? {}),
+  const [tables, roles, forms] = await Promise.all([
+    allPolicyBound(supabase, 'custom_tables', 'id, tenant_id, name, created_at, retention_applied_at, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)', tenantId),
+    allPolicyBound(supabase, 'roles', 'id, tenant_id, name, created_at, retention_applied_at, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)', tenantId),
+    allPolicyBound(supabase, 'forms', `id, tenant_id, name, created_at, retention_applied_at, ${FORM_POLICY}`, tenantId),
   ])
 
   const append = (targetType: ReviewTargetType, record: any, assetName: string) => {
@@ -127,14 +147,11 @@ export async function listDueRetentionReviews(supabase: SupabaseClient, tenantId
     })
   }
 
-  for (const record of (tables.data ?? [])) append('data_table', record, record.name || `Table ${record.id}`)
-  for (const record of (rows.data ?? [])) {
-    const rowName = String(record?.data?.name ?? record?.data?.title ?? record?.data?.id ?? record.id)
-    append('data_row', record, rowName)
-  }
-  for (const record of (roles.data ?? [])) append('role', record, record.name || `Role ${record.id}`)
+  for (const record of tables) append('data_table', record, record.name || `Table ${record.id}`)
+  await eachPolicyBoundRow(supabase, tenantId, (record) => append('data_row', record, rowName(record)))
+  for (const record of roles) append('role', record, record.name || `Role ${record.id}`)
   // A form's review is of the form and its submissions, due from when the policy was applied.
-  for (const record of (forms.data ?? [])) append('form', { ...record, created_at: record.retention_applied_at ?? record.created_at }, record.name || `Form ${record.id}`)
+  for (const record of forms) append('form', { ...record, created_at: record.retention_applied_at ?? record.created_at }, record.name || `Form ${record.id}`)
 
   return due
 }
@@ -180,14 +197,14 @@ export function formSubmissionCutoff(policy: any, now = new Date()): string | nu
 }
 
 export async function listDueFormSubmissionPurges(supabase: SupabaseClient, tenantId?: string, now = new Date()): Promise<DueFormSubmissionPurge[]> {
-  const { data, error } = await (supabase as any)
-    .from('forms')
-    .select(`id, tenant_id, name, legal_hold, ${FORM_POLICY}`)
-    .not('retention_policy_id', 'is', null)
-    .match(tenantId ? { tenant_id: tenantId } : {})
-  if (error) throw new Error(`Could not list forms under retention: ${error.message}`)
+  let data: any[]
+  try {
+    data = await keysetAll<any>(policyBound(supabase, 'forms', `id, tenant_id, name, legal_hold, ${FORM_POLICY}`, tenantId))
+  } catch (error) {
+    throw new Error(`Could not list forms under retention: ${(error as Error).message}`)
+  }
   const due: DueFormSubmissionPurge[] = []
-  for (const form of (data ?? []) as any[]) {
+  for (const form of data) {
     const policy = form.retention_policy
     if (!policy || !['purge_on', 'purge_on_exact_date'].includes(String(policy.policy_mode ?? ''))) continue
     const cutoff = formSubmissionCutoff(policy, now)
@@ -205,20 +222,7 @@ export async function listDueRetentionExecutions(supabase: SupabaseClient, tenan
   const now = new Date()
   const due: DueRetentionExecution[] = []
 
-  const tenantFilter = tenantId ? { tenant_id: tenantId } : null
-
-  const [tables, rows] = await Promise.all([
-    (supabase as any)
-      .from('custom_tables')
-      .select('id, tenant_id, name, created_at, retention_applied_at, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)')
-      .not('retention_policy_id', 'is', null)
-      .match(tenantFilter ?? {}),
-    (supabase as any)
-      .from('custom_table_rows')
-      .select('id, tenant_id, created_at, data, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)')
-      .not('retention_policy_id', 'is', null)
-      .match(tenantFilter ?? {}),
-  ])
+  const tables = await allPolicyBound(supabase, 'custom_tables', 'id, tenant_id, name, created_at, retention_applied_at, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date)', tenantId)
 
   const append = (targetType: ReviewTargetType, record: any, assetName: string) => {
     const effective = {
@@ -245,11 +249,8 @@ export async function listDueRetentionExecutions(supabase: SupabaseClient, tenan
     })
   }
 
-  for (const record of (tables.data ?? [])) append('data_table', record, record.name || `Table ${record.id}`)
-  for (const record of (rows.data ?? [])) {
-    const rowName = String(record?.data?.name ?? record?.data?.title ?? record?.data?.id ?? record.id)
-    append('data_row', record, rowName)
-  }
+  for (const record of tables) append('data_table', record, record.name || `Table ${record.id}`)
+  await eachPolicyBoundRow(supabase, tenantId, (record) => append('data_row', record, rowName(record)))
 
   return due
 }

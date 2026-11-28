@@ -28,21 +28,21 @@ with.
 
 | Package | Needed for | Version | Native / system requirements | Licence and notes |
 |---|---|---|---|---|
-| `snowflake-sdk` | [Snowflake connector](#snowflake) | `^2.4.0` | None (pure JavaScript) | Apache-2.0. The largest: about 12 MB plus its own AWS, Azure and Google Cloud storage clients (for result downloads) |
+| `snowflake-sdk` | [Snowflake connector](#snowflake) | `^2.4.3` | None (pure JavaScript) | Apache-2.0. The largest: about 12 MB plus its own AWS, Azure and Google Cloud storage clients (for result downloads) |
 | `oracledb` | [Oracle connector](#oracle) | `^6.10.0` | None: thin mode, no Oracle Instant Client | Apache-2.0 or UPL-1.0. About 4 MB |
-| `mongodb` | [MongoDB connector](#mongodb) | `^7.1.1` | None | Apache-2.0. About 4 MB |
-| `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | `STORAGE_PROVIDER=s3` (S3, MinIO, Ceph, …); the presigner for signed download URLs | `^3.1156.0` | None | Apache-2.0 |
+| `mongodb` | [MongoDB connector](#mongodb) | `^7.9.1` | None | Apache-2.0. About 4 MB |
+| `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | `STORAGE_PROVIDER=s3` (S3, MinIO, Ceph, …); the presigner for signed download URLs | `^3.1178.0` | None | Apache-2.0 |
 | `@azure/storage-blob` | `STORAGE_PROVIDER=azure_blob` | `^12.32.0` | None | MIT |
 | `@google-cloud/storage` | `STORAGE_PROVIDER=gcs` | `^7.22.0` | None | Apache-2.0 |
-| `nodemailer` | `EMAIL_PROVIDER=smtp` | `^10.2.1` | None | MIT-0 |
-| `@aws-sdk/client-sesv2` | `EMAIL_PROVIDER=ses` | `^3.1156.0` | None | Apache-2.0 |
+| `nodemailer` | `EMAIL_PROVIDER=smtp` | `^10.6.1` | None | MIT-0 |
+| `@aws-sdk/client-sesv2` | `EMAIL_PROVIDER=ses` | `^3.1178.0` | None | Apache-2.0 |
 | `@azure/communication-email` | `EMAIL_PROVIDER=azure_communication` | `^1.1.0` | None | MIT |
-| `@aws-sdk/client-secrets-manager` | `SECRETS_PROVIDER=aws_secrets_manager` | `^3.1156.0` | None | Apache-2.0 |
+| `@aws-sdk/client-secrets-manager` | `SECRETS_PROVIDER=aws_secrets_manager` | `^3.1178.0` | None | Apache-2.0 |
 | `@azure/keyvault-secrets` | `SECRETS_PROVIDER=azure_key_vault` | `^4.11.2` | None | MIT |
 | `@google-cloud/secret-manager` | `SECRETS_PROVIDER=gcp_secret_manager` | `^6.3.0` | None | Apache-2.0 |
-| `@aws-sdk/client-kms` | `KMS_PROVIDER=aws_kms` | `^3.1156.0` | None | Apache-2.0 |
+| `@aws-sdk/client-kms` | `KMS_PROVIDER=aws_kms` | `^3.1178.0` | None | Apache-2.0 |
 | `@azure/keyvault-keys` | `KMS_PROVIDER=azure_key_vault` | `^4.10.2` | None | MIT. The SQL Server driver depends on it too, so it is effectively always installed |
-| `@node-saml/node-saml` | SAML sign-in with built-in auth ([Auth](services/auth.md)) | `^5.1.0` | None | MIT |
+| `@node-saml/node-saml` | SAML sign-in with built-in auth ([Auth](services/auth.md)) | `^5.2.0` | None | MIT |
 | `tesseract.js` | [OCR](#ocr-tesseractjs) of scanned PDFs and images in the document actions (`DOCUMENT_OCR_PROVIDER=tesseract`, the default) | `7.0.0` | None: WebAssembly. Language data is downloaded on first use, or provided locally | Apache-2.0. About 45 MB with its core |
 
 None of them needs a compiler, a system library or a licence key.
@@ -83,7 +83,7 @@ npm run build && npm run start
 Adding one that was left out (versions from the table above):
 
 ```bash
-npm install snowflake-sdk@^2.4.0         # or oracledb@^6.10.0, mongodb@^7.1.1, nodemailer@^10.2.1, …
+npm install snowflake-sdk@^2.4.3         # or oracledb@^6.10.0, mongodb@^7.9.1, nodemailer@^10.6.1, …
 npm run build                            # required: the stub was chosen at build time
 npm run start
 ```
@@ -199,9 +199,9 @@ version to install, the rebuild, the Docker build arg and this page:
 
 | Where | Message (example) |
 |---|---|
-| Connector **Test connection**, and every query of a Snowflake, Oracle or MongoDB connector | The Snowflake connector requires the optional package snowflake-sdk; install it with `npm install snowflake-sdk@^2.4.0`, then rebuild (`npm run build`) and restart (Docker: rebuild the image with --build-arg INCLUDE_OPTIONAL_DB_DRIVERS=true). See /docs/self-hosting/optional-drivers. |
-| File uploads and downloads | This storage provider needs the optional package @aws-sdk/client-s3: install it with `npm install @aws-sdk/client-s3@^3.1156.0`, then rebuild … |
-| Sending email | EMAIL_PROVIDER=smtp needs the optional package nodemailer: install it with `npm install nodemailer@^10.2.1`, then rebuild … |
+| Connector **Test connection**, and every query of a Snowflake, Oracle or MongoDB connector | The Snowflake connector requires the optional package snowflake-sdk; install it with `npm install snowflake-sdk@^2.4.3`, then rebuild (`npm run build`) and restart (Docker: rebuild the image with --build-arg INCLUDE_OPTIONAL_DB_DRIVERS=true). See /docs/self-hosting/optional-drivers. |
+| File uploads and downloads | This storage provider needs the optional package @aws-sdk/client-s3: install it with `npm install @aws-sdk/client-s3@^3.1178.0`, then rebuild … |
+| Sending email | EMAIL_PROVIDER=smtp needs the optional package nodemailer: install it with `npm install nodemailer@^10.6.1`, then rebuild … |
 | Resolving `secret://` references | SECRETS_PROVIDER=gcp_secret_manager needs the optional package @google-cloud/secret-manager: … |
 | Envelope encryption | KMS_PROVIDER=aws_kms needs the optional package @aws-sdk/client-kms: … |
 | SAML sign-in | SAML sign-in needs the optional package @node-saml/node-saml: … |

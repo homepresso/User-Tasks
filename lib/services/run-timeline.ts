@@ -23,6 +23,7 @@
  *    task's own history.
  */
 
+import { assigneesLabel } from '@/lib/tasks/multi-assignee'
 import type { RunTask } from '@/lib/run-tasks'
 import { controlValueText } from '@/lib/forms/control-text'
 import { runOutcomeLabel } from '@/lib/run-tasks'
@@ -316,6 +317,18 @@ export function lifecycleToEvent(e: TimelineLifecycleRow, people: Map<string, Ti
       return ev({ ...base, kind: 'form_saved', category: 'people', icon: 'save', tone: 'neutral', title: `${who} saved the form` })
     case 'task_unanimous_failed':
       return ev({ ...base, kind: 'outcome', category: 'decisions', icon: 'x', tone: 'danger', title: 'No unanimous decision' })
+    // Task rules (lib/tasks/task-rules.ts): which condition decided it, stages, deadlines.
+    case 'task_rule_decided':
+      return ev({ ...base, kind: 'outcome', category: 'decisions', icon: 'rules', tone: 'success', title: t.outcomeVisible && text(m.outcome, 120) ? `Decided ${text(m.outcome, 120)} by the task rule` : 'Decided by the task rule', body: t.detail ? [text(m.condition, 300), text(m.summary, 500)].filter(Boolean).join(' — ') : null })
+    case 'task_rule_stage':
+      return ev({ ...base, kind: 'outcome', category: 'decisions', icon: 'arrow', tone: 'info', title: `${text(m.passed, 120) ?? 'A stage passed'}: the next stage is open`, body: t.detail && typeof m.added === 'number' ? `${m.added} more ${m.added === 1 ? 'person' : 'people'} got the task` : null })
+    case 'task_rule_impossible':
+      return ev({ ...base, kind: 'outcome', category: 'decisions', icon: 'x', tone: 'warning', title: 'The task rule can no longer be met', body: t.detail ? text(m.reason ?? m.summary, 500) : null })
+    case 'task_rule_deadline':
+      return ev({ ...base, kind: 'outcome', category: 'decisions', icon: 'arrow', tone: 'warning', title: m.action === 'escalate' ? 'Not decided by the due date: escalated' : 'Not decided by the due date' })
+    case 'task_response_ignored':
+      if (!t.detail) return null
+      return ev({ ...base, kind: 'outcome', category: 'people', icon: 'x', tone: 'neutral', title: `${who} responded after the decision (not counted)`, body: t.outcomeVisible ? text(m.outcome, 120) : null })
     default:
       return null
   }
@@ -571,6 +584,12 @@ function whoHas(task: RunTask): string {
   const people = task.assignees.filter((a) => a.role !== 'candidate' || task.open)
   const candidates = people.filter((a) => a.role === 'candidate')
   if (task.team && !task.assignees.some((a) => a.role === 'assignee')) return `the ${task.team} team`
+  // Given to many (lib/tasks/multi-assignee.ts): "Everyone in the workspace", "one of Alex and 36 others".
+  const total = Math.max(task.assignee_total ?? 0, people.length)
+  if (total > 3 && (task.assignee_total || task.assignee_targets?.length)) {
+    const label = assigneesLabel({ names: people.map((a) => a.name), total, targets: task.assignee_targets })
+    return candidates.length && candidates.length === people.length && !/^(everyone|all |every )/i.test(label) ? `one of ${label}` : label
+  }
   if (candidates.length > 1 && candidates.length === people.length) return `one of ${namesList(candidates.map((c) => c.name))}`
   return namesList(people.map((a) => a.name))
 }

@@ -31,6 +31,7 @@ import { useJobs } from '@/components/jobs/jobs-provider'
 import { GoogleConnectCard, ScimCard } from './google-scim'
 import { DirectorySourcesCard } from './sources'
 import { SingleSignOnCard } from './single-sign-on'
+import { VerifiedDomainsCard } from './verified-domains'
 import { errText, OptionCheckbox, OrgImportOptions, PROVIDER_META, providerLabel, SummaryItem, unwrap } from './shared'
 
 type DirectoryStatus = Awaited<ReturnType<typeof getDirectorySyncStatus>>
@@ -130,6 +131,8 @@ export default function SsoDirectoryPage() {
       )}
 
       <SyncHistoryCard runs={runs} />
+
+      {data?.canViewSettings ? <VerifiedDomainsCard canEdit={canEdit} /> : null}
 
       <SingleSignOnCard canEdit={canEdit} />
     </div>

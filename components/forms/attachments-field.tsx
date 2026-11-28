@@ -343,7 +343,13 @@ export function AttachmentsField({ field, value, onChange, id, describedBy, inva
         <div className="flex items-center gap-2.5">
           <Paperclip size={18} aria-hidden className="hidden sm:block text-fg-muted" />
           <div>
-            <p className="text-sm text-fg">{zoneText}</p>
+            {zoneText === 'Drag files here, paste, or browse' ? (
+              // Touch screens can't drag or paste files: say what works there (take a photo or pick a file).
+              <p className="text-sm text-fg">
+                <span className="[@media(pointer:coarse)]:hidden">{zoneText}</span>
+                <span className="hidden [@media(pointer:coarse)]:inline">Take a photo or choose a file</span>
+              </p>
+            ) : <p className="text-sm text-fg">{zoneText}</p>}
             <p id={hintId} className="text-2xs text-fg-muted">
               {describeAllowedTypes(config)} · up to {formatBytes(limits.maxFileBytes)} each · {limits.maxFiles === 1 ? 'one file' : `up to ${limits.maxFiles} files`}
             </p>

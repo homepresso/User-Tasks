@@ -44,9 +44,9 @@ function PanelTitle({ icon, title }: { icon: React.ReactNode; title: React.React
 }
 
 /** Toggle chip (aria-pressed) for tool / table pickers. */
-function ChipToggle({ on, onClick, mono, children }: { on: boolean; onClick: () => void; mono?: boolean; children: React.ReactNode }) {
+function ChipToggle({ on, onClick, mono, title, children }: { on: boolean; onClick: () => void; mono?: boolean; title?: string; children: React.ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick}
+    <button type="button" aria-pressed={on} onClick={onClick} title={title}
       className={cn(
         'inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs transition-colors',
         mono && 'font-mono',
@@ -89,10 +89,13 @@ export function ApprovalPanel({ tools, outputConfig, onChange, onToolsChange, me
           <div className="flex flex-wrap gap-1.5">
             {sideEffecting.length === 0 && <span className="text-xs text-fg-muted">Add tools first — read-only tools never need approval.</span>}
             {sideEffecting.map((t) => {
-              const on = Boolean(t.requiresApproval) || (approval.tools ?? []).includes(t.name)
+              const locked = t.type === 'reference' && t.risk === 'destructive'
+              const on = locked || Boolean(t.requiresApproval) || (approval.tools ?? []).includes(t.name)
               return (
                 <ChipToggle key={t.id} on={on} mono
+                  title={locked ? 'Destructive reference: every call needs approval' : undefined}
                   onClick={() => {
+                    if (locked) return
                     onToolsChange(tools.map((x) => (x.id === t.id ? { ...x, requiresApproval: !on } : x)))
                     set({ tools: (approval.tools ?? []).filter((n: string) => n !== t.name) })
                   }}>

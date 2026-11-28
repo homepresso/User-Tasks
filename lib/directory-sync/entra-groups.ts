@@ -219,16 +219,17 @@ export async function resolveEntraGroupAssignees(
   db: SupabaseClient,
   tenantId: string,
   groupId: string,
-  opts: { includeNested?: boolean; max?: number } = {},
+  opts: { includeNested?: boolean; max?: number; maxFetched?: number } = {},
 ): Promise<EntraGroupAssignees> {
   const includeNested = opts.includeNested !== false
-  const cacheKey = `${tenantId}\n${groupId}\n${includeNested ? 'nested' : 'direct'}`
+  const maxFetched = Math.max(1, opts.maxFetched ?? MAX_MEMBERS_FETCHED)
+  const cacheKey = `${tenantId}\n${groupId}\n${includeNested ? 'nested' : 'direct'}\n${maxFetched}`
   let members = getCached(memberCache, cacheKey)
   const cached = Boolean(members)
   if (!members) {
     const client = await entraGroupClient(db, tenantId)
     if (!client) throw new EntraGroupsUnavailableError()
-    members = await client.listGroupUserMembers(groupId, { transitive: includeNested, max: MAX_MEMBERS_FETCHED })
+    members = await client.listGroupUserMembers(groupId, { transitive: includeNested, max: maxFetched })
     setCached(memberCache, cacheKey, members, MEMBER_CACHE_MS)
   }
 
@@ -248,12 +249,13 @@ export async function resolveEntraGroupAssignees(
     for (const row of (data ?? []) as any[]) if (row?.email) byEmail.set(String(row.email).toLowerCase(), String(row.id))
   }
 
+  const seen = new Set<string>()
   const candidates: string[] = []
   let skippedNoAccount = 0
   for (const member of members) {
     const local = byExternal.get(member.externalId) ?? (member.email ? byEmail.get(member.email) : undefined)
     if (!local) { skippedNoAccount++; continue }
-    if (!candidates.includes(local)) candidates.push(local)
+    if (!seen.has(local)) { seen.add(local); candidates.push(local) }
   }
 
   // 3. Only active members of this workspace.

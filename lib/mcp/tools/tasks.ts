@@ -42,6 +42,22 @@ async function isWorkspacePerson(supabase: any, tenantId: string, userId: string
 
 const NOT_A_MEMBER = 'The assignee must be a member of this workspace'
 
+/**
+ * The step's own rules for rerouting a task (as POST /api/v1/tasks/{id}/action
+ * and the task screen apply them): redirect only when the task allows it
+ * (allow_reassign — a workflow step's "allow redirect"), escalate unless
+ * allow_escalate is false; never a closed task. Returns an error message, or null.
+ */
+async function rerouteRefusal(supabase: any, tenantId: string, taskId: string, kind: 'redirect' | 'escalate'): Promise<string | null> {
+  const { data: task } = await supabase.from('tasks').select('status, allow_reassign, allow_escalate')
+    .eq('id', taskId).eq('tenant_id', tenantId).is('deleted_at', null).maybeSingle()
+  if (!task) return 'Task not found'
+  if (task.status === 'completed' || task.status === 'cancelled') return 'This task is already closed'
+  if (kind === 'redirect' && task.allow_reassign !== true) return 'Redirect is not enabled for this task'
+  if (kind === 'escalate' && task.allow_escalate === false) return 'Escalation is not enabled for this task'
+  return null
+}
+
 /** Queued or added for the new assignee of a redirected / escalated task (their queue rules). */
 async function acceptanceOnReassign(supabase: any, tenantId: string, taskId: string, targetUserId: string, actingUserId: string | null | undefined, kind: 'redirect' | 'escalation') {
   const { data: task } = await supabase.from('tasks').select(QUEUE_TASK_COLUMNS).eq('id', taskId).eq('tenant_id', tenantId).maybeSingle()
@@ -281,6 +297,8 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     if (actingUserId && !(await canAccessTaskAsUser(supabase, tenantId, actingUserId, args.task_id))) {
       return mcpErr('This user-context API key cannot escalate that task')
     }
+    const escalateRefused = await rerouteRefusal(supabase, tenantId, args.task_id, 'escalate')
+    if (escalateRefused) return mcpErr(escalateRefused)
     if (!(await isWorkspacePerson(supabase, tenantId, args.escalate_to))) return mcpErr(NOT_A_MEMBER)
     const { error } = await supabase.from('tasks').update({
       assignee_id: args.escalate_to,
@@ -298,6 +316,8 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     if (actingUserId && !(await canAccessTaskAsUser(supabase, tenantId, actingUserId, args.task_id))) {
       return mcpErr('This user-context API key cannot redirect that task')
     }
+    const redirectRefused = await rerouteRefusal(supabase, tenantId, args.task_id, 'redirect')
+    if (redirectRefused) return mcpErr(redirectRefused)
     if (!(await isWorkspacePerson(supabase, tenantId, args.redirect_to))) return mcpErr(NOT_A_MEMBER)
     const { error } = await supabase.from('tasks').update({
       assignee_id: args.redirect_to,

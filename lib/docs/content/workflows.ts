@@ -187,6 +187,7 @@ Every run starts with \`workflow_id\`, \`workflow_name\`, \`workflow_started_at\
 | The CLI (\`usertasks workflows run\`) | The signed-in CLI user | \`cli\` |
 | MCP \`workflows_start\` | The MCP connection's user | \`mcp\` |
 | An agent's start-workflow tool | The agent's acting user | \`agent\` |
+| The in-app [Agent](/docs/ai-assistants/using#publish-and-run-a-workflow), after you confirm its run card | The signed-in user | \`agent\` |
 | A task trigger | Created / received: the task's assigner. Accepted / rejected: the assignee. Completed / updated: whoever actioned it last (else the assignee) | \`task\` |
 | A data-table row event | The person who wrote the row (a workflow's write: that run's \`workflow_started_by\`) | \`data_table\` |
 | **Call Sub Workflow** | The parent run's \`workflow_started_by\` | \`subworkflow\` |

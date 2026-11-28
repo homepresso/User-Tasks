@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { fromSession, getDb } from '../context'
 import { defineRead, id, NO_ARGS } from './define'
 import { PROFILE_AREAS } from '@/lib/assistants/profiles'
+import { discoverAssistantModels } from '../assistants'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped task row */
 
@@ -16,6 +17,12 @@ export const reads = {
     args: NO_ARGS,
     perm: 'assistants.manage',
     run: async (ctx) => (await import('../assistants')).getAssistantSettings(ctx),
+  }),
+  /** Settings → Agent: the models a self-hosted server lists (the chosen Ollama / OpenAI-compatible connection, else the saved one), as model suggestions. */
+  'assistants.providerModels': defineRead({
+    args: z.object({ integrationId: id.optional() }).optional(),
+    perm: 'assistants.manage',
+    run: async (ctx, args) => discoverAssistantModels(ctx, args?.integrationId ?? null),
   }),
   /** Settings → Agent → Profiles, "Who gets what": the profile, model, thinking level, help groups and limits one member gets. */
   'assistants.modelPreview': defineRead({

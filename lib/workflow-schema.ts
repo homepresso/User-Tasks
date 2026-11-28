@@ -263,7 +263,7 @@ export const NODE_CATALOG: {
   { type: 'call_sub_workflow', label: 'Call Sub Workflow', icon: 'GitMerge', category: 'action', color: '#6366F1', description: 'Execute another workflow as a sub-process' },
   { type: 'decision_table', label: 'Decision Table', icon: 'Scale', category: 'action', color: '#0EA5E9', description: 'Evaluate a business rule / decision table and return outputs' },
   // ─── Human-in-the-loop ───
-  { type: 'user_task', label: 'User Task', icon: 'Users', category: 'action', color: '#14B8A6', description: 'Assign a task to a person and wait for action' },
+  { type: 'user_task', label: 'User Task', icon: 'Users', category: 'action', color: '#14B8A6', description: 'Assign a task to people, teams or everyone and wait for action' },
   // ─── Navigation & Flow Control ───
   { type: 'goto_activity', label: 'Go To Activity', icon: 'CornerDownRight', category: 'logic', color: '#0EA5E9', description: 'Jump to another activity on the canvas' },
   { type: 'parallel', label: 'Parallel / Sequential', icon: 'GitFork', category: 'logic', color: '#8B5CF6', description: 'Run branches in parallel or sequentially' },

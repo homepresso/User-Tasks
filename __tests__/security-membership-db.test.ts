@@ -82,7 +82,9 @@ describe.skipIf(!DB_URL)('membership deactivation + add_task_dependency (local D
         await db.query(`INSERT INTO public.user_memberships (user_id, tenant_id, role, is_active) VALUES ($1, $2, 'member', $3)`, [U[k], user.home, user.membership])
       }
     }
-    await db.query(`INSERT INTO public.tasks (id, tenant_id, title) VALUES ($1, $3, 'qa-sec t1'), ($2, $3, 'qa-sec t2')`, [T1, T2, A])
+    // Assigned by `active` to `legacy`: since 20270202110000 a member sees a task only with a reason
+    // (task visibility rule), so both have one; the tenant predicate is what these tests probe.
+    await db.query(`INSERT INTO public.tasks (id, tenant_id, title, assigner_id, assignee_id) VALUES ($1, $3, 'qa-sec t1', $4, $5), ($2, $3, 'qa-sec t2', $4, $5)`, [T1, T2, A, U.active, U.legacy])
     // 20270130140000 revokes end-user writes on tasks altogether (refused
     // before RLS is consulted). These tests are about the RLS tenant
     // predicate, so give the grant back inside this rolled-back transaction

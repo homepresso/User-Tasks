@@ -42,8 +42,8 @@ describe('optional database drivers', () => {
   })
 
   it.each([
-    ['mongodb', 'mongodb', 'MongoDB', '^7.1.1'],
-    ['snowflake', 'snowflake-sdk', 'Snowflake', '^2.4.0'],
+    ['mongodb', 'mongodb', 'MongoDB', '^7.9.1'],
+    ['snowflake', 'snowflake-sdk', 'Snowflake', '^2.4.3'],
     ['oracle', 'oracledb', 'Oracle', '^6.10.0'],
   ] as const)('%s connection test reports the missing %s package', async (type, pkg, label, version) => {
     vi.doMock(pkg, missing(pkg))

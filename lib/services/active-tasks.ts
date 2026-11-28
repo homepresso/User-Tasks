@@ -19,6 +19,7 @@ import { isInManagerChain, listReports, loadReportingIndex } from '@/lib/reporti
 import { workflowGrantIds } from '@/lib/workflow-grants'
 import { slaStatus, WAITING_TIME_MS, type WaitingSla, type ActiveTaskFilters } from '@/lib/automations/active-task-filters'
 import { CLAIM_CANDIDATE_ROLE } from '@/lib/tasks/unified-list'
+import { boundedAssigneeRows } from './task-assignee-rows'
 import { escapeLikePattern } from '@/lib/utils'
 import { hasPerm, requireAny, ServiceError, type ServiceContext } from './context'
 import { dbError, serviceRoleClient } from './_shared'
@@ -145,13 +146,14 @@ export async function listActiveTasks(ctx: ServiceContext, filters: Partial<Acti
   const runIds = [...new Set(tasks.map((t) => t.workflow_run_id).filter(Boolean).map(String))]
   const [workflowsResult, collabResult, reporting, runsResult] = await Promise.all([
     workflowIds.length ? db.from('workflows').select('id, name').eq('tenant_id', ctx.tenantId).in('id', workflowIds) : Promise.resolve({ data: [] }),
-    taskIds.length ? db.from('task_assignees').select('task_id, user_id, role').eq('tenant_id', ctx.tenantId).in('task_id', taskIds) : Promise.resolve({ data: [] }),
+    // Bounded per task: a task given to everyone has thousands of rows.
+    boundedAssigneeRows(db, { taskIds, columns: 'task_id, user_id, role', tenantId: ctx.tenantId }),
     loadReportingIndex(db, ctx.tenantId),
     runIds.length ? db.from('workflow_runs').select('id, started_at').in('id', runIds) : Promise.resolve({ data: [] }),
   ])
   const runStarted = new Map(((runsResult.data ?? []) as any[]).map((r) => [String(r.id), r.started_at ? String(r.started_at) : null]))
   const collabs = new Map<string, any[]>()
-  for (const c of (collabResult.data ?? []) as any[]) collabs.set(String(c.task_id), [...(collabs.get(String(c.task_id)) ?? []), c])
+  for (const c of collabResult.rows) collabs.set(String(c.task_id), [...(collabs.get(String(c.task_id)) ?? []), c])
   const teamIds = [...new Set(tasks.map((t) => t.assigned_team_id).filter(Boolean).map(String))]
   const personIds = [...new Set([...tasks.map((t) => t.assignee_id), ...[...collabs.values()].flat().map((c) => c.user_id)].filter(Boolean).map(String))]
   const [usersResult, teamsResult] = await Promise.all([
@@ -193,7 +195,7 @@ export async function listActiveTasks(ctx: ServiceContext, filters: Partial<Acti
       run_started_at: t.workflow_run_id ? runStarted.get(String(t.workflow_run_id)) ?? null : null,
       assignee: t.assignee_id ? { id: String(t.assignee_id), name: names.get(String(t.assignee_id)) ?? 'Someone' } : null,
       team: t.assigned_team_id ? { id: String(t.assigned_team_id), name: teamNames.get(String(t.assigned_team_id)) ?? 'A team' } : null,
-      others: Math.max(0, assigneeIds.length + candidates.length - (t.assignee_id ? 1 : 0)),
+      others: Math.max(0, Math.max(collabResult.totals.get(id) ?? 0, people.length) + (t.assignee_id && !people.some((c) => String(c.user_id) === String(t.assignee_id)) ? 1 : 0) - (t.assignee_id ? 1 : 0)),
       can_take_ownership: decide('take'),
       can_reassign: decide('assign'),
     }

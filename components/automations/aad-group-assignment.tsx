@@ -64,7 +64,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced
 }
 
-function EntraGroupPicker({ selectedId, selectedName, onSelect }: {
+export function EntraGroupPicker({ selectedId, selectedName, onSelect }: {
   selectedId: string
   selectedName: string
   onSelect: (id: string, name: string) => void

@@ -1,4 +1,5 @@
 import { writeAudit } from '@/lib/audit-log'
+import { auditDirectoryGrant, decideDirectoryJoin, inviteDirectoryUser } from '@/lib/directory-sync/consent'
 import {
   findLocalUserByEmail,
   grantDirectoryAccess,
@@ -450,8 +451,17 @@ async function reconcileUser(ctx: ScimRequestContext, row: ResourceRow, previous
   let created = false
   if (!localId) {
     const existing = await findLocalUserByEmail(ctx.db, email)
-    if (existing) localId = existing.id
-    else if (ctx.autoProvision) {
+    if (existing) {
+      // Someone else's account is not linked on the address alone (lib/directory-sync/consent.ts):
+      // an invitation instead, and the response is the same either way.
+      const decision = await decideDirectoryJoin(ctx.db, ctx.tenantId, { id: existing.id, email })
+      if (decision.kind === 'invite') {
+        await inviteDirectoryUser(ctx.db, ctx.tenantId, email, 'scim')
+        return row
+      }
+      await auditDirectoryGrant(ctx.db, ctx.tenantId, existing.id, 'scim', decision.reason)
+      localId = existing.id
+    } else if (ctx.autoProvision) {
       localId = await provisionDirectoryUser(ctx.db, ctx.tenantId, 'scim', { email, displayName }, roleId)
       created = Boolean(localId)
     }
@@ -462,7 +472,8 @@ async function reconcileUser(ctx: ScimRequestContext, row: ResourceRow, previous
   }
   if (!created) await grantDirectoryAccess(ctx.db, ctx.tenantId, localId, roleId)
   if (displayName && previous && userDisplayName(previous) !== displayName) {
-    await ctx.db.from('users').update({ display_name: displayName }).eq('id', localId)
+    // The profile name is global (shown in every workspace): a directory renames only accounts of its own workspace.
+    await ctx.db.from('users').update({ display_name: displayName }).eq('id', localId).eq('tenant_id', ctx.tenantId)
   }
   await upsertLink(ctx, 'user', row.id, localId, displayName || null)
   await syncScimManager(ctx, row, localId)

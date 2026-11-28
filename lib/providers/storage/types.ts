@@ -67,7 +67,12 @@ export interface StorageProvider {
    * without it (local disk) use the server upload path. The object must not
    * exist yet; the caller verifies it after the upload.
    */
-  createUploadUrl?(bucket: string, key: string, options: { contentType: string; ttlSeconds: number }): Promise<DirectUploadTarget>
+  createUploadUrl?(bucket: string, key: string, options: {
+    contentType: string
+    ttlSeconds: number
+    /** Exact size of the upload; providers that sign it (S3) refuse any other size. */
+    contentLength?: number
+  }): Promise<DirectUploadTarget>
 }
 
 export interface DirectUploadTarget {

@@ -33,7 +33,10 @@ import { gunzipSync } from 'node:zlib'
 import { normalizeRowData, slugifyColumnName, type CellColumn } from '@/lib/data-table-cells'
 import { enqueueDataTableEvents, type DataTableEvent } from '@/lib/data-table-workflow-triggers'
 import { initiatorFromContext } from '@/lib/workflow-initiator'
-import { DATA_IMPORT_LIMITS, formatFromName, ImportFileError, parseTextFile, type ImportDelimiter, type ImportEncoding, type ParsedImportFile } from '@/lib/data-import/parse'
+import { reserveRowNumbers } from '@/lib/data-table-row-numbers'
+import { assertXlsxWithinLimits } from '@/lib/data-import/xlsx-guard'
+import { parseXlsxStreaming } from '@/lib/data-import/xlsx-stream'
+import { checkFileSize, DATA_IMPORT_LIMITS, formatFromName, ImportFileError, parseTextFile, type ImportDelimiter, type ImportEncoding, type ParsedImportFile } from '@/lib/data-import/parse'
 import {
   checkUpsertKeys, isImportableColumn, resolveMapping, upsertKeyOf, validateRows,
   type DateOrder, type EmptyCells, type ImportableColumnType, type ImportMapping, type ImportRowError, type ImportTargetColumn, type ValidationResult,
@@ -165,8 +168,12 @@ export async function readImportFile(raw: Uint8Array, options: Pick<DataImportOp
   const zip = bytes[0] === 0x50 && bytes[1] === 0x4b
   try {
     if (byName === 'xlsx' || (zip && byName !== 'csv' && byName !== 'tsv')) {
-      const { parseXlsx } = await import('@/lib/data-import/xlsx')
-      return await parseXlsx(bytes, { sheet: options.sheet })
+      // Before ExcelJS inflates the whole workbook into memory: refuse one
+      // whose sheets are over the row / cell limits (streamed, constant memory).
+      checkFileSize(bytes.byteLength)
+      await assertXlsxWithinLimits(bytes)
+      // Streamed (constant ExcelJS memory); lib/data-import/xlsx stays the browser preview's parser.
+      return await parseXlsxStreaming(bytes, { sheet: options.sheet })
     }
     if (zip) throw new ImportFileError('This looks like an Excel workbook: name it .xlsx')
     if (!byName && /\.(xls|xlsm|xlsb|ods|numbers)$/i.test(options.file_name)) {
@@ -306,12 +313,6 @@ function report(plan: ImportPlan, state: ImportState, flags: { dry_run: boolean;
 }
 
 // ─── Writing ────────────────────────────────────────────────────────────────
-
-async function nextIdNumber(ctx: ServiceContext, tableId: string): Promise<number> {
-  const { data } = await (ctx.supabase as any).from('custom_table_rows')
-    .select('data').eq('table_id', tableId).eq('tenant_id', ctx.tenantId).order('created_at', { ascending: false }).limit(1)
-  return (Array.isArray(data) && data.length ? Number(data[0]?.data?.id) || 0 : 0) + 1
-}
 
 /** Existing rows by upsert key (key column value), read in pages. */
 async function existingKeys(ctx: ServiceContext, tableId: string, keyColumn: ImportTargetColumn): Promise<Map<string, string>> {
@@ -472,7 +473,6 @@ export async function runImport(ctx: ServiceContext, tableId: string, bytes: Uin
   const hasIdColumn = (table.columns ?? []).some((col: any) => col?.key === 'id' && col?.type === 'number')
   const hasDateColumn = (table.columns ?? []).some((col: any) => col?.key === 'date_created')
   const today = new Date().toISOString().split('T')[0]
-  let nextNumber = hasIdColumn ? await nextIdNumber(ctx, table.id) : null
   const keys = plan.keyColumn ? await existingKeys(ctx, table.id, plan.keyColumn) : null
   const total = validation.valid.length
   const batch = DATA_IMPORT_LIMITS.batchSize
@@ -489,9 +489,16 @@ export async function runImport(ctx: ServiceContext, tableId: string, bytes: Uin
       const existingId = keys && plan.keyColumn ? keys.get(upsertKeyOf(row.data[plan.keyColumn.key])!) : undefined
       if (existingId) { updates.push({ row: row.row, id: existingId, data: row.data }); continue }
       const data: Record<string, unknown> = { ...row.data }
-      if (nextNumber !== null) data.id = nextNumber++
       if (hasDateColumn) data.date_created = today
       inserts.push({ row: row.row, data })
+    }
+    // System IDs for the batch, reserved in one statement (never shared with
+    // rows another writer adds at the same moment).
+    if (hasIdColumn && inserts.length) {
+      // After replacing every row, numbering restarts (first batch only).
+      const recount = mode === 'replace' && state.offset === 0
+      let next = await reserveRowNumbers(ctx.supabase, table.id, ctx.tenantId, inserts.length, { recount })
+      for (const insert of inserts) insert.data.id = next++
     }
     const events: DataTableEvent[] = []
     try {

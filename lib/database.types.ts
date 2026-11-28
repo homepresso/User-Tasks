@@ -4757,6 +4757,12 @@ export type Database = {
         | "task_data_saved"
         | "attachment_added"
         | "attachment_deleted"
+        | "task_rule_decided"
+        | "task_rule_stage"
+        | "task_rule_impossible"
+        | "task_rule_deadline"
+        | "task_rule_resume_failed"
+        | "task_response_ignored"
       task_priority: "critical" | "high" | "medium" | "low" | "none"
       task_status:
         | "draft"
@@ -4933,6 +4939,12 @@ export const Constants = {
         "task_data_saved",
         "attachment_added",
         "attachment_deleted",
+        "task_rule_decided",
+        "task_rule_stage",
+        "task_rule_impossible",
+        "task_rule_deadline",
+        "task_rule_resume_failed",
+        "task_response_ignored",
       ],
       task_priority: ["critical", "high", "medium", "low", "none"],
       task_status: [

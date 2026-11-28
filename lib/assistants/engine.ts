@@ -32,6 +32,7 @@ import { rememberThinkingRejected, thinkingParams, thinkingRejected, withoutThin
 import { messagesHeaders, messagesUrl, toMessagesBody, useAnthropicNative } from '@/lib/agents/anthropic-messages'
 import { pdfInputSupport, supportsPdfInput } from '@/lib/agents/pdf-input'
 import { SAFETY_PREAMBLE, redactSecrets, wrapUntrusted } from '@/lib/agents/safety'
+import { modelFetch } from '@/lib/egress-guard'
 import type { AssistantConnection } from './settings'
 import { ATTACHMENT_LIMITS, SCANNED_PDF_UNREADABLE, attachmentBlock, sanitizeAttachments, type PdfDelivery } from './attachments-core'
 import type { AssistantEvent, ChatAttachment, ChatMessage, ChatToolCall, ConfirmCard } from './types'
@@ -39,6 +40,16 @@ import type { AssistantEvent, ChatAttachment, ChatMessage, ChatToolCall, Confirm
 export interface ToolEnv {
   emit: (event: AssistantEvent) => void
   signal?: AbortSignal
+  toolCallId: string
+  /**
+   * The ticket the tool put on its confirmation card (ConfirmCard.ticket), as the person's decision sent it back —
+   * null when the card had none or the decision did not carry it. A tool that issues tickets verifies it before acting.
+   */
+  ticket?: string | null
+}
+
+/** What a write tool's `confirm` knows about the call it describes. */
+export interface ConfirmEnv {
   toolCallId: string
 }
 
@@ -63,7 +74,7 @@ export interface AssistantToolDef {
   /** End the turn once this tool has run (a question shown as buttons: the answer is the person's next message). */
   stopsTurn?: boolean
   /** write tools: the confirmation card (what will be created / changed). Throw to refuse outright. */
-  confirm?: (args: Record<string, any>) => Promise<Omit<ConfirmCard, 'tool_call_id' | 'tool'>>
+  confirm?: (args: Record<string, any>, env?: ConfirmEnv) => Promise<Omit<ConfirmCard, 'tool_call_id' | 'tool'>>
   /** Most characters of this tool's result the model sees (default TOOL_RESULT_MAX). */
   maxResultChars?: number
   /**
@@ -126,7 +137,7 @@ export interface TurnInput {
   context: Record<string, unknown> | null
   history: ChatMessage[]
   tools: AssistantToolDef[]
-  decision?: { tool_call_id: string; approved: boolean } | null
+  decision?: { tool_call_id: string; approved: boolean; ticket?: string | null } | null
   limits?: Partial<TurnLimits>
   /** The model takes images (attached images are sent as image_url parts; otherwise a note). */
   vision?: boolean
@@ -458,7 +469,9 @@ export const KEEP_RECENT_RESULTS = 4
 
 export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
   const limits = { ...DEFAULT_TURN_LIMITS, ...(input.limits ?? {}) }
-  const fetchImpl = input.fetchImpl ?? fetch
+  // A model server's own output limit (the connection's "Max output tokens") caps every call.
+  if (input.connection.maxOutputTokens && input.connection.maxOutputTokens > 0) limits.maxOutputTokens = Math.min(limits.maxOutputTokens, input.connection.maxOutputTokens)
+  const fetchImpl = input.fetchImpl ?? modelFetch
   const sleep = input.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const deadline = Date.now() + limits.timeoutMs
   const history = sanitizeHistory(input.history)
@@ -493,7 +506,7 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
   /** Tool calls whose reply hit the output limit (their arguments may be partial). */
   const cutOff = new Set<string>()
   /** Answer calls in order; returns true when one waits for the person's confirmation. */
-  const answer = async (calls: ChatToolCall[], decision?: { tool_call_id: string; approved: boolean } | null): Promise<boolean> => {
+  const answer = async (calls: ChatToolCall[], decision?: { tool_call_id: string; approved: boolean; ticket?: string | null } | null): Promise<boolean> => {
     for (let i = 0; i < calls.length; i++) {
       const call = calls[i]
       const tool = tools.get(call.function.name)
@@ -520,7 +533,7 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
         // Never in the turn that asks: show what it would do and wait for the person.
         let card: Omit<ConfirmCard, 'tool_call_id' | 'tool'>
         try {
-          card = tool.confirm ? await tool.confirm(args) : { title: tool.label(args), lines: [], warnings: [] }
+          card = tool.confirm ? await tool.confirm(args, { toolCallId: call.id }) : { title: tool.label(args), lines: [], warnings: [] }
         } catch (error) {
           content = error instanceof ToolPrecheck ? { error: error.message, ...error.result } : { error: (error as Error)?.message || 'This change is not allowed' }
           push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: wrapUntrusted(call.function.name, content, resultMax(call.function.name)) })
@@ -537,7 +550,7 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
         emit({ type: 'tool_start', id: call.id, name: tool.name, label })
         let ok = true
         try {
-          const outcome = await tool.run(args, { emit, signal: input.signal, toolCallId: call.id })
+          const outcome = await tool.run(args, { emit, signal: input.signal, toolCallId: call.id, ticket: decided?.ticket ?? null })
           if (tool.stopsTurn) stopAfter = true
           for (const g of outcome.activateGroups ?? []) activeGroups.add(g)
           content = outcome.result

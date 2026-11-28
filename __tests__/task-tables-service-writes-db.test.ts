@@ -77,6 +77,9 @@ describe.skipIf(!DB_URL)('task tables: service-role writes only (local DB)', () 
     for (const u of [MEMBER, BOSS]) await db.query(`INSERT INTO public.user_memberships (user_id, tenant_id, role, is_active) VALUES ($1, $2, 'member', true)`, [u, A])
     await db.query(`INSERT INTO public.tasks (id, tenant_id, title, assignee_id, assigner_id) VALUES ($1, $3, 'approve budget', $4, $4), ($2, $3, 'other', $4, $4)`, [TASK, TASK2, A, BOSS])
     await db.query(`INSERT INTO public.notifications (id, user_id, tenant_id, type, title) VALUES ($1, $2, $3, 'task_assigned', 'hi')`, [NOTE, MEMBER, A])
+    // MEMBER is invited to view TASK (read only): since 20270202110000 a member reads only the
+    // tasks they have a reason to see (task visibility rule) — and still writes none.
+    await db.query(`INSERT INTO public.task_viewers (tenant_id, task_id, principal_type, principal_id) VALUES ($1, $2, 'user', $3)`, [A, TASK, MEMBER])
   }, 60_000)
 
   afterAll(async () => {
@@ -84,7 +87,7 @@ describe.skipIf(!DB_URL)('task tables: service-role writes only (local DB)', () 
     await db.end()
   })
 
-  it('a member can read their workspace tasks but not write any task table', async () => {
+  it('a member can read a task they may see but not write any task table', async () => {
     await as({ role: 'authenticated', sub: MEMBER }, async () => {
       expect((await db.query('SELECT id FROM public.tasks WHERE id = $1', [TASK])).rowCount).toBe(1)
       expect(await code('UPDATE public.tasks SET assignee_id = $2 WHERE id = $1', [TASK, MEMBER])).toBe('42501')

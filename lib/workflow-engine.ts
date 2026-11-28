@@ -6,13 +6,19 @@
 import { PEOPLE, PEOPLE_DIRECTORY_CAP, buildDirectory, usesPeopleFunctions, type PersonEntry } from "./workflow-people";
 import { buildWorkflowDataContext, describeWorkflowData, includesWorkflowData, workflowDataFields, type WorkflowDataSummary } from "./agents/workflow-data";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { reserveRowNumbers } from "./data-table-row-numbers";
+import { currentLeaseLost, LeaseLostError } from "./workflow-lease-context";
+
+/** Rows per request when a Data step lists rows (at most the data API's max_rows). */
+const LIST_PAGE_ROWS = 1000;
 import { getServiceDb } from "@/lib/providers/db";
 import {
   resolveExpression as resolveExpr,
   type ExpressionContext,
 } from "./expression-resolver";
 import { decryptSensitiveFields } from "./secret-fields";
-import { truncateForStorage } from "./truncate";
+import { isNulCharacterError, truncateForStorage, withoutNulCharacters } from "./truncate";
+import { mergeRowData } from "./data-table-row-merge";
 import { ensureTraceId } from "./trace";
 import {
   handleMath,
@@ -133,6 +139,10 @@ import {
   type RunCheckpoint,
 } from "./workflow-checkpoints";
 import type { AadGroupPlanResult } from "./tasks/aad-group-runtime";
+import { usesAssigneeList } from "./tasks/multi-assignee";
+import { insertInBatches, planMultiAssignment, type MultiAssigneeResult } from "./tasks/multi-assignee-runtime";
+import { evaluateTaskRules, hasTaskRules, normaliseTaskRules } from "./tasks/task-rules";
+import { ensureRuleState, insertRuleVoters, peopleFromValue, planRuleVoters, type RuleVoterPlan } from "./tasks/task-rules-runtime";
 
 export { RunNotResumableError };
 
@@ -388,6 +398,12 @@ interface ExecutionContext {
   variables: Record<string, any>; // dynamic workflow variables
   liveBindings: Record<string, LiveBinding>; // keyed by binding name
   _liveCache?: Record<string, any>; // per-node cache, cleared after each node
+  /**
+   * Actions of steps in "async" execution mode still in flight (one list for
+   * the run: Parallel branch contexts share it). Settled before the run ends
+   * or pauses — see settleAsyncActions.
+   */
+  asyncActions?: Array<Promise<void>>;
   /** Per-run lookup caches (see getRunCache). */
   cache?: RunCache;
   /** > 0 while executing a loop body (loop state can't survive a pause). */
@@ -726,6 +742,10 @@ export const ENGINE_LIMITS = {
   get logMaxEntries() {
     return envLimit("WORKFLOW_LOG_MAX_ENTRIES", 5_000);
   },
+  /** Max serialized size of a waiting run's variables (workflow_runs.pause_variables). */
+  get pauseVariablesMaxBytes() {
+    return envLimit("WORKFLOW_PAUSE_VARIABLES_MAX_BYTES", 16 * 1024 * 1024);
+  },
   /** Delays up to this long wait inline; longer ones pause the run. */
   inlineDelayMaxMs: TIMEOUTS.STANDARD,
   /**
@@ -842,6 +862,9 @@ async function runWasCancelled(ctx: ExecutionContext, force = false): Promise<bo
 }
 
 async function assertNotCancelled(ctx: ExecutionContext) {
+  // The queue job this run executes under lost its lease: another worker
+  // continues the run from its checkpoint, so this one must not run more steps.
+  if (!ctx.isTest && currentLeaseLost()) throw new LeaseLostError();
   if (await runWasCancelled(ctx)) throw new RunCancelledError();
 }
 
@@ -993,6 +1016,7 @@ async function updateWorkflowRunCompat(
   let nextUpdates = Object.fromEntries(
     Object.entries(updates).filter(([key]) => !unsupportedColumns.has(key)),
   );
+  let nulStripped = false;
 
   while (true) {
     const { error } = await supabase
@@ -1001,6 +1025,15 @@ async function updateWorkflowRunCompat(
       .eq("id", runId);
 
     if (!error) return;
+
+    // A NUL character in a step output or variable (a response body, a
+    // decoded file): the database refuses the whole write. Store it without
+    // them rather than lose the run's state.
+    if (!nulStripped && isNulCharacterError(error)) {
+      nulStripped = true;
+      nextUpdates = withoutNulCharacters(nextUpdates);
+      continue;
+    }
 
     const missingOptionalColumn = optionalColumns.find(
       (column) =>
@@ -1040,9 +1073,15 @@ export async function insertWithOptionalColumns(
   optional: readonly string[],
 ): Promise<{ data: { id: string } | null; error: { message: string; code?: string } | null }> {
   let next = Object.fromEntries(Object.entries(row).filter(([key]) => !missingInsertColumns.has(`${table}.${key}`)));
+  let nulStripped = false;
   for (;;) {
     const { data, error } = await (supabase.from(table as any) as any).insert(next).select("id").single();
     if (!error) return { data: data as { id: string }, error: null };
+    if (!nulStripped && isNulCharacterError(error)) {
+      nulStripped = true;
+      next = withoutNulCharacters(next);
+      continue;
+    }
     const missing = optional.find((column) => column in next && (
       error.message?.includes(`column ${table}.${column} does not exist`) ||
       error.message?.includes(`column "${column}" of relation "${table}" does not exist`) ||
@@ -1282,6 +1321,9 @@ export async function executeWorkflow(
         .from("workflow_versions" as any)
         .select(VERSION_RUN_COLUMNS)
         .eq("id", pinnedVersionId)
+        // A version pin comes from queued trigger data: it must be a version
+        // of THIS workflow (never another workflow's or workspace's graph).
+        .eq("workflow_id", workflowId)
         .single()
     : Promise.resolve({ data: null });
 
@@ -1311,6 +1353,7 @@ export async function executeWorkflow(
               .from("workflow_versions" as any)
               .select(VERSION_RUN_COLUMNS)
               .eq("id", resolvedVersionId)
+              .eq("workflow_id", workflowId)
               .single()
           ).data;
 
@@ -1383,7 +1426,13 @@ export async function executeWorkflow(
         ...runOriginColumns(options?.initiator, startVariables, test),
         ...(checkpoint ? { checkpoint } : {}),
       }, ["started_by", "started_via", "form_submission_id", "checkpoint"])
-        .then(({ data }) => data?.id as string | undefined);
+        .then(({ data, error }) => {
+          // No run row, no run: the steps must never execute untracked (no
+          // history, a wait that can never be resumed). The caller — the
+          // queue job, the API — gets the error and can try again.
+          if (error) throw new Error(`Could not create the workflow run: ${error.message}`);
+          return data?.id as string | undefined;
+        });
 
   // Load user-defined variable defaults from the published version (or draft if testing)
   const userVarDefaults = userVariableDefaults(
@@ -1438,6 +1487,7 @@ export async function executeWorkflow(
       ...(testFormDrafts ? { _test_form_drafts: true } : {}),
     },
     liveBindings: {},
+    asyncActions: [],
     nodeResults: {},
     executedNodes: new Set(),
     executionTrace: [],
@@ -1538,6 +1588,12 @@ export async function executeWorkflow(
       run_id: runId,
     };
   } catch (error: unknown) {
+    // Lease lost: the worker that took the job over owns the run now. Write
+    // nothing (no final state, no error triggers); the job result is discarded.
+    if (error instanceof LeaseLostError) {
+      await settleAsyncActions(ctx).catch(() => undefined);
+      return { status: "lease_lost", node_results: ctx.nodeResults, error: error.message, logs: ctx.logs, run_id: runId };
+    }
     // Handle pause for server events / user tasks / timed delays
     if (error instanceof PauseError) {
       registerWait(parallelRuntime(ctx, nodes, edges), error, []);
@@ -1674,6 +1730,20 @@ export async function executeWorkflow(
  * Final writes of a finished run, concurrently: the run row (completed, or
  * failed with `error`), run stats (`countRun`) and the log batch.
  */
+/**
+ * Wait for the actions of "async" steps still in flight. They do not hold up
+ * the steps after them, but the run must not end (or pause) under them: on a
+ * serverless platform the invocation is frozen once the queue batch answers,
+ * so an email or request still on its way was silently never sent, and a
+ * failure was logged after the run's logs had already been written.
+ */
+async function settleAsyncActions(ctx: ExecutionContext) {
+  while (ctx.asyncActions?.length) {
+    const inFlight = ctx.asyncActions.splice(0);
+    await Promise.all(inFlight);
+  }
+}
+
 async function finishRun(
   supabase: SupabaseClient,
   ctx: ExecutionContext,
@@ -1681,6 +1751,7 @@ async function finishRun(
   runId: string | undefined,
   opts: { countRun?: boolean; runCount?: number | null; error?: string },
 ) {
+  await settleAsyncActions(ctx);
   // Joins that never ran (the run failed or ended first) are not steps of the run.
   clearJoinPlaceholders(ctx);
   // Cancelled while it ran (Runs → Cancel): the cancelled row stays as it is.
@@ -1696,6 +1767,25 @@ async function finishRun(
           checkpoint: null,
           ...runStateForStorage(ctx),
           ...(opts.error === undefined ? {} : { error: opts.error }),
+        }).catch(async (writeError: unknown) => {
+          // The run's results could not be stored (a value the database
+          // refuses, a row too large): the run still has to end. Left
+          // `running` it would never finish, and its queue job would be
+          // retried — running every step again. Record the outcome alone.
+          const reason = toErrorMessage(writeError);
+          console.error(`[workflow-engine] run ${runId}: final state could not be saved (${reason}); recording the outcome only`);
+          ctx.logs.push({
+            level: "error",
+            message: `The run's step results could not be saved: ${reason}`,
+          });
+          await updateWorkflowRunCompat(supabase, runId, {
+            status: opts.error === undefined ? "completed" : "failed",
+            completed_at: new Date().toISOString(),
+            checkpoint: null,
+            error: (opts.error === undefined
+              ? `Completed, but the step results could not be saved: ${reason}`
+              : `${opts.error} (the step results could not be saved: ${reason})`).slice(0, 4000),
+          });
         })
       : null,
     // run_count/last_run_at are recorded when the run starts (executeWorkflow).
@@ -1780,6 +1870,7 @@ async function persistPause(
   error: PauseError,
   opts: { recordWaitingNode?: boolean; pausedAgain?: boolean } = {},
 ): Promise<string | null> {
+  await settleAsyncActions(ctx);
   // Record the paused node as waiting so the process viewer shows it
   if (opts.recordWaitingNode !== false) {
     ctx.nodeResults[error.nodeId] = {
@@ -1803,12 +1894,34 @@ async function persistPause(
   }
   markJoinPlaceholders(ctx);
   if (runId) {
+    const pauseVariables = pauseVariablesOf(ctx);
+    // A waiting run keeps every variable in pause_variables, written now and
+    // read back on every resume. Unbounded, one big list (a Data step listing
+    // 200,000 rows is ~58 MB of JSON) made each write and resume take
+    // seconds and hundreds of MB of memory, or failed the write outright.
+    const pauseBytes = jsonByteLength(pauseVariables);
+    const maxPauseBytes = ENGINE_LIMITS.pauseVariablesMaxBytes;
+    if (pauseBytes > maxPauseBytes) {
+      const message = `The run's variables are ${formatMegabytes(pauseBytes)}, more than the ${formatMegabytes(maxPauseBytes)} a waiting run can keep (WORKFLOW_PAUSE_VARIABLES_MAX_BYTES). Keep large lists in a data table or a file and pass their ids instead.`;
+      const failLog: LogEntry = { level: "error", message: `Workflow failed: ${message}`, node_id: error.nodeId };
+      ctx.logs.push(failLog);
+      ctx.onEvent?.({ type: "log", data: failLog });
+      ctx.onEvent?.({ type: "done", data: { status: "failed", error: message } });
+      await updateWorkflowRunCompat(supabase, runId, {
+        status: "failed",
+        completed_at: new Date().toISOString(),
+        error: message,
+        checkpoint: null,
+        ...runStateForStorage(ctx),
+      });
+      return message;
+    }
     await updateWorkflowRunCompat(supabase, runId, {
       status: "waiting_for_event",
       event_id: error.eventId,
       paused_at: new Date().toISOString(),
       paused_node_id: error.nodeId,
-      pause_variables: pauseVariablesOf(ctx),
+      pause_variables: pauseVariables,
       checkpoint: null,
       ...runStateForStorage(ctx),
     });
@@ -2241,6 +2354,81 @@ async function buildMiddlewareResponse(
  * `running` or has no usable checkpoint (the caller then fails it as
  * interrupted).
  */
+/** Marks a run claimed by a resume that has not started yet (workflow_runs.error, briefly). */
+export const RESUME_CLAIM_PREFIX = "Resuming (claim ";
+
+/** A unique token identifying one resume claim. */
+function resumeClaimToken(): string {
+  return `${RESUME_CLAIM_PREFIX}${crypto.randomUUID()})`;
+}
+
+/**
+ * Clear a claimed run's pause columns and store its checkpoint in one write,
+ * only while this worker's claim (error = token) still holds. False when
+ * it no longer does.
+ */
+async function startClaimedResume(
+  supabase: SupabaseClient,
+  runId: string,
+  claimToken: string,
+  checkpoint: RunCheckpoint | null,
+): Promise<boolean> {
+  const updates: Record<string, unknown> = {
+    event_id: null,
+    paused_at: null,
+    paused_node_id: null,
+    pause_variables: null,
+    // A run parked by an expired extension licence carries its reason.
+    error: null,
+    ...(checkpoint ? { checkpoint } : {}),
+  };
+  for (;;) {
+    const { data, error } = await (supabase.from("workflow_runs") as any)
+      .update(updates)
+      .eq("id", runId)
+      .eq("status", "running")
+      .eq("error", claimToken)
+      .select("id");
+    if (!error) return Array.isArray(data) && data.length > 0;
+    // Before the checkpoints migration: without it, as before.
+    if ("checkpoint" in updates && /checkpoint/.test(String(error.message ?? ""))) {
+      delete updates.checkpoint;
+      continue;
+    }
+    throw new Error(`Failed to start the resumed run ${runId}: ${error.message}`);
+  }
+}
+
+/**
+ * A resume whose worker was lost after it claimed the run (status `running`)
+ * but before it stored the segment's checkpoint: the run still holds its
+ * pause state (paused_node_id, no checkpoint). Put it back to waiting so the
+ * retried resume job claims it again. True when the run was handed back.
+ */
+export async function releaseUnstartedResume(
+  supabase: SupabaseClient,
+  runId: string,
+  tenantId: string,
+): Promise<boolean> {
+  const { data: run, error } = await (supabase.from("workflow_runs") as any)
+    .select("id, status, event_id, paused_node_id, checkpoint, error")
+    .eq("id", runId)
+    .eq("tenant_id", tenantId)
+    .maybeSingle();
+  if (error || !run || run.status !== "running" || !run.paused_node_id || run.checkpoint) return false;
+  if (typeof run.error !== "string" || !run.error.startsWith(RESUME_CLAIM_PREFIX)) return false;
+  const { data: released } = await (supabase.from("workflow_runs") as any)
+    .update({ status: run.event_id ? "waiting_for_event" : "paused", error: null })
+    .eq("id", runId)
+    .eq("tenant_id", tenantId)
+    .eq("status", "running")
+    .eq("paused_node_id", run.paused_node_id)
+    .eq("error", run.error)
+    .is("checkpoint", null)
+    .select("id");
+  return Array.isArray(released) && released.length > 0;
+}
+
 export async function recoverRunFromCheckpoint(
   runId: string,
   scope: { tenantId: string; workflowId?: string },
@@ -2316,8 +2504,12 @@ export async function resumeWorkflow(
   // waiting/paused resumes it, so a double submit resumes once (the other
   // matches no row). The pause columns are returned unchanged and cleared
   // below.
+  // `error` holds this claim's token until the pause columns are cleared
+  // (then null, as before): only the worker holding it may start the run (a
+  // retry that re-claimed a handed-back run writes its own).
+  const claimToken = resumeClaimToken();
   let claim = (supabase.from("workflow_runs") as any)
-    .update({ status: "running" })
+    .update({ status: "running", error: claimToken })
     .in("status", RESUMABLE_RUN_STATUSES);
   claim = isUUID
     ? claim.eq("id", runIdOrEventId)
@@ -2369,23 +2561,9 @@ export async function resumeWorkflow(
         // collected while the run was paused.
         loadTaskDataObject(supabase, run.task_id, { includeTimeline: true, tenantId: run.tenant_id, attachments: taskAttachmentsLoader(supabase) })
       : Promise.resolve(null),
-    recover
-      ? Promise.resolve(null)
-      : supabase
-          .from("workflow_runs")
-          .update({
-            event_id: null,
-            paused_at: null,
-            paused_node_id: null,
-            pause_variables: null,
-            // A run parked by an expired extension licence carries its reason.
-            error: null,
-          } as any)
-          .eq("id", runId),
   ]);
-  // The resumed segment's checkpoint: the pause state it continues from
-  // (cleared from the pause columns above), so a lost worker's job can
-  // replay it.
+  // The resumed segment's checkpoint: the pause state it continues from,
+  // so a lost worker's job can replay it.
   const cpMode = checkpointMode();
   const checkpoint: RunCheckpoint | null = recover
     ? recover
@@ -2400,8 +2578,30 @@ export async function resumeWorkflow(
           event_id: run.event_id ?? null,
           ...(options?.migrated ? { migrated: true } : {}),
         });
-  if (checkpoint && !recover) {
-    await updateWorkflowRunCompat(supabase, runId, { checkpoint }).catch(() => undefined);
+  if (!recover) {
+    // The pause columns are cleared in the SAME write that stores the
+    // checkpoint holding them. Cleared earlier (as they were, alongside the
+    // reads above), a worker lost before the checkpoint was written left the
+    // run `running` with neither its pause state nor a checkpoint: nothing
+    // could resume or recover it. Now, until this write lands, the run keeps
+    // its pause state and a retried resume job puts it back to waiting
+    // (releaseUnstartedResume).
+    let started: boolean;
+    try {
+      started = await startClaimedResume(supabase, runId, claimToken, checkpoint);
+    } catch (clearError) {
+      // Not started: hand the run back to its wait so the resume can be tried again.
+      await (supabase.from("workflow_runs") as any)
+        .update({ status: run.event_id ? "waiting_for_event" : "paused", error: null })
+        .eq("id", runId)
+        .eq("status", "running")
+        .eq("error", claimToken)
+        .then(() => undefined, () => undefined);
+      throw clearError;
+    }
+    // Handed back (this worker's lease was lost and the job retried) and
+    // claimed again by the retry: that worker resumes it, not this one.
+    if (!started) throw new RunNotResumableError();
   }
   const workflow = workflowRes.data as any;
   const version = versionRes.data as any;
@@ -2448,6 +2648,7 @@ export async function resumeWorkflow(
       ),
     },
     liveBindings: {},
+    asyncActions: [],
     nodeResults: (run.node_results ?? {}) as Record<string, any>,
     executedNodes: new Set(
       Object.keys((run.node_results ?? {}) as Record<string, any>),
@@ -2606,6 +2807,11 @@ export async function resumeWorkflow(
 
     return { status: "completed", node_results: ctx.nodeResults };
   } catch (error: unknown) {
+    // Lease lost: the worker that took the job over owns the run now (see executeWorkflow).
+    if (error instanceof LeaseLostError) {
+      await settleAsyncActions(ctx).catch(() => undefined);
+      return { status: "lease_lost", node_results: ctx.nodeResults, error: error.message };
+    }
     // Could pause again (nested server events)
     if (error instanceof PauseError) {
       registerWait(parallelRuntime(ctx, nodes, edges), error, []);
@@ -3223,6 +3429,10 @@ async function resolveLiveBindingsForNode(
           supabase: ctx.supabase,
           referenceId: binding.referenceId,
           inputValues: resolvedInputs,
+          // The engine client is service-role: the reference must be this run's tenant's.
+          expectedTenantId: ctx.tenantId,
+          // A live binding re-reads on demand: never fire a write reference.
+          readOnly: true,
           timeout: 30_000,
           caller: {
             traceId: ctx.traceId ?? ctx.runId ?? "",
@@ -3981,6 +4191,20 @@ function clearJoinPlaceholders(ctx: ExecutionContext) {
   }
 }
 
+/** UTF-8 size of a value's JSON (Infinity when it cannot be serialised). */
+function jsonByteLength(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value ?? null), "utf8");
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+function formatMegabytes(bytes: number): string {
+  if (!Number.isFinite(bytes)) return "too large to measure";
+  return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** pause_variables: the run's variables plus, when needed, the parallel state. */
 function pauseVariablesOf(ctx: ExecutionContext): Record<string, unknown> {
   const rt = ctx.parallel;
@@ -4067,17 +4291,18 @@ async function executeNode(
       node_id: node.id,
       node_label: node.label,
     });
-    // Fire and log errors (don't swallow them)
-    runNodeAction(node, ctx).catch((err) => {
+    // Fire and log errors (don't swallow them). The run goes on at once, but
+    // the action is kept: the run waits for it before it ends or pauses.
+    (ctx.asyncActions ??= []).push(runNodeAction(node, ctx).then(() => undefined, (err) => {
       ctx.logs.push({
         node_id: node.id,
         node_type: node.type,
         node_label: node.label,
         level: "error",
-        message: `Async failed: ${node.label} — ${err.message}`,
+        message: `Async failed: ${node.label} — ${toErrorMessage(err)}`,
         duration_ms: Date.now() - start,
       });
-    });
+    }));
     const dur = Date.now() - start;
     const logEntry = {
       node_id: node.id,
@@ -4439,7 +4664,7 @@ async function executeNode(
     // renewal); continuing past it would skip the step for good.
     if (isLicenceExpiredStepError(error)) throw error;
     // Out of steps: the whole run stops (continuing would only spend more).
-    if (error instanceof StepLimitError || error instanceof RunCancelledError) throw error;
+    if (error instanceof StepLimitError || error instanceof RunCancelledError || error instanceof LeaseLostError) throw error;
 
     // Check if node is configured to continue on error
     if (node.onError === "continue") {
@@ -5565,22 +5790,35 @@ async function runNodeAction(
         });
         throw withTestPrompt(new PauseError(eventId, node.id), node, prompt);
       }
-      const assignmentType = config.assignment_type ?? "individual";
+      // Several assignees (config.assignees — lib/tasks/multi-assignee.ts):
+      // resolved set-based to people of this workspace; one person → an
+      // individual task, one team → a team task, several → claim or everyone.
+      // Absent → the legacy single-assignee fields below, unchanged.
+      const multi: MultiAssigneeResult | null = usesAssigneeList(config)
+        ? await planMultiAssignment(supabase as any, tenantId, config, {
+            resolveValue: (expression) => resolveExpression(expression, ctx),
+            startedBy: ctx.variables.workflow_started_by,
+            rules: hasTaskRules(config),
+          })
+        : null;
+      const assignmentType: string = multi
+        ? multi.plan.kind === "team" ? "team" : multi.plan.kind === "claim" || multi.plan.kind === "everyone" ? "multiple" : "individual"
+        : config.assignment_type ?? "individual";
 
       // Resolve assignee
-      let assigneeId = config.assignee_id || null;
-      if (config.assignee_variable) {
+      let assigneeId = multi ? null : config.assignee_id || null;
+      if (!multi && config.assignee_variable) {
         const resolved = resolveExpression(config.assignee_variable, ctx);
         if (resolved) assigneeId = resolved;
       }
       // Manager of the person who started the run (reporting lines: user_memberships.manager_user_id).
-      if (config.assignee_relation === "initiator_manager") {
+      if (!multi && config.assignee_relation === "initiator_manager") {
         const { managerOfInitiator } = await import("./reporting-lines");
         const manager = await managerOfInitiator(supabase as any, tenantId, ctx.variables.workflow_started_by);
         if (manager) assigneeId = manager;
         else ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: "The person who started the workflow has no manager in the reporting lines: the task falls back to the step's assignee" });
       }
-      let teamId = config.team_id || null;
+      let teamId = multi ? null : config.team_id || null;
 
       // AAD (Entra ID) group: members resolved through Microsoft Graph and
       // mapped to workspace members (lib/tasks/aad-group-runtime.ts). Claim:
@@ -5603,13 +5841,53 @@ async function runNodeAction(
         else if (plan.kind === "everyone") { groupMode = "everyone"; groupUserIds = plan.userIds; assigneeId = plan.userIds[0]; }
         else if (plan.kind === "claim") { groupMode = "claim"; groupUserIds = plan.userIds; }
       }
+      if (multi) {
+        for (const line of multi.logs) {
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: line.level, message: line.message, metadata: { assignees: { targets: multi.summary.targets, count: multi.summary.count } } });
+        }
+        const plan = multi.plan;
+        if (plan.kind === "single") assigneeId = plan.userId;
+        else if (plan.kind === "team") teamId = plan.teamId;
+        else if (plan.kind === "everyone") { groupMode = "everyone"; groupUserIds = plan.userIds; assigneeId = plan.userIds[0]; }
+        else if (plan.kind === "claim") { groupMode = "claim"; groupUserIds = plan.userIds; }
+      }
+
+      // Task rules (lib/tasks/task-rules.ts) on a task everyone responds to:
+      // each person's rule groups, stage, weight and separation-of-duties
+      // exclusion (set-based); only the first stage's people get the task
+      // now. A rule that cannot be met with these people fails the step
+      // (on_impossible.at_start 'fail_step') or is a run-log warning and
+      // its "cannot be met" action runs once the run waits.
+      const taskRules = groupMode === "everyone" && hasTaskRules(config) ? normaliseTaskRules(config.task_rules) : null;
+      let rulePlan: RuleVoterPlan | null = null;
+      let ruleImpossibleAtStart = false;
+      const ruleStarter = typeof ctx.variables.workflow_started_by === "string" && ctx.variables.workflow_started_by ? String(ctx.variables.workflow_started_by) : null;
+      let ruleRequesters: string[] = [];
+      if (taskRules) {
+        ruleRequesters = taskRules.options.requester ? await peopleFromValue(supabase as any, resolveExpression(taskRules.options.requester, ctx)) : [];
+        rulePlan = await planRuleVoters(supabase as any, tenantId, taskRules, groupUserIds, {
+          resolveValue: (expression) => resolveExpression(expression, ctx),
+          startedBy: ctx.variables.workflow_started_by,
+          excludedIds: [...(ruleStarter ? [ruleStarter] : []), ...ruleRequesters],
+        });
+        for (const line of rulePlan.logs) ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: line.level, message: line.message });
+        const atStart = evaluateTaskRules({ rules: taskRules, tally: rulePlan.tally, outcomes, stage: 0 });
+        if (atStart.status === "impossible" || (atStart.status === "decided" && atStart.decided_by?.kind === "impossible")) {
+          const message = `Task rules cannot be met with the people on this task: ${atStart.summary}`;
+          if (taskRules.options.on_impossible.at_start === "fail_step") throw new Error(message);
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message });
+          ruleImpossibleAtStart = true;
+        }
+        groupUserIds = rulePlan.firstStage;
+        assigneeId = groupUserIds[0] ?? null;
+      }
 
       // The assignee must be a person of this workspace: the id can come from
       // run data (assignee_variable ← a webhook payload, a form field), and
       // the client is service-role, so a user id of another workspace would
       // get this workspace's task notification (and see its title). Not one:
       // the task is created unassigned, with a warning in the run log.
-      if (assigneeId && assignmentType !== "aad_group" && !(await isWorkspacePerson(supabase, tenantId, String(assigneeId)))) {
+      if (assigneeId && assignmentType !== "aad_group" && !multi && !(await isWorkspacePerson(supabase, tenantId, String(assigneeId)))) {
         ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: `Assignee ${String(assigneeId)} is not a member of this workspace: the task was created unassigned` });
         assigneeId = null;
       }
@@ -5633,6 +5911,33 @@ async function runNodeAction(
                 ? amount * TIME_MS.WEEK
                 : amount * TIME_MS.DAY;
         dueDate = new Date(Date.now() + ms).toISOString();
+      }
+
+      // Replaying the segment of a lost worker (checkpoint recovery): the
+      // worker may have created this step's task before it was lost (the
+      // pause it was about to write never landed). Wait on that task again
+      // instead of creating a second one for the same person.
+      if (ctx.checkpoint?.recovering && ctx.runId) {
+        const { data: earlier } = await (supabase.from("tasks") as any)
+          .select("id, event_id")
+          .eq("tenant_id", tenantId)
+          .eq("workflow_run_id", ctx.runId)
+          .eq("workflow_step_id", node.id)
+          .eq("is_workflow_task", true)
+          .is("deleted_at", null)
+          .not("status", "in", "(completed,cancelled)")
+          .not("event_id", "is", null)
+          .order("created_at", { ascending: false })
+          .limit(1);
+        const found = Array.isArray(earlier) ? earlier[0] : null;
+        if (found?.id && found.event_id) {
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "info", message: "Recovered run: waiting on the task this step created before its worker was lost (not created again)" });
+          setVar("task_id", found.id);
+          setVar("event_id", found.event_id);
+          ctx.variables["user_task_id"] = found.id;
+          ctx.variables["user_task_event_id"] = found.event_id;
+          throw new PauseError(String(found.event_id), node.id);
+        }
       }
 
       // Generate event_id for workflow pause/resume
@@ -5675,7 +5980,7 @@ async function runNodeAction(
           description: String(taskDescription),
           priority,
           allow_reassign: config.allow_redirect === true,
-          assignee_id: assignmentType === "individual" || assignmentType === "aad_group" ? assigneeId : null,
+          assignee_id: assignmentType === "individual" || assignmentType === "aad_group" || assignmentType === "multiple" ? assigneeId : null,
           assigned_team_id: assignmentType === "team" || assignmentType === "aad_group" ? teamId : null,
           assignment_type: assignmentType,
           // AAD claim tasks are an unclaimed pool like team tasks; everyone → collaborative.
@@ -5705,8 +6010,21 @@ async function runNodeAction(
           workflow_step_id: node.id,
           metadata: {
             // A claimed task has one assignee: the first response completes it.
-            completion_rule: groupMode === "claim" ? "first_response" : config.completion_rule ?? "first_response",
+            completion_rule: taskRules ? "task_rules" : groupMode === "claim" ? "first_response" : config.completion_rule ?? "first_response",
+            ...(taskRules
+              ? {
+                  task_rules: taskRules,
+                  rule_context: {
+                    starter_id: ruleStarter,
+                    requester_ids: ruleRequesters.slice(0, 50),
+                    group_sizes: rulePlan?.groupSizes ?? {},
+                    people: rulePlan?.voters.length ?? 0,
+                  },
+                }
+              : {}),
             ...(aadGroup ? { aad_group: aadGroup.metadata } : {}),
+            // Who the step's list reached (task row / header labels: "Everyone in the workspace", "Alex and 36 others").
+            ...(multi ? { assignees: multi.summary } : {}),
             min_responses: config.min_responses,
             custom_rule_expression: config.custom_rule_expression,
             custom_rule_outcome: config.custom_rule_outcome,
@@ -5801,9 +6119,22 @@ async function runNodeAction(
             accepted_at: accepted ? now : null,
           };
         });
-        const { error: assigneesError } = await (supabase as any).from("task_assignees").insert(rows);
+        // Batched: "Everyone" in a large workspace is thousands of rows.
+        const assigneesError = await insertInBatches(supabase as any, "task_assignees", rows);
         if (assigneesError) {
-          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: `AAD group assignment: could not add the group's members to the task (${assigneesError.message})` });
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: `${multi ? "Assignees" : "AAD group assignment"}: could not add ${multi ? "the people" : "the group's members"} to the task (${assigneesError.message})` });
+        }
+      }
+
+      // The rule snapshot: everyone taking part (later stages too) and the state row.
+      if (taskRules && rulePlan && taskId2) {
+        const voterError = await insertRuleVoters(supabase as any, tenantId, taskId2, rulePlan.voters);
+        if (voterError) {
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: voterError.missingSchema
+            ? "Task rules: the task rules tables are missing (apply migration 20270203140000): the rule counts every assignee as one ungrouped person"
+            : `Task rules: could not record who takes part (${voterError.message})` });
+        } else {
+          await ensureRuleState(supabase as any, tenantId, taskId2, { stage: 0, ...(ruleImpossibleAtStart ? { recheck_at: new Date().toISOString() } : {}) });
         }
       }
 
@@ -5876,9 +6207,9 @@ async function runNodeAction(
           ).slice(0, 2000),
           task_id: taskId2,
         }));
-        await supabase.from("notifications").insert(
-          notificationRows.length === 1 ? notificationRows[0] : notificationRows,
-        );
+        // In batches (one statement per 1,000 people); a failure is logged, never fails the step.
+        const notifyError = await insertInBatches(supabase as any, "notifications", notificationRows);
+        if (notifyError) ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: `Task notifications: ${notifyError.message}` });
       }
 
       // Store task info in variables
@@ -5942,6 +6273,7 @@ async function runNodeAction(
           supabase: ctx.supabase,
           referenceId: refId,
           inputValues: resolvedInputs,
+          expectedTenantId: ctx.tenantId,
           // Live Reference = fresh data on demand: a write reference is refused.
           readOnly: true,
           timeout: 30_000,
@@ -6649,19 +6981,8 @@ async function runNodeAction(
           const idCol = tblCols.find(
             (c: any) => c.key === "id" && c.type === "number",
           );
-          if (idCol) {
-            const { data: lastRow } = await supabase
-              .from("custom_table_rows")
-              .select("data")
-              .eq("tenant_id", tenantId)
-              .eq("table_id", tableId)
-              .order("created_at", { ascending: false })
-              .limit(1);
-            rowData.id =
-              (lastRow?.length
-                ? Number((lastRow[0].data as any)?.id) || 0
-                : 0) + 1;
-          }
+          // Reserved in one statement: runs inserting at the same moment never share a number.
+          if (idCol) rowData.id = await reserveRowNumbers(supabase, tableId, tenantId);
         }
         if (!rowData.date_created && !rowData["Date Created"]) {
           if (tblCols.find((c: any) => c.key === "date_created"))
@@ -6714,27 +7035,20 @@ async function runNodeAction(
           await validateRowRetentionPolicy(resolvedRetentionPolicyId);
         }
         // Merge over the existing row data — an update that sets two columns
-        // must not wipe the others (data is a single jsonb blob in the DB).
-        const { data: existingRow } = await supabase
-          .from("custom_table_rows")
-          .select("data")
-          .eq("tenant_id", tenantId)
-          .eq("id", rowId)
-          .maybeSingle();
-        rowData = {
-          ...((existingRow?.data as Record<string, any> | null) ?? {}),
-          ...rowData,
-        };
-        const updatePayload: Record<string, any> = { data: rowData };
-        if (shouldApplyRowRetention) {
-          updatePayload.retention_policy_id = resolvedRetentionPolicyId;
+        // must not wipe the others (data is a single jsonb blob in the DB) —
+        // and without undoing a change another run made at the same moment.
+        const changedCells = rowData;
+        try {
+          const merged = await mergeRowData(
+            supabase,
+            { tenantId, rowId },
+            (existing) => ({ ...existing, ...changedCells }),
+            shouldApplyRowRetention ? { extra: { retention_policy_id: resolvedRetentionPolicyId } } : {},
+          );
+          rowData = merged.data;
+        } catch (error) {
+          throw new Error(`Update failed: ${toErrorMessage(error)}`);
         }
-        const { error } = await supabase
-          .from("custom_table_rows")
-          .update(updatePayload as any)
-          .eq("tenant_id", tenantId)
-          .eq("id", rowId);
-        if (error) throw new Error(`Update failed: ${error.message}`);
         await enqueueDataTableEventWorkflows({
           supabase,
           tenantId,
@@ -6809,44 +7123,46 @@ async function runNodeAction(
           retention_policy_id: retentionPolicyId,
         };
       } else if (operation === "list") {
-        // Build the query
-        let query = supabase
-          .from("custom_table_rows")
-          .select("id, data, created_at, updated_at")
-          .eq("tenant_id", tenantId)
-          .eq("table_id", tableId);
-
-        // Apply filters
+        // Filters resolved once; the query is rebuilt per page.
         const filters: { column: string; operator: string; value: string }[] =
-          config.filters ?? [];
-        for (const f of filters) {
-          if (!f.column) continue;
-          const val = resolveExpression(f.value, ctx);
-          const col = `data->>${f.column}`;
-          query = applyDataFilter(query, col, f.operator, val);
-        }
-
-        // Sort
+          (config.filters ?? []).filter((f: any) => f?.column);
+        const filterValues = filters.map((f) => resolveExpression(f.value, ctx));
         const sortColumn = config.sort_column;
-        if (sortColumn) {
-          const sortDir = config.sort_direction === "desc" ? false : true;
-          query = query.order(`data->>${sortColumn}` as any, {
-            ascending: sortDir,
+        const buildListQuery = () => {
+          let query = supabase
+            .from("custom_table_rows")
+            .select("id, data, created_at, updated_at")
+            .eq("tenant_id", tenantId)
+            .eq("table_id", tableId);
+          filters.forEach((f, index) => {
+            query = applyDataFilter(query, `data->>${f.column}`, f.operator, filterValues[index]);
           });
-        } else {
-          query = query.order("created_at", { ascending: false });
-        }
+          if (sortColumn) {
+            query = query.order(`data->>${sortColumn}` as any, {
+              ascending: config.sort_direction !== "desc",
+            });
+          } else {
+            query = query.order("created_at", { ascending: false });
+          }
+          // A unique tiebreaker keeps pages from repeating or skipping rows.
+          return query.order("id", { ascending: true });
+        };
 
-        // Limit
         const limit = Number(config.limit) || 100;
-        query = query.limit(limit);
-
-        // Offset
         const offset = Number(resolveExpression(config.offset, ctx)) || 0;
-        if (offset > 0) query = query.range(offset, offset + limit - 1);
-
-        const { data: rows, error } = await query;
-        if (error) throw new Error(`List failed: ${error.message}`);
+        // Pages of at most the data API's max_rows (1,000): one request for
+        // more rows was cut at 1,000 without saying so.
+        const rows: any[] = [];
+        while (rows.length < limit) {
+          const from = Math.max(0, offset) + rows.length;
+          const want = Math.min(LIST_PAGE_ROWS, limit - rows.length);
+          const { data: page, error } = await buildListQuery().range(from, from + want - 1);
+          if (error) throw new Error(`List failed: ${error.message}`);
+          const got = (page ?? []) as any[];
+          rows.push(...got);
+          // A short page is the end (a server row cap below 1,000 is not supported here).
+          if (got.length < want) break;
+        }
 
         const results = (rows ?? []).map((r: any) => ({
           row_id: r.id,
@@ -8614,7 +8930,10 @@ async function flushLogs(
     duration_ms: log.duration_ms ?? null,
   }));
   try {
-    const { error } = await supabase.from("workflow_logs").insert(rows);
+    let { error } = await supabase.from("workflow_logs").insert(rows);
+    if (error && isNulCharacterError(error)) {
+      ({ error } = await supabase.from("workflow_logs").insert(withoutNulCharacters(rows)));
+    }
     if (error) console.error("flushLogs failed:", error.message);
   } catch (e: unknown) {
     console.error("flushLogs failed:", toErrorMessage(e));

@@ -56,7 +56,7 @@ describe('executeReference with object inputs', () => {
     })
 
     await executeReference({
-      supabase, referenceId: 'ref-1',
+      supabase, referenceId: 'ref-1', expectedTenantId: 't1',
       inputValues: { customer, ids: [1, 2], filter: { status: 'open' }, x_meta: ['a'] } as any,
     })
     expect(calls).toHaveLength(1)

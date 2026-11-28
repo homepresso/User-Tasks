@@ -91,11 +91,12 @@ function RichTextField({ value, onChange, onFocusTarget, label, minRows = 3 }: {
   const savedRange = useRef<Range | null>(null)
   useEffect(() => {
     if (ref.current && value !== lastValue.current) {
-      ref.current.innerHTML = value
+      // Stored rich text: sanitised before it becomes markup (readDesign does too).
+      ref.current.innerHTML = sanitizeRichText(value)
       lastValue.current = value
     }
   }, [value])
-  useEffect(() => { if (ref.current) ref.current.innerHTML = value }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ref.current) ref.current.innerHTML = sanitizeRichText(value) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const emit = () => {
     const html = sanitizeRichText(ref.current?.innerHTML ?? '')
     lastValue.current = html

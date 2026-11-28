@@ -14,6 +14,11 @@ function includesAny(value: string, patterns: string[]) {
 function inferHint(connectorKey: string, message: string, statusCode?: number): string | undefined {
   const lower = message.toLowerCase()
 
+  // An egress refusal names the setting to change already (lib/egress-guard, lib/agents/model-egress).
+  if (includesAny(lower, ['egress_private_allow', 'allow_private_egress', 'private network', 'cloud metadata', 'is not allowed:'])) {
+    return undefined
+  }
+
   if (includesAny(lower, ['invalid url', 'only absolute urls are supported', 'failed to parse url'])) {
     return 'Check that the base URL or service URL is complete and starts with https://.'
   }

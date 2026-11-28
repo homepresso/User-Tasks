@@ -69,6 +69,9 @@ import { TASK_SEARCH_STATUS_OPTIONS, TaskSearchList, type TaskSearchStatus } fro
 import { QueueRulesButton } from "@/components/tasks/queue-rules-button"
 import { QUEUED_STATUS, type QueueAction } from "@/lib/tasks/unified-list"
 import { DEFAULT_TASK_STATUS_FILTER } from "@/stores/app-store"
+import { myTaskCardMeta } from "@/lib/mobile/task-card"
+import { usePermissions } from "@/lib/permissions-context"
+import { useDashboardAuth } from "@/lib/dashboard-auth-context"
 
 /** The Status menu: Queued and the open statuses ("Show completed" brings the closed ones back). */
 const STATUS_OPTIONS = [
@@ -573,7 +576,12 @@ function TaskCard({ task, onNotice }: { task: any; onNotice: (message: string) =
   const progress = taskProgress(task)
   const hasChildren = (task.child_count ?? 0) > 0
   const queueAction = (task.queue_action ?? null) as QueueAction | null
-  const meta = [task.tenant?.name, task.assignee?.display_name].filter(Boolean).join(" · ")
+  const { userId } = usePermissions()
+  const { profile } = useDashboardAuth()
+  const meta = myTaskCardMeta(
+    { tenantName: task.tenant?.name, assigneeId: task.assignee_id ?? task.assignee?.id, assigneeName: task.assignee?.display_name },
+    { userId, unifiedView: !profile?.current_tenant_id },
+  )
 
   return (
     <>
@@ -590,13 +598,8 @@ function TaskCard({ task, onNotice }: { task: any; onNotice: (message: string) =
             {hasChildren && <>{meta ? " · " : ""}<span className="num">{task.completed_child_count ?? 0}/{task.child_count ?? 0}</span> subtasks</>}
           </>
         ) : undefined}
-        actions={(
-          <>
-            {task.workflow_run_id && <ProcessViewIconLink runId={task.workflow_run_id} title={task.title} />}
-            {task.workflow_run_id && <TimelineIconButton target={{ taskId: task.id }} title={task.title} />}
-            <TaskQuickActionsToggle open={actionsOpen} onToggle={() => setActionsOpen((v) => !v)} controls={actionsId} title={task.title} />
-          </>
-        )}
+        // Phones: one action control per card (process view and timeline are a tap away on the task page).
+        actions={<TaskQuickActionsToggle open={actionsOpen} onToggle={() => setActionsOpen((v) => !v)} controls={actionsId} title={task.title} />}
         status={<TaskStatusPill status={task.display_status ?? task.status} />}
         priority={<PriorityBadge priority={task.priority} />}
         progress={!queueAction && progress > 0 ? (

@@ -24,7 +24,11 @@
  *       building help  everywhere: the MCP read tools the person's view
  *                      permissions allow, and for builders the write tools
  *                      (confirmed, drafts only) + ask_where_to_build when an
- *                      item of a buildable kind is open;
+ *                      item of a buildable kind is open; with
+ *                      workflows.activate, publishing and starting a manual
+ *                      workflow (workflows_run_now, workflows_create's
+ *                      run_now: confirmed, the editor's own services —
+ *                      lib/assistants/tools/workflow-run.ts);
  *       admin help     everywhere, for people with an admin permission: the
  *                      admin read tools (settings, access, audit, usage,
  *                      health) and confirmed admin writes, each with its own
@@ -121,7 +125,7 @@ export function parseChatRequest(body: unknown): ChatRequest {
   const designer = context.designer && typeof context.designer === 'object' ? context.designer : null
   const areas: DesignerContext['area'][] = ['workflow', 'form', 'data', 'decision_table', 'extensibility', 'general', 'report', 'agent', 'integration', 'email_template', 'page', 'app']
   const decision = b.decision && typeof b.decision === 'object' && typeof b.decision.tool_call_id === 'string'
-    ? { tool_call_id: String(b.decision.tool_call_id).slice(0, 100), approved: b.decision.approved === true }
+    ? { tool_call_id: String(b.decision.tool_call_id).slice(0, 100), approved: b.decision.approved === true, ...(typeof b.decision.ticket === 'string' && b.decision.ticket.length <= 400 ? { ticket: b.decision.ticket } : {}) }
     : null
   const screen = context.screen && typeof context.screen === 'object' ? context.screen : null
   const adminArea = context.admin && typeof context.admin === 'object' && (ADMIN_AREAS as readonly string[]).includes(context.admin.area) ? context.admin.area as AdminArea : null
@@ -354,6 +358,16 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
   tools.push(askUserTool())
   tools.splice(0, tools.length, ...withAssignmentTools(tools, { db, tenantId: ctx.tenantId, meId: ctx.actorId }))
 
+  // Publishing and starting manual workflows for the person (lib/assistants/tools/workflow-run.ts): with building help, for
+  // people who hold workflows.activate — workflows_run_now, and workflows_create's run_now (one card: create, publish, start).
+  // Each behind its confirmation card, through the same services as the editor's Publish and Run, as the person (this session).
+  let runWorkflows: 'yes' | 'no_permission' | null = null
+  if (groups.includes('designer')) {
+    const { withWorkflowRunTools, WORKFLOW_RUN_TOOL } = await import('./tools/workflow-run')
+    tools.splice(0, tools.length, ...withWorkflowRunTools(tools, { ctx, db }))
+    runWorkflows = tools.some((t) => t.name === WORKFLOW_RUN_TOOL) ? 'yes' : 'no_permission'
+  }
+
   // "What happens next?": the process behind a task, a form, the open workflow or a run page — from the workflow itself.
   const runMatch = String(screen?.path ?? '').match(/^\/(?:automations|home)\/runs\/([0-9a-f-]{36})/i)
   const processTarget: ProcessTarget | null = task?.workflow_task ? { kind: 'task', taskId: task.id }
@@ -411,7 +425,7 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     connection: { ...connection, thinking: resolveThinkingLevel({ rule: ruleThinking, group: row.agent.thinking_levels?.[capability], base: row.agent.thinking_level }) },
     profile: profile ? { id: profile.id, name: profile.name } : null,
     // The profile's instructions only ever come AFTER ours (and say ours win).
-    instructions: withProfileInstructions([assistantInstructions({ groups, openItem: Boolean(openItem), canBuild: tools.some((t) => t.mode === 'write' && !ADMIN_WRITE_SET.has(t.name) && !t.name.startsWith('task_')), apps: tools.some((t) => t.name === 'apps_apply_spec'), admin: adminOn ? { canChange: adminCanChange } : null, taskActions }), personBlock].filter(Boolean).join('\n\n'), profile),
+    instructions: withProfileInstructions([assistantInstructions({ groups, openItem: Boolean(openItem), canBuild: tools.some((t) => t.mode === 'write' && !ADMIN_WRITE_SET.has(t.name) && !t.name.startsWith('task_') && t.name !== 'workflows_run_now'), runWorkflows, apps: tools.some((t) => t.name === 'apps_apply_spec'), admin: adminOn ? { canChange: adminCanChange } : null, taskActions }), personBlock].filter(Boolean).join('\n\n'), profile),
     context: Object.keys(context).length ? context : null,
     tools,
     limits: { ...(groups.includes('designer') || adminOn ? CAPABILITY_LIMITS.designer : CAPABILITY_LIMITS[capability]), maxTokens: limits.max_request_tokens || 0 },

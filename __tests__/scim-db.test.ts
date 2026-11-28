@@ -104,7 +104,7 @@ describe.skipIf(!DB_URL)('SCIM 2.0 endpoint (local stack)', () => {
   }, 60_000)
 
   afterAll(async () => {
-    const { rows } = await pg.query<{ id: string }>(`SELECT id FROM public.users WHERE email LIKE $1`, [`%@${DOMAIN}`])
+    const { rows } = await pg.query<{ id: string }>(`SELECT id FROM public.users WHERE email LIKE $1 OR email LIKE $2`, [`%@${DOMAIN}`, `%-${RUN}.test`])
     const ids = rows.map((r) => r.id)
     if (ids.length) {
       for (const table of ['user_teams', 'user_roles', 'user_memberships']) await pg.query(`DELETE FROM public.${table} WHERE user_id = ANY($1)`, [ids]).catch(() => undefined)
@@ -113,7 +113,7 @@ describe.skipIf(!DB_URL)('SCIM 2.0 endpoint (local stack)', () => {
       await pg.query(`DELETE FROM public.tenants WHERE slug = ANY($1)`, [ids.map((id) => `personal-${id.slice(0, 8)}`)]).catch(() => undefined)
     }
     for (const tenantId of [tenantA, tenantB].filter(Boolean)) {
-      for (const table of ['scim_group_members', 'scim_resources', 'scim_tokens', 'directory_links', 'teams', 'tenant_connectors', 'object_audit_log', 'user_roles', 'user_memberships', 'roles', 'workspace_themes']) {
+      for (const table of ['scim_group_members', 'scim_resources', 'scim_tokens', 'directory_links', 'teams', 'tenant_connectors', 'object_audit_log', 'user_roles', 'user_memberships', 'roles', 'workspace_themes', 'workspace_domains', 'invitations']) {
         await pg.query(`DELETE FROM public.${table} WHERE tenant_id = $1`, [tenantId]).catch(() => undefined)
       }
       await pg.query(`DELETE FROM public.tenants WHERE id = $1`, [tenantId]).catch(() => undefined)
@@ -464,10 +464,11 @@ describe.skipIf(!DB_URL)('SCIM 2.0 endpoint (local stack)', () => {
   })
 
   describe('reconciliation rules', () => {
-    it('links an existing account by email instead of creating one', async () => {
+    it('links an existing account by email instead of creating one (its domain verified by the workspace)', async () => {
       const auth = await import('@/lib/providers/auth')
       const email = `existing@${DOMAIN}`
       const { id: existing } = await auth.resolveAuthProvider('builtin').admin.createUser({ email, password: 'existing-pass-1', emailConfirmed: true })
+      await pg.query(`INSERT INTO public.workspace_domains (tenant_id, domain, verification_token, verified_at) VALUES ($1, $2, 'test', now()) ON CONFLICT DO NOTHING`, [tenantA, DOMAIN])
       const res = await scim('POST', 'Users', { body: entraUser(email.toUpperCase()) })
       expect(res.status).toBe(201)
       const { rows } = await pg.query('SELECT count(*)::int AS n FROM public.users WHERE lower(email) = $1', [email])
@@ -476,6 +477,71 @@ describe.skipIf(!DB_URL)('SCIM 2.0 endpoint (local stack)', () => {
       expect(await access(existing, tenantA)).toMatchObject({ member: true, roles: 1 })
       const { rows: link } = await pg.query(`SELECT local_id FROM public.directory_links WHERE tenant_id = $1 AND provider = 'scim' AND external_id = $2`, [tenantA, res.body.id])
       expect(link[0].local_id).toBe(existing)
+    })
+
+    it('another workspace\'s account is invited, not added: no membership, no link, the same SCIM answer, audited', async () => {
+      // An account whose home is workspace B, on a domain workspace A has not verified.
+      const OTHER = `other-${RUN}.test`
+      const email = `victim@${OTHER}`
+      const auth = await import('@/lib/providers/auth')
+      const { id: victim } = await auth.resolveAuthProvider('builtin').admin.createUser({ email, password: 'victim-pass-1', emailConfirmed: true, displayName: 'Victim Person' } as never)
+      await pg.query('UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1', [victim, tenantB])
+      await pg.query('INSERT INTO public.user_memberships (user_id, tenant_id, is_active) VALUES ($1, $2, true) ON CONFLICT DO NOTHING', [victim, tenantB])
+      // Workspace A's owner (a directory invitation is sent in the owner's name).
+      const { id: owner } = await auth.resolveAuthProvider('builtin').admin.createUser({ email: `owner-a@${OTHER}`, password: 'owner-pass-1', emailConfirmed: true })
+      await pg.query(`INSERT INTO public.user_roles (tenant_id, user_id, role_id) SELECT $1, $2, id FROM public.roles WHERE tenant_id = $1 AND slug = 'owner' AND is_system`, [tenantA, owner])
+      const nobody = `nobody-${RUN}@${OTHER}`
+      await directory.updateDirectoryConnection(ctxFor(tenantA), 'scim', { auto_provision: false })
+      try {
+        const res = await scim('POST', 'Users', { body: entraUser(email) })
+        const none = await scim('POST', 'Users', { body: entraUser(nobody) })
+        expect(res.status).toBe(201)
+        // The SCIM answer doesn't tell an existing account from no account.
+        const shape = (b: any) => ({ ...b, id: '', userName: '', externalId: '', displayName: '', emails: [], name: {}, meta: { ...b.meta, created: '', lastModified: '', location: '', version: '' } })
+        expect(shape(res.body)).toEqual(shape(none.body))
+      } finally {
+        await directory.updateDirectoryConnection(ctxFor(tenantA), 'scim', { auto_provision: true })
+      }
+      expect(await access(victim, tenantA)).toEqual({ member: null, roles: 0 })
+      expect((await pg.query('SELECT local_id FROM public.scim_resources WHERE tenant_id = $1 AND user_name = $2', [tenantA, email])).rows[0].local_id).toBeNull()
+      expect((await pg.query(`SELECT 1 FROM public.directory_links WHERE tenant_id = $1 AND local_id = $2`, [tenantA, victim])).rowCount).toBe(0)
+      const { rows: inv } = await pg.query('SELECT source, accepted_at FROM public.invitations WHERE tenant_id = $1 AND email = $2', [tenantA, email])
+      expect(inv).toEqual([{ source: 'scim', accepted_at: null }])
+      const { rows: audit } = await pg.query(`SELECT summary, metadata FROM public.object_audit_log WHERE tenant_id = $1 AND object_type = 'member' AND metadata->>'email' = $2`, [tenantA, email])
+      expect(audit[0]?.metadata).toMatchObject({ source: 'scim', via: 'directory' })
+      // Pushing it again neither adds them nor sends a second invitation.
+      await scim('PUT', `Users/${(await pg.query('SELECT id FROM public.scim_resources WHERE tenant_id = $1 AND user_name = $2', [tenantA, email])).rows[0].id}`, { body: entraUser(email, { displayName: 'Renamed' }) })
+      expect(await access(victim, tenantA)).toEqual({ member: null, roles: 0 })
+      expect((await pg.query('SELECT count(*)::int AS n FROM public.invitations WHERE tenant_id = $1 AND email = $2', [tenantA, email])).rows[0].n).toBe(1)
+      // The display name was never read into workspace A (nothing of theirs is there).
+      expect((await pg.query(`SELECT 1 FROM public.users WHERE id = $1 AND display_name = 'Renamed'`, [victim])).rowCount).toBe(0)
+
+      // Once they accept (a membership here), the next push links them as before.
+      await pg.query('INSERT INTO public.user_memberships (user_id, tenant_id, is_active) VALUES ($1, $2, true)', [victim, tenantA])
+      const id = (await pg.query('SELECT id FROM public.scim_resources WHERE tenant_id = $1 AND user_name = $2', [tenantA, email])).rows[0].id
+      await scim('PUT', `Users/${id}`, { body: entraUser(email) })
+      expect((await pg.query('SELECT local_id FROM public.scim_resources WHERE id = $1', [id])).rows[0].local_id).toBe(victim)
+    })
+
+    it('a verified domain adds another workspace\'s account straight away, audited as a grant', async () => {
+      const VERIFIED = `verified-${RUN}.test`
+      const email = `staff@${VERIFIED}`
+      const auth = await import('@/lib/providers/auth')
+      const { id: staff } = await auth.resolveAuthProvider('builtin').admin.createUser({ email, password: 'staff-pass-1', emailConfirmed: true })
+      await pg.query('UPDATE public.users SET tenant_id = $2 WHERE id = $1', [staff, tenantB])
+      await pg.query(`INSERT INTO public.workspace_domains (tenant_id, domain, verification_token, verified_at) VALUES ($1, $2, 'test', now())`, [tenantA, VERIFIED])
+      await scim('POST', 'Users', { body: entraUser(email) })
+      expect(await access(staff, tenantA)).toMatchObject({ member: true, roles: 1 })
+      const { rows } = await pg.query(`SELECT metadata FROM public.object_audit_log WHERE tenant_id = $1 AND object_type = 'member' AND object_id = $2 AND action = 'grant'`, [tenantA, staff])
+      expect(rows[0]?.metadata).toMatchObject({ source: 'scim', reason: 'verified_domain' })
+      // A domain claimed but not verified doesn't count.
+      const PENDING = `pending-${RUN}.test`
+      const other = `staff@${PENDING}`
+      const { id: otherId } = await auth.resolveAuthProvider('builtin').admin.createUser({ email: other, password: 'staff-pass-2', emailConfirmed: true })
+      await pg.query('UPDATE public.users SET tenant_id = $2 WHERE id = $1', [otherId, tenantB])
+      await pg.query(`INSERT INTO public.workspace_domains (tenant_id, domain, verification_token) VALUES ($1, $2, 'test')`, [tenantA, PENDING])
+      await scim('POST', 'Users', { body: entraUser(other) })
+      expect(await access(otherId, tenantA)).toEqual({ member: null, roles: 0 })
     })
 
     it('with auto-provisioning off, unknown users are stored but not given accounts', async () => {

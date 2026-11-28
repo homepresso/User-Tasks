@@ -29,6 +29,7 @@ import type {
   ExtensionRunHistoryOptions, ExtensionRunStats, ExtensionRunTask, ExtensionSubmissionStats, ExtensionWaiting,
 } from '@/lib/extensions/sdk'
 import { ExtensionError } from '@/lib/extensions/sdk'
+import { isStrictIsoTimestamp } from '@/lib/zod-datetime'
 import { boundForm } from './forms'
 import { rollupRunStats, rollupSubmissionStats, rollupsAllowed } from '@/lib/services/report-rollups'
 import { recordQueryTiming, resolveDataSource } from '@/lib/reports/data-source'
@@ -201,7 +202,7 @@ export function decodeCursor(raw: unknown): { t: string; id: string } | null {
   if (typeof raw !== 'string' || !raw || raw.length > 200) return null
   try {
     const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
-    return typeof v?.t === 'string' && !Number.isNaN(Date.parse(v.t)) && UUID_RE.test(String(v.id)) ? { t: v.t, id: String(v.id) } : null
+    return isStrictIsoTimestamp(v?.t) && UUID_RE.test(String(v.id)) ? { t: v.t, id: String(v.id) } : null
   } catch {
     return null
   }

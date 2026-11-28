@@ -18,11 +18,13 @@ import { isInManagerChain, loadReportingIndex, type ReportingIndex } from '@/lib
 import { workflowGrantIds } from '@/lib/workflow-grants'
 import { normalizeTaskFields } from '@/lib/task-field-schema'
 import { CLAIM_CANDIDATE_ROLE } from '@/lib/tasks/unified-list'
+import { boundedAssigneeRows } from './task-assignee-rows'
 import type {
   RunTask, RunTaskAccess, RunTaskHistoryEntry, RunTaskPerson, RunTaskPersonRef, RunTaskPersonStatus,
 } from '@/lib/run-tasks'
 import { hasPerm, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError, serviceRoleClient } from './_shared'
+import { taskRuleProgressFor } from './task-rules'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped client rows */
 
@@ -51,6 +53,8 @@ export interface RunTaskRows {
   events: any[]
   people: Map<string, RunTaskPersonRef>
   teams: Map<string, string>
+  /** task_assignees rows per task in total (the read is bounded per task). */
+  assigneeTotals?: Map<string, number>
   /** Node id → step label. */
   labels: Map<string, string>
   /** The caller's teams (team tasks with no assignee are theirs to claim). */
@@ -228,6 +232,8 @@ export function shapeRunTasks(rows: RunTaskRows, viewer: RunTaskViewer): RunTask
       has_form: form,
       team,
       assignees,
+      ...((rows.assigneeTotals?.get(id) ?? 0) > collabs.length ? { assignee_total: assignees.length - collabs.length + (rows.assigneeTotals?.get(id) ?? 0) } : {}),
+      ...(Array.isArray(t.metadata?.assignees?.targets) && t.metadata.assignees.targets.length ? { assignee_targets: t.metadata.assignees.targets.map(String) } : {}),
       waiting_since: open ? (t.accepted_at ?? t.created_at ?? null) : null,
       due_date: t.due_date ?? null,
       completed_at: t.status === 'completed' ? (t.completed_at ?? t.actioned_at ?? null) : null,
@@ -288,7 +294,15 @@ export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: { 
   for (const t of tasks) if (!t.workflow_id && run.workflow_id) t.workflow_id = run.workflow_id
 
   const [assigneesResult, responsesResult, eventsResult, myTeamsResult, managed, reporting] = await Promise.all([
-    db.from('task_assignees').select('task_id, user_id, role, acceptance_status').eq('tenant_id', tenantId).in('task_id', taskIds),
+    // Bounded per task (a task given to everyone has thousands of rows), plus the caller's own rows wherever they are.
+    Promise.all([
+      boundedAssigneeRows(db, { taskIds, columns: 'task_id, user_id, role, acceptance_status', tenantId }),
+      me ? db.from('task_assignees').select('task_id, user_id, role, acceptance_status').eq('tenant_id', tenantId).eq('user_id', me).in('task_id', taskIds) : Promise.resolve({ data: [] }),
+    ]).then(([bounded, mine]: [any, any]) => {
+      const seen = new Set(bounded.rows.map((r: any) => `${r.task_id}:${r.user_id}`))
+      const extra = ((mine.data ?? []) as any[]).filter((r) => !seen.has(`${r.task_id}:${r.user_id}`))
+      return { data: [...bounded.rows, ...extra], error: null, totals: bounded.totals as Map<string, number> }
+    }),
     db.from('task_responses').select('task_id, user_id, outcome, outcome_notes, responded_at, actioned_by').eq('tenant_id', tenantId).in('task_id', taskIds),
     db.from('lifecycle_events').select('task_id, event_type, actor_id, metadata, created_at').eq('tenant_id', tenantId).in('task_id', taskIds).in('event_type', HISTORY_EVENTS)
       .order('created_at', { ascending: true }).limit(2000),
@@ -326,12 +340,19 @@ export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: { 
   const teams = new Map<string, string>()
   for (const t of (teamsResult.data ?? []) as any[]) teams.set(String(t.id), String(t.name ?? 'Team'))
 
-  return shapeRunTasks({
-    tasks, assignees, responses, events, people, teams, labels: options.labels,
+  const shaped = shapeRunTasks({
+    tasks, assignees, responses, events, people, teams, assigneeTotals: (assigneesResult as any).totals, labels: options.labels,
     myTeams: new Set(((myTeamsResult.data ?? []) as any[]).map((r) => String(r.team_id))),
     managedWorkflows: new Set(managed),
     reporting,
   }, viewerOf(ctx))
+  // Task rules: the rule's state for the tasks the caller may open (one tally statement per 200 tasks).
+  const openable = new Set(shaped.filter((t) => t.can_open).map((t) => t.id))
+  if (openable.size) {
+    const progress = await taskRuleProgressFor(db, tasks.filter((t) => openable.has(String(t.id)))).catch(() => new Map())
+    for (const t of shaped) if (progress.has(t.id)) t.rule_progress = progress.get(t.id)
+  }
+  return shaped
 }
 
 /** For REST / MCP: load the step labels too. */

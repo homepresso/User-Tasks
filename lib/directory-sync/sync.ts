@@ -1,4 +1,6 @@
 import { syncDirectoryManagers } from './managers'
+import { auditDirectoryGrant, decideDirectoryJoin, inviteDirectoryUser } from './consent'
+import { keysetAll } from '@/lib/jobs/keyset-pages'
 import { scopeFilter } from './scope'
 import { syncDirectoryOrg } from './profiles'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -58,6 +60,8 @@ export interface DirectorySyncStats {
   users_seen: number
   users_created: number
   users_linked: number
+  /** Existing accounts of other workspaces sent an invitation instead of being linked (lib/directory-sync/consent.ts). */
+  users_invited?: number
   users_deactivated: number
   groups_created: number
   groups_updated: number
@@ -421,12 +425,14 @@ export async function runDirectorySync(
     }
   }
 
-  // Existing links for this tenant+provider — the sync's memory.
-  const { data: linkRows } = await (supabase as any)
+  // Existing links for this tenant+provider — the sync's memory. Every one
+  // of them (keyset pages): one select stops at the data API's 1,000 rows,
+  // and users linked past the cut were never deprovisioned.
+  const linkRows = await keysetAll<LinkRow>(() => (supabase as any)
     .from('directory_links')
     .select('id, object_type, external_id, local_id, display_name')
     .eq('tenant_id', tenantId)
-    .eq('provider', provider)
+    .eq('provider', provider))
   const userLinks = new Map<string, LinkRow>()
   const groupLinks = new Map<string, LinkRow>()
   for (const row of (linkRows ?? []) as LinkRow[]) {
@@ -526,7 +532,8 @@ export async function runDirectorySync(
       // Already linked: refresh display name when drifted, stamp last_seen_at.
       const local = localUsersById.get(link.local_id)
       if (local && user.displayName && local.display_name !== user.displayName) {
-        await (supabase as any).from('users').update({ display_name: user.displayName }).eq('id', link.local_id)
+        // The profile name is global (shown in every workspace): a directory renames only accounts of its own workspace.
+        await (supabase as any).from('users').update({ display_name: user.displayName }).eq('id', link.local_id).eq('tenant_id', tenantId)
       }
       if (link.display_name !== user.displayName) {
         await (supabase as any).from('directory_links').update({ display_name: user.displayName, last_seen_at: nowIso }).eq('id', link.id)
@@ -540,6 +547,14 @@ export async function runDirectorySync(
     } else {
       const existing = localUsersByEmail.get(String(user.email).toLowerCase())
       if (existing) {
+        // Someone else's account is not linked on the address alone
+        // (lib/directory-sync/consent.ts): an invitation they must accept.
+        const decision = await decideDirectoryJoin(supabase, tenantId, { id: existing.id, email: String(user.email) })
+        if (decision.kind === 'invite') {
+          if (await inviteDirectoryUser(supabase, tenantId, String(user.email), `directory:${provider}`)) stats.users_invited = (stats.users_invited ?? 0) + 1
+          return
+        }
+        await auditDirectoryGrant(supabase, tenantId, existing.id, `directory:${provider}`, decision.reason)
         // Local account already exists — link it, make it a member here, and
         // grant a role (membership without user_roles carries no permissions).
         await ensureMembership(existing.id)
@@ -679,10 +694,10 @@ export async function runDirectorySync(
           .map((externalId) => userLinks.get(externalId)?.local_id)
           .filter((id): id is string => Boolean(id)),
       )
-      const { data: currentRows } = await (supabase as any)
+      const currentRows = await keysetAll<{ id: string; user_id: string }>(() => (supabase as any)
         .from('user_teams')
-        .select('user_id')
-        .eq('team_id', teamId)
+        .select('id, user_id')
+        .eq('team_id', teamId))
       const current = new Set(((currentRows ?? []) as any[]).map((r) => String(r.user_id)))
 
       // Insert individually with per-row tolerance: one stale link local_id

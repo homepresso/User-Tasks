@@ -288,20 +288,42 @@ describe('/api/oauth/authorize', () => {
     }
   })
 
-  it('dynamic client: keys:write is refused even if its allowed_scopes lists it', async () => {
+  it('dynamic client: keys:write is refused even if its allowed_scopes lists it (error page, no redirect)', async () => {
     serviceState.client = { ...CLI_CLIENT, client_id: 'uocid_dyn', is_dynamic: true, is_first_party: false }
     const response = await authorize(authorizeRequest({ client_id: 'uocid_dyn' }))
-    const location = new URL(response.headers.get('location')!)
-    expect(location.origin + location.pathname).toBe('http://127.0.0.1:53111/callback')
-    expect(location.searchParams.get('error')).toBe('invalid_scope')
-    expect(location.searchParams.get('state')).toBe('st')
+    expect(response.status).toBe(400)
+    expect(response.headers.get('location')).toBeNull()
+    expect(await response.text()).toContain('keys:write')
     expect(consentPayload()).toBeUndefined()
   })
 
   it('a row flagged both dynamic and first-party is not treated as first-party', async () => {
     serviceState.client = { ...CLI_CLIENT, is_dynamic: true, is_first_party: true }
     const response = await authorize(authorizeRequest({}))
-    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('invalid_scope')
+    expect(response.status).toBe(400)
+    expect(response.headers.get('location')).toBeNull()
+  })
+
+  it('a dynamically registered client is not an open redirector: request errors never leave this server', async () => {
+    // Anyone can register https://evil.example/cb (RFC 7591) and then link to
+    // /api/oauth/authorize with a deliberately invalid request.
+    serviceState.client = { ...CLI_CLIENT, client_id: 'uocid_evil', is_dynamic: true, is_first_party: false, redirect_uris: ['https://evil.example/cb'], allowed_scopes: ['workflows:read'] }
+    sessionUser.current = null
+    const invalid: Array<Record<string, string>> = [{ response_type: 'token' }, { code_challenge_method: 'plain' }, { scope: '' }, { scope: 'admin' }, { resource: 'https://evil.example/' }]
+    for (const params of invalid) {
+      const response = await authorize(authorizeRequest({ client_id: 'uocid_evil', redirect_uri: 'https://evil.example/cb', scope: 'workflows:read', ...params }))
+      expect(response.status, JSON.stringify(params)).toBe(400)
+      expect(response.headers.get('location'), JSON.stringify(params)).toBeNull()
+    }
+  })
+
+  it('a registered (non-dynamic) client still gets its errors redirected back', async () => {
+    serviceState.client = { ...CLI_CLIENT, client_id: 'uocid_ws', tenant_id: 'tenant-current', is_first_party: false }
+    const response = await authorize(authorizeRequest({ client_id: 'uocid_ws', response_type: 'token' }))
+    const location = new URL(response.headers.get('location')!)
+    expect(location.origin + location.pathname).toBe('http://127.0.0.1:53111/callback')
+    expect(location.searchParams.get('error')).toBe('unsupported_response_type')
+    expect(location.searchParams.get('state')).toBe('st')
   })
 
   it('tenant-bound workspace client: keys:write refused', async () => {
@@ -356,6 +378,22 @@ describe('/api/oauth/register (DCR)', () => {
     expect(row.is_dynamic).toBe(true)
     expect(row.is_first_party).toBeUndefined()
     expect(row.tenant_id).toBeNull()
+  })
+
+  it('bounds what an unauthenticated caller can make it parse and store', async () => {
+    // A 40 MB body was parsed whole (before the rate check) and its redirect_uris stored.
+    const huge = await register(registerRequest({ redirect_uris: Array.from({ length: 5000 }, (_, i) => `https://e.example/${i}`) }))
+    expect(huge.status).toBe(400)
+    const many = await register(registerRequest({ redirect_uris: Array.from({ length: 11 }, (_, i) => `https://e.example/${i}`) }))
+    expect((await many.json()).error).toBe('invalid_client_metadata')
+    const long = await register(registerRequest({ redirect_uris: [`https://e.example/${'a'.repeat(3000)}`] }))
+    expect(long.status).toBe(400)
+    expect(serviceState.inserts).toHaveLength(0)
+    const named = await register(registerRequest({ redirect_uris: ['https://e.example/cb'], client_name: `Claude\n${'x'.repeat(500)}` }))
+    expect(named.status).toBe(201)
+    const name = String(insertedClient().name)
+    expect(name.length).toBeLessThanOrEqual(200)
+    expect(name).not.toContain('\n')
   })
 })
 

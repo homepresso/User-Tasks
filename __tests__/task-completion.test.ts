@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { evaluateCompletionRule, recordTaskResponse } from '@/lib/task-completion'
+import { evaluateCompletionRule, recordTaskResponse, TaskAlreadyClosedError } from '@/lib/task-completion'
 
 const r = (user: string, outcome: string) => ({ user_id: user, outcome })
 
@@ -168,11 +168,16 @@ describe('recordTaskResponse with field values', () => {
     update: (row: Row) => MockBuilder
     eq: () => MockBuilder
     in: () => MockBuilder
+    not: () => MockBuilder
+    /** Keyset paging of task_responses. */
+    gt: () => MockBuilder
+    order: () => MockBuilder
+    limit: () => MockBuilder
     maybeSingle: () => Promise<Result>
     then: (resolve: (v: Result) => void) => void
   }
 
-  function makeSupabase(opts: { responses?: Array<{ user_id: string; outcome: string }>; collabCount?: number; members?: string[] } = {}) {
+  function makeSupabase(opts: { responses?: Array<{ user_id: string; outcome: string }>; collabCount?: number; members?: string[]; closedMeanwhile?: boolean } = {}) {
     const updates: Array<{ status?: string; metadata: { template_values: Row; fields?: unknown[] } }> = []
     const inserts: Array<{ table: string; row: Row }> = []
     const from = (table: string) => {
@@ -185,8 +190,14 @@ describe('recordTaskResponse with field values', () => {
         update: (row) => { op = 'update'; updates.push(row as (typeof updates)[number]); return builder },
         eq: () => builder,
         in: () => builder,
+        not: () => builder,
+        gt: () => builder,
+        order: () => builder,
+        limit: () => builder,
         maybeSingle: () => Promise.resolve({ data: { display_name: 'Pat' }, error: null }),
         then: (resolve) => {
+          // The completing write returns the row it closed (none when someone else closed the task first).
+          if (op === 'update' && table === 'tasks') return resolve({ data: opts.closedMeanwhile ? [] : [{ id: 't1' }], error: null })
           if (op !== 'select') return resolve({ data: null, error: null })
           if (table === 'task_responses') return resolve({ data: opts.responses ?? [{ user_id: 'u1', outcome: 'Approved' }], error: null })
           if (table === 'user_memberships') return resolve({ data: (opts.members ?? []).map((user_id) => ({ user_id })), error: null })
@@ -210,6 +221,12 @@ describe('recordTaskResponse with field values', () => {
       template_values: { amount: null, category: 'A', legacy: 'x' },
     },
   }
+
+  it('a task closed by someone else since it was loaded is not completed again', async () => {
+    const { supabase } = makeSupabase({ closedMeanwhile: true })
+    await expect(recordTaskResponse({ supabase, task, userId: 'u1', outcome: 'Approved', values: { amount: '250' }, source: 'ui' }))
+      .rejects.toBeInstanceOf(TaskAlreadyClosedError)
+  })
 
   it('merges coerced values into template_values and exposes task_data', async () => {
     const { supabase, updates } = makeSupabase()
@@ -290,5 +307,41 @@ describe('recordTaskResponse with field values', () => {
     })
     expect(result.status).toBe('completed')
     if (result.status === 'completed') expect(result.resume.task_data).toEqual({})
+  })
+})
+
+describe('recordTaskResponse with more responses than one read returns', () => {
+  it('pages task_responses: "all must complete" reaches 2,500 responders (max_rows is 1,000)', async () => {
+    const { recordTaskResponse, RESPONSES_PAGE } = await import('@/lib/task-completion')
+    const all = Array.from({ length: 2500 }, (_, i) => ({ user_id: `u${String(i).padStart(5, '0')}`, outcome: 'Approved' }))
+    let completed = false
+    const from = (table: string) => {
+      let op = 'select'
+      let head = false
+      let after: string | null = null
+      let limit = Infinity
+      const b: any = {
+        select: (_c?: string, o?: { head?: boolean }) => { if (o?.head) head = true; return b },
+        upsert: () => { op = 'upsert'; return b }, insert: () => { op = 'insert'; return b },
+        update: (row: any) => { op = 'update'; if (row?.status === 'completed') completed = true; return b },
+        eq: () => b, in: () => b, not: () => b, order: () => b,
+        gt: (_col: string, v: string) => { after = v; return b },
+        limit: (n: number) => { limit = n; return b },
+        maybeSingle: () => Promise.resolve({ data: null, error: null }),
+        then: (resolve: (v: any) => void) => {
+          if (op === 'update' && table === 'tasks') return resolve({ data: [{ id: 't1' }], error: null })
+          if (op !== 'select') return resolve({ data: null, error: null })
+          // The data API caps every read at 1,000 rows.
+          if (table === 'task_responses') return resolve({ data: all.filter((r) => !after || r.user_id > after).slice(0, Math.min(limit, 1000)), error: null })
+          if (head) return resolve({ count: table === 'task_assignees' ? 2500 : 1, error: null })
+          return resolve({ data: [], error: null })
+        },
+      }
+      return b
+    }
+    expect(RESPONSES_PAGE).toBeLessThanOrEqual(1000)
+    const result = await recordTaskResponse({ supabase: { from } as any, task: { id: 't1', tenant_id: 'ten1', metadata: { completion_rule: 'all_complete' } }, userId: 'u02499', outcome: 'Approved', source: 'api' })
+    expect(result.status).not.toBe('waiting')
+    expect(completed).toBe(true)
   })
 })

@@ -31,6 +31,7 @@ import {
   templateMentions,
 } from "./integrations/request-template";
 import { truncateForStorage } from "./truncate";
+import { mergeRowData } from "./data-table-row-merge";
 import { referenceInputText } from "./reference-input-utils";
 import { isCustomReference } from "./custom-references/types";
 
@@ -40,7 +41,8 @@ interface ExecuteReferenceOptions {
   /** Resolved input values (name → value). Objects/arrays/file refs are allowed. */
   inputValues: Record<string, any>;
   timeout?: number;
-  expectedTenantId?: string;
+  /** The caller's workspace. Required: the client is service-role, so a reference of any other workspace is refused. */
+  expectedTenantId: string;
   /**
    * Caller context — propagates through to integration_call_logs so we can
    * link each outbound HTTP call back to the workflow run / form submission /
@@ -96,6 +98,8 @@ export interface ExecuteReferenceResult {
     url: string | null;
     requestHeaders?: Record<string, any> | null;
     responseHeaders?: Record<string, any> | null;
+    /** A masked copy of data for integration_call_logs (secret values a provider returned). */
+    responseBodyForLog?: unknown;
   };
 }
 
@@ -171,6 +175,12 @@ function redactInputs(values: Record<string, any>): Record<string, any> {
 /** Clamp a value to a max size so we don't blow up the log row */
 const truncate = (value: any, maxBytes = 64 * 1024): any => truncateForStorage(value, maxBytes);
 
+/** The log as callers see it: the masked call-log copy of the body stays internal. */
+function withoutLogOnlyBody<T extends { responseBodyForLog?: unknown }>(log: T): Omit<T, "responseBodyForLog"> {
+  const { responseBodyForLog: _logOnly, ...rest } = log;
+  return rest;
+}
+
 /** Fire-and-forget write to integration_call_logs. Never throws. */
 async function writeCallLog(
   supabase: SupabaseClient,
@@ -224,7 +234,7 @@ export async function executeReference(
         response_headers: truncate(
           logResponseHeaders ? redactHeaders(logResponseHeaders) : null,
         ),
-        response_body: truncate(result.data),
+        response_body: truncate(result.log?.responseBodyForLog !== undefined ? result.log.responseBodyForLog : result.data),
         duration_ms: Date.now() - startedAt,
         error: result.error_message ?? null,
         started_at: new Date(startedAt).toISOString(),
@@ -238,7 +248,7 @@ export async function executeReference(
       ...result,
       log: result.log
         ? {
-            ...result.log,
+            ...withoutLogOnlyBody(result.log),
             url: redactUrl(result.log.url),
             requestHeaders: result.log.requestHeaders ? redactHeaders(result.log.requestHeaders) : null,
             responseHeaders: result.log.responseHeaders ? redactHeaders(result.log.responseHeaders) : null,
@@ -395,7 +405,9 @@ async function executeReferenceInner(opts: ExecuteReferenceOptions): Promise<Exe
   if (referenceTenantId && integration?.tenant_id && String(integration.tenant_id) !== referenceTenantId) {
     throw new Error("Reference not found");
   }
-  if (expectedTenantId && integrationTenantId !== expectedTenantId) {
+  // Fail closed: every caller runs with a service-role client, so a missing
+  // expected tenant must never mean "any workspace's reference".
+  if (!expectedTenantId || integrationTenantId !== expectedTenantId) {
     throw new Error("Reference not found");
   }
   // Central read boundary: credential fields inside integration config are
@@ -584,21 +596,13 @@ async function executeLoadedReference(
         throw new Error('Input "id" is required for update operation');
       const { id: _id, limit: _l, offset: _o, ...updates } = inputValues;
       // Merge with existing data
-      const { data: existing } = await supabase
-        .from("custom_table_rows")
-        .select("data")
-        .eq("tenant_id", integrationTenantId)
-        .eq("id", rowId)
-        .eq("table_id", tableId)
-        .single();
-      const merged = { ...((existing as any)?.data ?? {}), ...updates };
-      const { error } = await supabase
-        .from("custom_table_rows")
-        .update({ data: merged })
-        .eq("tenant_id", integrationTenantId)
-        .eq("id", rowId)
-        .eq("table_id", tableId);
-      if (error) throw new Error(error.message);
+      // Against the row as it is when written: a concurrent update of other
+      // columns is kept (lib/data-table-row-merge.ts).
+      await mergeRowData(
+        supabase,
+        { tenantId: integrationTenantId, tableId, rowId },
+        (existing) => ({ ...existing, ...updates }),
+      );
       return {
         status: 200,
         data: { id: rowId, updated: true },
@@ -796,6 +800,19 @@ async function executeLoadedReference(
     };
   }
 
+  // Google Cloud management (lib/connectors/gcp): service-account / impersonated
+  // tokens, project defaults, all-pages, long-running operations, Google errors.
+  if (integrationConfig?.auth_config?._executor === "gcp") {
+    const { executeGcpReference } = await import("@/lib/connectors/gcp/executor");
+    const gcp = await executeGcpReference({ integrationConfig, reqConfig, method: effectiveMethod, rawPathTemplate, rawBodyTemplate, values, queryParams, contentType, inputTypes, timeout, tenantId: integrationTenantId });
+    return {
+      status: gcp.status,
+      data: gcp.data,
+      ...(gcp.error_message ? { error_message: gcp.error_message } : {}),
+      log: { ...logContext, method: gcp.method, url: gcp.url, responseHeaders: gcp.responseHeaders ?? null, ...(gcp.responseBodyForLog !== undefined ? { responseBodyForLog: gcp.responseBodyForLog } : {}) },
+    };
+  }
+
   // AWS S3 executor — requires Signature V4 signing (it encodes the key itself)
   const isS3 = integrationConfig?.auth_config?._executor === "aws_s3";
   if (isS3) {
@@ -834,6 +851,31 @@ async function executeLoadedReference(
     };
   }
 
+  // GitHub connector — PAT / GitHub App auth, pagination, rate limits, sealed secrets (lib/connectors/github).
+  if (integrationConfig?.auth_config?._executor === "github") {
+    const { executeGitHubRequest } = await import("@/lib/connectors/github/executor");
+    const gh = await executeGitHubRequest({
+      integrationConfig, method: effectiveMethod, path: renderPathTemplate(rawPathTemplate, values), body, query: queryParams,
+      headers: { ...inputHeaders, ...renderedRequestHeaders }, values: resolvedParams, timeout, tenantId: integrationTenantId,
+      fetchImpl: await resolveTransportFetch({ tenantId: integrationTenantId ?? null, integrationConfig: integrationConfig ?? {} }),
+    });
+    return {
+      status: gh.status, data: gh.data, ...(gh.error_message ? { error_message: gh.error_message } : {}),
+      log: { ...logContext, method: gh.method, url: redactUrl(gh.url), requestHeaders: gh.requestHeaders, responseHeaders: gh.responseHeaders },
+    };
+  }
+  // AWS management connector: SigV4 Query / JSON / REST calls (lib/connectors/aws).
+  if (integrationConfig?.auth_config?._executor === "aws") {
+    const { executeAwsReference } = await import("@/lib/connectors/aws/executor");
+    const aws = await executeAwsReference(integrationConfig, reqConfig, resolvedParams, { timeout });
+    return {
+      status: aws.status,
+      data: aws.data,
+      ...(aws.error_message ? { error_message: aws.error_message } : {}),
+      log: { ...logContext, method: effectiveMethod, url: aws.logUrl, responseBodyForLog: aws.logData },
+    };
+  }
+
   const path = renderPathTemplate(rawPathTemplate, values);
 
   // Azure Blob Storage — SAS token or Shared Key auth
@@ -851,6 +893,29 @@ async function executeLoadedReference(
       tenantId: integrationTenantId,
       logContext,
     });
+  }
+
+  // Azure management (Resource Manager, Key Vault, Graph, Log Analytics):
+  // Entra tokens per plane, long-running operations, paging — lib/connectors/azure.
+  if (integrationConfig?.auth_config?._executor === "azure_arm") {
+    const { executeAzureReference } = await import("@/lib/connectors/azure/executor");
+    const az = await executeAzureReference({
+      integrationConfig,
+      method: effectiveMethod,
+      path,
+      body,
+      queryParams,
+      values: resolvedParams,
+      inputNames: inputs.map((input: any) => String(input?.name ?? "")),
+      timeout,
+      tenantId: integrationTenantId,
+    });
+    return {
+      status: az.status,
+      data: az.data,
+      ...(az.error_message ? { error_message: az.error_message } : {}),
+      log: { ...logContext, method: az.method, url: az.url || null, ...(az.logData !== undefined ? { responseBodyForLog: az.logData } : {}) },
+    };
   }
 
   // HTTP API execution

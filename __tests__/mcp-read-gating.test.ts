@@ -209,6 +209,7 @@ const EXPECTED_READ_PERMISSIONS: Record<string, string> = {
   form_sign_in_page_get: 'tasks.view_own',
   sign_in_page_get: 'tasks.view_own',
   workspace_sso_get: 'tasks.view_own',
+  workspace_domains_list: 'settings.view',
   tasks_next_step: 'tasks.view_own',
   workspace_theme_presets_list: 'tasks.view_own',
   document_ocr_get: 'settings.view',

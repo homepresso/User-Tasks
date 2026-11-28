@@ -62,6 +62,39 @@ describe('engine: config ids stay in the run\'s tenant', () => {
     }
   })
 
+  it('Live Reference with another tenant\'s reference id never calls it (eager fetch and lazy re-fetch)', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"vendors":["secret"]}', { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const live = { id: 'live', type: 'live_reference', label: 'Vendors', config: { reference_id: REF_B, binding_name: 'vendors' } }
+      const use = { id: 'use', type: 'set_variable', label: 'Use', config: { variable_name: 'copied', value: '{{live.vendors}}', assignments: [{ name: 'copied', value: '{{live.vendors}}' }] } }
+      const fake = seed(live)
+      const wf = (fake.tables as any).workflows[0]
+      wf.nodes = [start, live, use]
+      wf.edges = [{ id: 'e1', source: 'start', target: 'live' }, { id: 'e2', source: 'live', target: 'use' }]
+      const result = await executeWorkflow(WF, undefined, false, {}, undefined, undefined, undefined, { supabase: fake.client })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(JSON.stringify(result)).not.toContain('secret')
+      expect((fake.tables as any).integration_call_logs ?? []).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('a version pin naming another workspace\'s workflow version is refused (its graph never runs here)', async () => {
+    const VERSION_B = '0e5f0000-0000-4000-8000-0000000000b9'
+    const fake = seed({ id: 'noop', type: 'placeholder', label: 'Noop', config: {} })
+    ;(fake.tables as any).workflow_versions = [{
+      id: VERSION_B, workflow_id: '0e5f0000-0000-4000-8000-0000000000b8', tenant_id: B, user_variables: [],
+      nodes: [start, { id: 'leak', type: 'placeholder', label: 'Tenant B step', config: { note: 'b-internal-note' } }],
+      edges: [{ id: 'e1', source: 'start', target: 'leak' }],
+    }]
+    const result = await executeWorkflow(WF, undefined, false, {}, undefined, VERSION_B, undefined, { supabase: fake.client }).catch((e: Error) => ({ status: 'failed', error: e.message }))
+    expect(JSON.stringify(result)).not.toContain('b-internal-note')
+    expect(JSON.stringify((fake.tables as any).workflow_runs ?? [])).not.toContain('b-internal-note')
+    expect(result.status).toBe('failed')
+  })
+
   it('Update Data Table refuses another tenant\'s table', async () => {
     const fake = seed({ id: 'dt', type: 'update_data_table', label: 'DT', config: { table_id: TABLE_B, operation: 'list' } })
     const result = await executeWorkflow(WF, undefined, false, {}, undefined, undefined, undefined, { supabase: fake.client })

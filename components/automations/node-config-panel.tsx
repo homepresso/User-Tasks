@@ -3,7 +3,6 @@
 import { INSTANCE_ACTIONS, INSTANCE_ACTION_LABELS, INSTANCE_DATASETS } from '@/lib/instance-admin/schema'
 import { ExtensionNodeConfig } from './extension-node-config'
 import { AddTaskAttachmentConfig } from "@/components/task-attachments/add-task-attachment-config"
-import { TeamPicker } from "@/components/tasks/assignee-search"
 import { useState, useMemo, useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { serverRead, type ReadArgs } from "@/lib/server-read"
@@ -42,6 +41,7 @@ import { NodeFormSection } from '@/components/forms/node-form-section'
 import { normalizeTaskFields, valueFields } from '@/lib/task-field-schema'
 import { QUEUE_BEHAVIOURS, QUEUE_BEHAVIOUR_LABELS, normaliseQueueBehaviour } from '@/lib/tasks/queue-rules'
 import { CallReferenceConfig } from "./call-reference-config"
+import { TaskRulesBuilder } from "./task-rules-builder"
 import { EmailTemplateMapping } from "./email-template-mapping"
 import { TriggerFilterConfig } from "./trigger-filter-config"
 import { DocWordConfig, DocExcelConfig, DocPowerPointConfig } from "./doc-config-panels"
@@ -60,7 +60,9 @@ import { LoopCollectionPicker } from './loop-collection-picker'
 import { HttpResponseModelEditor } from './response-model-editor'
 import { AgentPinBadge } from './agent-pin-badge'
 import { sanitizeSvg as sanitizeIconSvg } from '@/lib/sanitize-svg'
-import { AadGroupAssignmentConfig, AssignmentSegments, useDirectoryCapabilities } from './aad-group-assignment'
+import { useDirectoryCapabilities } from './aad-group-assignment'
+import { AssigneeTargetsPicker } from './assignee-targets-picker'
+import { effectiveAssigneeTargets, mayResolveToSeveral, usesAssigneeList } from '@/lib/tasks/multi-assignee'
 
 const SWITCH_COLORS = ["var(--theme-chart-1)", "var(--theme-chart-2)", "var(--theme-chart-3)", "var(--theme-chart-4)", "var(--theme-chart-5)", "var(--theme-chart-6)", "var(--theme-chart-7)", "var(--theme-chart-8)"]
 const PANEL_QUERY_DEFAULTS = {
@@ -2989,7 +2991,13 @@ function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, email
 }) {
   const { data: users } = useUserOptions('all-users')
   const { data: teams } = useTeamOptions('all-teams')
+  const { data: roles } = useRoleOptions('all-roles')
   const directoryCapabilities = useDirectoryCapabilities()
+  // The completion rule matters only when several people respond (a claimed task: the claimer's response).
+  const assigneeTargets = effectiveAssigneeTargets(config)
+  const showCompletionRule = usesAssigneeList(config)
+    ? mayResolveToSeveral(assigneeTargets) && config.assignees_mode === 'everyone'
+    : true
 
   const reminders = (config.reminders ?? []) as { offset_minutes: number }[]
   const escalation = config.escalation as { type: string; user_id?: string; team_id?: string; after_minutes: number } | undefined
@@ -2999,7 +3007,7 @@ function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, email
       <Card variant="inset" padding="sm">
         <p className="mb-1 text-xs font-medium text-fg">User task</p>
         <p className="text-xs text-fg-muted">
-          Creates a task assigned to a person or team. The workflow pauses until the task is actioned.
+          Creates a task for one or more people, teams, roles or everyone. The workflow pauses until the task is actioned.
         </p>
       </Card>
 
@@ -3050,49 +3058,11 @@ function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, email
         </Select>
       </div>
 
-      {/* ─── Assignment ─── */}
+      {/* ─── Assignment: any number of people, teams, roles, groups, everyone (lib/tasks/multi-assignee.ts) ─── */}
       <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Assignment</label>
-        {/* AAD Group only when Entra ID is configured (or already saved on this node). */}
-        <AssignmentSegments value={config.assignment_type} capabilities={directoryCapabilities}
-          onChange={(value) => onUpdate('assignment_type', value)} />
-
-        {(config.assignment_type ?? 'individual') === 'individual' && (
-          <UserSearchPicker
-            users={users ?? []}
-            selectedId={config.assignee_id ?? ''}
-            onSelect={(id, name) => onBatchUpdate({ assignee_id: id, assignee_name: name })}
-          />
-        )}
-
-        {(config.assignment_type ?? 'individual') === 'individual' && (
-          <label className="mt-1.5 flex items-center gap-2 text-xs text-fg-muted">
-            <input type="checkbox" checked={config.assignee_relation === 'initiator_manager'} onChange={(e) => onUpdate('assignee_relation', e.target.checked ? 'initiator_manager' : undefined)} data-testid="assignee-initiator-manager" />
-            The manager of the person who started the workflow (reporting lines; the person above is the fallback)
-          </label>
-        )}
-
-        {config.assignment_type === 'team' && (
-          <TeamPicker
-            value={config.team_id ?? null}
-            valueName={(teams ?? []).find((t: any) => t.id === config.team_id)?.name ?? null}
-            valueOrigin={(teams ?? []).find((t: any) => t.id === config.team_id)?.origin ?? null}
-            onChange={(team) => onUpdate('team_id', team?.id ?? '')}
-          />
-        )}
-
-        {config.assignment_type === 'aad_group' && (
-          <AadGroupAssignmentConfig config={config} capabilities={directoryCapabilities}
-            onUpdate={onUpdate} onBatchUpdate={onBatchUpdate} />
-        )}
-
-        {config.assignment_type !== 'aad_group' && (
-          <div className="mt-1">
-            <label className="text-xs block mb-1.5 text-fg-muted">Or use a variable:</label>
-            <VariableInput value={config.assignee_variable ?? ''} onChange={v => onUpdate('assignee_variable', v)}
-              placeholder="{{task.assignee_id}}" extraVariables={extraVariables} />
-          </div>
-        )}
+        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Assign to</label>
+        <AssigneeTargetsPicker config={config} users={users ?? []} teams={teams ?? []} roles={roles ?? []}
+          capabilities={directoryCapabilities} extraVariables={extraVariables} onBatchUpdate={onBatchUpdate} />
       </div>
 
       {/* ─── Queue behaviour (overrides the assignee's queue rules) ─── */}
@@ -3365,10 +3335,15 @@ function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, email
       </div>
 
       {/* ─── Completion Rules ─── */}
-      <div>
+      {showCompletionRule && <div>
+        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Task rules</label>
+        <TaskRulesBuilder config={config} users={users ?? []} teams={teams ?? []} roles={roles ?? []} onUpdate={onUpdate} />
+      </div>}
+
+      {showCompletionRule && !config.task_rules && <div>
         <label className="block text-xs font-medium mb-1.5 text-fg-muted">Completion rule</label>
         <p className="text-xs mb-2 text-fg-muted">
-          When multiple people are assigned, how is the task considered complete?
+          Or a simple rule: when multiple people are assigned, how is the task considered complete?
         </p>
         <Select value={config.completion_rule ?? 'first_response'}
           onChange={e => onUpdate('completion_rule', e.target.value)}
@@ -3402,7 +3377,7 @@ function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, email
 
         {config.completion_rule === 'unanimous' && (
           <p className="text-xs mt-1 text-fg-muted">
-            All assignees must choose the same outcome. If they disagree, the task remains open.
+            All assignees must respond. If they all chose the same outcome it wins; if not, the most chosen outcome wins and the history records that it was not unanimous.
           </p>
         )}
 
@@ -3432,7 +3407,7 @@ function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, email
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       {/* ─── Form (fields, grid layout, theme) ─── */}
       <div>

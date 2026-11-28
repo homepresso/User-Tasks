@@ -38,13 +38,16 @@ function resolveUrl(raw: any): string | null {
 
 // Resolve template URL — handles direct URL, file ref, or data table query
 async function resolveTemplateUrl(
-  config: Record<string, any>, resolve: (expr: any) => any, supabase: SupabaseClient
+  config: Record<string, any>, resolve: (expr: any) => any, supabase: SupabaseClient, tenantId: string,
 ): Promise<string | null> {
   if (config.source_mode === 'table' && config.table_id && config.table_row_id) {
     // Query data table row by ID and extract file column
     const rowId = String(resolve(config.table_row_id) ?? '')
     if (!rowId) return null
-    const { data: row } = await supabase.from('custom_table_rows').select('data').eq('id', rowId).single()
+    // Service-role client: the row must be one of this workspace's, in the configured table.
+    let rowQuery = supabase.from('custom_table_rows').select('data').eq('id', rowId).eq('tenant_id', tenantId)
+    if (/^[0-9a-f-]{36}$/i.test(String(config.table_id))) rowQuery = rowQuery.eq('table_id', String(config.table_id))
+    const { data: row } = await rowQuery.maybeSingle()
     if (!row?.data) return null
     const col = config.table_file_column ?? ''
     const fileData = (row.data as any)[col]
@@ -130,7 +133,7 @@ export async function handleDocWord(
   config: Record<string, any>, resolve: Resolve,
   supabase: SupabaseClient, tenantId: string, setVar: SetVar, log?: Log,
 ): Promise<any> {
-  const url = await resolveTemplateUrl(config, resolve, supabase)
+  const url = await resolveTemplateUrl(config, resolve, supabase, tenantId)
   if (!url) return { skipped: true, reason: 'No template' }
 
   const mode = config.mode ?? 'find_replace'
@@ -213,7 +216,7 @@ export async function handleDocExcel(
   config: Record<string, any>, resolve: Resolve,
   supabase: SupabaseClient, tenantId: string, setVar: SetVar, log?: Log,
 ): Promise<any> {
-  const url = await resolveTemplateUrl(config, resolve, supabase)
+  const url = await resolveTemplateUrl(config, resolve, supabase, tenantId)
   if (!url) return { skipped: true, reason: 'No template' }
 
   const mode = config.mode ?? 'find_replace'
@@ -284,7 +287,7 @@ export async function handleDocPowerpoint(
   config: Record<string, any>, resolve: Resolve,
   supabase: SupabaseClient, tenantId: string, setVar: SetVar, log?: Log,
 ): Promise<any> {
-  const url = await resolveTemplateUrl(config, resolve, supabase)
+  const url = await resolveTemplateUrl(config, resolve, supabase, tenantId)
   if (!url) return { skipped: true, reason: 'No template' }
 
   const mode = config.mode ?? 'find_replace'

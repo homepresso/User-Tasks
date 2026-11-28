@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import type { CacheProvider, Profile, SAML as SamlClass, SamlConfig } from '@node-saml/node-saml'
 import { isMissingSdkError } from '@/lib/providers/storage/optional-sdk'
 import { optionalPackageInstallHint } from '@/lib/optional-drivers'
@@ -10,6 +10,7 @@ import { samlAttributeNames, type SamlIdpConfig } from './config'
 import type { ExternalIdentity } from './accounts'
 import { addSsoFrameSources } from './frame-sources'
 import { flowMetaFrom, InteractionRequired, withFlow, type SsoFallback, type SsoFlowMeta } from './auto'
+import { idpInitiatedAllowed } from './idp-initiated'
 
 /**
  * SAML 2.0 service provider (SP-initiated and IdP-initiated SSO) on
@@ -20,8 +21,12 @@ import { flowMetaFrom, InteractionRequired, withFlow, type SsoFallback, type Sso
  *  - Audience = our SP entity id; NotBefore / NotOnOrAfter / SubjectConfirmation
  *    checked with acceptedClockSkewMs (default 60 s).
  *  - SP-initiated: the AuthnRequest id is stored (app_auth.flow_states) and the
- *    response's InResponseTo must match one, once. IdP-initiated responses (no
- *    InResponseTo) are accepted only with allowIdpInitiated.
+ *    response's InResponseTo must match it, once; the flow (RelayState) also
+ *    holds the hash of a browser-binding cookie set at the start, and the
+ *    response is accepted only with that cookie and only as the answer to the
+ *    flow's own request (login CSRF). IdP-initiated responses (no
+ *    InResponseTo, no flow) are accepted only with allowIdpInitiated
+ *    (./idp-initiated.ts).
  *  - Replay: every assertion id is remembered until it expires
  *    (app_auth.replay_cache); a second use is refused.
  *  - Email from the preset's attribute, else a NameID that is an email.
@@ -115,11 +120,12 @@ async function idpMetadata(idp: SamlIdpConfig, fetchImpl: typeof fetch): Promise
 // ── node-saml wiring ─────────────────────────────────────────────────────────
 
 /** InResponseTo store: AuthnRequest ids in app_auth.flow_states, per IdP. */
-function requestIdCache(idp: SamlIdpConfig): CacheProvider {
+function requestIdCache(idp: SamlIdpConfig, onSave?: (requestId: string) => void): CacheProvider {
   const kind = `saml_request:${idp.id}`
   const db = () => authDb()
   return {
     async saveAsync(key, value) {
+      onSave?.(key)
       await saveFlowState(key, kind, { value }, FLOW_TTL_MS)
       return { value, createdAt: Date.now() }
     },
@@ -140,7 +146,7 @@ function requestIdCache(idp: SamlIdpConfig): CacheProvider {
 
 const toPem = (cert: string) => cert.includes('BEGIN CERTIFICATE') ? cert : cert.replace(/\s+/g, '')
 
-export async function samlClient(idp: SamlIdpConfig, origin: string, fetchImpl: typeof fetch = fetch, opts: { passive?: boolean } = {}): Promise<SamlClass> {
+export async function samlClient(idp: SamlIdpConfig, origin: string, fetchImpl: typeof fetch = fetch, opts: { passive?: boolean; onRequestId?: (requestId: string) => void } = {}): Promise<SamlClass> {
   const { SAML, ValidateInResponseTo } = await loadNodeSaml()
   const meta = await idpMetadata(idp, fetchImpl)
   const certs = idp.idpCert ? (Array.isArray(idp.idpCert) ? idp.idpCert : [idp.idpCert]) : meta?.signingCerts ?? []
@@ -158,9 +164,9 @@ export async function samlClient(idp: SamlIdpConfig, origin: string, fetchImpl: 
     wantAuthnResponseSigned: idp.wantAuthnResponseSigned,
     acceptedClockSkewMs: idp.acceptedClockSkewMs,
     identifierFormat: idp.identifierFormat ?? null,
-    validateInResponseTo: idp.allowIdpInitiated ? ValidateInResponseTo.ifPresent : ValidateInResponseTo.always,
+    validateInResponseTo: idpInitiatedAllowed(idp) ? ValidateInResponseTo.ifPresent : ValidateInResponseTo.always,
     requestIdExpirationPeriodMs: FLOW_TTL_MS,
-    cacheProvider: requestIdCache(idp),
+    cacheProvider: requestIdCache(idp, opts.onRequestId),
     disableRequestedAuthnContext: true,
     signatureAlgorithm: 'sha256',
     maxAssertionAgeMs: 0,
@@ -169,18 +175,48 @@ export async function samlClient(idp: SamlIdpConfig, origin: string, fetchImpl: 
   return new SAML(config)
 }
 
-/** SP-initiated: redirect URL to the IdP (HTTP-Redirect binding). */
+export function s256(value: string): string {
+  return createHash('sha256').update(value).digest('base64url')
+}
+
+function sameHash(a: string, b: string): boolean {
+  const x = Buffer.from(a)
+  const y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+/**
+ * SP-initiated: redirect URL to the IdP (HTTP-Redirect binding), plus the
+ * browser-binding value the caller sets as the SSO flow cookie (as for
+ * OIDC). The flow (RelayState) stores the binding's hash and the
+ * AuthnRequest id: the response is accepted only in the browser that
+ * started it, and only as the answer to this very request.
+ */
 export async function startSaml(
   idp: SamlIdpConfig,
   { origin, redirect, org, passive = false, fallback = 'interactive', loginHint = null }: {
     origin: string; redirect: string; org: string | null; passive?: boolean; fallback?: SsoFallback; loginHint?: string | null
   },
   fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const saml = await samlClient(idp, origin, fetchImpl, { passive })
+): Promise<{ url: string; binding: string }> {
+  let requestId: string | null = null
+  const saml = await samlClient(idp, origin, fetchImpl, { passive, onRequestId: (id) => { requestId = id } })
   const relayState = randomToken()
-  await saveFlowState(relayState, `saml_relay:${idp.id}`, { redirect, org, passive, fallback, loginHint }, FLOW_TTL_MS)
-  return saml.getAuthorizeUrlAsync(relayState, undefined, {})
+  const binding = randomToken()
+  // The URL is built (and the request id saved) first, so the flow can name the request.
+  const url = await saml.getAuthorizeUrlAsync(relayState, undefined, {})
+  if (!requestId) throw new AuthError('sso_failed', 'The SAML request id was not recorded')
+  await saveFlowState(relayState, `saml_relay:${idp.id}`, { redirect, org, passive, fallback, loginHint, binding: s256(binding), requestId }, FLOW_TTL_MS)
+  return { url, binding }
+}
+
+/** InResponseTo of a validated response: the signed assertion's SubjectConfirmationData, else the Response element's. */
+export function responseInResponseTo(samlResponse: string, assertionXml: string): string | null {
+  const signed = /<(?:\w+:)?SubjectConfirmationData\b[^>]*\bInResponseTo="([^"]+)"/.exec(assertionXml)?.[1]
+  if (signed) return signed
+  let xml = ''
+  try { xml = Buffer.from(samlResponse, 'base64').toString('utf8') } catch { return null }
+  return /<(?:\w+:)?Response\b[^>]*\bInResponseTo="([^"]+)"/.exec(xml)?.[1] ?? null
 }
 
 export async function samlMetadataXml(idp: SamlIdpConfig, origin: string): Promise<string> {
@@ -207,7 +243,7 @@ function firstString(value: unknown): string | null {
 /** Validate an ACS POST (SAMLResponse + RelayState). */
 export async function finishSaml(
   idp: SamlIdpConfig,
-  body: { SAMLResponse?: string | null; RelayState?: string | null },
+  body: { SAMLResponse?: string | null; RelayState?: string | null; binding?: string | null },
   origin: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ identity: ExternalIdentity; redirect: string; org: string | null; flow: SsoFlowMeta | null }> {
@@ -244,11 +280,25 @@ export async function finishSaml(
   let org: string | null = null
   const relay = body.RelayState ?? null
   const flow = relay ? await takeFlowState(relay, `saml_relay:${idp.id}`) : null
+  const inResponseTo = responseInResponseTo(body.SAMLResponse, assertionXml)
   if (flow) {
+    // SP-initiated: the browser that started this flow (its binding cookie),
+    // answering this flow's own AuthnRequest — never someone else's response
+    // posted into a victim's browser (login CSRF).
+    const meta = flowMetaFrom(idp.id, flow)
+    if (typeof flow.binding !== 'string' || !body.binding || !sameHash(s256(body.binding), flow.binding)) {
+      throw withFlow(new AuthError('sso_failed', 'This sign-in was started in another browser (or the browser refused its cookie). Please try again.'), meta)
+    }
+    if (typeof flow.requestId !== 'string' || inResponseTo !== flow.requestId) {
+      throw withFlow(new AuthError('sso_failed', 'The SAML response does not answer this sign-in\'s request.'), meta)
+    }
     redirect = String(flow.redirect ?? '/home')
     org = typeof flow.org === 'string' && flow.org ? flow.org : null
   } else {
-    if (!idp.allowIdpInitiated) throw new AuthError('sso_failed', 'Unsolicited SAML responses are not accepted.')
+    // A response to one of our requests without its flow (RelayState dropped
+    // or swapped) is not "IdP-initiated": it is someone's SP-initiated answer.
+    if (inResponseTo) throw new AuthError('sso_failed', 'This SAML response answers a sign-in started elsewhere.')
+    if (!idpInitiatedAllowed(idp)) throw new AuthError('sso_failed', 'Unsolicited SAML responses are not accepted.')
     if (relay && relay.startsWith('/')) redirect = sanitizeRedirect(relay)
   }
 

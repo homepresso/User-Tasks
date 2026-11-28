@@ -34,6 +34,7 @@ import { initiatorFromContext } from '@/lib/workflow-initiator'
 import { isPlainObject } from '@/lib/utils/guards'
 import { isServiceError, requirePerm, ServiceError, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient, syncChange } from './_shared'
+import { reserveRowNumbers } from '@/lib/data-table-row-numbers'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- jsonb columns and row data are free-form */
 
@@ -428,7 +429,6 @@ export async function writeGridRows(ctx: ServiceContext, tableId: string, input:
     // System cells, as the grid's Add row fills them in.
     const idColumn = table.rawColumns.some((c: any) => c?.key === 'id' && c?.type === 'number')
     const dateColumn = table.rawColumns.some((c: any) => c?.key === 'date_created')
-    let nextNumber: number | null = null
     const today = new Date().toISOString().split('T')[0]
     const required = view.columns.filter((c) => c.required && isColumnEditable(c) && !SYSTEM_COLUMN_KEYS.has(c.key))
     for (const [index, entry] of inserts.entries()) {
@@ -451,11 +451,8 @@ export async function writeGridRows(ctx: ServiceContext, tableId: string, input:
         if (Object.keys(settled).length) throw ServiceError.validation(Object.values(settled)[0], { cells: settled })
         const data: Record<string, unknown> = { ...cells }
         if (idColumn) {
-          if (nextNumber === null) {
-            const { data: latest } = await (ctx.supabase as any).from('custom_table_rows').select('data').eq('table_id', tableId).eq('tenant_id', ctx.tenantId).order('created_at', { ascending: false }).limit(1)
-            nextNumber = (Array.isArray(latest) && latest.length ? Number(latest[0]?.data?.id) || 0 : 0) + 1
-          }
-          data.id = nextNumber++
+          // Reserved per row in one statement: never shared with an insert elsewhere at the same moment.
+          data.id = await reserveRowNumbers(ctx.supabase, tableId, ctx.tenantId)
         }
         if (dateColumn) data.date_created = today
         const { data: inserted, error } = await (ctx.supabase as any).from('custom_table_rows')

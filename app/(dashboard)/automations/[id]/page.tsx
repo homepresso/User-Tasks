@@ -45,7 +45,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   // The designer assistant changed this workflow's draft: reload it into the builder (which keeps local state).
   const [assistantRev, setAssistantRev] = useState(0)
   useAssistantChanges(useCallback((change: AssistantChange) => {
-    if (change.kind !== 'workflow' || change.id !== id) return
+    if ((change.kind !== 'workflow' && change.kind !== 'workflow_published') || change.id !== id) return
     void refetch().then(() => setAssistantRev((r) => r + 1))
   }, [id, refetch]))
 

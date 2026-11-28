@@ -43,7 +43,7 @@ vi.mock('@/lib/providers/auth/builtin/db', () => ({
 
 import { mapGroupsToRole, oidcGroupsClaims, parseSsoProviders, samlAttributeNames, type OidcIdpConfig, type SamlIdpConfig } from '@/lib/providers/auth/sso/config'
 import { clearOidcCache, finishOidc, startOidc, toExternalIdentity } from '@/lib/providers/auth/sso/oidc'
-import { clearSamlCache, finishSaml } from '@/lib/providers/auth/sso/saml'
+import { clearSamlCache, finishSaml, s256 } from '@/lib/providers/auth/sso/saml'
 
 const ISSUER = 'https://adfs.contoso.local/adfs'
 const CLIENT_ID = '180d3053-1b64-4133-a6ee-4a9f67392230'
@@ -162,9 +162,18 @@ describe('AD FS SAML (recorded signed response)', () => {
     idpCert: fixture('token-signing.b64').trim(), allowedDomains: ['contoso.local'], defaultOrg: 'contoso', roleMapping: { 'UT-Admins': 'admin' }, ...fields,
   }])[0] as SamlIdpConfig
 
+  // The SP-initiated flow this recorded response answers: its RelayState, the
+  // browser-binding cookie's hash and the AuthnRequest id (startSaml).
+  const BINDING = 'binding-cookie-value'
+  const signIn = (relay = 'relay-1', fields: Record<string, unknown> = {}) => {
+    flows.set(`saml_relay:adfs-saml:${relay}`, { redirect: '/home', org: null, binding: s256(BINDING), requestId: inResponseTo, ...fields })
+    return { SAMLResponse: response, RelayState: relay, binding: BINDING }
+  }
+
   beforeEach(() => {
     clearSamlCache()
     remembered.clear()
+    flows.clear()
     pendingRequests.clear()
     pendingRequests.set(inResponseTo, new Date(issued.getTime() - 2_000).toISOString())
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -175,7 +184,7 @@ describe('AD FS SAML (recorded signed response)', () => {
   it('verifies the AD FS assertion signature and reads the claim-type attributes', async () => {
     const idp = samlIdp()
     expect(samlAttributeNames(idp).groups).toBe('http://schemas.xmlsoap.org/claims/Group')
-    const result = await finishSaml(idp, { SAMLResponse: response, RelayState: null }, origin)
+    const result = await finishSaml(idp, signIn(), origin)
     expect(result.identity).toMatchObject({
       subject: 'ut-test@contoso.local',
       email: 'ut-test@contoso.local',
@@ -186,11 +195,25 @@ describe('AD FS SAML (recorded signed response)', () => {
     expect(mapGroupsToRole(result.identity.groups, idp.roleMapping)).toBe('admin')
     // Replay of the same assertion is refused.
     pendingRequests.set(inResponseTo, new Date(issued.getTime() - 2_000).toISOString())
-    await expect(finishSaml(idp, { SAMLResponse: response, RelayState: null }, origin)).rejects.toThrow(/already used/)
+    await expect(finishSaml(idp, signIn('relay-2'), origin)).rejects.toThrow(/already used/)
+  })
+
+  it('login CSRF: an SP-initiated response is accepted only in the browser that started it, for its own request', async () => {
+    const idp = samlIdp({ allowIdpInitiated: true })
+    // Posted without its flow (RelayState dropped): someone's SP-initiated answer, not an IdP-initiated sign-in.
+    await expect(finishSaml(idp, { SAMLResponse: response, RelayState: null }, origin)).rejects.toThrow(/started elsewhere/)
+    // Into a browser without the binding cookie, or with another one.
+    remembered.clear()
+    await expect(finishSaml(idp, { ...signIn('relay-3'), binding: null }, origin)).rejects.toThrow(/another browser/)
+    remembered.clear()
+    await expect(finishSaml(idp, { ...signIn('relay-4'), binding: 'victim-cookie' }, origin)).rejects.toThrow(/another browser/)
+    // A flow made for another request.
+    remembered.clear()
+    await expect(finishSaml(idp, signIn('relay-5', { requestId: '_other-request' }), origin)).rejects.toThrow(/does not answer/)
   })
 
   it('the UPN can be the matching key instead of mail (emailAttribute)', async () => {
-    const result = await finishSaml(samlIdp({ emailAttribute: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn' }), { SAMLResponse: response }, origin)
+    const result = await finishSaml(samlIdp({ emailAttribute: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn' }), signIn(), origin)
     expect(result.identity.email).toBe('ut-test@contoso.local')
   })
 

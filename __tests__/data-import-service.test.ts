@@ -239,7 +239,7 @@ describe('limits and background batches', () => {
     expect(new TextDecoder().decode(unpackUpload(gzipSync(Buffer.from(CSV))))).toBe(CSV)
     const r = await importRowsNow(ctx(), TABLE, new Uint8Array(gzipSync(Buffer.from(CSV))), opts())
     expect(r.counts.inserted).toBe(2)
-    expect(() => unpackUpload(new Uint8Array(gzipSync(Buffer.alloc(DATA_IMPORT_LIMITS.maxBytes + 10, 0x41))))).toThrow(/larger than 10 MB/)
+    expect(() => unpackUpload(new Uint8Array(gzipSync(Buffer.alloc(DATA_IMPORT_LIMITS.maxBytes + 10, 0x41))))).toThrow(/larger than 25 MB/)
   })
 
   it('unsupported files get a clear message', async () => {

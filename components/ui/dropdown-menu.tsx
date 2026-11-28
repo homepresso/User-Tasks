@@ -44,7 +44,7 @@ export const DropdownMenuContent = forwardRef<HTMLDivElement, React.ComponentPro
 DropdownMenuContent.displayName = 'DropdownMenuContent'
 
 export const menuItemClass = cn(
-  'relative flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ui text-fg outline-none',
+  'relative flex h-[max(2rem,var(--ds-touch-min))] cursor-default select-none items-center gap-2 rounded-md px-2 text-ui text-fg outline-none',
   'data-[highlighted]:bg-subtle data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
 )
 

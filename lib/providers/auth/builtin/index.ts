@@ -226,12 +226,10 @@ export function createBuiltinAuthProvider(id: Exclude<ProviderId<'auth'>, 'supab
       if (!idp) throw new AuthError('not_supported', `Unknown sign-in provider "${idpId}"`)
       const base = linkOrigin(origin)
       const flow = { origin: base, redirect, org, passive: passive === true, fallback: fallback ?? 'interactive', loginHint: loginHint ?? null }
-      if (idp.type === 'oidc') {
-        const { url, binding } = await startOidc(idp, flow)
-        ;(await cookieStore()).set(ssoFlowCookieName(), binding, ssoFlowCookieOptions(frame === true))
-        return url
-      }
-      return startSaml(idp, flow)
+      // Both protocols bind the round trip to this browser (login CSRF).
+      const { url, binding } = idp.type === 'oidc' ? await startOidc(idp, flow) : await startSaml(idp, flow)
+      ;(await cookieStore()).set(ssoFlowCookieName(), binding, ssoFlowCookieOptions(frame === true))
+      return url
     },
 
     async handleCallback() {

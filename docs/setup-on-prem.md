@@ -16,7 +16,7 @@ is the tested version of this setup.
 | Secrets | `env` with Docker or Kubernetes secrets (`<VAR>_FILE`, `SECRETS_FILES_DIR`) | HashiCorp Vault / OpenBao |
 | KMS | `env` (`ENCRYPTION_KEY`) | Vault / OpenBao Transit (`KMS_PROVIDER=vault_transit`) for envelope encryption |
 | Cache | Valkey or Redis (`CACHE_PROVIDER=redis`) | `postgres` (no extra service); KeyDB, Dragonfly; `memory` for a single instance |
-| AI agents | Ollama, vLLM, or any OpenAI-compatible endpoint (an agent connector) | |
+| AI agents | Ollama, vLLM, or any OpenAI-compatible endpoint (an agent connector); a model server on a private or loopback address must be allowed by `EGRESS_PRIVATE_ALLOW` (or `ALLOW_PRIVATE_EGRESS=true`) | |
 | Logs | Syslog over TLS (rsyslog, syslog-ng, a SIEM), Splunk HEC, an OpenTelemetry Collector, or a webhook to Fluent Bit / Vector | syslog over TCP / UDP on a private network |
 
 ## 1. Images
@@ -76,6 +76,36 @@ the `migrate` container. On Kubernetes, use the Helm chart instead:
 [Kubernetes setup](setup-kubernetes.md) (`examples/onprem.yaml`). With no
 internet access at all, install from the
 [air-gapped bundle](setup-air-gapped.md).
+
+## Use your own model server
+
+Agents and the Agent assistant can use a model server on your network.
+Add it under **Integrations → Connectors → AI**. Use **Ollama (Local)** for
+Ollama, and **Self-hosted model (OpenAI-compatible)** for anything else.
+**Test connection** lists the server's models.
+
+| Server | Example base URL |
+|---|---|
+| vLLM | `http://10.0.0.5:8000/v1` |
+| Hugging Face TGI | `http://10.0.0.5:8080/v1` |
+| LM Studio | `http://10.0.0.5:1234/v1` |
+| LocalAI | `http://10.0.0.5:8080/v1` |
+| llama.cpp server (`--jinja` for tool calling) | `http://10.0.0.5:8080/v1` |
+| LiteLLM proxy | `http://10.0.0.5:4000/v1` |
+| Ollama | `http://10.0.0.5:11434` |
+
+Private addresses are refused until you allow them. Add the host,
+address or CIDR to the environment, without the port, and restart:
+
+```bash
+EGRESS_PRIVATE_ALLOW=10.0.0.5          # or 10.0.0.0/24, or a hostname
+# ALLOW_PRIVATE_EGRESS=true            # broad: every private range
+```
+
+A server on the same machine needs `EGRESS_PRIVATE_ALLOW=127.0.0.1`,
+because a hostname such as `localhost` does not cover loopback. Cloud
+metadata addresses stay blocked whatever you list. Agents with tools need
+tool calling on the server (vLLM: `--enable-auto-tool-choice --tool-call-parser <parser>`).
 
 ## 4. Check the setup
 

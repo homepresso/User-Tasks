@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/cron-auth'
+import { keysetPages } from './keyset-pages'
 
 /**
  * Process task reminders.
@@ -10,19 +11,21 @@ export async function processTaskReminders(options: { supabase?: SupabaseClient 
 
   const now = new Date()
 
-  // Find unsent reminders where the reminder time has passed
-  // reminder_time = task.due_date - offset_minutes
-  const { data: reminders, error } = await supabase
+  // Unsent reminders, all of them, in id keyset pages (one unpaged select was
+  // cut at the data API's 1,000 rows, in no order: due reminders past the cut
+  // never fired). reminder_time = task.due_date - offset_minutes.
+  const pages = keysetPages<any>(() => supabase
     .from("task_reminders")
     .select("*, task:tasks(id, title, assignee_id, assigned_team_id, tenant_id, due_date, status)")
-    .eq("is_sent", false)
-
-  if (error) throw new Error(error.message)
+    .eq("is_sent", false))
 
   let sent = 0
   let skipped = 0
+  let total = 0
 
-  for (const reminder of reminders ?? []) {
+  for await (const reminders of pages) {
+  total += reminders.length
+  for (const reminder of reminders) {
     const task = reminder.task as any
     if (!task || !task.due_date) { skipped++; continue }
 
@@ -57,16 +60,17 @@ export async function processTaskReminders(options: { supabase?: SupabaseClient 
         if (members) notifyUserIds.push(...members.map((m: any) => m.user_id))
       }
 
-      // Create notifications
-      for (const userId of notifyUserIds) {
-        await supabase.from("notifications").insert({
+      // Create notifications (one insert for all recipients)
+      const recipients = [...new Set(notifyUserIds)]
+      if (recipients.length) {
+        await supabase.from("notifications").insert(recipients.map((userId) => ({
           user_id: userId,
           tenant_id: task.tenant_id,
           type: "task_reminder",
           title: `Reminder: ${task.title}`,
           body: `Due in ${timeLabel}. Please action this task before the deadline.`,
           task_id: task.id,
-        })
+        })))
       }
 
       // Mark reminder as sent
@@ -77,5 +81,7 @@ export async function processTaskReminders(options: { supabase?: SupabaseClient 
     }
   }
 
-  return { ok: true as const, sent, skipped, total: reminders?.length ?? 0 }
+  }
+
+  return { ok: true as const, sent, skipped, total }
 }

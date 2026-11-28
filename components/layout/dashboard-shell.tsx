@@ -13,6 +13,8 @@ import { BreadcrumbsProvider } from '@/lib/breadcrumbs-context'
 import { useDashboardAuth } from '@/lib/dashboard-auth-context'
 import { canAccessPath } from '@/lib/route-permissions'
 import { LastSeenHeartbeat } from './last-seen-heartbeat'
+import { ThemeColorSync } from './theme-color-sync'
+import { PullToRefresh } from './pull-to-refresh'
 import { LicenceBanner } from './licence-banner'
 import { NotAuthorizedView } from './route-states'
 import { LogoMark } from '@/components/brand/logo'
@@ -37,6 +39,9 @@ import { shellContentKey } from '@/lib/apps/shell-collapse'
  * inside it (sr-only labels) are clipped by it. Without that they escaped
  * to the document, made the page itself scroll and dragged the frame up,
  * cutting off the end of #main above the tab bar.
+ *
+ * Phones: #main never pans sideways (overflow-x hidden); wide content (tables,
+ * card strips) scrolls inside its own scroller.
  */
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const { loading, profile, userRole, permissions, userId } = useDashboardAuth()
@@ -65,6 +70,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     <PermissionsProvider permissions={permissions} userId={userId}>
       <BreadcrumbsProvider resetKey={pathname}>
         <LastSeenHeartbeat userId={userId} />
+        <ThemeColorSync />
         <ShellDocumentTitle />
         <JobsProvider>
           <TagStylesProvider tenantId={profile.current_tenant_id}>
@@ -82,7 +88,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               currentTenantId={profile.current_tenant_id}
             />
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-              <Topbar user={profile} currentTenantId={profile.current_tenant_id} onMenuClick={() => setMobileNavOpen(true)} />
+              <Topbar user={profile} currentTenantId={profile.current_tenant_id} />
               {/* Licence expiry / invalid licence: instance admins only (empty for everyone else). */}
               <LicenceBanner />
               {/* Keyed per page (a fresh mount and fade on navigation), except an app's pages share one key
@@ -92,12 +98,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 key={shellContentKey(pathname)}
                 id="main"
                 tabIndex={-1}
-                className="page-transition relative flex-1 overflow-y-auto bg-bg p-4 outline-none max-md:pb-[calc(var(--ds-tabbar-h)+1.5rem+env(safe-area-inset-bottom))] md:p-6"
+                className="page-transition relative flex-1 overflow-y-auto overscroll-y-contain bg-bg p-4 outline-none max-md:overflow-x-hidden max-md:pb-[calc(var(--ds-tabbar-h)+1.5rem+env(safe-area-inset-bottom))] md:p-6"
               >
                 {/* A page the role doesn't allow: "Not authorized" in place of the page (nothing of it mounts). */}
                 {routeAllowed ? children : <NotAuthorizedView />}
               </main>
-              <MobileTabBar />
+              <PullToRefresh />
+              <MobileTabBar onMore={() => setMobileNavOpen(true)} moreOpen={mobileNavOpen} />
             </div>
             {/* The Agent: one floating button and a docked panel that pushes the page (only when available to this person). It lives in the shell, so its conversation follows navigation. */}
             <AssistantHost />

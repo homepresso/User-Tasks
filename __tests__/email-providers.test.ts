@@ -69,7 +69,7 @@ describe('helpers', () => {
 
   it('turns a missing optional SDK into an install hint', async () => {
     await expect(loadEmailSdk('nodemailer', 'smtp', async () => { throw new Error("Cannot find module 'nodemailer'") }))
-      .rejects.toThrow(/npm install nodemailer@\^10\.2\.1`, then rebuild .*optional-drivers/)
+      .rejects.toThrow(/npm install nodemailer@\^10\.6\.1`, then rebuild .*optional-drivers/)
   })
 
   it('resolves every provider id and refuses unknown ones', () => {

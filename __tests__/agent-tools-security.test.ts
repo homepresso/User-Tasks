@@ -113,6 +113,20 @@ describe('task / workflow tools: agent scope + acting person', () => {
     await expect(runActionTool(runtime, 'escalate_task', { task_id: 't1', escalate_to: 'mallory' })).rejects.toThrow(/active member of this workspace/)
   })
 
+  it('redirect / escalate keep the step\'s rules (allow redirect / escalate, open tasks only)', async () => {
+    const runtime = rt({ task_access: true }, 'alice', ['tasks.redirect', 'tasks.escalate'])
+    const set = async (flags: Record<string, unknown>) => {
+      const { error } = await (db as any).from('tasks').update(flags).eq('id', 't1')
+      if (error) throw error
+    }
+    await set({ allow_reassign: false, allow_escalate: true, status: 'todo' })
+    await expect(runActionTool(runtime, 'redirect_task', { task_id: 't1', redirect_to: 'mallory' })).rejects.toThrow(/Redirect is not enabled/)
+    await set({ allow_reassign: true, allow_escalate: false, status: 'todo' })
+    await expect(runActionTool(runtime, 'escalate_task', { task_id: 't1', escalate_to: 'mallory' })).rejects.toThrow(/Escalation is not enabled/)
+    await set({ allow_reassign: true, allow_escalate: true, status: 'completed' })
+    await expect(runActionTool(runtime, 'redirect_task', { task_id: 't1', redirect_to: 'mallory' })).rejects.toThrow(/already closed/)
+  })
+
   it('agent-managed events cannot be completed by a tool', async () => {
     db = createMemorySupabase({ workflow_runs: [{ id: 'run-9', tenant_id: 'ta', workflow_id: 'wf-1', status: 'waiting_for_event', event_id: 'agentwait_abc' }] })
     await expect(runActionTool(rt({ workflow_access: true }, 'alice', ['workflows.activate']), 'complete_server_event', { event_id: 'agentwait_abc' })).rejects.toThrow(/belongs to an AI agent step/)

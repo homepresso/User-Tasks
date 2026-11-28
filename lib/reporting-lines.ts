@@ -127,8 +127,36 @@ export async function loadReportingLines(db: any, tenantId: string): Promise<Rep
   }
 }
 
+/**
+ * How long one client's index of a workspace is reused. Authorisation loaded
+ * the whole workspace's reporting lines on EVERY check (one task page or
+ * action runs several: canViewTask, describeTaskAccess, authorizeTaskAction
+ * …), each a full keyset read of user_memberships. Within a second the same
+ * client gets the same index; manager changes made through the services
+ * drop it at once (forgetReportingIndex).
+ */
+export const REPORTING_INDEX_TTL_MS = 1000
+
+const indexCache = new WeakMap<object, Map<string, { at: number; index: Promise<ReportingIndex> }>>()
+
 export async function loadReportingIndex(db: any, tenantId: string): Promise<ReportingIndex> {
-  return buildReportingIndex(await loadReportingLines(db, tenantId))
+  if (!db || typeof db !== 'object') return buildReportingIndex(await loadReportingLines(db, tenantId))
+  let perClient = indexCache.get(db)
+  if (!perClient) indexCache.set(db, (perClient = new Map()))
+  const now = Date.now()
+  for (const [key, entry] of perClient) if (now - entry.at >= REPORTING_INDEX_TTL_MS) perClient.delete(key)
+  const hit = perClient.get(tenantId)
+  if (hit) return hit.index
+  const index = loadReportingLines(db, tenantId).then(buildReportingIndex)
+  perClient.set(tenantId, { at: now, index })
+  // A failed read is not reused.
+  index.catch(() => { if (perClient!.get(tenantId)?.index === index) perClient!.delete(tenantId) })
+  return index
+}
+
+/** Drop the reused reporting index of a workspace (after its reporting lines changed). */
+export function forgetReportingIndex(db: any, tenantId: string): void {
+  if (db && typeof db === 'object') indexCache.get(db)?.delete(tenantId)
 }
 
 /** The workspace manager of the user who started a run (null without one, or for a non-uuid). */

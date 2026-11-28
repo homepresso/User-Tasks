@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { RuleProgressView } from "@/components/tasks/task-rule-progress"
 import Link from "next/link"
 import { ArrowRight, Clock, FileText } from "lucide-react"
 import { Avatar } from "@/components/ui/avatar"
@@ -88,7 +89,8 @@ export function RunTaskPeople({ task, showStatus = true, size = "sm" }: { task: 
     return <span data-task-people={task.id} className="text-xs text-fg-muted">{task.team ?? "Unassigned"}</span>
   }
   const shown = task.assignees.slice(0, 3)
-  const detail = task.assignees.map((a) => `${a.name}${a.role === "candidate" ? " (can claim)" : ""} — ${RUN_TASK_PERSON_STATUS_LABEL[a.status]}`).join("\n")
+  const more = Math.max(0, (task.assignee_total ?? 0) - task.assignees.length)
+  const detail = task.assignees.map((a) => `${a.name}${a.role === "candidate" ? " (can claim)" : ""} — ${RUN_TASK_PERSON_STATUS_LABEL[a.status]}`).join("\n") + (more ? `\nand ${more.toLocaleString("en-US")} more` : "")
   const single = task.assignees.length === 1 ? task.assignees[0] : null
   return (
     <Tooltip content={<span className="whitespace-pre-line">{detail}</span>}>
@@ -198,6 +200,7 @@ export function RunTaskCard({ task, history = true }: { task: RunTask; history?:
       {task.open && task.waiting_since && (
         <p className="text-xs text-fg-muted">Waiting since <Ago at={task.waiting_since} />{!task.can_open ? <> · for {runTaskWho(task)}</> : null}</p>
       )}
+      {task.rule_progress && <RuleProgressView progress={task.rule_progress} compact />}
       {history && <RunTaskHistory task={task} />}
     </div>
   )

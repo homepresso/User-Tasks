@@ -444,6 +444,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   sso_failed: 'Single sign-on failed. Please try again, or contact your administrator.',
   sso_unavailable: 'That sign-in option is not available.',
   no_invite: "You don't have an invitation to this organisation. Ask an admin to invite you.",
+  invite_link_required: "Your account was set up by another organisation's directory. Open the invitation link from your email to join this organisation.",
 }
 
 export function signInErrorMessage(code: string | null | undefined): string | null {

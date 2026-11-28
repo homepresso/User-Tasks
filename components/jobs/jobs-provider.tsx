@@ -45,6 +45,8 @@ export interface StartJobOptions {
   /** No "working on it" toast (the page already says so); the completion popup still shows. */
   silentStart?: boolean
   input?: StartJobInput['input']
+  /** Data imports: a file already uploaded straight to storage (instead of `input`). */
+  uploadToken?: string
   /** Run in another workspace the user belongs to. */
   tenantId?: string | null
 }
@@ -86,7 +88,7 @@ const JobsContext = createContext<JobsApi | null>(null)
 /** Without the provider (tests, pages outside the dashboard): start + wait by polling, no UI. */
 const fallbackApi: JobsApi = {
   async start(kind, params, options = {}) {
-    const result = await startJobAction({ kind, params, input: options.input, tenantId: options.tenantId })
+    const result = await startJobAction({ kind, params, input: options.input, uploadToken: options.uploadToken, tenantId: options.tenantId })
     if (!result.ok) throw new Error(result.error)
     return result.data
   },
@@ -246,7 +248,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const start = useCallback<JobsApi['start']>(async (kind, params, options = {}) => {
-    const result = await startJobAction({ kind, params, input: options.input, tenantId: options.tenantId })
+    const result = await startJobAction({ kind, params, input: options.input, uploadToken: options.uploadToken, tenantId: options.tenantId })
     if (!result.ok) {
       if (!options.quiet) notify({ tone: 'error', title: 'Could not start', body: result.error })
       throw new Error(result.error)

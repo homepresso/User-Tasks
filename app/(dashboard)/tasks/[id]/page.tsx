@@ -489,10 +489,14 @@ function TaskDetailContent({
           )}
         </TaskTabs>
         )}
-        {/* Phones: the outcome actions stay in reach in a bar at the foot of the page (TaskHeader portals them here). -bottom-6 cancels the shell's 1.5rem of padding above the tab bar, so the bar sits flush on it. */}
+        {/* Phones: the outcome actions stay in reach in a bar pinned just above the tab bar (TaskHeader portals
+            them here), however short or long the page is; the spacer keeps the end of the page clear of it. */}
+        <div aria-hidden className="h-20 md:hidden" data-task-mobile-actions-spacer />
         <div
           ref={setMobileBar}
-          className="sticky -bottom-6 z-20 -mx-4 mt-4 flex flex-nowrap items-center gap-2 overflow-x-auto border-t border-border bg-panel px-4 py-2 shadow-elev-1 [scrollbar-width:none] empty:hidden md:hidden [&>*]:shrink-0"
+          role="toolbar"
+          aria-label="Task actions"
+          className="fixed inset-x-0 bottom-[calc(var(--ds-tabbar-h)+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 border-t border-border bg-panel/95 px-4 py-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] shadow-elev-2 backdrop-blur-sm empty:hidden md:hidden"
           data-task-mobile-actions
           data-agent-bar=""
         />

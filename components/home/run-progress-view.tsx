@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import Link from "next/link"
 import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
-import { ExternalLink, Eye, X } from "lucide-react"
+import { ExternalLink, Eye, GitBranch, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -17,9 +17,10 @@ import { serverRead } from "@/lib/server-read"
 import { overlayFromSafe } from "@/lib/home/progress"
 import type { SummaryLookups } from "@/lib/workflow-utils"
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow-schema"
-import { FollowButton, HOME_QUERY_KEY, ProgressPill, When } from "./shared"
+import { FollowButton, HOME_QUERY_KEY, ProgressPill, stagePeopleLabel, When } from "./shared"
 import { SubmissionDialog } from "./submission-dialog"
 import { TimelineButton } from "@/components/timeline/timeline-sheet"
+import { useIsMobileNow } from "@/hooks/use-mobile"
 import { RunStepTasks, RunTaskOpenLink, RunTaskSteps, RunWaitingChip, runStepBadges } from "@/components/automations/run-task-links"
 
 const RuntimeCanvas = dynamic(() => import("@/components/automations/runtime-canvas").then((m) => m.RuntimeCanvas), {
@@ -36,6 +37,9 @@ const NO_LOOKUPS: SummaryLookups = {}
  * form values — the read (home.runProgress) never sends them.
  */
 export function RunProgressView({ runId }: { runId: string }) {
+  // Phones: where it is now and the steps so far come first; the diagram (pan / zoom) is one tap away.
+  const mobile = useIsMobileNow()
+  const [diagramOpen, setDiagramOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [viewing, setViewing] = useState(false)
   const { data, isPending, error } = useQuery({
@@ -63,49 +67,7 @@ export function RunProgressView({ runId }: { runId: string }) {
   const selectedName = selected ? data.flow.nodes.find((n) => n.id === selected)?.label : null
   const selectedStatus = selected ? overlay?.nodes[selected]?.status : null
 
-  return (
-    <div className="space-y-4" data-run-progress={runId}>
-      <PageHeader
-        className="mb-0"
-        breadcrumbs={[{ label: "Home", href: "/home" }, { label: data.process.name }]}
-        title={data.process.name}
-        badge={<ProgressPill status={data.run.status} />}
-        description={<span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span data-progress-label className="text-fg">{data.run.status_label}</span>
-          <span>· started <When at={data.run.started_at} /></span>
-          <span>· updated <When at={data.run.updated_at} /></span>
-          {data.submission && <span>· started by your submission of <span className="font-medium text-fg">{data.submission.form_name}</span> · <When at={data.submission.submitted_at} /></span>}
-        </span>}
-        actions={<>
-          {data.submission && <Button size="sm" variant="ghost" leadingIcon={<Eye />} onClick={() => setViewing(true)}>View submission</Button>}
-          <TimelineButton target={{ runId }} />
-          <FollowButton runId={runId} following={data.following} />
-          {data.can_view_full && (
-            <Button size="sm" variant="secondary" asChild><Link href={`/automations/runs/${runId}`}><ExternalLink className="size-3.5" aria-hidden /> Full run view</Link></Button>
-          )}
-        </>}
-      />
-      {waiting.length > 0 && <RunWaitingChip tasks={waiting} />}
-      {data.stages.length > 0 && (
-        <Card padding="md">
-          <ul className="grid gap-2 sm:grid-cols-2" data-current-stages>
-            {data.stages.map((s, i) => (
-              <li key={`${s.node_id}-${i}`} className="rounded-md bg-subtle px-3 py-2 text-ui">
-                <p className="flex items-center gap-2 font-medium text-fg">
-                  <span className="min-w-0 flex-1 truncate">Now: {s.name}</span>
-                  {waiting.filter((t) => t.node_id === s.node_id).map((t) => <RunTaskOpenLink key={t.id} task={t} showWaitingText={false} />)}
-                </p>
-                <p className="text-xs text-fg-muted">
-                  With {s.assignees.length ? s.assignees.map((a) => a.name).join(", ") : s.team ? `the ${s.team} team` : "no one (an automatic step)"}
-                  {s.since ? <> · since <When at={s.since} /></> : null}
-                  {s.due_date ? <> · due <When at={s.due_date} /></> : null}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
+  const diagram = (
       <div className="relative">
         <RuntimeCanvas
           nodes={data.flow.nodes as unknown as WorkflowNode[]}
@@ -142,7 +104,9 @@ export function RunProgressView({ runId }: { runId: string }) {
           </div>
         )}
       </div>
-
+  )
+  const steps = (
+    <>
       {tasks.length > 0 ? (
         <Card padding="md">
           <h2 className="mb-2 text-base font-semibold text-fg">Steps so far</h2>
@@ -164,6 +128,59 @@ export function RunProgressView({ runId }: { runId: string }) {
           </ol>
         </Card>
       )}
+    </>
+  )
+
+  return (
+    <div className="space-y-4" data-run-progress={runId}>
+      <PageHeader
+        className="mb-0"
+        breadcrumbs={[{ label: "Home", href: "/home" }, { label: data.process.name }]}
+        title={data.process.name}
+        badge={<ProgressPill status={data.run.status} />}
+        description={<span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span data-progress-label className="text-fg">{data.run.status_label}</span>
+          <span>· started <When at={data.run.started_at} /></span>
+          <span>· updated <When at={data.run.updated_at} /></span>
+          {data.submission && <span>· started by your submission of <span className="font-medium text-fg">{data.submission.form_name}</span> · <When at={data.submission.submitted_at} /></span>}
+        </span>}
+        actions={<>
+          {data.submission && <Button size="sm" variant="ghost" leadingIcon={<Eye />} onClick={() => setViewing(true)}>View submission</Button>}
+          <TimelineButton target={{ runId }} />
+          <FollowButton runId={runId} following={data.following} />
+          {data.can_view_full && (
+            <Button size="sm" variant="secondary" asChild><Link href={`/automations/runs/${runId}`}><ExternalLink className="size-3.5" aria-hidden /> Full run view</Link></Button>
+          )}
+        </>}
+      />
+      {waiting.length > 0 && <RunWaitingChip tasks={waiting} />}
+      {data.stages.length > 0 && (
+        <Card padding="md">
+          <ul className="grid gap-2 sm:grid-cols-2" data-current-stages>
+            {data.stages.map((s, i) => (
+              <li key={`${s.node_id}-${i}`} className="rounded-md bg-subtle px-3 py-2 text-ui">
+                <p className="flex items-center gap-2 font-medium text-fg">
+                  <span className="min-w-0 flex-1 truncate">Now: {s.name}</span>
+                  {waiting.filter((t) => t.node_id === s.node_id).map((t) => <RunTaskOpenLink key={t.id} task={t} showWaitingText={false} />)}
+                </p>
+                <p className="text-xs text-fg-muted">
+                  With {s.assignees.length ? stagePeopleLabel(s) : s.team ? `the ${s.team} team` : "no one (an automatic step)"}
+                  {s.since ? <> · since <When at={s.since} /></> : null}
+                  {s.due_date ? <> · due <When at={s.due_date} /></> : null}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {!mobile && diagram}
+      {steps}
+      {mobile && (diagramOpen ? diagram : (
+        <Button variant="secondary" className="w-full" leadingIcon={<GitBranch />} onClick={() => setDiagramOpen(true)} data-progress-show-diagram>
+          Show the process diagram
+        </Button>
+      ))}
       {data.submission && (
         <SubmissionDialog submission={viewing ? { id: data.submission.id, form_id: data.submission.form_id, form_name: data.submission.form_name } : null} onClose={() => setViewing(false)} />
       )}

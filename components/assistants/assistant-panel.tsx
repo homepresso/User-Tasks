@@ -379,7 +379,7 @@ function Item({ item, busy, dirty, latest = false }: { item: ChatItem; busy: boo
       return (
         <div className="flex items-center gap-2 rounded-lg border border-success bg-panel px-3 py-2 text-xs" data-assistant-item="changed">
           <CheckCheck className="size-4 shrink-0 text-success" aria-hidden="true" />
-          <span className="min-w-0 flex-1">{item.action === 'created' ? 'Created' : item.action === 'deleted' ? 'Deleted' : 'Updated'} <span className="font-medium">{item.title}</span>{item.itemKind === 'workflow' ? ' (draft)' : ''}</span>
+          <span className="min-w-0 flex-1">{item.itemKind === 'workflow_run' ? 'Started' : item.itemKind === 'workflow_published' ? (item.action === 'created' ? 'Created and published' : 'Published') : item.action === 'created' ? 'Created' : item.action === 'deleted' ? 'Deleted' : 'Updated'} <span className="font-medium">{item.title}</span>{item.itemKind === 'workflow' ? ' (draft)' : ''}</span>
           {item.rerun && <Button size="sm" variant="secondary" onClick={() => requestRerunTest(item.rerun!)} data-testid="agent-rerun-test">Re-run test</Button>}
           {item.href && <Link href={item.href} className="inline-flex shrink-0 items-center gap-1 font-medium text-primary-text underline-offset-2 hover:underline" data-testid="assistant-changed-link">Open <ExternalLink className="size-3" aria-hidden="true" /></Link>}
         </div>

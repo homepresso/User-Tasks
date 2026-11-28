@@ -9,6 +9,7 @@ import type { DirectoryGroupRef, DirectorySourceHandler, DirectorySourceSnapshot
 import type { DirectorySourceContribution } from '@/lib/extensions/manifest'
 import { getExtensionManifest, getExtensionManifests } from '@/lib/extensions/registry'
 import { DIRECTORY_SOURCE_KINDS, originForExtensionSource, type DirectorySourceKind, type TeamOrigin } from '@/lib/teams/origin'
+import { keysetAll } from '@/lib/jobs/keyset-pages'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- service-role rows are untyped */
 
@@ -399,18 +400,20 @@ export async function applySnapshot(
     entries_pending: 0, entries_linked: 0, entries_inactive: 0,
   }
 
-  const { data: linkRows, error: linkError } = await (db as any).from('directory_links')
-    .select('id, object_type, external_id, local_id, display_name').eq('tenant_id', tenantId).eq('provider', sourceId)
-  if (linkError) throw new Error(linkError.message)
+  // Every link and entry (keyset pages): one select stops at the data API's 1,000 rows.
+  const linkRows = await keysetAll<LinkRow>(() => (db as any).from('directory_links')
+    .select('id, object_type, external_id, local_id, display_name').eq('tenant_id', tenantId).eq('provider', sourceId))
   const userLinks = new Map<string, LinkRow>()
   const groupLinks = new Map<string, LinkRow>()
   for (const row of (linkRows ?? []) as LinkRow[]) (row.object_type === 'group' ? groupLinks : userLinks).set(row.external_id, row)
 
-  const { data: entryRows, error: entryError } = await (db as any).from('directory_entries')
-    .select('id, external_id, local_user_id, granted_access, active').eq('tenant_id', tenantId).eq('source', sourceId)
-  if (entryError) {
-    if (migrationMissing(entryError)) throw new Error(`Directory sources need the database migration ${MIGRATION}`)
-    throw new Error(entryError.message)
+  let entryRows: any[]
+  try {
+    entryRows = await keysetAll<any>(() => (db as any).from('directory_entries')
+      .select('id, external_id, local_user_id, granted_access, active').eq('tenant_id', tenantId).eq('source', sourceId))
+  } catch (entryError) {
+    if (migrationMissing(entryError as { message?: string })) throw new Error(`Directory sources need the database migration ${MIGRATION}`)
+    throw entryError
   }
   const entries = new Map<string, { id: string; external_id: string; local_user_id: string | null; granted_access: boolean; active: boolean }>()
   for (const row of (entryRows ?? []) as any[]) entries.set(String(row.external_id), row)
@@ -628,7 +631,7 @@ async function tagSourceTeams(db: SupabaseClient, tenantId: string, teams: Map<s
 
 /** Make a source team's members exactly `desired` (source teams are read-only, so every member is the source's). */
 async function reconcileTeam(db: SupabaseClient, teamId: string, desired: Set<string>): Promise<{ added: number; removed: number }> {
-  const { data: rows } = await (db as any).from('user_teams').select('user_id').eq('team_id', teamId)
+  const rows = await keysetAll<{ id: string; user_id: string }>(() => (db as any).from('user_teams').select('id, user_id').eq('team_id', teamId))
   const current = new Set(((rows ?? []) as any[]).map((r) => String(r.user_id)))
   let added = 0
   let removed = 0
@@ -670,7 +673,7 @@ async function nestedMembers(db: SupabaseClient, tenantId: string, ref: SourceGr
     }
   }
   if (!link) return null
-  const { data: members } = await (db as any).from('user_teams').select('user_id').eq('team_id', link.local_id)
+  const members = await keysetAll<{ id: string; user_id: string }>(() => (db as any).from('user_teams').select('id, user_id').eq('team_id', link.local_id))
   return [...new Set(((members ?? []) as any[]).map((m) => String(m.user_id)))]
 }
 
@@ -732,10 +735,11 @@ export interface ClaimResult {
  * provisioning role, unless they already belong), the directory link, and
  * the teams of the source groups they are in. Best effort per entry.
  */
-export async function claimDirectoryEntries(db: SupabaseClient, input: { userId: string; keys: string[] }): Promise<ClaimResult> {
+export async function claimDirectoryEntries(db: SupabaseClient, input: { userId: string; keys: string[]; /** Claim only this workspace's entries (the keys are vouched for by that workspace alone). */ tenantId?: string }): Promise<ClaimResult> {
   const result: ClaimResult = { tenants: [], refused: 0 }
   for (const { entry, source } of await pendingEntries(db, input.keys)) {
     const tenantId = String(entry.tenant_id)
+    if (input.tenantId && tenantId !== input.tenantId) continue
     try {
       const { data: membership } = await (db as any).from('user_memberships').select('user_id, is_active')
         .eq('tenant_id', tenantId).eq('user_id', input.userId).maybeSingle()

@@ -34,6 +34,12 @@ import { findLocalUserByEmail, grantDirectoryAccess, provisionDirectoryUser, res
  * IP and per workspace + name.
  */
 
+/** Is this workspace the account's home (users.tenant_id)? */
+async function accountBelongsToTenant(db: unknown, userId: string, tenantId: string): Promise<boolean> {
+  const { data } = await (db as any).from('users').select('id').eq('id', userId).eq('tenant_id', tenantId).is('deleted_at', null).maybeSingle()
+  return Boolean(data?.id)
+}
+
 export type LdapLoginResult =
   | { status: 'not_applicable' }
   | { status: 'signed_in'; userId: string }
@@ -107,6 +113,23 @@ export async function tryLdapLogin(
   const roleId = await resolveProvisionRoleId(db, tenantId)
   if (!userId && entry.email) {
     userId = (await findLocalUserByEmail(db, entry.email))?.id ?? null
+  }
+  // A workspace's directory only speaks for accounts that belong to that
+  // workspace (users.tenant_id: created by its directory, its invitation or
+  // its sign-up). Links and email matches are workspace-controlled data (the
+  // directory's mail attribute, directory_links), so without this check a
+  // workspace admin could point bind login at their own server and sign in
+  // as any account of the instance by its email address.
+  if (userId && !(await accountBelongsToTenant(db, userId, tenantId))) {
+    await writeAudit({
+      supabase: db, tenantId, actorId: null,
+      objectType: 'directory_sync', objectId: connection.id,
+      action: 'login', summary: `LDAP sign-in refused for ${entry.email ?? name}: the account belongs to another organisation`,
+      metadata: { provider: 'ldap', ip: ctx.ip ?? null, refused: true },
+    }).catch(() => undefined)
+    return { status: 'failed', code: 'sso_failed', message: 'This account belongs to another organisation. Sign in there (or with your UserTasks password) and switch organisation.' }
+  }
+  if (!link?.local_id && entry.email) {
     // A pending entry of an extension directory source (lib/directory-sync/sources.ts) counts as an invitation.
     if (!userId && (connection.autoProvision || await import('./sources').then((m) => m.hasPendingDirectoryEntry(db, [entry.email as string])).catch(() => false))) {
       userId = await provisionDirectoryUser(db, tenantId, 'ldap', { email: entry.email, displayName: entry.displayName }, roleId)
@@ -124,7 +147,8 @@ export async function tryLdapLogin(
   await grantDirectoryAccess(db, tenantId, userId, roleId)
   if (entry.email) {
     const claimUserId = userId
-    await import('./sources').then((m) => m.claimDirectoryEntries(db, { userId: claimUserId, keys: [entry.email as string] })).catch((error) => {
+    // Only this workspace's pending entries: the address is vouched for by this workspace's directory alone.
+    await import('./sources').then((m) => m.claimDirectoryEntries(db, { userId: claimUserId, keys: [entry.email as string], tenantId })).catch((error) => {
       console.warn('[ldap-login] claiming directory entries failed:', (error as Error)?.message ?? error)
     })
   }

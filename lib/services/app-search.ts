@@ -203,7 +203,7 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
         const list = data ? [{ id: String(data.id), name: personName(data), hint: data.email ?? null, avatar: data.avatar_url ?? null }] : []
         return localPage(list, { q, ids, offset, limit })
       }
-      let query = db.from('user_memberships').select('user_id, user:users!inner(id, display_name, email, avatar_url)').eq('tenant_id', t).eq('is_active', true).order('user_id')
+      let query = db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey!inner(id, display_name, email, avatar_url)').eq('tenant_id', t).eq('is_active', true).order('user_id')
       if (ids) query = query.in('user_id', uuidIds)
       else if (q) query = query.or(`display_name.ilike.${like(q).replace(/[,()]/g, ' ')},email.ilike.${like(q).replace(/[,()]/g, ' ')}`, { referencedTable: 'user' })
       if (!ids) query = query.range(offset, offset + limit)

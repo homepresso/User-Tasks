@@ -160,7 +160,7 @@ export async function runConnectorTemplate(opts: RunTemplateOptions): Promise<Ru
   vi.stubGlobal('fetch', fetchMock)
   try {
     const { executeReference } = await import('@/lib/reference-executor')
-    const result = await executeReference({ supabase, referenceId: 'ref-1', inputValues: opts.inputs ?? {}, timeout: 5_000 })
+    const result = await executeReference({ supabase, referenceId: 'ref-1', inputValues: opts.inputs ?? {}, timeout: 5_000, expectedTenantId: TEST_TENANT })
     const providerCalls = requests.filter((r) => !(r.method === 'POST' && isTokenEndpoint(r.url)))
     return { requests, call: providerCalls[providerCalls.length - 1], result }
   } finally {

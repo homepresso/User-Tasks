@@ -6,6 +6,7 @@
  * (lib/services/task-follows.ts) so every tab shows the same row shape.
  */
 
+import { boundedAssigneeRows } from './task-assignee-rows'
 import { htmlToPlainText } from '@/lib/html-sanitize'
 import type { AnySupabaseClient } from './context'
 
@@ -66,9 +67,8 @@ export async function enrichTrackerTasks(db: AnySupabaseClient, tasks: any[], te
       .in('task_id', taskIds)
       .order('created_at', { ascending: false })
       .limit(Math.max(taskIds.length * 4, 20)),
-    q.from('task_assignees')
-      .select('id, task_id, user_id, role, acceptance_status, accepted_at, user:users(id, display_name, email)')
-      .in('task_id', taskIds),
+    // Bounded per task (a task given to everyone has thousands of rows); totals below.
+    boundedAssigneeRows(q, { taskIds, columns: 'id, task_id, user_id, role, acceptance_status, accepted_at, user:users(id, display_name, email)' }),
   ])
 
   const activityByTask: Record<string, any[]> = {}
@@ -78,7 +78,7 @@ export async function enrichTrackerTasks(db: AnySupabaseClient, tasks: any[], te
   }
 
   const collaboratorByTask: Record<string, any[]> = {}
-  for (const row of collaboratorResult.data ?? []) {
+  for (const row of collaboratorResult.rows) {
     (collaboratorByTask[row.task_id] ??= []).push(row)
   }
 
@@ -139,6 +139,8 @@ export async function enrichTrackerTasks(db: AnySupabaseClient, tasks: any[], te
       subtasks: subs,
       recent_activity: activityByTask[task.id] ?? [],
       collaborators,
+      // People on it in total, when `collaborators` lists only some.
+      ...((collaboratorResult.totals.get(task.id) ?? 0) > collaborators.length ? { collaborator_total: collaboratorResult.totals.get(task.id) } : {}),
       acceptance_summary: acceptanceSummary,
       assignee_rank: assigneeRankMap[task.id] ?? null,
       subtask_count: subs.length,

@@ -190,7 +190,7 @@ export function AutocompleteSelect({
                   disabled={option.disabled}
                   onMouseEnter={() => setHighlight(index)}
                   onClick={() => pick(option)}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs disabled:opacity-40"
+                  className="flex min-h-[var(--ds-touch-min)] w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs disabled:opacity-40 [@media(pointer:coarse)]:text-sm"
                   style={{
                     backgroundColor: index === highlight ? 'var(--theme-primary-light)' : 'transparent',
                     color: 'var(--theme-card-text)',

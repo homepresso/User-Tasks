@@ -5,6 +5,7 @@ import {
   EVENT_STREAM_PURGE_MAX_BATCHES,
   eventStreamRetentionHours,
 } from '@/lib/log-export/retention'
+import { keysetAll } from './keyset-pages'
 
 /**
  * Cleanup expired observability logs based on per-tenant retention policy.
@@ -48,12 +49,26 @@ function queueRetentionDays(): number {
 const QUEUE_PURGE_BATCH = 5000
 const QUEUE_PURGE_MAX_BATCHES = 200
 
-export async function cleanupExpiredLogs(options: { supabase?: SupabaseClient } = {}) {
-  const supabase = options.supabase ?? createServiceClient()
+/**
+ * Workspaces purged at the same time, each one statement at a time: at most
+ * this many database requests in flight (the self-hosted pool is 10
+ * connections by default, shared with the web requests).
+ */
+const TENANT_CONCURRENCY = 4
+/** Stop starting workspaces this long before the deadline. */
+const DEADLINE_MARGIN_MS = 3_000
 
-  const { data: tenants } = await supabase
-    .from('tenants')
-    .select('id, log_retention_days, agent_run_retention_days, settings')
+/**
+ * `deadline` (epoch ms): when the caller stops waiting (the scheduler tick's
+ * job deadline; a serverless function is killed soon after). The
+ * instance-wide purges run first and the per-workspace purges last, stopping
+ * at the deadline; the workspace the pass starts from rotates daily, so a
+ * pass that runs out of time does not leave the same workspaces unpurged
+ * every day.
+ */
+export async function cleanupExpiredLogs(options: { supabase?: SupabaseClient; deadline?: number } = {}) {
+  const supabase = options.supabase ?? createServiceClient()
+  const outOfTime = () => options.deadline !== undefined && Date.now() >= options.deadline - DEADLINE_MARGIN_MS
 
   // Timestamp column each log table is aged by.
   const tables = [
@@ -112,21 +127,6 @@ export async function cleanupExpiredLogs(options: { supabase?: SupabaseClient } 
     } catch (err) {
       console.warn(`[cleanup-logs] event_stream failed for tenant ${tenantId}:`, err)
     }
-  }
-
-  for (const tenant of tenants ?? []) {
-    const retentionDays = (tenant as any).log_retention_days ?? 365
-    const cutoffIso = daysAgoIso(retentionDays)
-
-    for (const [table, column] of tables) {
-      await purge(table, tenant.id, cutoffIso, column)
-    }
-
-    // agent_runs — per-tenant retention (default 90 when null).
-    const agentRunRetentionDays = (tenant as any).agent_run_retention_days ?? 90
-    await purge('agent_runs', tenant.id, daysAgoIso(agentRunRetentionDays))
-
-    await purgeEventStream(tenant.id, tenant.settings)
   }
 
   // Finished workflow_queue / agent_queue rows, all tenants, in batches.
@@ -237,8 +237,47 @@ export async function cleanupExpiredLogs(options: { supabase?: SupabaseClient } 
     console.warn('[cleanup-logs] oauth purge failed:', err)
   }
 
+  // Per-workspace purges, last (see `deadline` above). Every workspace is
+  // read, in id keyset pages: one unpaged select was cut at the data API's
+  // 1,000 rows, so workspaces past the cut were never purged.
+  type TenantRow = { id: string; log_retention_days?: number | null; agent_run_retention_days?: number | null; settings?: unknown }
+  let tenants: TenantRow[] = []
+  try {
+    tenants = await keysetAll<TenantRow>(() => supabase
+      .from('tenants')
+      .select('id, log_retention_days, agent_run_retention_days, settings'), 1000)
+  } catch (err) {
+    console.warn('[cleanup-logs] could not list workspaces:', err)
+  }
+  // Start from a different workspace each day (golden-ratio stride over the id order).
+  const day = Math.floor(Date.now() / 86_400_000)
+  const offset = tenants.length ? Math.floor(((day * 0.6180339887) % 1) * tenants.length) : 0
+  const ordered = [...tenants.slice(offset), ...tenants.slice(0, offset)]
+
+  const purgeTenant = async (tenant: TenantRow) => {
+    const cutoffIso = daysAgoIso(tenant.log_retention_days ?? 365)
+    for (const [table, column] of tables) await purge(table, tenant.id, cutoffIso, column)
+    // agent_runs — per-tenant retention (default 90 when null).
+    await purge('agent_runs', tenant.id, daysAgoIso(tenant.agent_run_retention_days ?? 90))
+    await purgeEventStream(tenant.id, tenant.settings)
+  }
+
+  let tenantsDone = 0
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(TENANT_CONCURRENCY, ordered.length) }, async () => {
+    while (next < ordered.length && !outOfTime()) {
+      const tenant = ordered[next++]
+      await purgeTenant(tenant)
+      tenantsDone++
+    }
+  }))
+  if (tenantsDone < ordered.length) {
+    console.warn(`[cleanup-logs] out of time: ${tenantsDone} of ${ordered.length} workspaces purged this pass (the rest are first in line on later days)`)
+  }
+
   return {
     cleaned: totals,
     total: Object.values(totals).reduce((s, c) => s + c, 0),
+    workspaces: { total: ordered.length, purged: tenantsDone },
   }
 }

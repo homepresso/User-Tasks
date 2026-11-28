@@ -43,10 +43,10 @@ async function finish(
     await startBuiltinSession(user.id, method, ctx)
     if (result.org) {
       const outcome = await applyOrgOnSignIn(user, result.org)
-      if (outcome === 'no_invite') {
+      if (outcome === 'no_invite' || outcome === 'invite_link_required') {
         return result.flow?.fallback === 'return'
-          ? withSsoError(sanitizeRedirect(result.redirect), 'no_invite')
-          : `/login?error=no_invite&org=${encodeURIComponent(result.org)}`
+          ? withSsoError(sanitizeRedirect(result.redirect), outcome)
+          : `/login?error=${outcome}&org=${encodeURIComponent(result.org)}`
       }
     }
     await touchUserLastSeen(user.id).catch(() => undefined)
@@ -79,16 +79,22 @@ async function failure(error: unknown, idpId: string, origin: string): Promise<s
   return `/login?error=${code}`
 }
 
+/** The SSO flow-binding cookie's value (OIDC and SAML), cleared as it is read: one round trip each. */
+async function takeBindingCookie(): Promise<string | null> {
+  const store = await cookies()
+  const binding = SSO_FLOW_COOKIE_NAMES.map((n) => store.get(n)?.value).find(Boolean) ?? null
+  for (const name of SSO_FLOW_COOKIE_NAMES) {
+    // Cleared with SameSite=None when Secure, so a frame flow's cookie (set None) goes too.
+    if (store.get(name)) store.set(name, '', { ...ssoFlowCookieOptions(true, 0), secure: name.startsWith('__Host-') || authCookieOptions().secure })
+  }
+  return binding
+}
+
 export async function completeOidcCallback(idpId: string, request: Request, ctx: AuthRequestContext): Promise<string> {
   try {
     const idp = await getSsoProvider(idpId)
     if (!idp || idp.type !== 'oidc') throw new AuthError('not_supported', `Unknown OIDC provider "${idpId}"`)
-    const store = await cookies()
-    const binding = SSO_FLOW_COOKIE_NAMES.map((n) => store.get(n)?.value).find(Boolean) ?? null
-    for (const name of SSO_FLOW_COOKIE_NAMES) {
-      // Cleared with SameSite=None when Secure, so a frame flow's cookie (set None) goes too.
-      if (store.get(name)) store.set(name, '', { ...ssoFlowCookieOptions(true, 0), secure: name.startsWith('__Host-') || authCookieOptions().secure })
-    }
+    const binding = await takeBindingCookie()
     const params = new URL(request.url).searchParams
     const result = await finishOidc(idp, {
       state: params.get('state'),
@@ -113,7 +119,10 @@ export async function completeSamlResponse(
   try {
     const idp = await getSsoProvider(idpId)
     if (!idp || idp.type !== 'saml') throw new AuthError('not_supported', `Unknown SAML provider "${idpId}"`)
-    const result = await finishSaml(idp, body, ssoOrigin(request))
+    // Read on the ACS's same-site GET leg (app/auth/saml/[idp]/acs): the IdP's
+    // cross-site POST carries no SameSite=Lax cookie.
+    const binding = await takeBindingCookie()
+    const result = await finishSaml(idp, { SAMLResponse: body.SAMLResponse, RelayState: body.RelayState, binding }, ssoOrigin(request))
     return await finish(result, `saml:${idp.id}`, ctx)
   } catch (error) {
     return failure(error, idpId, ssoOrigin(request))

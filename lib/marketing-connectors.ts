@@ -18,6 +18,7 @@ const GROUPS: Array<{ id: string; title: string; note: string; keys: string[] }>
   { id: 'messaging', title: 'Email and messaging', note: 'Notify people where they already work.', keys: ['gmail', 'exchange_online', 'sendgrid', 'slack', 'ms_teams', 'twilio'] },
   { id: 'esign', title: 'E-signature', note: 'Send documents or templates for signature, wait for the signature and keep the signed PDF — the same actions for every provider.', keys: ['docusign', 'adobe_sign', 'dropbox_sign', 'pandadoc', 'signnow', 'boldsign'] },
   { id: 'productivity', title: 'Documents and automation', note: 'Shared documents, task lists and other automation tools.', keys: ['google_docs', 'google_tasks', 'n8n'] },
+  { id: 'devops', title: 'Developer and cloud operations', note: 'Repositories, pipelines and cloud resources, changed through approval workflows and agents.', keys: ['github', 'aws', 'azure', 'gcp'] },
   { id: 'payments', title: 'Payments and banking', note: 'Charge, pay out and reconcile.', keys: ['stripe', 'mercury'] },
 ]
 

@@ -1,13 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/cron-auth'
-import { AgentRunError, loadAgentForRun } from '@/lib/agents/prepare'
+import { AGENT_CAPS, AgentRunError, loadAgentForRun } from '@/lib/agents/prepare'
 import { reportAgentNotConfigured, resumeLinkedWorkflow, runAgent, type RunAgentOutcome } from '@/lib/agents/run'
 import { readWorkflowDataSummary, type WorkflowDataSummary } from '@/lib/agents/workflow-data'
 import type { AgentPausedContext, AgentWorkflowLink } from '@/lib/agents/approval'
 
 // Jobs stuck in 'processing' longer than this are presumed dead (worker killed
-// mid-run) and reset for retry.
-const STALE_PROCESSING_MS = 10 * 60 * 1000
+// mid-run) and reset for retry. Longer than the longest run allowed
+// (AGENT_CAPS.maxDurationMs, 15 min): at a fixed 10 minutes a run with a
+// longer time limit was handed to a second worker while the first was
+// still running it — the agent, and its tools, ran twice.
+export const STALE_PROCESSING_MS = AGENT_CAPS.maxDurationMs + 5 * 60 * 1000
 const MAX_ATTEMPTS = 3
 
 /** Queued agent runs one worker batch runs at the same time (AGENT_QUEUE_CONCURRENCY, 1–10, default 3). */

@@ -163,7 +163,9 @@ export function createS3StorageProvider(options: StorageOptions): StorageProvide
       const { sdk, client } = await connect()
       const { getSignedUrl } = await loadOptionalSdk('@aws-sdk/s3-request-presigner', () => import('@aws-sdk/s3-request-presigner'))
       const contentType = opts.contentType || 'application/octet-stream'
-      const url = await getSignedUrl(client, new sdk.PutObjectCommand({ ...where(bucket, key), ContentType: contentType }), {
+      // ContentLength is signed: a body of another size is refused by the store.
+      const length = Number.isSafeInteger(opts.contentLength) && Number(opts.contentLength) > 0 ? Number(opts.contentLength) : undefined
+      const url = await getSignedUrl(client, new sdk.PutObjectCommand({ ...where(bucket, key), ContentType: contentType, ...(length ? { ContentLength: length } : {}) }), {
         expiresIn: Math.max(1, Math.min(Math.floor(opts.ttlSeconds), 604800)),
       })
       return { url, method: 'PUT' as const, headers: { 'Content-Type': contentType } }

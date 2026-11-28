@@ -15,6 +15,16 @@ export const CONNECTOR_LOGO_SOURCES: Record<string, ConnectorLogoSource> = {
     sourceUrl: "https://aws.amazon.com/",
     sourceLabel: "AWS official site icon",
   },
+  azure: {
+    src: "https://azure.microsoft.com/favicon.ico",
+    sourceUrl: "https://azure.microsoft.com/",
+    sourceLabel: "Microsoft Azure official site icon",
+  },
+  aws: {
+    src: "https://a0.awsstatic.com/libra-css/images/site/fav/favicon.ico",
+    sourceUrl: "https://aws.amazon.com/",
+    sourceLabel: "AWS official site icon",
+  },
   azure_blob: {
     src: "https://azure.microsoft.com/favicon.ico",
     sourceUrl: "https://azure.microsoft.com/",
@@ -90,6 +100,11 @@ export const CONNECTOR_LOGO_SOURCES: Record<string, ConnectorLogoSource> = {
     sourceUrl: "https://firebase.google.com/",
     sourceLabel: "Firebase official site icon",
   },
+  gcp: {
+    src: "https://www.google.com/s2/favicons?domain=cloud.google.com&sz=64",
+    sourceUrl: "https://cloud.google.com/",
+    sourceLabel: "Google Cloud official site icon",
+  },
   gmail: {
     src: "https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico",
     sourceUrl: "https://www.google.com/gmail/about/",
@@ -124,6 +139,11 @@ export const CONNECTOR_LOGO_SOURCES: Record<string, ConnectorLogoSource> = {
     src: "https://x.ai/favicon.ico",
     sourceUrl: "https://x.ai/",
     sourceLabel: "xAI official site icon",
+  },
+  github: {
+    src: "https://github.githubassets.com/favicons/favicon.svg",
+    sourceUrl: "https://github.com/logos",
+    sourceLabel: "GitHub official site icon",
   },
   jira: {
     src: "https://wac-cdn.atlassian.com/assets/img/favicons/atlassian/favicon.png",

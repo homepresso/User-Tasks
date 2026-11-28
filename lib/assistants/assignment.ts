@@ -30,6 +30,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AssistantToolDef } from './engine'
 import { userTaskIsUnassigned } from '@/lib/workflow-wiring'
+import { assigneeTargetsOf, describeAssigneeTarget, joinList, mayResolveToSeveral, usesAssigneeList } from '@/lib/tasks/multi-assignee'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tool arguments and rows are JSON */
 
@@ -127,6 +128,12 @@ export function describeAssignee(config: Record<string, any>, names: AssigneeNam
   const c = config ?? {}
   const type = String(c.assignment_type ?? 'individual')
   if (userTaskIsUnassigned(c)) return 'nobody — it waits in the queue (unassigned)'
+  if (usesAssigneeList(c)) {
+    // Several assignees (lib/tasks/multi-assignee.ts).
+    const targets = assigneeTargetsOf(c)
+    const list = joinList(targets.map((t) => t.type === 'user' && t.id === meId ? 'you' : describeAssigneeTarget(t, { users: names.users, teams: names.teams })))
+    return mayResolveToSeveral(targets) ? `${list} (${c.assignees_mode === 'everyone' ? 'everyone gets it' : 'one person claims it'})` : list
+  }
   if (type === 'team') return `the team ${names.teams.get(String(c.team_id)) ?? String(c.team_id)}`
   if (type === 'aad_group') return `the directory group ${String(c.aad_group_name || c.aad_group_id)}`
   const variable = typeof c.assignee_variable === 'string' ? c.assignee_variable.trim() : ''

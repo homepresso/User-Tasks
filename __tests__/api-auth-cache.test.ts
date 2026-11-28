@@ -58,6 +58,12 @@ vi.mock('@supabase/supabase-js', () => ({
     rpc: async () => ({ data: null, error: null }),
   }),
 }))
+// API key writes from a session run with the service role (lib/services/api-keys,
+// migration 20270202100000): the same mocked client.
+vi.mock('@/lib/cron-auth', async (importOriginal) => {
+  const { createClient } = await import('@supabase/supabase-js')
+  return { ...(await importOriginal<object>()), createServiceClient: () => createClient('http://x', 'y') }
+})
 
 import { validateApiKey } from '@/lib/api-auth'
 import {

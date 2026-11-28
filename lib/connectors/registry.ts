@@ -43,6 +43,15 @@ export interface ConnectorField {
   defaultValue?: string
 }
 
+/**
+ * How much a call can change: 'read' only reads; 'write' creates or changes
+ * something recoverable; 'destructive' deletes, terminates, changes access
+ * (IAM, permissions, members) or writes secrets. Agents always ask a person
+ * before a destructive call, and MCP needs confirm: true for one
+ * (lib/connectors/reference-risk.ts).
+ */
+export type ReferenceRisk = 'read' | 'write' | 'destructive'
+
 export interface ReferenceTemplate {
   key: string
   name: string
@@ -59,6 +68,8 @@ export interface ReferenceTemplate {
   headers?: Record<string, string>
   inputs: { name: string; type: string; required: boolean; description: string; defaultValue?: string; location?: 'query' | 'path' | 'body' | 'header' }[]
   outputs: { name: string; type: string }[]
+  /** See ReferenceRisk. Unset: unknown (treated like any other reference). */
+  risk?: ReferenceRisk
 }
 
 export type ConnectorCategory = 'cloud' | 'communication' | 'ai' | 'payments' | 'productivity' | 'database'
@@ -119,6 +130,7 @@ import { stripeConnector } from './definitions/stripe'
 import { mercuryConnector } from './definitions/mercury'
 import { twilioConnector } from './definitions/twilio'
 import { awsS3Connector } from './definitions/aws-s3'
+import { awsConnector } from './definitions/aws'
 import { googleDriveConnector } from './definitions/google-drive'
 import { msTeamsConnector } from './definitions/ms-teams'
 import { salesforceConnector } from './definitions/salesforce'
@@ -158,6 +170,7 @@ import { togetherConnector } from './definitions/together'
 import { basetenConnector } from './definitions/baseten'
 import { perplexityConnector } from './definitions/perplexity'
 import { ollamaConnector } from './definitions/ollama'
+import { openaiCompatibleConnector } from './definitions/openai-compatible'
 import { azureOpenaiConnector } from './definitions/azure-openai'
 import { deepseekConnector } from './definitions/deepseek'
 import { firebaseConnector } from './definitions/firebase'
@@ -170,6 +183,9 @@ import { deepgramConnector } from './definitions/deepgram'
 import { assemblyaiConnector } from './definitions/assemblyai'
 import { elevenlabsConnector } from './definitions/elevenlabs'
 import { stabilityAiConnector } from './definitions/stability-ai'
+import { githubConnector } from './definitions/github'
+import { azureConnector } from './azure/definition'
+import { gcpConnector } from './definitions/gcp'
 
 export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   slackConnector,
@@ -186,6 +202,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   deepseekConnector,
   azureOpenaiConnector,
   ollamaConnector,
+  openaiCompatibleConnector,
   azureSpeechConnector,
   azureAiVisionConnector,
   azureDocumentIntelligenceConnector,
@@ -198,6 +215,7 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   mercuryConnector,
   twilioConnector,
   awsS3Connector,
+  awsConnector,
   azureBlobConnector,
   googleDriveConnector,
   sharepointConnector,
@@ -231,6 +249,9 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   onedriveConnector,
   n8nConnector,
   sapOdataConnector,
+  githubConnector,
+  azureConnector,
+  gcpConnector,
 ]
 
 /** A built-in connector, or one an extension in the build defines (`ext.<id>.<key>`). */

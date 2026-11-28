@@ -115,6 +115,19 @@ export function AssistantsSettings() {
     setRequestTokens(data.limits.max_request_tokens ? String(data.limits.max_request_tokens) : '')
   }, [data])
 
+  // Self-hosted model servers (Ollama, OpenAI-compatible): the models the server lists, as suggestions.
+  const chosenIntegration = data?.integrations.find((i) => i.id === integrationId)
+  const chosenKind = keySource === 'integration' ? (chosenIntegration ? agentProviderKind(chosenIntegration.type, null) : null) : provider
+  const savedOwnServer = keySource === 'key' && data?.key_source === 'key' && data?.provider === provider && Boolean(data?.base_url)
+  const discoverFor = (chosenKind === 'ollama' || chosenKind === 'other') && (keySource === 'integration' ? Boolean(chosenIntegration) : savedOwnServer)
+  const { data: serverModels } = useQuery({
+    queryKey: ['assistants-provider-models', keySource === 'integration' ? integrationId : `own:${data?.base_url ?? ''}`],
+    enabled: canManage && discoverFor,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: () => serverQuery('assistants.providerModels', keySource === 'integration' ? { integrationId } : {}),
+  })
+
   const roleOptions = useMemo(() => (roles as Array<{ id: string; name: string }>).map((r) => ({ value: r.id, label: r.name })), [roles])
   const userOptions = useMemo(() => (users as Array<{ id: string; display_name: string | null; email: string }>).map((u) => ({ value: u.id, label: u.display_name || u.email })), [users])
   const teamOptions = useMemo(() => (teams as Array<{ id: string; name: string }>).map((t) => ({ value: t.id, label: t.name })), [teams])
@@ -260,7 +273,7 @@ export function AssistantsSettings() {
                 <label htmlFor="assistants-base-url" className="block text-sm font-medium">Base URL {preset.baseUrl === 'optional' && <span className="font-normal" style={muted}>(optional)</span>}</label>
                 <Input id="assistants-base-url" data-testid="assistants-base-url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} disabled={disabled}
                   placeholder={preset.defaultBaseUrl ?? 'https://llm.example.com/v1'} autoComplete="off" spellCheck={false} />
-                <p className="text-xs" style={muted}>{preset.baseUrl === 'optional' ? 'Leave empty for the provider\'s own API; set it for a proxy or gateway.' : 'Where your server is reached. Servers on a private network need ALLOW_PRIVATE_EGRESS=true on self-hosted instances.'}</p>
+                <p className="text-xs" style={muted}>{preset.baseUrl === 'optional' ? 'Leave empty for the provider\'s own API; set it for a proxy or gateway.' : 'Where your server is reached, e.g. http://10.0.0.5:8000/v1. A self-hosted instance reaches a server on a private network only when it is allowed: EGRESS_PRIVATE_ALLOW=<host or address> (or ALLOW_PRIVATE_EGRESS=true), then restart. Save, then the server\'s models are suggested below.'}</p>
               </div>
             )}
           </>
@@ -270,8 +283,11 @@ export function AssistantsSettings() {
           <label htmlFor="assistants-model" className="block text-sm font-medium">Model</label>
           <Input id="assistants-model" data-testid="assistants-model" list="assistants-model-options" value={model} onChange={(e) => setModel(e.target.value)} disabled={disabled}
             placeholder={preset.defaultModel || 'model id'} className="max-w-72" autoComplete="off" spellCheck={false} />
-          <datalist id="assistants-model-options">{preset.models.map((m) => <option key={m} value={m} />)}</datalist>
-          <p className="text-xs" style={muted}>Any model id your key can use; it must support tool calling.{preset.defaultModel ? ` Empty uses ${preset.defaultModel}.` : ''}</p>
+          <datalist id="assistants-model-options">{Array.from(new Set([...(discoverFor ? serverModels?.models ?? [] : []), ...preset.models])).map((m) => <option key={m} value={m} />)}</datalist>
+          <p className="text-xs" style={muted}>Any model id your key can use; it must support tool calling.{preset.defaultModel ? ` Empty uses ${preset.defaultModel}.` : ''}{discoverFor && serverModels?.ok && serverModels.models.length ? ` The server lists ${serverModels.models.length} model${serverModels.models.length === 1 ? '' : 's'} (suggested).` : ''}</p>
+          {discoverFor && serverModels && !serverModels.ok && serverModels.message && (
+            <p className="text-xs" role="status" data-testid="assistants-model-discovery-error" style={{ color: 'var(--theme-danger)' }}>Couldn&apos;t list the server&apos;s models: {serverModels.message}</p>
+          )}
         </div>
 
         <ThinkingLevelSelect id="assistants-thinking-level" value={agent.thinking_level} onChange={(thinking_level) => patchAgent({ thinking_level })} disabled={disabled}

@@ -56,7 +56,7 @@ describe('optional packages', () => {
 
   it('install hints name the version, the rebuild, the Docker build arg and the docs page', () => {
     expect(optionalPackageInstallHint('snowflake-sdk')).toBe(
-      'install it with `npm install snowflake-sdk@^2.4.0`, then rebuild (`npm run build`) and restart '
+      'install it with `npm install snowflake-sdk@^2.4.3`, then rebuild (`npm run build`) and restart '
       + '(Docker: rebuild the image with --build-arg INCLUDE_OPTIONAL_DB_DRIVERS=true). See /docs/self-hosting/optional-drivers',
     )
     expect(optionalPackageInstallHint('@node-saml/node-saml')).toContain('Docker: rebuild the image from this repository')
@@ -66,7 +66,7 @@ describe('optional packages', () => {
   it('provider loaders turn a missing SDK into the hint', async () => {
     const missing = (pkg: string) => async () => { throw new Error(`Cannot find module '${pkg}'`) }
     await expect(loadOptionalSdk('@aws-sdk/client-s3', missing('@aws-sdk/client-s3')))
-      .rejects.toThrow('This storage provider needs the optional package @aws-sdk/client-s3: install it with `npm install @aws-sdk/client-s3@^3.1156.0`')
+      .rejects.toThrow('This storage provider needs the optional package @aws-sdk/client-s3: install it with `npm install @aws-sdk/client-s3@^3.1178.0`')
     await expect(loadSecretsSdk('@google-cloud/secret-manager', 'gcp_secret_manager', missing('@google-cloud/secret-manager')))
       .rejects.toThrow(/INCLUDE_PROVIDER_SDKS=true\)\. See \/docs\/self-hosting\/optional-drivers\.$/)
     await expect(loadKmsSdk('@aws-sdk/client-kms', 'aws_kms', missing('@aws-sdk/client-kms')))

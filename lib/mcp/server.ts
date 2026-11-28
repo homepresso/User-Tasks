@@ -31,6 +31,7 @@ import { registerTaskCompletionTools } from './tools/task-completion'
 import { registerQuerySettingsTools } from './tools/query-settings'
 import { registerFormSignInTools } from './tools/form-sign-in-page'
 import { registerWorkspaceSsoTools } from './tools/workspace-sso'
+import { registerWorkspaceDomainTools } from './tools/workspace-domains'
 import { registerDocumentOcrTools } from './tools/document-ocr'
 import { registerTagTools } from './tools/tags'
 import { registerConfigTools } from './tools/config'
@@ -100,6 +101,7 @@ const TOOL_REGISTRARS: Array<{ label: string; register: ToolRegistrar }> = [
   { label: 'task_completion', register: registerTaskCompletionTools },
   { label: 'form_sign_in_page', register: registerFormSignInTools },
   { label: 'workspace_sso', register: registerWorkspaceSsoTools },
+  { label: 'workspace_domains', register: registerWorkspaceDomainTools },
   { label: 'document_ocr', register: registerDocumentOcrTools },
   { label: 'query_settings', register: registerQuerySettingsTools },
   { label: 'tags', register: registerTagTools },

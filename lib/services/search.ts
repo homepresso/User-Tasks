@@ -24,6 +24,7 @@ import { rankByMatch } from '@/lib/search/rank'
 import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError, serviceRoleClient } from './_shared'
 import { authorizeFileDownload, fileAuthzBatch } from './form-files'
+import { filterVisibleTaskIds, hasTaskOversight } from '@/lib/task-authz'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- search rows */
 
@@ -40,6 +41,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const SEARCH_SECTIONS = [
   { key: 'forms', label: 'Forms' },
   { key: 'tasks', label: 'Tasks' },
+  { key: 'requests', label: 'My requests' },
   { key: 'workflows', label: 'Workflows' },
   { key: 'runs', label: 'Workflow runs' },
   { key: 'tables', label: 'Data tables' },
@@ -231,6 +233,16 @@ export async function globalSearch(ctx: ServiceContext, rawQuery: string, option
     }
     const status = keyword(TASK_STATUSES, lowerQ)
     const priority = keyword(TASK_PRIORITIES, lowerQ)
+    // Sessions read through RLS (tasks_select applies the task visibility rule). A user-bound API
+    // key / MCP call reads with the service role, so the same rule is applied here (task-authz
+    // TASK VISIBILITY); a credential with no person stays bounded by its permissions.
+    const filterVisible = ctx.authKind !== 'session' && Boolean(ctx.actorId) && !hasTaskOversight(ctx.permissions)
+    const visibleOnly = (load: (n: number) => any) => async (n: number) => {
+      const result = await load(n)
+      if (!filterVisible || result?.error || !Array.isArray(result?.data) || !result.data.length) return result
+      const visible = await filterVisibleTaskIds(db, { userId: ctx.actorId ?? null, permissions: ctx.permissions, taskIds: result.data.map((t: any) => String(t.id)) })
+      return { ...result, data: result.data.filter((t: any) => visible.has(String(t.id))) }
+    }
     const toHit = (t: any): SearchHit => ({
       kind: 'task', id: t.id, title: t.title,
       subtitle: join(TASK_STATUSES[t.status] ?? t.status, TASK_PRIORITIES[t.priority] ?? t.priority, t.assignee?.display_name),
@@ -241,12 +253,33 @@ export async function globalSearch(ctx: ServiceContext, rawQuery: string, option
     plans.push({
       key: 'tasks',
       loaders: [
-        ...(isId ? [{ load: () => db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).eq('id', q).is('deleted_at', null).limit(1), toHit }] : []),
-        { load: tasksBy('title'), toHit },
-        { load: tasksBy('description'), toHit },
-        ...(status ? [{ load: (n: number) => db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).is('deleted_at', null).eq('status', status).order('created_at', { ascending: false }).limit(n), toHit }] : []),
-        ...(priority ? [{ load: (n: number) => db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).is('deleted_at', null).eq('priority', priority).order('created_at', { ascending: false }).limit(n), toHit }] : []),
+        ...(isId ? [{ load: visibleOnly(() => db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).eq('id', q).is('deleted_at', null).limit(1)), toHit }] : []),
+        { load: visibleOnly(tasksBy('title')), toHit },
+        { load: visibleOnly(tasksBy('description')), toHit },
+        ...(status ? [{ load: visibleOnly((n: number) => db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).is('deleted_at', null).eq('status', status).order('created_at', { ascending: false }).limit(n)), toHit }] : []),
+        ...(priority ? [{ load: visibleOnly((n: number) => db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).is('deleted_at', null).eq('priority', priority).order('created_at', { ascending: false }).limit(n)), toHit }] : []),
       ],
+    })
+  }
+
+  /* My requests: processes I started (a form I submitted, a run I started), by title — the
+     process view's own rule (the starter may follow their run), scoped to me server-side. */
+  if (ctx.actorId && can('forms.submit')) {
+    const me = ctx.actorId
+    plans.push({
+      key: 'requests',
+      rank: false,
+      loaders: [{
+        load: async (n: number) => (await admin()).from('workflow_runs').select('id, title, status, started_at, workflow:workflows(name)')
+          .eq('tenant_id', tenantId).eq('started_by', me).ilike('title', pattern).order('started_at', { ascending: false }).limit(n),
+        toHit: (r: any): SearchHit => ({
+          kind: 'run', id: r.id,
+          title: r.title || `${r.workflow?.name ?? 'Process'} request`,
+          subtitle: join(r.workflow?.name, r.status),
+          meta: shortDate(r.started_at),
+          href: `/home/runs/${r.id}`,
+        }),
+      }],
     })
   }
 

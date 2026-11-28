@@ -55,6 +55,7 @@ import type { TableChangesSummary } from '@/lib/forms/table-changes'
 import { buildSubmissionMeta, submissionMetaFromRow, submissionReference, urlParamsOf, type SubmissionMeta, type SubmissionSurface } from '@/lib/forms/submission-meta'
 import { holdsNestedSignatures, mapNestedSignatures } from '@/lib/forms/signature-cells'
 import { customOutputSiblingKeys } from '@/lib/forms/custom-controls/output'
+import { chunked, keysetAll } from '@/lib/jobs/keyset-pages'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables are not in the generated Database types */
 
@@ -276,19 +277,33 @@ export function withAfterSubmitRules(button: FormButton, layout: unknown, values
  */
 export async function enqueueFormSubmittedWorkflows(db: AnySupabaseClient, tenantId: string, payload: Record<string, unknown>, via: 'form' | 'anonymous' = 'form'): Promise<number> {
   try {
-    const { data: workflows } = await (db as any).from('workflows')
-      .select('id, nodes, published_version_id').eq('tenant_id', tenantId).eq('is_active', true).eq('trigger_type', FORM_SUBMITTED_TRIGGER)
-    const rows = (workflows ?? []) as any[]
+    // Every active form-triggered workflow (ids only), then the nodes of just
+    // those whose deciding definition (published version, else the draft)
+    // names this form: the database filters on the trigger node. Before,
+    // each submission read every form-triggered workflow's draft AND
+    // published nodes in full (all of them, cut at 1,000) and filtered here.
+    const rows = await keysetAll<{ id: string; published_version_id: string | null }>(() => (db as any).from('workflows')
+      .select('id, published_version_id').eq('tenant_id', tenantId).eq('is_active', true).eq('trigger_type', FORM_SUBMITTED_TRIGGER))
     if (!rows.length) return 0
-    const versionIds = rows.map((w) => w.published_version_id).filter(Boolean)
+    // A JSON string: supabase-js sends an array value as a Postgres array literal, not JSON.
+    const naming = JSON.stringify([{ type: FORM_SUBMITTED_TRIGGER, config: { form_id: String(payload.form_id ?? '') } }])
+    const versionIds = rows.map((w) => w.published_version_id).filter((id): id is string => Boolean(id))
+    const draftIds = rows.filter((w) => !w.published_version_id).map((w) => w.id)
     const versionNodes = new Map<string, unknown>()
-    if (versionIds.length) {
-      const { data: versions } = await (db as any).from('workflow_versions').select('id, nodes').in('id', versionIds)
+    const draftNodes = new Map<string, unknown>()
+    for (const ids of chunked(versionIds)) {
+      const { data: versions, error } = await (db as any).from('workflow_versions').select('id, nodes').in('id', ids).contains('nodes', naming)
+      if (error) throw new Error(error.message)
       for (const v of (versions ?? []) as any[]) versionNodes.set(v.id, v.nodes)
+    }
+    for (const ids of chunked(draftIds)) {
+      const { data: drafts, error } = await (db as any).from('workflows').select('id, nodes').eq('tenant_id', tenantId).in('id', ids).contains('nodes', naming)
+      if (error) throw new Error(error.message)
+      for (const w of (drafts ?? []) as any[]) draftNodes.set(w.id, w.nodes)
     }
     const jobs: Array<{ workflow_id: string; trigger_type: string; trigger_data: Record<string, unknown> }> = []
     for (const wf of rows) {
-      const nodes = (wf.published_version_id && Array.isArray(versionNodes.get(wf.published_version_id)) ? versionNodes.get(wf.published_version_id) : wf.nodes) as any[]
+      const nodes = (wf.published_version_id ? versionNodes.get(wf.published_version_id) : draftNodes.get(wf.id)) as any[]
       const trigger = (Array.isArray(nodes) ? nodes : []).find((n) => n?.type === FORM_SUBMITTED_TRIGGER)
       if (!trigger) continue
       const config = readFormSubmittedConfig(trigger.config)

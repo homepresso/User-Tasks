@@ -167,6 +167,39 @@ describe('automations reads: queries', () => {
     expect(data.compareRun).toMatchObject({ id: 'r1' })
   })
 
+  it('process view: sibling runs are read without their trace and results; only the chosen comparison run carries them', async () => {
+    const memory = db()
+    // Three more completed siblings with large results; s2's duration is closest to r2's.
+    const r2 = memory.tables.workflow_runs.find((r: any) => r.id === 'r2')
+    Object.assign(r2, { status: 'completed', started_at: '2026-10-02T00:00:00Z', completed_at: '2026-10-02T00:10:00Z' })
+    for (const [sid, minutes] of [['s1', 1], ['s2', 11], ['s3', 45]] as const) {
+      memory.tables.workflow_runs.push({
+        id: sid, workflow_id: r2.workflow_id, tenant_id: r2.tenant_id, status: 'completed',
+        started_at: '2026-09-30T00:00:00Z', completed_at: `2026-09-30T00:${String(minutes).padStart(2, '0')}:00Z`,
+        execution_trace: [{ node_id: sid }], node_results: { big: 'x'.repeat(1000) },
+      })
+    }
+    const selects: Array<{ columns: string; limit?: number }> = []
+    const from = memory.from.bind(memory)
+    memory.from = (table: string) => {
+      const q: any = from(table)
+      if (table !== 'workflow_runs') return q
+      const select = q.select.bind(q)
+      const limit = q.limit.bind(q)
+      let entry: { columns: string; limit?: number } | null = null
+      q.select = (columns?: string, options?: unknown) => { entry = { columns: String(columns ?? '*') }; selects.push(entry); return select(columns, options) }
+      q.limit = (n: number) => { if (entry) entry.limit = n; return limit(n) }
+      return q
+    }
+    const r = await runUiRead(ctx(memory, [...VIEW, 'workflows.view_runs']), { name: 'automations.processView', args: { id: 'r2' } })
+    expect(r).toMatchObject({ ok: true })
+    const data = (r as any).data
+    expect(data.compareRun).toMatchObject({ id: 's2', node_results: { big: expect.any(String) } })
+    const siblingList = selects.filter((s) => s.limit === 25)
+    expect(siblingList).toHaveLength(1)
+    expect(siblingList[0].columns).not.toMatch(/node_results|execution_trace|\*/)
+  })
+
   it('queue (before the migration): newest items matched to runs, filtered here, Active by default', async () => {
     const memory = db()
     memory.rpc = vi.fn(async () => ({ data: null, error: { code: 'PGRST202', message: 'not found' } }))

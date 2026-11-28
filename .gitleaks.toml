@@ -13,6 +13,15 @@ useDefault = true
 description = "Test fixtures and placeholders that are not secrets"
 regexTarget = "match"
 regexes = [
+  # Cloud/GitHub connectors (verified 2026-11-28): AWS-format fake key id in an
+  # error-redaction test, a fake GCP access token in a test, AWS action keys
+  # (lower snake case, e.g. ec2_describe_volumes), the GitHub App private-key field's
+  # placeholder text and a GCP API enum value.
+  '''ASIAABCDEFGHIJKLMNOP''',
+  '''ya29\.impersonated''',
+  '''key: .(ec2|s3|iam|rds|ecs|ssm|lambda|cfn|cloudformation|cloudwatch|logs|secrets|sts|org|ce|autoscaling)_[a-z0-9_]+.''',
+  '''BEGIN RSA PRIVATE KEY-----\\n…\\n-----END RSA PRIVATE KEY''',
+  '''keyAlgorithm: .KEY_ALG_RSA_2048.''',
   # The Supabase CLI's well-known local-development JWTs (iss "supabase-demo").
   '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJzdXBhYmFzZS1kZW1v''',
   # Fake API keys and secrets in unit tests.

@@ -170,6 +170,8 @@ describe.skipIf(!DB_URL)('enqueue_workflow tenant checks (local DB)', () => {
   })
 
   it('get_task_tree: only tasks the caller may see', async () => {
+    // A member sees a task they have a reason to see (20270202110000): here, as its assignee.
+    await db.query(`UPDATE public.tasks SET assignee_id = $1 WHERE id = $2`, [USER, TASK_A])
     const own = await as('authenticated', `SELECT public.get_task_tree('${TASK_A}') AS tree`)
     expect(own.rows[0].tree.task.id).toBe(TASK_A)
     const other = await as('authenticated', `SELECT public.get_task_tree('${TASK_B}') AS tree`)
@@ -180,8 +182,13 @@ describe.skipIf(!DB_URL)('enqueue_workflow tenant checks (local DB)', () => {
     const svc = await as('service_role', `SELECT public.get_task_tree('${TASK_B}') AS tree`)
     expect(svc.rows[0].tree.task.id).toBe(TASK_B)
 
-    // Assignee from another tenant can still open the task they were given.
+    // Being its assignee is not enough without an active membership of the
+    // task's workspace (20270202110000, as the app's canViewTask): someone
+    // removed from a workspace no longer opens its tasks.
     await db.query(`UPDATE public.tasks SET assignee_id = $1 WHERE id = $2`, [USER, TASK_B])
+    const notMember = await as('authenticated', `SELECT public.get_task_tree('${TASK_B}') AS tree`)
+    expect(notMember.rows[0].tree.task).toBeNull()
+    await db.query(`INSERT INTO public.user_memberships (user_id, tenant_id, role) VALUES ($1, $2, 'member')`, [USER, TENANT_B])
     const assigned = await as('authenticated', `SELECT public.get_task_tree('${TASK_B}') AS tree`)
     expect(assigned.rows[0].tree.task.id).toBe(TASK_B)
   })

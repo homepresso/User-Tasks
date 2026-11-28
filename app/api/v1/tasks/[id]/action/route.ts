@@ -2,12 +2,15 @@ import { NextRequest } from 'next/server'
 import { mergeTaskFieldValuesChecked } from '@/lib/forms/task-values'
 import { validateApiKey, requireApiPermission, ok, err } from '@/lib/api-auth'
 import { ensureTenantInvitation } from '@/lib/invitations'
+import { resolveRedirectInviteRole } from '@/lib/invitation-roles'
+import { holdsPermission } from '@/lib/permissions'
 import { kickQueueProcessor } from '@/lib/process-queue'
 import { z } from 'zod'
 import { canAccessTaskAsUser } from '@/lib/api-key-permissions'
 import { taskActionBody as actionSchema } from '@/lib/api-schemas/tasks'
 import { fromApiAuth, isServiceError } from '@/lib/services/context'
 import { completeWorkflowTaskAction, respondToWorkflowTask } from '@/lib/services/task-actions'
+import { syncRuleVoters } from '@/lib/tasks/task-rules-sweep'
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await validateApiKey(request)
@@ -182,7 +185,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const redirectRecipientLimit = redirectRecipientLimitMode === 'capped'
         ? Math.max(1, Number(taskActions.redirect_recipient_limit ?? 1))
         : null
-      const inviteRole = body.invite_role ?? taskActions.invite_role ?? 'viewer'
+      // Redirecting needs only tasks.complete: the caller cannot choose the invited role
+      // (and nobody hands out Admin / Owner) without the team permissions.
+      const apiPermissions = new Set(auth.permissions)
+      const inviteRoleResult = resolveRedirectInviteRole({
+        requested: body.invite_role,
+        configured: taskActions.invite_role,
+        has: (permission) => holdsPermission(apiPermissions, permission),
+      })
+      if (!inviteRoleResult.ok) return err(inviteRoleResult.error, 403)
+      const inviteRole = inviteRoleResult.role
       const targetEmail = body.target_email?.toLowerCase().trim()
       const targetEmails = (body.target_emails ?? []).map(email => email.toLowerCase().trim()).filter(Boolean)
       const targetUserIds = Array.from(new Set([...(body.target_user_ids ?? []), ...(body.target_user_id ? [body.target_user_id] : [])]))
@@ -272,6 +284,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             }))
           )
         }
+        // Task rules: the redirected people take the redirecting person's place, or count as themselves.
+        await syncRuleVoters(supabase as any, taskId, { added: newAssignees.map((target) => String(target.id)), removed: removedIds, redirectedFrom: actingUserId ?? null })
 
         for (const target of resolvedUsers) {
           await supabase.from('notifications').insert({

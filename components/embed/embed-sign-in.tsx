@@ -59,6 +59,7 @@ function isSsoMessage(data: unknown): data is SsoMessage {
 
 const MESSAGES: Record<string, string> = {
   no_invite: 'You are not a member of this workspace. Ask an administrator to add you.',
+  invite_link_required: "Your account was set up by another organisation's directory. Open the invitation link from your email to join this organisation.",
   sso_failed: 'Single sign-on did not complete.',
   sso_unavailable: 'Single sign-on is not available right now.',
 }

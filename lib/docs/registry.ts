@@ -11,6 +11,9 @@ import { INFOPATH_IMPORT_PAGE } from './content/infopath-import'
 import { NINTEX_IMPORT_PAGE } from './content/nintex-import'
 import { PDF_IMPORT_PAGE } from './content/pdf-import'
 import { INTEGRATION_PAGES } from './content/integrations'
+import { GITHUB_CONNECTOR_PAGE } from './content/connector-github'
+import { AZURE_CONNECTOR_PAGE } from './content/azure-connector'
+import { AWS_CONNECTOR_PAGE } from './content/connector-aws'
 import { BUILDING_BLOCK_PAGES } from './content/building-blocks'
 import { GOVERNANCE_PAGES } from './content/governance'
 import { AI_ASSISTANT_PAGES } from './content/ai-assistants'
@@ -37,7 +40,7 @@ export const DOC_SECTIONS: DocSectionDef[] = [
   { title: 'Documents', pages: DOCUMENT_PAGES },
   { title: 'Media (images, audio, video)', pages: MEDIA_PAGES },
   { title: 'Tasks', pages: [...withFormWizard(TASK_PAGES), APPS_PAGE] },
-  { title: 'Integrations', pages: INTEGRATION_PAGES },
+  { title: 'Integrations', pages: [...INTEGRATION_PAGES, GITHUB_CONNECTOR_PAGE, AZURE_CONNECTOR_PAGE, AWS_CONNECTOR_PAGE] },
   { title: 'SharePoint Server', pages: SHAREPOINT_PAGES },
   { title: 'Building blocks', pages: BUILDING_BLOCK_PAGES },
   { title: 'AI assistant (Agent)', pages: AI_ASSISTANT_PAGES },

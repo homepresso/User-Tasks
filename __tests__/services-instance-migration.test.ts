@@ -143,6 +143,22 @@ describe('live instances', () => {
     ])
   })
 
+  it('the open task\'s title only for people who may see the task; who and status stay run facts', async () => {
+    // Task visibility (lib/task-authz.ts): the runs manager is not on task-a.
+    const hidden = seed()
+    const rpc = hidden.rpc
+    hidden.rpc = vi.fn(async (name: string, args: any) => name === 'task_visible_ids' ? { data: [], error: null } : rpc(name, args))
+    const list = await listLiveInstances(ctx(hidden), 'wf')
+    expect(list.instances[0].open_task).toMatchObject({ id: 'task-a', title: null, status: 'todo', assignee_name: 'Ann Approver' })
+    expect(hidden.rpc).toHaveBeenCalledWith('task_visible_ids', { p_user_id: 'user-1', p_task_ids: ['task-a'] })
+    const shown = seed()
+    const rpc2 = shown.rpc
+    shown.rpc = vi.fn(async (name: string, args: any) => name === 'task_visible_ids' ? { data: ['task-a'], error: null } : rpc2(name, args))
+    expect((await listLiveInstances(ctx(shown), 'wf')).instances[0].open_task?.title).toBe('Approve INV')
+    // Oversight (tasks.view_all) sees it without asking.
+    expect((await listLiveInstances(ctx(seed(), [...MANAGE, 'tasks.view_all']), 'wf')).instances[0].open_task?.title).toBe('Approve INV')
+  })
+
   it('needs workflows.view_runs and stays in the tenant / key scope', async () => {
     await expect(listLiveInstances(ctx(seed(), ['workflows.view']), 'wf')).rejects.toMatchObject({ status: 403 })
     await expect(listLiveInstances(ctx(seed()), 'wf-x')).rejects.toMatchObject({ code: 'not_found' })

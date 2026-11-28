@@ -118,6 +118,10 @@ export async function ensureTenantInvitation(params: {
   email: string
   invitedBy: string
   role?: (typeof INVITABLE_ROLES)[number]
+  /** What created it (invitations.source): 'scim' / 'directory:<provider>' for a workspace directory; omitted for a person. */
+  source?: string | null
+  /** Shown as the inviter in the email instead of the inviting user's name (a directory invitation). */
+  inviterLabel?: string | null
 }) {
   const normalizedEmail = params.email.toLowerCase().trim()
 
@@ -141,18 +145,22 @@ export async function ensureTenantInvitation(params: {
     params.supabase.from('tenants').select('name, slug').eq('id', params.tenantId).single(),
   ])
 
-  const { data: invitation, error } = await params.supabase
-    .from('invitations')
-    .insert({
-      tenant_id: params.tenantId,
-      email: normalizedEmail,
-      invited_by: params.invitedBy,
-      role,
-      token,
-      expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    } as any)
-    .select('id')
-    .single()
+  const row: Record<string, unknown> = {
+    tenant_id: params.tenantId,
+    email: normalizedEmail,
+    invited_by: params.invitedBy,
+    role,
+    token,
+    expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    ...(params.source ? { source: params.source } : {}),
+  }
+  const insert = (values: Record<string, unknown>) => params.supabase.from('invitations').insert(values as any).select('id').single()
+  let { data: invitation, error } = await insert(row)
+  // invitations.source arrives with migration 20270203090100: without it, the invitation all the same.
+  if (error && params.source && /source|42703|PGRST204/i.test(`${(error as any).code ?? ''} ${error.message ?? ''}`)) {
+    const { source: _source, ...rest } = row
+    ;({ data: invitation, error } = await insert(rest))
+  }
 
   if (error) {
     throw new Error(`Failed to create invitation: ${error.message}`)
@@ -164,7 +172,7 @@ export async function ensureTenantInvitation(params: {
     body: buildInviteEmail({
       tenantName: tenant?.name ?? 'an organisation',
       tenantSlug: tenant?.slug ?? '',
-      inviterName: (inviter as any)?.display_name ?? 'A team member',
+      inviterName: params.inviterLabel ?? (inviter as any)?.display_name ?? 'A team member',
       role: role.charAt(0).toUpperCase() + role.slice(1),
       token,
     }),

@@ -24,7 +24,8 @@
 
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyScope, requireVisibleRun, resolveRunScope, runScopeFilter } from './run-visibility'
-import { actorServiceClient, audit, dbError } from './_shared'
+import { actorServiceClient, audit, dbError, serviceRoleClient } from './_shared'
+import { filterVisibleTaskIds } from '@/lib/task-authz'
 import { RunNotResumableError } from '@/lib/workflow-run-errors'
 import { QueuedRunTimeoutError, resumeRun } from '@/lib/processing/dispatch'
 
@@ -291,14 +292,29 @@ async function loadGraphs(ctx: ServiceContext, workflow: { id: string; nodes: an
 
 interface OpenTaskRow { id: string; title: string | null; status: string; event_id: string; assignee_id: string | null; assigned_team_id: string | null; created_at: string | null }
 
+/**
+ * The open tasks the given runs wait on. Read with the service role: the
+ * callers already decided which runs the person may see (run visibility), a
+ * migration must close every open task of a run, and the session's RLS now
+ * hides tasks the person can't open (task visibility, 20270202110000). Like
+ * the run's task list (lib/services/run-tasks.ts), who it waits on and the
+ * status are run facts; the task's title is shown only to people who may see
+ * the task itself.
+ */
 async function loadOpenTasks(ctx: ServiceContext, eventIds: string[]): Promise<Map<string, OpenTaskRow[]>> {
   const byEvent = new Map<string, OpenTaskRow[]>()
   if (!eventIds.length) return byEvent
-  const { data, error } = await (ctx.supabase as any).from('tasks')
+  const db = await serviceRoleClient(ctx) as any
+  const { data, error } = await db.from('tasks')
     .select('id, title, status, event_id, assignee_id, assigned_team_id, created_at')
     .eq('tenant_id', ctx.tenantId).in('event_id', eventIds).in('status', OPEN_TASK_STATUSES)
   if (error) throw dbError(error)
-  for (const t of (data ?? []) as OpenTaskRow[]) byEvent.set(t.event_id, [...(byEvent.get(t.event_id) ?? []), t])
+  const rows = (data ?? []) as OpenTaskRow[]
+  const visible = await filterVisibleTaskIds(db, { userId: ctx.actorId ?? null, permissions: ctx.permissions, taskIds: rows.map((t) => t.id) })
+  for (const t of rows) {
+    const row = visible.has(String(t.id)) ? t : { ...t, title: null }
+    byEvent.set(t.event_id, [...(byEvent.get(t.event_id) ?? []), row])
+  }
   return byEvent
 }
 

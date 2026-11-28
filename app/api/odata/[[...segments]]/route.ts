@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { validateApiKey, requireApiPermission, err, type ApiKeySuccessResult } from '@/lib/api-auth'
 import { enqueueDataTableEventWorkflows } from '@/lib/data-table-workflow-triggers'
+import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
 import { canAccessTable, hasTableScope } from '@/lib/api-key-permissions'
 import {
   applyODataFilter,
@@ -20,6 +21,7 @@ import {
 } from '@/lib/odata'
 import { executeReportPreview } from '@/lib/mcp/tools/reports'
 import { listTenantReportSources } from '@/lib/report-source-registry'
+import { hasSystemIdColumn, needsRowNumber, reserveRowNumbers } from '@/lib/data-table-row-numbers'
 
 type RouteContext = { params: Promise<{ segments?: string[] }> }
 
@@ -489,20 +491,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (!canAccessTable(auth, table.id)) return err('This API key is not allowed to access that table', 403)
 
   const body = await request.json().catch(() => ({}))
-  const existingRows = await supabase
-    .from('custom_table_rows')
-    .select('data')
-    .eq('tenant_id', tenantId)
-    .eq('table_id', table.id)
-    .order('created_at', { ascending: false })
-    .limit(200)
-
   const payload = buildCreateOrUpdatePayload({
     body: body && typeof body === 'object' ? body : {},
     table,
   })
+  // System ID reserved in one statement: never shared with another insert at the same moment.
+  const nextId = hasSystemIdColumn(table.columns) && needsRowNumber(payload)
+    ? await reserveRowNumbers(supabase, table.id, tenantId)
+    : null
   const rowData = buildAutoPopulatedRowData({
-    existingRows: existingRows.data ?? [],
+    nextId,
     table,
     payload,
   })
@@ -559,36 +557,32 @@ async function updateEntity(request: NextRequest, context: RouteContext, replace
   if (!table) return err('Table not found', 404)
   if (!canAccessTable(auth, table.id)) return err('This API key is not allowed to access that table', 403)
 
-  const { data: existingRow, error: fetchError } = await (supabase as any)
-    .from('custom_table_rows')
-    .select('id, data, created_at, updated_at')
-    .eq('tenant_id', tenantId)
-    .eq('table_id', table.id)
-    .eq('id', parsed.entityId)
-    .single()
-  if (fetchError || !existingRow) return err('Row not found', 404)
+  // A key that is not a row id finds no row (as the lookup this replaced did).
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(parsed.entityId))) return err('Row not found', 404)
 
   const body = await request.json().catch(() => ({}))
-  const payload = buildCreateOrUpdatePayload({
-    body: body && typeof body === 'object' ? body : {},
-    table,
-    existing: replace ? {} : ((existingRow.data as Record<string, any>) ?? {}),
-  })
+  const changes = body && typeof body === 'object' ? body : {}
 
-  const { data: updatedRow, error } = await (supabase as any)
-    .from('custom_table_rows')
-    .update({
-      data: payload,
-      updated_by: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('tenant_id', tenantId)
-    .eq('table_id', table.id)
-    .eq('id', parsed.entityId)
-    .select('id, data, created_at, updated_at')
-    .single()
-
-  if (error || !updatedRow) return err(error?.message ?? 'Failed to update row', 500)
+  // Conditional merge (lib/data-table-row-merge): two clients changing
+  // different properties of one row at the same moment both keep theirs. A
+  // PUT replaces the row's cells, a PATCH merges into the current ones.
+  let merged
+  try {
+    merged = await mergeRowData(
+      supabase as any,
+      { tenantId, tableId: table.id, rowId: parsed.entityId },
+      (current) => buildCreateOrUpdatePayload({ body: changes, table, existing: replace ? {} : current }),
+      { extra: { updated_by: null, updated_at: new Date().toISOString() }, returning: 'id, data, created_at, updated_at' },
+    )
+  } catch (error) {
+    // No ETags on this endpoint (no If-Match precondition to fail, so not
+    // 412): the row kept changing under every retry — 409 Conflict.
+    if (error instanceof RowMergeConflictError) return err(error.message, 409)
+    return err(error instanceof Error ? error.message : 'Failed to update row', 500)
+  }
+  if (!merged.found || !merged.row) return err('Row not found', 404)
+  const payload = merged.data
+  const updatedRow = merged.row as { id: string; data: Record<string, any>; created_at?: string | null; updated_at?: string | null }
 
   await enqueueDataTableEventWorkflows({
     supabase,

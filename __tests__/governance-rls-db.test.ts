@@ -146,8 +146,11 @@ describe.skipIf(!DB_URL)('governance RLS', () => {
       grantSelfAdmin: 'ok:0', // already holds it (ON CONFLICT DO NOTHING) — the policy allowed the insert
       createRole: 'ok:1',
       editRole: 'ok:1',
-      mintKey: 'ok:1',
-      readKeys: 'ok:2', // the existing key and the one just minted
+      // 20270202100000: API keys are written by the app with the service role
+      // (after the permission ceiling a policy cannot express); no end user,
+      // Admin included, inserts one straight through PostgREST any more.
+      mintKey: 'err:42501',
+      readKeys: 'ok:1', // the existing key (reads unchanged)
       inviteOwner: 'ok:1',
       readInvites: 'ok:2',
       grantObject: 'ok:1',

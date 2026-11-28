@@ -2,6 +2,9 @@ import { z } from 'zod'
 import { getDb } from '../context'
 import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
 import { COST_SOURCES, PERIOD_PRESETS } from '@/lib/agents/cost-breakdown'
+import { discoverModels } from '@/lib/agents/model-discovery'
+import { agentProviderKind } from '@/lib/agents/provider'
+import { decryptSensitiveFields } from '@/lib/secret-fields'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
@@ -51,7 +54,7 @@ export const reads = {
         db.from('workflows').select('id, name, description, trigger_type, is_active, created_at, updated_at').order('updated_at', { ascending: false }),
         db.from('teams').select('id, name, description, created_at, updated_at').order('updated_at', { ascending: false }),
         db.from('mcp_servers').select('id, name, url, is_active, tools_cache').order('name'),
-        db.from('user_memberships').select('user_id, user:users(id, display_name, email)').eq('tenant_id', ctx.tenantId).eq('is_active', true).limit(500),
+        db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', ctx.tenantId).eq('is_active', true).limit(500),
       ])
       const { isAiProviderIntegration, agentProviderKind } = await import('@/lib/agents/provider')
       const { getConnectorDefinition } = await import('@/lib/connectors/registry')
@@ -81,6 +84,27 @@ export const reads = {
         workflows: (workflows.data ?? []) as any[],
         teams: (teams.data ?? []) as any[],
       }
+    },
+  }),
+
+  /**
+   * The models a self-hosted model server lists (Ollama, an OpenAI-compatible
+   * connection), for the agent designer's model suggestions. GET {base}/models
+   * through modelFetch (egress policy); other providers get [] (their
+   * preset's list is in designerOptions). Never returns the key.
+   */
+  'agents.providerModels': defineRead({
+    args: z.object({ integrationId: id }),
+    perm: ['agents.edit', 'agents.create'],
+    run: async (ctx, { integrationId }) => {
+      let query = (getDb(ctx) as any).from('integrations').select('id, type, config, is_active').eq('id', integrationId)
+      if (ctx.tenantId) query = query.eq('tenant_id', ctx.tenantId)
+      const { data } = await query.maybeSingle()
+      if (!data?.config || data.is_active === false) return { ok: false, models: [] as string[], message: 'Connection not found' }
+      const kind = agentProviderKind(data.type, data.config?.base_url)
+      if (kind !== 'ollama' && kind !== 'other') return { ok: true, models: [] as string[], message: '' }
+      const found = await discoverModels({ type: data.type, config: decryptSensitiveFields(data.config) as Record<string, unknown> })
+      return { ok: found.ok, models: found.models, message: found.message }
     },
   }),
 

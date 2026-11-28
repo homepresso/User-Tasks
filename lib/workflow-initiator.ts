@@ -30,7 +30,7 @@ export type StartedVia =
   | "mcp" // MCP workflows_start
   | "form" // a form button's Start workflow, or the Form submitted trigger
   | "anonymous" // an anonymous visitor's submission of a public form link (/p/<token>): no user
-  | "agent" // an agent's start_workflow_run tool
+  | "agent" // an agent's start_workflow_run tool; the in-app Agent starting a run for the signed-in person (lib/assistants/tools/workflow-run.ts)
   | "task" // a task trigger (created, completed, ...)
   | "data_table" // a data-table row event
   | "subworkflow" // Call sub-workflow

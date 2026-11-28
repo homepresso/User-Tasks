@@ -20,6 +20,17 @@ import { DEFAULT_PATH_PREFIX } from '@/lib/github-sync/layout'
 import { createServiceClient } from '@/lib/cron-auth'
 import { requireTenant } from '@/lib/actions/require-tenant'
 
+/**
+ * Client for writes to the GitHub sync connector (target repository, token,
+ * mode, schedule, push state), after requirePermission('sync.manage'): end
+ * users hold no write on that tenant_connectors row (migration
+ * 20270202100000), so it is written with the service role. Every write here
+ * filters the caller's tenant (requireTenant).
+ */
+function connectorWriteDb() {
+  return createServiceClient()
+}
+
 /** Guard that passes when the user holds ANY of the listed permissions. */
 async function requireAnyPermission(permissions: string[]): Promise<void> {
   const perms = await getUserPermissions()
@@ -197,7 +208,7 @@ export async function connectGitHubSync(input: {
   }
 
   await saveGitHubSyncConnection({
-    supabase,
+    supabase: connectorWriteDb(),
     tenantId,
     owner,
     repo,
@@ -263,7 +274,7 @@ export async function setGitHubSyncMode(mode: GitHubSyncMode) {
   if (!connection) throw new Error('GitHub sync is not connected')
 
   await saveGitHubSyncConnection({
-    supabase,
+    supabase: connectorWriteDb(),
     tenantId,
     owner: connection.owner,
     repo: connection.repo,
@@ -281,7 +292,7 @@ export async function disconnectGitHub() {
   const connection = await getGitHubSyncConnection(supabase, tenantId)
   if (!connection) return
 
-  await disconnectGitHubSync(supabase, tenantId)
+  await disconnectGitHubSync(connectorWriteDb(), tenantId)
   await writeAudit({
     supabase, tenantId, actorId: user.id,
     objectType: 'integration', objectId: connection.id,
@@ -359,11 +370,14 @@ async function startSyncRun(
       throw new Error(`Could not start the sync: ${(error as any)?.message ?? 'unknown error'}`)
     }
     try {
+      // Runs what the push worker runs, with the same service-role client
+      // (it records the pushed commit on the GitHub sync connector).
+      const worker = connectorWriteDb()
       const result = kind === 'commit'
-        ? await processPushBatch(supabase, tenantId, { message })
+        ? await processPushBatch(worker, tenantId, { message })
         : extra?.scope
-          ? await runScopedSync(supabase, tenantId, extra.scope, { message })
-          : await runFullResync(supabase, tenantId)
+          ? await runScopedSync(worker, tenantId, extra.scope, { message })
+          : await runFullResync(worker, tenantId)
       return { commitSha: result.commitSha, filesChanged: result.filesChanged, synchronous: true }
     } catch (syncError) {
       throw friendlyGitHubError(syncError)
@@ -576,7 +590,7 @@ export async function setGitHubSyncSchedule(schedule: GitHubSyncSchedule | null)
     throw new Error('Invalid schedule — pick a frequency and time')
   }
 
-  await updateGitHubSyncState(supabase, tenantId, {
+  await updateGitHubSyncState(connectorWriteDb(), tenantId, {
     schedule,
     // Reset the fired marker so the new schedule's next occurrence fires cleanly.
     schedule_last_fired_at: schedule ? new Date().toISOString() : null,

@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { processWorkflowQueueBatch } from '@/lib/workflow-queue-processor'
 import { kickQueueProcessor } from '@/lib/process-queue'
 import { processWorkflowSlaTriggers } from '@/lib/workflow-sla'
-import { processDeletionQueueBatch } from '@/lib/deletion-queue'
+import { kickDeletionProcessor, processDeletionQueueBatch } from '@/lib/deletion-queue'
 import { enqueueScheduledSyncs, processAllPendingPushes, processSyncRuns } from '@/lib/github-sync/push'
 import { processDeploymentQueue } from '@/lib/github-sync/deploy'
 import { enqueueScheduledDirectorySyncs, processDirectorySyncRuns } from '@/lib/directory-sync/sync'
@@ -19,6 +19,7 @@ import { sweepCacheStore } from '@/lib/jobs/cache-sweep'
 import { runHousekeepingJob } from '@/lib/jobs/housekeeping'
 import { runLicenceCheck } from '@/lib/jobs/licence-check'
 import { hasDueUserJobs, processUserJobs, purgeExpiredUserJobs } from '@/lib/user-jobs/runner'
+import { purgeStaleImportUploads } from '@/lib/services/import-uploads'
 import { runProviderSwitchesJob } from '@/lib/jobs/provider-switches'
 import { purgeFormFiles } from '@/lib/services/form-files'
 import { purgeTaskAttachments } from '@/lib/services/task-attachments'
@@ -261,9 +262,11 @@ export const JOBS: JobDefinition[] = [
     endpoint: '/api/deletions/process',
     budgetMs: 40_000,
     isEnabled: probed('deletions'),
-    run: async () => {
-      const result = await processDeletionQueueBatch({ batchSize: 10 })
-      return { processed: result.processed }
+    run: async (ctx) => {
+      // Drains for the job's budget; a backlog larger than that continues in kicked passes.
+      const result = await processDeletionQueueBatch({ batchSize: 5_000, budgetMs: remaining(ctx) - 5_000, concurrency: 4 })
+      if (result.more && result.processed > 0) kickDeletionProcessor()
+      return { processed: result.processed, more: result.more }
     },
   },
   {
@@ -306,7 +309,11 @@ export const JOBS: JobDefinition[] = [
     endpoint: '/api/cron/user-jobs-cleanup',
     budgetMs: 20_000,
     isEnabled: always,
-    run: (ctx) => purgeExpiredUserJobs({ supabase: ctx.supabase, deadline: ctx.deadline }),
+    // Plus data-import uploads that never became an import (lib/services/import-uploads).
+    run: async (ctx) => ({
+      ...(await purgeExpiredUserJobs({ supabase: ctx.supabase, deadline: ctx.deadline })),
+      import_uploads: await purgeStaleImportUploads({ deadline: ctx.deadline }).catch((error) => ({ error: error instanceof Error ? error.message : String(error) })),
+    }),
   },
   {
     // Form attachments: uploads never submitted (pending past
@@ -351,7 +358,7 @@ export const JOBS: JobDefinition[] = [
     endpoint: '/api/cron/cleanup-logs',
     budgetMs: 45_000,
     isEnabled: always,
-    run: (ctx) => cleanupExpiredLogs({ supabase: ctx.supabase }),
+    run: (ctx) => cleanupExpiredLogs({ supabase: ctx.supabase, deadline: ctx.deadline }),
   },
   {
     // The housekeeping pass with a larger budget, whatever the interval (catch-up).

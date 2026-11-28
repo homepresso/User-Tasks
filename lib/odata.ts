@@ -431,6 +431,8 @@ export function buildCreateOrUpdatePayload(params: {
 
 export function buildAutoPopulatedRowData(params: {
   existingRows?: Array<{ data?: Record<string, any> | null }>
+  /** The reserved system ID (reserve_data_row_numbers); wins over existingRows. */
+  nextId?: number | null
   table: { columns?: unknown }
   payload: Record<string, any>
 }) {
@@ -438,7 +440,9 @@ export function buildAutoPopulatedRowData(params: {
   const columns = normalizeTableColumns(params.table.columns)
 
   const idColumn = columns.find((column) => String(column.key) === 'id' && column.type === 'number')
-  if (idColumn && (next.id == null || next.id === '')) {
+  if (idColumn && (next.id == null || next.id === '') && params.nextId != null) {
+    next.id = params.nextId
+  } else if (idColumn && (next.id == null || next.id === '')) {
     const maxId = (params.existingRows ?? []).reduce((max, row) => {
       const current = Number(row.data?.id ?? 0)
       return Number.isFinite(current) ? Math.max(max, current) : max

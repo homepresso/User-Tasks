@@ -8,6 +8,7 @@ import { SECRETS_OPTION_ENV, SECRETS_SECRET_OPTIONS } from '@/lib/providers/secr
 import { CACHE_SECRET_OPTIONS } from '@/lib/providers/cache/options'
 import { KMS_SECRET_OPTIONS } from '@/lib/providers/kms/options'
 import { isSecretRef } from './secret-refs'
+import { pinIdpInitiatedDefaults } from '@/lib/providers/auth/sso/idp-initiated'
 import { validateHousekeepingSetting } from './housekeeping'
 import { validateEgressSetting } from '@/lib/egress-policy'
 import { validateEmbedSetting } from '@/lib/embedding'
@@ -183,6 +184,11 @@ export async function setInstanceSetting(
   options: { secret?: boolean; updatedBy?: string | null } = {},
 ): Promise<void> {
   validate(key, value)
+  if (key === 'auth.sso_providers') {
+    // New SAML connections are IdP-initiated off; existing ones keep the old default, now explicit (lib/providers/auth/sso/idp-initiated.ts).
+    const stored = (await loadInstanceSettings().catch(() => new Map<string, unknown>())).get(key)
+    value = pinIdpInitiatedDefaults([stored, process.env.AUTH_SSO_PROVIDERS], value)
+  }
   const secret = options.secret === true
   if (!secret && isCredentialKey(key) && !isSecretRef(value)) {
     throw new ConfigError(`instance setting ${key} is a credential: store it as a secret (encrypted) or as a secret:// reference`)

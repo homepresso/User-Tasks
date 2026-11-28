@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { readCappedBody } from '@/lib/api/body-limit'
 import { getServiceDb } from '@/lib/providers/db'
 import { hashOAuthToken, lookupOAuthToken, revokeRefreshChain } from '@/lib/oauth/tokens'
 import { invalidateCredentialCache } from '@/lib/api-auth-cache'
@@ -21,10 +22,15 @@ export async function OPTIONS() {
   return oauthOptions()
 }
 
+const OAUTH_FORM_MAX_BYTES = 64 * 1024
+
 export async function POST(request: NextRequest) {
   let form: URLSearchParams
   try {
-    form = new URLSearchParams(await request.text())
+    // Unauthenticated: a form of a few fields, read with a cap.
+    const raw = await readCappedBody(request, OAUTH_FORM_MAX_BYTES)
+    if (!raw.ok) throw new Error(raw.reason)
+    form = new URLSearchParams(raw.text)
   } catch {
     return oauthError('invalid_request')
   }

@@ -28,12 +28,14 @@ export type { AgentTool } from './agent-tool-defs'
 import { READ_ONLY_BUILTIN_TOOLS, type AgentTool } from './agent-tool-defs'
 import { withoutFileContents, type AgentContentPart } from './agent-files'
 import {
-  agentProviderKind, chatBodyParams, classifyHttpStatus, isRetryableKind, parseRetryAfterHeader, providerErrorMessage,
+  agentProviderKind, chatBodyParams, classifyHttpStatus, isRetryableKind, isToolsUnsupportedText, parseRetryAfterHeader, providerErrorMessage,
   resolveChatUrl, type AgentErrorKind, type AgentProviderKind,
 } from './agents/provider'
 import { classifyFailure, describeFailure, isQuotaFailure, requestIdFrom, retryStatusMessage, technicalSummary, type AgentFailureView, type ProviderFailure } from './agents/errors'
 import { decideRetry, providerWaitMs, retryPolicy, type RetryPolicy } from './agents/retry'
 import { SAFETY_PREAMBLE, forStorage, redactString, wrapUntrusted } from './agents/safety'
+import { modelFetch } from './egress-guard'
+import { modelEgressMessageFor } from './agents/model-egress'
 import { withWorkflowData } from './agents/workflow-data'
 import { ChatStreamAssembler, SseParser, StreamProviderError, type StreamDelta } from './agents/stream'
 import { fromMessagesResponse } from './agents/anthropic-messages'
@@ -296,7 +298,9 @@ export { BUILTIN_TOOL_DEFS, type BuiltinToolCategory } from './agent-tool-defs'
 export function toolNeedsApproval(tool: AgentTool | undefined, approvalTools: string[] = []): boolean {
   if (!tool) return false
   if (tool.requiresApproval) return true
-  const readOnly = tool.type === 'builtin' && READ_ONLY_BUILTIN_TOOLS.has(tool.name)
+  // A destructive reference (delete, terminate, access or secret change) always asks a person.
+  if (tool.type === 'reference' && tool.risk === 'destructive') return true
+  const readOnly = (tool.type === 'builtin' && READ_ONLY_BUILTIN_TOOLS.has(tool.name)) || (tool.type === 'reference' && tool.risk === 'read')
   if (approvalTools.includes(tool.name)) return true
   return approvalTools.includes('*') && !readOnly
 }
@@ -476,6 +480,8 @@ export async function callModel(
         requestId = requestIdFrom(resp.headers)
         // Out of credit (402, or a 429 that says insufficient_quota): no retry can help.
         if ((kind === 'rate_limited' || kind === 'quota') && isQuotaFailure(resp.status, errText)) kind = 'quota'
+        // A server without tool calling (llama.cpp answers 500 "tools param requires --jinja"): not retryable.
+        if (kind !== 'auth' && isToolsUnsupportedText(errText)) kind = 'bad_request'
         message = providerErrorMessage(kind, resp.status, redactString(errText), url)
         retryAfter = providerWaitMs(resp.headers) ?? parseRetryAfterHeader(resp.headers?.get?.('retry-after') ?? null)
         // A provider / model / gateway that rejects streaming (or its usage option): fall back, without counting it as a retry.
@@ -490,6 +496,11 @@ export async function callModel(
       }
     } catch (err: any) {
       if (opts.signal?.aborted) return fail('Agent run was cancelled', 'cancelled', attempt)
+      const egressMessage = modelEgressMessageFor(err, url)
+      if (egressMessage) {
+        // The egress policy refused the model server's address: no retry can help; say what to allow.
+        return fail(egressMessage, 'egress_blocked', attempt)
+      }
       if (err instanceof StreamProviderError) {
         kind = err.retryable ? (/rate|throttl/i.test(`${err.errorType ?? ''} ${err.message}`) ? 'rate_limited' : 'provider_unavailable') : 'bad_request'
         message = err.message
@@ -538,7 +549,8 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
     onEvent, sharedContext, history = [], outputVariables = [], strictOutputs = false, maxDurationMs = 300_000,
     maxRunTokens = 0, maxToolCalls = 0, approvalTools = [], resume, mode = 'live', signal, attachments,
   } = options
-  const fetchImpl = options.fetchImpl ?? fetch
+  // Model endpoints are admin-configured: the egress policy applies (lib/egress-guard).
+  const fetchImpl = options.fetchImpl ?? modelFetch
   const sleep = options.sleep ?? defaultSleep
   const streamState: StreamState | null = options.stream && onEvent ? { enabled: true, includeUsage: true } : null
   // Retries per model call: the caller's maxRetries, else the policy (env AGENT_RETRY_*, default 4 attempts within 45 s of waiting).
@@ -739,6 +751,8 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
       // The run's error: the friendly message, then the technical detail (the run log / trace keeps both).
       const view = describeFailure(call.failure, { audience: 'agent' })
       console.warn(`[agents] model call failed: ${view.code} (${technicalSummary(view)})`)
+      // An egress refusal's own message already says what to change (lib/agents/model-egress.ts).
+      if (call.kind === 'egress_blocked') return failed(call.error, call.kind, view)
       return failed(`${view.message} — Details: ${call.error}`, call.kind, view)
     }
 

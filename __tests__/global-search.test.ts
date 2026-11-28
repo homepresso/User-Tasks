@@ -205,6 +205,23 @@ describe('globalSearch', () => {
     expect(db.rpc).toHaveBeenLastCalledWith('search_custom_table_rows', { q: 'inv', lim: 50 })
     await expect(search.searchDataTableRows(ctx(db, ['tasks.view_own']), 'inv')).rejects.toMatchObject({ code: 'forbidden' })
   })
+
+  it('My requests: processes the person started, by title, linking to the process view (never someone else\'s)', async () => {
+    hoisted.admin = createMemorySupabase({
+      workflow_runs: [
+        { id: 'mine', tenant_id: T, title: 'PR-1 · MacBook Pro for new starter', status: 'waiting_for_event', started_at: '3', started_by: 'user-1' },
+        { id: 'theirs', tenant_id: T, title: 'PR-2 · MacBook Air', status: 'running', started_at: '4', started_by: 'user-2' },
+        { id: 'other-ws', tenant_id: 'tenant-b', title: 'PR-3 · MacBook', status: 'running', started_at: '5', started_by: 'user-1' },
+      ],
+    })
+    const results = await search.globalSearch(ctx(seed(), ['forms.submit']), 'macbook')
+    expect(section(results, 'requests')!.hits).toEqual([expect.objectContaining({ id: 'mine', kind: 'run', href: '/home/runs/mine' })])
+    // Without forms.submit (or without a person) there is no My requests section.
+    const viewer = await search.globalSearch(ctx(seed(), ['tasks.view_own']), 'macbook')
+    expect(section(viewer, 'requests')).toBeUndefined()
+    const keyOnly = await search.globalSearch(ctx(seed(), ['forms.submit'], { actorId: null } as any), 'macbook')
+    expect(section(keyOnly, 'requests')).toBeUndefined()
+  })
 })
 
 describe('ranking', () => {

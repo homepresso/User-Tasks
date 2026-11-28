@@ -24,6 +24,7 @@ import { BUILTIN_TOOL_DEFS, type AgentTool } from '@/lib/agent-tool-defs'
 import { normalizeAgentOutputConfig } from '@/lib/agent-knowledge'
 import { deactivateWorkflowsReferencingAgent } from '@/lib/agent-references'
 import { AGENT_CAPS } from '@/lib/agents/prepare'
+import { referenceRisk, riskRequiresApproval } from '@/lib/connectors/reference-risk'
 import { normalizeExpectations } from '@/lib/agents/evals'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, queueDeletion, resolvePage, serviceRoleClient, syncChange, type PageInput } from './_shared'
@@ -194,7 +195,7 @@ export async function validateTools(db: AnySupabaseClient, tenantId: string, val
   }
 
   if (referenceIds.length) {
-    const { data } = await (db as any).from('integration_references').select('id, name, description, inputs').eq('tenant_id', tenantId).in('id', Array.from(new Set(referenceIds)))
+    const { data } = await (db as any).from('integration_references').select('id, name, description, inputs, request_config').eq('tenant_id', tenantId).in('id', Array.from(new Set(referenceIds)))
     const byId = new Map((data ?? []).map((r: any) => [String(r.id), r]))
     for (const tool of tools.filter((t) => t.type === 'reference')) {
       const ref: any = byId.get(String(tool.referenceId))
@@ -203,6 +204,10 @@ export async function validateTools(db: AnySupabaseClient, tenantId: string, val
       if (!tool.description) tool.description = String(ref.description || `Call ${ref.name}`).slice(0, 1024)
       // The reference's inputs are the tool's parameters (an empty schema meant the model could never pass any).
       if (!tool.inputSchema?.length) tool.inputSchema = referenceInputSchema(ref.inputs)
+      // Shown in the designer; a run re-reads it from the reference (lib/agents/prepare withReferenceRisks).
+      const risk = referenceRisk(ref)
+      if (risk) tool.risk = risk
+      if (riskRequiresApproval(risk)) tool.requiresApproval = true
     }
   }
   if (mcpIds.length) {

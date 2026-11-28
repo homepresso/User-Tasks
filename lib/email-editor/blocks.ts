@@ -287,6 +287,21 @@ export interface ReadDesignResult {
   editable: boolean
 }
 
+const richText = (value: unknown) => sanitizeRichText(typeof value === 'string' ? value : '')
+
+/**
+ * The design comment is stored data anyone with template access can write
+ * (REST, imports, packages): its rich text goes into the Design tab's
+ * contentEditable fields as innerHTML, so it is sanitised here, as the
+ * generated email always was. Sanitised text renders the same email, so the
+ * "still editable" comparison is unchanged.
+ */
+function safeRichTextFields(block: DesignBlock): DesignBlock {
+  if (block.type === 'text' || block.type === 'footer') return { ...block, html: richText(block.html) }
+  if (block.type === 'columns') return { ...block, left: richText(block.left), right: richText(block.right) }
+  return block
+}
+
 export function readDesign(html: string): ReadDesignResult {
   const m = MARKER_RE.exec(String(html ?? ''))
   if (!m) return { design: null, editable: false }
@@ -294,7 +309,10 @@ export function readDesign(html: string): ReadDesignResult {
   try {
     const parsed = JSON.parse(fromBase64(m[1]))
     if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.blocks)) return { design: null, editable: false }
-    design = { version: 1, settings: { ...DEFAULT_DESIGN_SETTINGS, ...(parsed.settings ?? {}) }, blocks: (parsed.blocks as Array<Partial<DesignBlock> | null>).filter((b): b is DesignBlock => !!b && typeof b.type === 'string' && typeof b.id === 'string') }
+    const blocks = (parsed.blocks as Array<Partial<DesignBlock> | null>)
+      .filter((b): b is DesignBlock => !!b && typeof b.type === 'string' && typeof b.id === 'string')
+      .map(safeRichTextFields)
+    design = { version: 1, settings: { ...DEFAULT_DESIGN_SETTINGS, ...(parsed.settings ?? {}) }, blocks }
   } catch {
     return { design: null, editable: false }
   }

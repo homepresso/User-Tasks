@@ -221,10 +221,11 @@ async function runWorkspaceAi(ctx: ServiceContext, analysis: PdfAnalysis, bytes:
 
   const complete: AiComplete = completeOverride ?? (async (messages: AiMessage[]) => {
     const { callModel } = await import('@/lib/agent-executor')
+    const { modelFetch } = await import('@/lib/egress-guard')
     const { chatBodyParams } = await import('@/lib/agents/provider')
     const body = { model: connection.model, messages, ...chatBodyParams(connection.provider, connection.model, { maxTokens: 16_000, temperature: 0 }) }
     // Retries: the shared policy (lib/agents/retry.ts) within the request's budget.
-    const res = await callModel(connection.url, connection.headers, body, { deadline: Date.now() + 110_000, fetchImpl: fetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), provider: connection.provider })
+    const res = await callModel(connection.url, connection.headers, body, { deadline: Date.now() + 110_000, fetchImpl: modelFetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), provider: connection.provider })
     if (!res.ok) {
       // A friendly message (lib/agents/errors.ts); the technical one goes to the server log only.
       const { describeFailure, forViewer, technicalSummary } = await import('@/lib/agents/errors')

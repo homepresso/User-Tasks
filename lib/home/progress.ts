@@ -47,6 +47,10 @@ export interface RunStage {
   name: string
   /** People it is with (assignee, or collaborators). */
   assignees: Array<{ id: string; name: string }>
+  /** People it is with in total when more than `assignees` lists (a task given to many — lib/tasks/multi-assignee.ts). */
+  assignee_count?: number
+  /** The step's assignee list as labels ("Everyone in the workspace"), when it had one. */
+  targets?: string[]
   /** The team it is with when no one person has it. */
   team: string | null
   /** Since when (the task was created / the run paused). */

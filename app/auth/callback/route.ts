@@ -38,8 +38,8 @@ export async function GET(request: Request) {
 
     if (org) {
       const outcome = await applyOrgOnSignIn(user, org)
-      if (outcome === "no_invite") {
-        return NextResponse.redirect(`${origin}/login?error=no_invite&org=${encodeURIComponent(org)}`)
+      if (outcome === "no_invite" || outcome === "invite_link_required") {
+        return NextResponse.redirect(`${origin}/login?error=${outcome}&org=${encodeURIComponent(org)}`)
       }
     }
 

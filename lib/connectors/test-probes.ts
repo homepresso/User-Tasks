@@ -19,6 +19,8 @@ export interface ConnectorProbeResult {
   ok: boolean
   message: string
   statusCode?: number
+  /** Model servers (Ollama, self-hosted OpenAI-compatible): the models the server lists. */
+  models?: string[]
 }
 
 interface ProbeRequest {
@@ -487,6 +489,18 @@ async function probeAiModels(connectorKey: string, integrationConfig: Integratio
   })
 }
 
+/**
+ * Ollama and self-hosted OpenAI-compatible servers: list the models from the
+ * URL agents will call (lib/agents/model-discovery), through modelFetch — the
+ * egress policy model calls use — so the test fails exactly when agents
+ * would, with the same plain message for a private address.
+ */
+async function probeModelServer(connectorKey: string, integrationConfig: IntegrationConfig): Promise<ConnectorProbeResult> {
+  const { discoverModels } = await import('@/lib/agents/model-discovery')
+  const found = await discoverModels({ type: connectorKey, config: integrationConfig as unknown as Record<string, unknown> }, { name: connectorKey === 'ollama' ? 'Ollama' : 'the model server' })
+  return { ok: found.ok, message: found.message, ...(found.status ? { statusCode: found.status } : {}), ...(found.ok ? { models: found.models } : {}) }
+}
+
 async function probeFirebase(integrationConfig: IntegrationConfig, config: Record<string, any>, credentials: Record<string, any>) {
   // documents:listCollectionIds — reads only collection ids, proves the
   // service account can reach this project's database.
@@ -670,16 +684,34 @@ async function runConnectorProbeInner(
     case 'xai':
     case 'mistral':
     case 'together':
-    case 'ollama':
       return probeAiModels(connectorKey, integrationConfig, config, credentials)
+    case 'ollama':
+    case 'openai_compatible':
+      return probeModelServer(connectorKey, integrationConfig)
     case 'baseten':
       return probeBaseten(integrationConfig, config, credentials)
     case 'perplexity':
       return probePerplexity(integrationConfig, config, credentials)
     case 'firebase':
       return probeFirebase(integrationConfig, config, credentials)
+    case 'github':
+      return (await import('./github/probe')).probeGitHub(integrationConfig, config, { tenantId: probeWorkspace.getStore() ?? null })
+    case 'gcp': {
+      const { probeGcp } = await import('@/lib/connectors/gcp/probe')
+      return probeGcp(integrationConfig, { tenantId: probeWorkspace.getStore() ?? null })
+    }
     case 'google_gemini':
       return probeGemini(integrationConfig, config, credentials)
+    case 'azure': {
+      // Sign-in + a subscription read through the connector's own runtime (lib/connectors/azure/probe).
+      const { probeAzure } = await import('./azure/probe')
+      return probeAzure(integrationConfig, probeWorkspace.getStore() ?? null)
+    }
+    case 'aws': {
+      // STS GetCallerIdentity (after AssumeRole when a role is set), egress guarded.
+      const { probeAwsConnection } = await import('./aws/probe')
+      return probeAwsConnection(integrationConfig.auth_config)
+    }
     case 'azure_document_intelligence': {
       // The same free resource-info call as Settings → Document OCR → Test connection (egress guarded).
       const { testAzureOcr } = await import('@/lib/documents/ocr')

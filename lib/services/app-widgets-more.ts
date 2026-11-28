@@ -916,7 +916,7 @@ async function peopleDirectory(ctx: ServiceContext, c: WidgetConfig<'people_dire
     const { data } = await db.from('users').select('id, display_name, email, avatar_url').eq('id', userId).maybeSingle()
     return { type: 'people_directory', people: data ? [orgCard(data)] : [], total: data ? 1 : 0, next: null }
   }
-  let query = db.from('user_memberships').select('user_id, job_title, department, user:users!inner(id, display_name, email, avatar_url)', { count: 'exact' }).eq('tenant_id', ctx.tenantId).eq('is_active', true)
+  let query = db.from('user_memberships').select('user_id, job_title, department, user:users!user_memberships_user_id_fkey!inner(id, display_name, email, avatar_url)', { count: 'exact' }).eq('tenant_id', ctx.tenantId).eq('is_active', true)
   const team = c.team === 'my_teams' ? (await myTeams(db, ctx.tenantId, userId)) : asId(c.team) ? [asId(c.team)!] : null
   if (team) {
     const { data: members } = await db.from('user_teams').select('user_id').in('team_id', team.length ? team : ['00000000-0000-0000-0000-000000000000'])

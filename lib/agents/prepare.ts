@@ -17,6 +17,8 @@ import { BUILTIN_TOOL_DEFS, type AgentTool } from '@/lib/agent-tool-defs'
 import type { AgentConfig, ExecuteAgentOptions } from '@/lib/agent-executor'
 import { buildAgentAccessPrompt, getAgentBuiltinToolNames, normalizeAgentOutputConfig, type NormalizedAgentOutputConfig } from '@/lib/agent-knowledge'
 import { decryptSensitiveFields } from '@/lib/secret-fields'
+import { getConnectorDefinition } from '@/lib/connectors/registry'
+import { referenceRisk, type ReferenceRisk } from '@/lib/connectors/reference-risk'
 import { DEFAULT_MODEL, providerAllowsNoKey, resolveAgentEndpoint, type AgentProviderKind } from './provider'
 import { permissionsResolver, type AgentToolRuntime } from './tools/runtime'
 
@@ -84,6 +86,12 @@ export function intSetting(value: unknown, fallback: number, min: number, max: n
   return Math.max(min, Math.min(max, Math.floor(n)))
 }
 
+/** `value` limited by a connection's max_output_tokens (when it sets a positive one). */
+export function capToConnection(value: number, connectionMax: unknown): number {
+  const cap = intSetting(connectionMax, 0, 0, AGENT_CAPS.maxTokens)
+  return cap > 0 ? Math.min(value, cap) : value
+}
+
 /** The agent's instructions (no safety preamble / output block: the executor adds those). */
 export function buildSystemPrompt(agent: Record<string, any>, outputConfig: NormalizedAgentOutputConfig, tableNames: string[] = []): string {
   const parts: string[] = []
@@ -132,7 +140,8 @@ export async function buildAgentRun(params: {
   }
 
   const builtinNames = getAgentBuiltinToolNames(outputConfig, { includeSharedContext: Boolean(params.includeSharedContext) })
-  const stored: AgentTool[] = (Array.isArray(a.tools) ? a.tools : []).filter((t: any) => t && typeof t === 'object' && typeof t.name === 'string')
+  const stored: AgentTool[] = await withReferenceRisks(db, tenantId,
+    (Array.isArray(a.tools) ? a.tools : []).filter((t: any) => t && typeof t === 'object' && typeof t.name === 'string'))
   const tools: AgentTool[] = [
     ...stored,
     ...BUILTIN_TOOL_DEFS.filter((bt) => builtinNames.includes(bt.name) && !stored.some((t) => t.name === bt.name)),
@@ -147,7 +156,8 @@ export async function buildAgentRun(params: {
     model: String(a.model ?? '').trim() || String(loaded.integration.config.default_model ?? '').trim() || DEFAULT_MODEL[endpoint.kind] || 'gpt-4.1',
     systemPrompt: buildSystemPrompt(a, outputConfig, tableNames),
     temperature: temperature === null ? null : Math.max(0, Math.min(2, temperature)),
-    maxTokens: intSetting(a.max_tokens, 4096, 1, AGENT_CAPS.maxTokens),
+    // A model server's own output limit (the connection's "Max output tokens") caps the agent's.
+    maxTokens: capToConnection(intSetting(a.max_tokens, 4096, 1, AGENT_CAPS.maxTokens), loaded.integration.config.max_output_tokens),
     maxIterations: intSetting(params.overrides?.maxIterations ?? a.max_iterations, 10, 1, AGENT_CAPS.maxIterations),
     tools,
     provider: endpoint.kind,
@@ -176,6 +186,31 @@ export async function buildAgentRun(params: {
       maxDurationMs: intSetting(params.overrides?.maxDurationMs, 300_000, 1_000, AGENT_CAPS.maxDurationMs),
     },
   }
+}
+
+/**
+ * Reference tools get their reference's current risk (never the stored
+ * tool's own claim): a destructive one always waits for approval
+ * (toolNeedsApproval). A reference that cannot be read keeps no risk.
+ */
+export async function withReferenceRisks(db: SupabaseClient, tenantId: string, tools: AgentTool[]): Promise<AgentTool[]> {
+  const ids = Array.from(new Set(tools.filter((t) => t.type === 'reference' && t.referenceId).map((t) => String(t.referenceId))))
+  const risks = new Map<string, ReferenceRisk>()
+  if (ids.length) {
+    const { data } = await (db as any).from('integration_references')
+      .select('id, request_config, integration:integrations(type)').eq('tenant_id', tenantId).in('id', ids)
+    for (const row of (data ?? []) as any[]) {
+      const type = row?.integration?.type
+      const risk = referenceRisk(row, type ? getConnectorDefinition(String(type)) : null)
+      if (risk) risks.set(String(row.id), risk)
+    }
+  }
+  return tools.map((tool) => {
+    if (tool.type !== 'reference') return tool
+    const { risk: _claimed, ...rest } = tool
+    const risk = tool.referenceId ? risks.get(String(tool.referenceId)) : undefined
+    return risk ? { ...rest, risk } : rest
+  })
 }
 
 /**

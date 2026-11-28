@@ -15,7 +15,7 @@ export const ollamaConnector: ConnectorDefinition = {
       type: 'text',
       placeholder: 'http://localhost:11434',
       defaultValue: 'http://localhost:11434',
-      helpText: 'URL where Ollama is running. Private/loopback addresses (localhost, 10.x, 192.168.x) are only reachable on self-hosted installs with ALLOW_PRIVATE_EGRESS=true — otherwise expose Ollama over HTTPS.',
+      helpText: 'URL where Ollama is running, e.g. http://10.0.0.5:11434. Private / loopback addresses (localhost, 10.x, 192.168.x) are reachable only on a self-hosted install that allows them: EGRESS_PRIVATE_ALLOW=<host or address> (or ALLOW_PRIVATE_EGRESS=true), then restart. The cloud edition needs Ollama exposed over HTTPS.',
     },
     {
       key: 'default_model',
@@ -23,7 +23,7 @@ export const ollamaConnector: ConnectorDefinition = {
       type: 'text',
       placeholder: 'llama3.1',
       defaultValue: 'llama3.1',
-      helpText: 'Model name (must be pulled first: ollama pull llama3.1)',
+      helpText: 'Model name (must be pulled first: ollama pull llama3.1). Test the connection to list the models the server has. Agents need a model that supports tool calling when they use tools.',
     },
   ],
   credentialFields: [
@@ -46,8 +46,11 @@ export const ollamaConnector: ConnectorDefinition = {
   ],
   buildIntegrationConfig: (config, credentials) => {
     const baseUrl = String(config.base_url || 'http://localhost:11434').trim().replace(/\/+$/, '')
+    // The connection's model: agents and the Agent use it when they name none (lib/agents/prepare.ts).
+    const model = String(config.default_model ?? '').trim()
+    const extra = model ? { default_model: model } : {}
     return credentials?.api_key
-      ? { base_url: baseUrl, auth_type: 'bearer', auth_config: { token: credentials.api_key } }
-      : { base_url: baseUrl, auth_type: 'none', auth_config: {} }
+      ? { base_url: baseUrl, auth_type: 'bearer', auth_config: { token: credentials.api_key }, ...extra }
+      : { base_url: baseUrl, auth_type: 'none', auth_config: {}, ...extra }
   },
 }

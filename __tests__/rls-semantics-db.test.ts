@@ -19,6 +19,21 @@
  * every caller's update matches 0 rows), and users "move" (a user setting
  * their own tenant_id to another workspace) now fails with 42501 (trigger
  * trg_users_guard_tenant_columns; current_tenant_id gets the same guard).
+ * 20270201090000_security_role_bound_writes.sql changed deletion_queue, on
+ * purpose: UPDATE / DELETE are no longer granted to end users (every signed-in
+ * caller now gets 42501 instead of matching 0 rows); INSERT is checked per
+ * target type (the fixture's callers hold no roles: still 42501).
+ * 20270202100000_security_rest_write_parity.sql changed api_keys and
+ * directory_links, on purpose: INSERT / UPDATE / DELETE are no longer granted
+ * to end users (the app writes them with the service role), so every
+ * signed-in caller's UPDATE / "move" / DELETE now gets 42501 instead of
+ * matching 0 rows (INSERT was already 42501). tenant_connectors rows of the
+ * fixture are ordinary connectors: unchanged.
+ * 20270203100000_security_task_child_writes.sql changed effort_records, on
+ * purpose: INSERT now needs user_id = the caller, tasks.complete and a task
+ * the caller can see (as the app's effort service does); the fixture's
+ * callers hold no roles, so every INSERT that was ok:1 now gets 42501.
+ * task_responses (end-user writes already revoked): unchanged.
  * 20261101000000_workspace_themes.sql added workspace_themes (members read
  * their workspace's row; no end-user writes — INSERT/UPDATE/DELETE are not
  * granted, so every caller gets 42501). Its tenant-insert trigger seeds a row
@@ -269,6 +284,10 @@
  * 20270129090000_instance_admin.sql added instance_admin_audit (the
  * instance administrators' action trail): no client grants at all — every
  * caller gets 42501 for every statement. No existing table entry changed.
+ * 20270203140000_task_rules.sql added task_rule_voters and task_rule_state
+ * (task rules: who takes part, the open stage, the decision): no client
+ * grants — every caller gets 42501 for every statement. No existing table
+ * entry changed (its trigger on user_memberships only writes task_rule_state).
  *
  * 20270130090000_audit_actor_integrity.sql revoked UPDATE, DELETE and
  * TRUNCATE on object_audit_log, permission_audit_log and lifecycle_events
@@ -288,6 +307,21 @@
  * SELECT entries are unchanged.
  * 20270130150000_app_tags_audience.sql replaced functions only
  * (app_audience_tagged, tag_usage, tag_objects): no table entry changed.
+ * 20270202110000_task_read_scope.sql made task reads follow the task
+ * visibility rule (lib/task-authz.ts TASK VISIBILITY) instead of the
+ * workspace: only SELECT entries changed, and only by losing rows. tasks:
+ * the fixture tasks have no assignee, assigner, team or workflow and the
+ * callers hold no roles, so the only task anyone still sees is the 'row'
+ * task its workspace owner (a / b) is invited to view (task_viewers
+ * fixture) — 'dep' goes for them, and both go for every other caller.
+ * task_assignees, task_dependencies, lifecycle_events, task_escalations,
+ * task_reminders and task_responses read through their task, so the same
+ * callers lose those rows (a / b keep theirs: their invited task, or for
+ * effort_records their own record, user_id = OWNER). The new SELECT
+ * policies are TO authenticated: anon keeps [] (no policy, no rows). Writes
+ * are unchanged (the old FOR ALL policies of task_dependencies,
+ * task_escalations, task_reminders and task_responses were split per
+ * command with the same expressions).
  * End users are simulated the way PostgREST does it: SET ROLE + request.jwt.claims.
  * Everything runs in one transaction that is rolled back.
  */
@@ -388,6 +422,8 @@ const SPECS: Spec[] = [
   { table: 'retention_policies', make: (k, v) => ({ tenant_id: TENANT[k], name: `rp ${v}`, policy_mode: 'keep_forever' }) },
   { table: 'custom_tables', make: (k, v) => ({ tenant_id: TENANT[k], name: `table ${v}`, slug: `rls-${v}` }) },
   { table: 'custom_table_rows', make: (k) => ({ tenant_id: TENANT[k], table_id: id('custom_tables', k) }) },
+  // Row-number counters (20270203110000): no policies; only the SECURITY DEFINER functions touch them.
+  { table: 'custom_table_row_counters', variants: ['row'], insertVariant: 'row', make: (k) => ({ table_id: id('custom_tables', k), last_number: 1 }), move: null, touch: 'last_number' },
   { table: 'custom_workflow_activities', make: (k, v) => ({ tenant_id: TENANT[k], name: `act ${v}`, key: `rls-${v}`, source_code: 'x' }) },
   { table: 'custom_workflow_activity_versions', make: (k, v) => ({ tenant_id: TENANT[k], activity_id: id('custom_workflow_activities', k), version: v === 'row' ? '1.0.0' : '2.0.0', manifest: {}, source_code: 'x', sha256: 'a'.repeat(64), size_bytes: 1 }) },
   { table: 'custom_workflow_activity_secrets', make: (k, v) => ({ tenant_id: TENANT[k], activity_id: id('custom_workflow_activities', k), name: v === 'row' ? 'api_key' : 'other_key', value: 'enc:v1:x' }) },
@@ -431,6 +467,8 @@ const SPECS: Spec[] = [
   { table: 'invitations', make: (k, v) => ({ tenant_id: TENANT[k], email: `${v}@rls.test`, invited_by: OWNER[k] }) },
   { table: 'lifecycle_events', make: (k) => ({ tenant_id: TENANT[k], task_id: id('tasks', k), event_type: 'created' }) },
   { table: 'log_destinations', make: (k, v) => ({ tenant_id: TENANT[k], name: `dest ${v}`, type: 'webhook' }) },
+  // Verified email domains (20270203090100): service role only — no anon / authenticated access.
+  { table: 'workspace_domains', make: (k, v) => ({ tenant_id: TENANT[k], domain: `rls-${String(k).toLowerCase()}-${v.replace(/[^a-z0-9]/gi, '').toLowerCase()}.test`, verification_token: 'tok' }) },
   // Reusable task forms (20261115000000): members SELECT, writes service role only.
   { table: 'forms', make: (k, v) => ({ tenant_id: TENANT[k], name: `form ${v}` }) },
   { table: 'form_versions', make: (k, v) => ({ tenant_id: TENANT[k], form_id: id('forms', k), version: v === 'row' ? 1 : 2, name: `form ${v}` }) },
@@ -692,6 +730,9 @@ const SPECS: Spec[] = [
   { table: 'custom_table_row_changes', make: (k, v) => ({ id: parseInt(uid(`custom_table_row_changes:${k}:${v}`).slice(0, 7), 16), tenant_id: TENANT[k], table_id: id('custom_tables', k), row_id: id('custom_table_rows', k), field: `f_${v}`, old_value: 1, new_value: 2 }), touch: 'field' },
   // Instance admin audit (20270129090000): instance level, service role only.
   { table: 'instance_admin_audit', make: (k, v) => ({ admin_user_id: OWNER[k], admin_email: `admin-${k}@rls.test`, action: 'rls.probe', target_tenant_id: TENANT[k], reason: `rls ${v}` }), move: null, touch: 'reason' },
+  // Task rules (20270203140000): who takes part in a rules task and its state / decision — service role only.
+  { table: 'task_rule_voters', make: (k, v) => ({ tenant_id: TENANT[k], task_id: id('tasks', k, v === 'row' ? 'row' : 'dep'), user_id: OWNER[k], groups: ['g1'] }), touch: 'weight' },
+  { table: 'task_rule_state', make: (k, v) => ({ tenant_id: TENANT[k], task_id: id('tasks', k, v === 'row' ? 'row' : 'dep') }), touch: 'stage' },
 ]
 
 /** Tables seeded by the fixture setup itself rather than SPECS. */

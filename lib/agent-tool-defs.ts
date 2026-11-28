@@ -4,6 +4,8 @@
  * so the agent designer can import it without pulling those into the browser.
  */
 
+import type { ReferenceRisk } from '@/lib/connectors/registry'
+
 export interface AgentTool {
   id: string
   type: 'reference' | 'workflow' | 'builtin' | 'mcp'
@@ -17,6 +19,12 @@ export interface AgentTool {
   outputMapping?: Record<string, string>
   /** This tool call waits for a person's approval (a task) before it runs. */
   requiresApproval?: boolean
+  /**
+   * Reference tools: the reference's risk (lib/connectors/reference-risk),
+   * refreshed from the reference when a run starts. 'destructive' always
+   * needs approval; 'read' is not side-effecting for the "every tool" setting.
+   */
+  risk?: ReferenceRisk
 }
 
 /**

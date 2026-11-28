@@ -6,7 +6,8 @@ import { internalAppUrl } from '@/lib/config/bootstrap'
 import { isServiceError, ServiceError, type ServiceContext } from '@/lib/services/context'
 import { getJobKind } from './kinds'
 import { isContinue, type JobKind, type JobOrigin, type JobOutput, type JobRun, type StoredJobResult, type UserJobRow } from './define'
-import { deleteJobObjects, jobFileKey, putJobObject, readJobObject, safeFileName } from './store'
+import { copyJobObject, deleteJobObjects, jobFileKey, putJobObject, readJobObject, safeFileName } from './store'
+import { deleteImportUpload } from '@/lib/services/import-uploads'
 import { toJobView } from './view'
 import type { UserJobView } from './types'
 
@@ -126,6 +127,12 @@ export interface EnqueueOptions extends RunnerDeps {
   input?: Uint8Array
   /** Same key (per user + kind) returns the existing job instead of a new one. */
   idempotencyKey?: string | null
+  /**
+   * The input is an object already in the job-results bucket (a direct
+   * upload, lib/services/import-uploads): copied to the job's input in
+   * storage, then deleted. Mutually exclusive with `input`.
+   */
+  inputFrom?: { key: string; size: number }
 }
 
 /** Enqueue a job for the caller and start it. Throws ServiceError when refused. */
@@ -139,6 +146,11 @@ export async function enqueueUserJob(ctx: ServiceContext, kindName: string, rawP
   if (options.input && options.input.byteLength > (kind.input?.maxBytes ?? 0)) {
     throw ServiceError.validation(`The file is too large (limit ${Math.round((kind.input?.maxBytes ?? 0) / 1048576)} MB)`)
   }
+  if (options.inputFrom && (!kind.input || options.input)) throw ServiceError.validation(`${kind.kind} jobs take no uploaded file here`)
+  if (options.inputFrom && options.inputFrom.size > (kind.input?.maxBytes ?? 0)) {
+    throw ServiceError.validation(`The file is too large (limit ${Math.round((kind.input?.maxBytes ?? 0) / 1048576)} MB)`)
+  }
+  const hasInput = Boolean(options.input || options.inputFrom)
 
   const supabase = db(options)
   const key = options.idempotencyKey?.trim() || null
@@ -152,6 +164,11 @@ export async function enqueueUserJob(ctx: ServiceContext, kindName: string, rawP
 
   const id = crypto.randomUUID()
   if (options.input) await putJobObject(`${ctx.tenantId}/${id}/input`, options.input, 'application/octet-stream')
+  // A direct upload: copied in storage (no bytes through this process), then the upload is gone.
+  if (options.inputFrom) {
+    await copyJobObject(options.inputFrom.key, `${ctx.tenantId}/${id}/input`)
+    await deleteImportUpload(options.inputFrom.key).catch(() => undefined)
+  }
 
   const { data, error } = await (supabase as any).from('user_jobs').insert({
     id,
@@ -160,14 +177,14 @@ export async function enqueueUserJob(ctx: ServiceContext, kindName: string, rawP
     kind: kind.kind,
     title: kind.title(params).slice(0, 200) || kind.kind,
     params,
-    origin: originOf(ctx, Boolean(options.input)),
+    origin: originOf(ctx, hasInput),
     max_attempts: Math.min(Math.max(kind.maxAttempts ?? 1, 1), 10),
     idempotency_key: key,
     // A job that never starts is still cleaned up eventually.
     expires_at: hoursFromNow(24 * 30),
   }).select('*').single()
   if (error) {
-    if (options.input) await deleteJobObjects(ctx.tenantId, id).catch(() => undefined)
+    if (hasInput) await deleteJobObjects(ctx.tenantId, id).catch(() => undefined)
     throw new Error(`Could not queue the job: ${error.message}`)
   }
 

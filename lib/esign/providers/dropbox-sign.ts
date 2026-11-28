@@ -257,7 +257,10 @@ export const dropboxSignAdapter: EsignAdapter = {
     const requestId = body?.signature_request?.signature_request_id
     const relatedSig = ev.event_metadata?.related_signature_id ?? ''
     const signer = relatedSig ? (body?.signature_request?.signatures ?? []).find((s: any) => s.signature_id === relatedSig) : null
-    const e = event(DROPBOX_SIGN_EVENTS[type] ?? null, requestId, ['dropbox_sign', ev.event_hash, requestId, relatedSig], type, occurred,
+    // The event hash signs only time + type, never the body: one delivery per
+    // (hash, time), so a captured hash replayed with another body (another
+    // request id or signer) is a duplicate, not a new event.
+    const e = event(DROPBOX_SIGN_EVENTS[type] ?? null, requestId, ['dropbox_sign', ev.event_hash, time], type, occurred,
       signer ? { email: String(signer.signer_email_address ?? ''), name: String(signer.signer_name ?? ''), id: String(relatedSig) } : null)
     return { events: e ? [e] : [], response: ack }
   },

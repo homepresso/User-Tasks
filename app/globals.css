@@ -7,6 +7,14 @@
 /* `dark:` follows the selected theme (data-theme-mode set by the theme
    provider / bootstrap script), not the OS preference. */
 @custom-variant dark (&:where([data-theme-mode="dark"], [data-theme-mode="dark"] *));
+/* Phones in landscape keep the phone layout: `md` (desktop shell, wider layouts) needs 768px AND not a
+   short touch screen; `max-md` is its exact complement. Tablets (taller than 500px) keep desktop.
+   Same rule as lib/mobile/breakpoint.ts (PHONE_MEDIA_QUERY), which the JS hooks use. */
+@custom-variant md (@media (min-width: 48rem) and (not ((pointer: coarse) and (max-height: 500px))));
+@custom-variant max-md {
+  @media (max-width: 47.99rem) { @slot; }
+  @media (min-width: 48rem) and (pointer: coarse) and (max-height: 500px) { @slot; }
+}
 
 @theme inline {
   /* ── Design-system foundations (docs/design/foundations.md) ──
@@ -395,7 +403,8 @@
 .tag-chip[data-tag-color="rose"], .tag-swatch[data-tag-color="rose"] { --tag-solid: var(--tag-rose-solid); --tag-fg: var(--tag-rose-fg); }
 
 @media (pointer: coarse) {
-  :root { --ds-touch-min: 40px; }
+  /* 44px: Apple's minimum tap target (WCAG 2.5.5 AAA); touch screens only, so desktop density is unchanged. */
+  :root { --ds-touch-min: 44px; }
   /* iOS Safari zooms the page into any text field under 16px on focus.
      Unlayered, so it wins over the text-* utilities on inputs. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),

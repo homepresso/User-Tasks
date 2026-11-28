@@ -709,6 +709,17 @@ export const SURFACE_PARITY: SurfaceResource[] = [
     ],
   },
   {
+    resource: 'workspace email domains',
+    ops: [
+      op('list', 'GET /workspace/domains', 'workspace_domains_list', 'workspace-domains list', 'settings.view'),
+      op('get', null, null, null, 'list returns every domain with its record and state (at most 50)'),
+      op('create', 'POST /workspace/domains', 'workspace_domains_add', 'workspace-domains add', 'settings.edit; returns the DNS TXT record to publish'),
+      op('update', null, null, null, 'a domain has nothing to edit: verify checks its TXT record, or remove it and claim another'),
+      op('delete', 'DELETE /workspace/domains/{id}', 'workspace_domains_remove', 'workspace-domains remove', 'settings.edit'),
+      op('verify', 'POST /workspace/domains/{id}/verify', 'workspace_domains_verify', 'workspace-domains verify', 'settings.edit; a domain is verified by at most one workspace'),
+    ],
+  },
+  {
     resource: 'tags',
     ops: [
       op('list', 'GET /tags', 'tags_list', 'tags list', 'any member; usage counts only the object types the caller may view'),

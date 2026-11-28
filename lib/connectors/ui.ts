@@ -13,7 +13,7 @@ function hasAny(keys: Set<string>, values: string[]) {
 
 function isLocalConnector(definition: ConnectorDefinition) {
   const keys = fieldKeys(definition)
-  return definition.credentialFields.length === 0 || hasAny(keys, ['base_url', 'host']) && definition.key === 'ollama'
+  return definition.credentialFields.length === 0 || hasAny(keys, ['base_url', 'host']) && (definition.key === 'ollama' || definition.key === 'openai_compatible')
 }
 
 function usesDatabaseStyle(definition: ConnectorDefinition) {

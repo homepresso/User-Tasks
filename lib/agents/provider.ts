@@ -215,8 +215,12 @@ export function providerFileSupport(kind: AgentProviderKind): { images: boolean;
 
 /* ── Errors / retries ── */
 
-/** `quota`: out of credit (402 / insufficient_quota) — never retried. */
-export type AgentErrorKind = 'rate_limited' | 'quota' | 'provider_unavailable' | 'timeout' | 'auth' | 'bad_request' | 'not_found' | 'network' | 'unknown'
+/**
+ * `quota`: out of credit (402 / insufficient_quota) — never retried.
+ * `egress_blocked`: the egress policy refused the model server's address
+ * (a private / loopback / metadata target) — never retried.
+ */
+export type AgentErrorKind = 'rate_limited' | 'quota' | 'provider_unavailable' | 'timeout' | 'auth' | 'bad_request' | 'not_found' | 'network' | 'egress_blocked' | 'unknown'
 
 export function classifyHttpStatus(status: number): AgentErrorKind {
   if (status === 401 || status === 403) return 'auth'
@@ -248,13 +252,25 @@ export function parseRetryAfterHeader(value: string | null | undefined, now: num
   return Number.isNaN(at) ? null : Math.max(0, at - now)
 }
 
+/**
+ * Does a provider's error text say the model / server can't do tool calling?
+ * OpenAI-style "does not support tools" (Ollama), vLLM without
+ * --enable-auto-tool-choice, llama.cpp server without --jinja (a 500 there),
+ * "tools are not supported" gateways.
+ */
+export function isToolsUnsupportedText(text: string | null | undefined): boolean {
+  const t = String(text ?? '')
+  if (/enable-auto-tool-choice|tool-call-parser|tools? param(eter)? requires --jinja|--jinja/i.test(t)) return true
+  return /tool/i.test(t) && /(not supported|unsupported|does not support|doesn't support|not enabled|no support)/i.test(t)
+}
+
 /** Readable message for a provider error, with a hint for the common misconfigurations. */
 export function providerErrorMessage(kind: AgentErrorKind, status: number | null, body: string, url: string): string {
   const detail = body.replace(/\s+/g, ' ').trim().slice(0, 300)
   const where = (() => { try { const u = new URL(url); return `${u.host}${u.pathname}` } catch { return url } })()
-  const toolsUnsupported = kind === 'bad_request' && /tool/i.test(detail) && /(not supported|unsupported|does not support|doesn't support|not enabled)/i.test(detail)
+  const toolsUnsupported = isToolsUnsupportedText(detail)
   const hint = kind === 'auth' ? ' — check the integration\'s API key'
-    : toolsUnsupported ? ' — this model doesn\'t support tool calling: pick a model that does, or remove the agent\'s tools'
+    : toolsUnsupported ? ' — this model or server doesn\'t support tool calling: pick a model that does, turn tool calling on in the server (vLLM: --enable-auto-tool-choice --tool-call-parser <parser>; llama.cpp server: --jinja), or remove the agent\'s tools'
     : kind === 'not_found' ? ` — check the model id and the integration's base URL (${where})`
     : kind === 'rate_limited' ? ' — the provider is rate limiting this key'
     : ''

@@ -24,10 +24,12 @@ import { resolveThinkingLevel, type ThinkingGroup, type ThinkingLevel } from '@/
 import { createHash } from 'node:crypto'
 import { assertSafeEgressUrl } from '@/lib/egress-guard'
 import { encryptSecret } from '@/lib/secret-crypto'
-import { isAiProviderIntegration, type AgentProviderKind } from '@/lib/agents/provider'
+import { agentProviderKind, isAiProviderIntegration, type AgentProviderKind } from '@/lib/agents/provider'
+import { modelEgressMessageFor } from '@/lib/agents/model-egress'
+import { discoverModels } from '@/lib/agents/model-discovery'
 import { lastFour, mergeAgentSettings, normalizeAgentSettings, normalizeLimits, resolveAvailability, storedAgentSettings, userAllowed, type AvailabilityUser } from '@/lib/assistants/config'
 import {
-  AssistantConfigError, availabilitySettings, loadAssistantSettings, loadRuleKeys, presentSettings, resolveConnection, rowForRule, testConnection,
+  AssistantConfigError, availabilitySettings, loadAssistantSettings, loadIntegration, loadRuleKeys, presentSettings, resolveConnection, rowForRule, testConnection,
   type AssistantSettingsRow,
 } from '@/lib/assistants/settings'
 import { usageSnapshot } from '@/lib/assistants/limits'
@@ -118,8 +120,9 @@ export async function validateBaseUrl(raw: unknown): Promise<string | null> {
   try {
     await assertSafeEgressUrl(value)
   } catch (error) {
-    // The guard's message names the setting to change (EGRESS_PRIVATE_ALLOW).
-    throw ServiceError.validation(`base_url is not allowed: ${(error as Error).message}`)
+    // Say what to change: EGRESS_PRIVATE_ALLOW on self-hosted, a public HTTPS address on the cloud edition.
+    const plain = modelEgressMessageFor(error, value)
+    throw ServiceError.validation(plain ? `base_url is not allowed: ${plain}` : `base_url is not allowed: ${(error as Error).message}`)
   }
   return value
 }
@@ -376,6 +379,37 @@ export async function removeAssistantKey(ctx: ServiceContext): Promise<Assistant
   if (error) throw dbError(error)
   void audit(ctx, { objectType: 'workspace', objectId: ctx.tenantId, action: 'update', summary: 'Agent key removed', metadata: { kind: 'ai_assistants', changed: ['key removed'] } })
   return presentSettings(await loadAssistantSettings(db, ctx.tenantId))
+}
+
+/**
+ * The models a self-hosted model server lists, for Settings → Agent's model
+ * suggestions: the given Integrations connection (an Ollama / OpenAI-compatible
+ * one of this workspace), else the saved own-key connection when its provider
+ * is Ollama or OpenAI-compatible. Other providers: [] (the preset's list
+ * applies). GET {base}/models through modelFetch (egress policy).
+ */
+export async function discoverAssistantModels(ctx: ServiceContext, integrationId?: string | null): Promise<{ ok: boolean; models: string[]; message: string }> {
+  requirePerm(ctx, 'assistants.manage')
+  const db = await serviceRoleClient(ctx)
+  const none = { ok: true, models: [] as string[], message: '' }
+  if (integrationId) {
+    const integration = await loadIntegration(db, ctx.tenantId, integrationId)
+    if (!integration) return { ok: false, models: [], message: 'Connection not found' }
+    const kind = agentProviderKind(integration.type, integration.config.base_url)
+    if (kind !== 'ollama' && kind !== 'other') return none
+    const found = await discoverModels(integration)
+    return { ok: found.ok, models: found.models, message: found.message }
+  }
+  const row = await loadAssistantSettings(db, ctx.tenantId)
+  if (!row || row.key_source !== 'key' || (row.provider !== 'ollama' && row.provider !== 'other')) return none
+  try {
+    const conn = await resolveConnection(db, row)
+    const found = await discoverModels({ kind: conn.provider, url: conn.url, headers: conn.headers })
+    return { ok: found.ok, models: found.models, message: found.message }
+  } catch (error) {
+    if (error instanceof AssistantConfigError) return { ok: false, models: [], message: error.message }
+    throw error
+  }
 }
 
 export async function testAssistantConnection(ctx: ServiceContext, fetchImpl?: typeof fetch): Promise<{ ok: boolean; message: string }> {

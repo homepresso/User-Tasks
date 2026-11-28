@@ -75,6 +75,9 @@ describe.skipIf(!DB_URL)('task analytics summary (local DB, RLS, beyond max_rows
       await db.query('DELETE FROM public.user_memberships WHERE user_id = $1', [USER[k]])
       await db.query('UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1', [USER[k], TENANT[k]])
       await db.query('INSERT INTO public.user_memberships (user_id, tenant_id, role, is_home) VALUES ($1, $2, $3, true)', [USER[k], TENANT[k], 'owner'])
+      // The task report needs tasks.view_all (lib/route-permissions); since 20270202110000 RLS
+      // shows the workspace's tasks only to people with task oversight, so hold the Owner role.
+      await db.query(`INSERT INTO public.user_roles (tenant_id, user_id, role_id) SELECT tenant_id, $1, id FROM public.roles WHERE tenant_id = $2 AND slug = 'owner'`, [USER[k], TENANT[k]])
     }
     // 1,500 top-level tasks in A (varied status, priority, age, due dates), 40 subtasks, 2 deleted; 300 in B.
     const seed = (tenant: string, user: string, n: number) => db.query(`

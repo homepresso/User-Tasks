@@ -24,6 +24,8 @@
  *    "Waiting for {name}".
  */
 
+import { assigneesLabel } from '@/lib/tasks/multi-assignee'
+
 export type RunTaskPersonStatus = 'queued' | 'in_progress' | 'on_hold' | 'done' | 'declined' | 'closed'
 export type RunTaskAccess = 'assignee' | 'manager' | 'workflow_manager' | 'assigner' | 'admin'
 
@@ -62,6 +64,10 @@ export interface RunTask {
   /** Team / AAD group of an unclaimed team or claim task. */
   team: string | null
   assignees: RunTaskPerson[]
+  /** People on the task in total, when `assignees` lists only some of them (a task given to many). */
+  assignee_total?: number
+  /** The step's assignee list as labels ("Everyone in the workspace", "Finance (team)"), when it had one. */
+  assignee_targets?: string[]
   waiting_since: string | null
   due_date: string | null
   completed_at: string | null
@@ -81,6 +87,8 @@ export interface RunTask {
   can_take_ownership?: boolean
   /** The caller may reassign it to someone else (manager, workflow manager, admin, or the assignee when redirect is allowed). */
   can_reassign?: boolean
+  /** The task rule's state in plain words (several people respond); only when can_open (lib/services/task-rules.ts). */
+  rule_progress?: import('@/lib/services/task-rules').TaskRuleProgress | null
   /** The task page (form tab when it has a form); null unless can_open. */
   href: string | null
   history: RunTaskHistoryEntry[]
@@ -113,7 +121,10 @@ export function runOutcomeTone(outcome: string): RunOutcomeTone {
 }
 
 /** "Priya Nair", "Priya Nair +2", the team, or "Unassigned". */
-export function runTaskWho(task: Pick<RunTask, 'assignees' | 'team'>): string {
+export function runTaskWho(task: Pick<RunTask, 'assignees' | 'team'> & Partial<Pick<RunTask, 'assignee_total' | 'assignee_targets'>>): string {
+  const total = Math.max(task.assignee_total ?? 0, task.assignees.length)
+  // A task given to a whole group (lib/tasks/multi-assignee.ts): "Everyone in the workspace", "Alex and 36 others".
+  if (total > 3 && (task.assignee_targets?.length || task.assignee_total)) return assigneesLabel({ names: task.assignees.map((a) => a.name), total, targets: task.assignee_targets })
   if (task.assignees.length === 1) return task.assignees[0].name
   if (task.assignees.length > 1) return `${task.assignees[0].name} +${task.assignees.length - 1}`
   if (task.team) return task.team
@@ -121,9 +132,11 @@ export function runTaskWho(task: Pick<RunTask, 'assignees' | 'team'>): string {
 }
 
 /** Every name, for tooltips: "Priya Nair, Tom Lee and Ana Ruiz". */
-export function runTaskAllNames(task: Pick<RunTask, 'assignees' | 'team'>): string {
+export function runTaskAllNames(task: Pick<RunTask, 'assignees' | 'team'> & Partial<Pick<RunTask, 'assignee_total'>>): string {
   const names = task.assignees.map((a) => a.name)
   if (!names.length) return task.team ?? 'Unassigned'
+  const more = Math.max(0, (task.assignee_total ?? 0) - names.length)
+  if (more) return `${names.join(', ')} and ${more.toLocaleString('en-US')} more`
   if (names.length === 1) return names[0]
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }

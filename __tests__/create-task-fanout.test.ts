@@ -40,4 +40,32 @@ describe('createTask fan-out', () => {
     const lookups = db.calls.filter((c) => c.table === 'users' && c.op === 'select' && String(c.columns ?? '').includes('email'))
     expect(lookups.length).toBe(1)
   })
+
+  // The assignment writes use the service role (task tables are server-written), so an id from the
+  // client JSON that the caller's own session cannot read must stop the action before any write.
+  it.each(['collaborative', 'individual', 'single'])('refuses an assignee the caller cannot see (%s)', async (mode) => {
+    const db = createFakeSupabase({
+      users: [{ id: 'me', tenant_id: 'ta', current_tenant_id: 'ta', email: 'me@x.test' }, { id: 'peer', tenant_id: 'ta', email: 'peer@x.test' }],
+      tasks: [], notifications: [], task_assignees: [], user_memberships: [],
+    })
+    const rpc = vi.fn(() => ({ data: { task: { id: 'task-1' } } }))
+    db.rpcs.create_task_with_subtasks = rpc
+    fake.current = db
+    const form = new FormData()
+    form.set('title', 'Urgent: confirm your password')
+    form.set('assignee_ids', JSON.stringify(mode === 'single' ? ['outsider-in-another-workspace'] : ['peer', 'outsider-in-another-workspace']))
+    form.set('assignment_mode', mode)
+    await expect(createTask(form)).rejects.toThrow('Assignee not found')
+    expect(rpc).not.toHaveBeenCalled()
+    expect(db.tables.notifications).toHaveLength(0)
+    expect(db.tables.task_assignees).toHaveLength(0)
+  })
+
+  it('refuses a malformed assignee list', async () => {
+    fake.current = createFakeSupabase({ users: [{ id: 'me', tenant_id: 'ta', current_tenant_id: 'ta' }], tasks: [], notifications: [], task_assignees: [], user_memberships: [] })
+    const form = new FormData()
+    form.set('title', 'T')
+    form.set('assignee_ids', JSON.stringify({ 0: 'me' }))
+    await expect(createTask(form)).rejects.toThrow('Invalid assignees payload')
+  })
 })

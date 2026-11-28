@@ -72,7 +72,8 @@ describe('repository link', { timeout: 30_000 }, () => {
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '')
     const home = await renderHome()
     expect(home).not.toMatch(/github\.com/i)
-    expect(home).not.toMatch(/>GitHub</)
+    // The repository button (icon + "GitHub" link); the GitHub connector chip may still appear.
+    expect(home).not.toMatch(/<\/svg>GitHub<\/a>/)
     expect(home).toContain(SOURCE_RELEASE_NOTE)
     const graph = jsonLd(home)['@graph']
     expect(graph.some((node) => 'sameAs' in node || 'codeRepository' in node)).toBe(false)
@@ -88,6 +89,7 @@ describe('repository link', { timeout: 30_000 }, () => {
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', PUBLIC_REPO)
     const home = await renderHome()
     expect(home).toContain(`href="${PUBLIC_REPO}"`)
+    expect(home).toMatch(/<\/svg>GitHub<\/a>/) // the pattern the unset case checks is absent
     expect(home).not.toContain(SOURCE_RELEASE_NOTE)
     expect(home).not.toMatch(PRIVATE_REPO)
     const graph = jsonLd(home)['@graph']

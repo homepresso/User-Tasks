@@ -22,6 +22,7 @@ import { getStorageProviderFor, getStorageProviderId } from '@/lib/providers/sto
 import type { ProviderId } from '@/lib/config/schema'
 import { persistableStorageValue } from '@/lib/storage/persist'
 import { parseOwnStorageUrl, resolveStorageUrl, storageObjectUrl, tenantFolderObject } from '@/lib/storage/refs'
+import { keysetAll } from '@/lib/jobs/keyset-pages'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- workspace_themes is not in the generated types yet */
 
@@ -375,15 +376,11 @@ export function presentWorkspaceTheme(record: { theme: WorkspaceTheme; version: 
 /** Members of the workspace (home tenant or active membership) — the designer's "applies to N members". */
 export async function countWorkspaceMembers(ctx: ServiceContext): Promise<number> {
   const db = await serviceRoleClient(ctx)
+  // Keyset pages: one select stops at the data API's 1,000 rows (the count stuck at 1,000).
   const [home, memberships] = await Promise.all([
-    (db as any).from('users').select('id').eq('tenant_id', ctx.tenantId).is('deleted_at', null),
-    (db as any).from('user_memberships').select('user_id').eq('tenant_id', ctx.tenantId).eq('is_active', true),
-  ])
-  if (home.error) throw dbError(home.error)
-  if (memberships.error) throw dbError(memberships.error)
-  const ids = new Set<string>([
-    ...((home.data ?? []) as Array<{ id: string }>).map((r) => r.id),
-    ...((memberships.data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id),
-  ])
+    keysetAll<{ id: string }>(() => (db as any).from('users').select('id').eq('tenant_id', ctx.tenantId).is('deleted_at', null), 1000),
+    keysetAll<{ id: string; user_id: string }>(() => (db as any).from('user_memberships').select('id, user_id').eq('tenant_id', ctx.tenantId).eq('is_active', true), 1000),
+  ]).catch((error) => { throw dbError(error as { message?: string }) })
+  const ids = new Set<string>([...home.map((r) => r.id), ...memberships.map((r) => r.user_id)])
   return ids.size
 }

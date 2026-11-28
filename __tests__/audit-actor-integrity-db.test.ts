@@ -60,7 +60,9 @@ describe.skipIf(!DB_URL)('audit trail integrity (local stack)', () => {
       await db.query('UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1', [u, T])
       await db.query(`INSERT INTO public.user_memberships (user_id, tenant_id, role, is_active) VALUES ($1, $2, 'member', true)`, [u, T])
     }
-    await db.query(`INSERT INTO public.tasks (id, tenant_id, title) VALUES ($1, $2, 'aai task')`, [TASK, T])
+    // VIEWER's task: the lifecycle insert below RETURNs the row, which needs the task to be visible
+    // to them (task visibility rule, 20270202110000).
+    await db.query(`INSERT INTO public.tasks (id, tenant_id, title, assignee_id) VALUES ($1, $2, 'aai task', $3)`, [TASK, T, VIEWER])
   })
 
   afterAll(async () => {

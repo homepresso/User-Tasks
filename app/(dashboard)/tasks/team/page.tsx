@@ -264,8 +264,8 @@ export default function MyTeamPage() {
       </div>
 
       {layout === "tree" ? (
-        <TeamHierarchy list="team" readOnly={isMobile}
-          filters={{ status: filters.status, includeClosed: filters.includeClosed, priority, search: debouncedSearch }} />
+        <TeamHierarchy list="team" readOnly={isMobile} focus={person || null}
+          filters={{ status: filters.status, includeClosed: filters.includeClosed, priority, search: debouncedSearch, workflowId, overdue, slaBreached }} />
       ) : (
       <>
       <Table label="Team tasks" stickyFirstColumn>

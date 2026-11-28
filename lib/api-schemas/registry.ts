@@ -102,6 +102,13 @@ export interface EndpointDef<
 export interface MultipartOptions {
   /** Form file field → the body fields receiving its name and base64 content. */
   files: Record<string, { name: string; content: string }>
+  /**
+   * Refuse a multipart request whose declared size (Content-Length) is over
+   * this, before reading it (413). Unset: no cap here beyond the platform's
+   * (next.config proxyClientMaxBodySize). Set per endpoint, so raising one
+   * endpoint's file size raises no other route's cap.
+   */
+  maxBytes?: number
 }
 
 export interface RoundTripOptions {

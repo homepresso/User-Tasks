@@ -7,6 +7,10 @@ import { computeChildCounts, computeRowGroups, loadChildRelations, loadChildRows
 import { GROUPING_LIMITS, type GroupRowFilter } from '@/lib/grid/grouping'
 import { listRowChanges } from '../data-table-audit'
 import { cachedTableTotal, rememberTableTotal } from '../data-table-guard'
+import { keysetAll } from '@/lib/jobs/keyset-pages'
+
+/** Rows read for one lookup column's options. */
+const LOOKUP_OPTION_SCAN = 20_000
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
@@ -314,9 +318,12 @@ export const reads = {
     }),
     perm: 'data.view',
     run: async (ctx, lookup): Promise<LookupOption[]> => {
-      const rows = check(await (getDb(ctx) as any).from('custom_table_rows')
-        .select('data')
-        .eq('table_id', lookup.sourceTableId)) as Array<{ data: Record<string, any> | null }> | null
+      // Every row of the source table, in keyset pages (one select stopped at
+      // the data API's 1,000 rows: options past the cut were missing), up to
+      // LOOKUP_OPTION_SCAN rows.
+      const rows = await keysetAll<{ id: string; data: Record<string, any> | null }>(() => (getDb(ctx) as any).from('custom_table_rows')
+        .select('id, data')
+        .eq('table_id', lookup.sourceTableId), 1000, LOOKUP_OPTION_SCAN)
 
       let filteredRows = (rows ?? []).filter((row) => {
         const rowData = (row.data ?? {}) as Record<string, any>

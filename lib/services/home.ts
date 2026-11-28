@@ -34,6 +34,7 @@ import { computeRunOverlay } from '@/lib/workflow-run-overlay'
 import type { RunTask } from '@/lib/run-tasks'
 import { submissionMetaFromRow, type SubmissionMeta } from '@/lib/forms/submission-meta'
 import { CLAIM_CANDIDATE_ROLE, queueActionFor, type QueueScope } from '@/lib/tasks/unified-list'
+import { boundedAssigneeRows } from './task-assignee-rows'
 import {
   OPEN_TASK_STATUSES, isLiveRunStatus, peopleInvolved, progressLabel, progressStatus, safeEdge, safeNode, safeOverlay, safeSection,
   type ProgressStatus, type RunStage, type SafeEdge, type SafeNode, type SafeOverlay,
@@ -195,18 +196,16 @@ export async function loadRunStages(db: AnySupabaseClient, tenantId: string, run
   const byEvent = new Map(live.filter((r) => r.event_id).map((r) => [r.event_id!, r.run_id]))
   const filter = [`workflow_run_id.in.(${runIds.join(',')})`, ...(eventIds.length ? [`event_id.in.(${eventIds.map((e) => `"${e.replace(/"/g, '')}"`).join(',')})`] : [])].join(',')
   const { data: taskRows, error } = await (db as any).from('tasks')
-    .select('id, workflow_run_id, event_id, workflow_step_id, workflow_id, assignee_id, assigned_team_id, created_at, due_date')
+    .select('id, workflow_run_id, event_id, workflow_step_id, workflow_id, assignee_id, assigned_team_id, created_at, due_date, assignees:metadata->assignees')
     .eq('tenant_id', tenantId).is('deleted_at', null).in('status', [...OPEN_TASK_STATUSES]).or(filter).order('created_at').order('id').limit(500)
   if (error) throw dbError(error)
   const tasks = ((taskRows ?? []) as any[]).map((t) => ({ ...t, run: t.workflow_run_id ?? byEvent.get(t.event_id) ?? null })).filter((t) => t.run && runIds.includes(t.run))
 
-  // Collaborative tasks (no single assignee, no team): their collaborators.
-  const collabTaskIds = tasks.filter((t) => !t.assignee_id && !t.assigned_team_id).map((t) => t.id)
+  // Collaborative / claim tasks (no single assignee, no team): their people — a few per task, and how many (bounded: one task may have thousands).
+  const collabTaskIds = tasks.filter((t) => (!t.assignee_id && !t.assigned_team_id) || Number(t.assignees?.count) > 1).map((t) => t.id)
   const collaborators = new Map<string, string[]>()
-  if (collabTaskIds.length) {
-    const { data } = await (db as any).from('task_assignees').select('task_id, user_id').eq('tenant_id', tenantId).in('task_id', collabTaskIds)
-    for (const row of (data ?? []) as any[]) collaborators.set(row.task_id, [...(collaborators.get(row.task_id) ?? []), row.user_id])
-  }
+  const { rows: collabRows, totals: collabTotals } = await boundedAssigneeRows(db, { taskIds: collabTaskIds, columns: 'task_id, user_id', tenantId, perTask: 10 })
+  for (const row of collabRows) collaborators.set(row.task_id, [...(collaborators.get(row.task_id) ?? []), row.user_id])
   const runById = new Map(live.map((r) => [r.run_id, r]))
   const [names, teams, labels] = await Promise.all([
     userNames(db, tenantId, [...tasks.map((t) => t.assignee_id), ...[...collaborators.values()].flat()]),
@@ -215,11 +214,15 @@ export async function loadRunStages(db: AnySupabaseClient, tenantId: string, run
   ])
   for (const t of tasks) {
     const run = runById.get(t.run)!
-    const ids: string[] = t.assignee_id ? [t.assignee_id] : (collaborators.get(t.id) ?? [])
+    // An "everyone gets it" task has a lead (assignee_id) and its other people as collaborators.
+    const people = collaborators.get(t.id) ?? []
+    const ids: string[] = t.assignee_id ? [t.assignee_id, ...people.filter((id) => id !== t.assignee_id)] : people
     const stage: RunStage = {
       node_id: t.workflow_step_id ?? null,
       name: lookupLabel(labels, run.version_id, run.workflow_id, t.workflow_step_id) ?? 'Task',
       assignees: ids.map((id) => ({ id, name: names.get(id) ?? 'Someone' })),
+      ...(collabTotals.get(t.id) && collabTotals.get(t.id)! > ids.length ? { assignee_count: collabTotals.get(t.id) } : {}),
+      ...(Array.isArray(t.assignees?.targets) && t.assignees.targets.length ? { targets: t.assignees.targets.map(String) } : {}),
       team: t.assigned_team_id ? (teams.get(t.assigned_team_id) ?? 'A team') : null,
       since: t.created_at ?? null,
       due_date: t.due_date ?? null,
@@ -594,12 +597,15 @@ export async function claimTask(ctx: ServiceContext, taskId: string): Promise<{ 
   if (error) throw dbError(error)
   if (!task || task.deleted_at) throw ServiceError.notFound('Task not found')
   // AAD group tasks (lib/tasks/aad-group-runtime.ts): the group's members are claim candidates.
-  const groupTask = !task.assigned_team_id && task.assignment_type === 'aad_group'
+  // Several-assignee User Tasks (assignment_type 'multiple', lib/tasks/multi-assignee.ts) claim the same way.
+  const groupTask = !task.assigned_team_id && (task.assignment_type === 'aad_group' || task.assignment_type === 'multiple')
   if (!task.assigned_team_id && !groupTask) throw ServiceError.validation('Only team or group tasks can be claimed')
   if (task.assignee_id === me) return { claimed: true, task_id: taskId }
   if (task.assignee_id) throw new ServiceError('conflict', 'Someone has already claimed this task')
+  // My own candidate row (not the whole list: a task given to everyone has
+  // thousands of candidates, and a list read stops at max_rows).
   const { data: candidates } = groupTask
-    ? await (db as any).from('task_assignees').select('user_id').eq('tenant_id', ctx.tenantId).eq('task_id', taskId).eq('role', CLAIM_CANDIDATE_ROLE)
+    ? await (db as any).from('task_assignees').select('user_id').eq('tenant_id', ctx.tenantId).eq('task_id', taskId).eq('role', CLAIM_CANDIDATE_ROLE).eq('user_id', me).limit(1)
     : { data: [] }
   const candidateIds = ((candidates ?? []) as any[]).map((row) => String(row.user_id))
   if (!['todo', 'in_progress', 'blocked'].includes(task.status)) throw new ServiceError('conflict', 'This task is closed')

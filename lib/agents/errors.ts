@@ -21,12 +21,12 @@
  * a 400 from a safety filter is a content-policy refusal.
  */
 
-import type { AgentErrorKind } from './provider'
+import { isToolsUnsupportedText, type AgentErrorKind } from './provider'
 
 export type AgentFailureCode =
   | 'rate_limited' | 'quota' | 'auth' | 'model_not_found' | 'overloaded' | 'timeout' | 'network'
   | 'context_too_long' | 'content_policy' | 'tools_unsupported' | 'not_configured' | 'bad_request'
-  | 'limit' | 'cancelled' | 'unknown'
+  | 'egress_blocked' | 'limit' | 'cancelled' | 'unknown'
 
 export interface ProviderFailure {
   kind: AgentErrorKind | 'cancelled'
@@ -146,8 +146,6 @@ export function requestIdFrom(headers: { get(name: string): string | null } | nu
 const QUOTA = /insufficient[_ ]?quota|billing|credit balance|out of credits?|insufficient (funds|balance|credits?)|payment required|exceeded your current quota|quota[_ ]exhausted|account.*(suspended|deactivated|inactive)/i
 const CONTEXT = /context[_ ]length|context window|maximum context|prompt is too long|input is too long|too many (input )?tokens|reduce the length|string_above_max_length|request too large for model|exceeds? the (model's )?(maximum|max) (context|input)|input.*too long/i
 const CONTENT = /content[_ ]?(policy|filter|management)|safety (system|filter|setting)|responsible ?ai|flagged|moderation|harm[_ ]category|blocked.*(safety|policy)|policy violation/i
-const TOOLS = /tool/i
-const TOOLS_UNSUPPORTED = /(not supported|unsupported|does not support|doesn't support|not enabled)/i
 const MODEL_MISSING = /model[_ ]not[_ ]found|(model|deployment).{0,60}(not found|does not exist|doesn't exist|not available|unknown|no access|is not supported)|unknown model|invalid model/i
 const OVERLOADED = /overloaded|server[_ ]error|internal[_ ]error|unavailable|api_error|service_unavailable/i
 const RATE = /rate[_ ]?limit|too many requests|throttl|resource_exhausted|requests per|tokens per min/i
@@ -171,6 +169,7 @@ export function isPermanentFailure(status: number | null, body: string | null | 
 
 export function classifyFailure(f: Pick<ProviderFailure, 'kind' | 'status' | 'body' | 'message' | 'errorType'>): AgentFailureCode {
   if (f.kind === 'cancelled') return 'cancelled'
+  if (f.kind === 'egress_blocked') return 'egress_blocked'
   const p = parseProviderErrorBody(f.body)
   const text = `${f.errorType ?? ''} ${p.code} ${p.type} ${p.message}`.trim()
   const full = `${text} ${f.body ? '' : f.message ?? ''}`
@@ -178,7 +177,8 @@ export function classifyFailure(f: Pick<ProviderFailure, 'kind' | 'status' | 'bo
   if (status === 402 || QUOTA.test(text)) return 'quota'
   if (status === 413 || CONTEXT.test(full)) return 'context_too_long'
   if (CONTENT.test(full) && (status === null || status === 400 || status === 403 || status === 422)) return 'content_policy'
-  if ((status === 400 || status === 422 || f.kind === 'bad_request') && TOOLS.test(full) && TOOLS_UNSUPPORTED.test(full)) return 'tools_unsupported'
+  // (llama.cpp server answers a 500 "tools param requires --jinja flag".)
+  if ((status === null || status === 400 || status === 422 || status === 500 || f.kind === 'bad_request') && isToolsUnsupportedText(full)) return 'tools_unsupported'
   if (status === 401 || status === 403 || f.kind === 'auth' || (status === null && AUTH.test(full))) return 'auth'
   if (status === 404 || f.kind === 'not_found' || (status === 400 && MODEL_MISSING.test(text))) return 'model_not_found'
   if (status === 429 || f.kind === 'rate_limited' || (status === null && RATE.test(full))) return 'rate_limited'
@@ -201,7 +201,7 @@ function waitPhrase(ms: number | null | undefined): string | null {
 }
 
 /** The friendly message for a failure code. */
-export function friendlyMessage(code: AgentFailureCode, opts: { attempts?: number; retryAfterMs?: number | null; audience?: FailureAudience } = {}): string {
+export function friendlyMessage(code: AgentFailureCode, opts: { attempts?: number; retryAfterMs?: number | null; audience?: FailureAudience; provider?: string | null } = {}): string {
   const attempts = opts.attempts ?? 1
   const agent = opts.audience === 'agent'
   const fixWhere = agent ? 'in the agent\'s AI connection (Integrations)' : 'in Settings → Agent'
@@ -231,8 +231,13 @@ export function friendlyMessage(code: AgentFailureCode, opts: { attempts?: numbe
         : 'This conversation is too long for the model — start a new chat or remove attachments.'
     case 'content_policy':
       return 'The AI provider declined this request under its content policy. Try rephrasing it.'
-    case 'tools_unsupported':
-      return `This model can't use the tools ${agent ? 'the agent' : 'the Agent'} needs. An admin can pick a model that supports tool calling ${fixWhere}.`
+    case 'tools_unsupported': {
+      const selfHosted = opts.provider === 'other' || opts.provider === 'ollama'
+      const server = selfHosted ? ' If you run the model server yourself, turn tool calling on there (vLLM: --enable-auto-tool-choice with a --tool-call-parser; llama.cpp server: --jinja; Ollama: a model tagged "tools").' : ''
+      return `This model can't use the tools ${agent ? 'the agent' : 'the Agent'} needs (tool calling is not supported). An admin can pick a model that supports tool calling ${fixWhere}.${server}`
+    }
+    case 'egress_blocked':
+      return `This server's network policy blocks the AI provider's address. An admin can change the address ${fixWhere}, or allow it in the instance's egress settings (EGRESS_PRIVATE_ALLOW).`
     case 'not_configured':
       return 'The Agent isn\'t set up yet. An admin can connect an AI provider in Settings → Agent.'
     case 'bad_request':
@@ -247,7 +252,7 @@ export function friendlyMessage(code: AgentFailureCode, opts: { attempts?: numbe
 }
 
 const RETRYABLE: ReadonlySet<AgentFailureCode> = new Set(['rate_limited', 'overloaded', 'timeout', 'network', 'bad_request', 'unknown', 'content_policy', 'limit'])
-const ADMIN_FIX: ReadonlySet<AgentFailureCode> = new Set(['quota', 'auth', 'model_not_found', 'tools_unsupported', 'not_configured'])
+const ADMIN_FIX: ReadonlySet<AgentFailureCode> = new Set(['quota', 'auth', 'model_not_found', 'tools_unsupported', 'not_configured', 'egress_blocked'])
 
 /** The person-facing view of a provider failure. */
 export function describeFailure(f: ProviderFailure, opts: { audience?: FailureAudience } = {}): AgentFailureView {
@@ -263,10 +268,15 @@ export function describeFailure(f: ProviderFailure, opts: { audience?: FailureAu
   if (errorType && errorType !== errorCode) details.error_type = errorType
   if (f.requestId) details.request_id = f.requestId
   if (f.attempts > 0) details.attempts = f.attempts
+  // An egress refusal: the admin message is our own (what to allow, lib/agents/model-egress.ts) — it names
+  // the internal address, so people who can't change the settings get only the plain message.
+  if (code === 'egress_blocked') {
+    return { code, message: friendlyMessage(code, { audience: opts.audience }), retryable: false, admin_fix: true, details: { ...details, reason: 'egress policy' }, ...(f.message ? { admin_message: f.message } : {}) }
+  }
   const adminMessage = sanitizeProviderMessage(p.message || (f.body ? '' : stripPrefix(f.message)))
   return {
     code,
-    message: friendlyMessage(code, { attempts: f.attempts, retryAfterMs: f.retryAfterMs, audience: opts.audience }),
+    message: friendlyMessage(code, { attempts: f.attempts, retryAfterMs: f.retryAfterMs, audience: opts.audience, provider: f.provider }),
     retryable: RETRYABLE.has(code),
     ...(ADMIN_FIX.has(code) ? { admin_fix: true } : {}),
     ...(f.retryAfterMs && f.retryAfterMs > 0 ? { retry_after_s: Math.ceil(f.retryAfterMs / 1000) } : {}),

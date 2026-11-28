@@ -17,7 +17,7 @@ import type { z } from 'zod'
 import { validateApiKey, type ApiKeySuccessResult } from '@/lib/api-auth'
 import { prepareRoundTripBody, type EndpointDef, type MultipartOptions } from '@/lib/api-schemas/registry'
 import { fromApiAuth, isServiceError, requirePerm, type ServiceContext } from '@/lib/services/context'
-import { apiMaxBodyBytes, apiMaxPackageBodyBytes, bodyTooLargeMessage, readCappedBody } from '@/lib/api/body-limit'
+import { apiMaxBodyBytes, apiMaxPackageBodyBytes, bodyTooLargeMessage, formatBodyLimit, readCappedBody } from '@/lib/api/body-limit'
 
 type Parsed<S> = S extends z.ZodType ? z.output<S> : Record<string, never>
 
@@ -181,6 +181,11 @@ export function apiRoute<
       if (endpoint.body) {
         const multipart = endpoint.multipart && /^multipart\/form-data/i.test(request.headers.get('content-type') ?? '')
         const maxBytes = bodyLimitOf(endpoint)
+        const multipartMax = multipart ? endpoint.multipart!.maxBytes : undefined
+        const declared = Number(request.headers.get('content-length'))
+        if (multipartMax !== undefined && Number.isFinite(declared) && declared > multipartMax) {
+          return apiError(`Request body is larger than ${formatBodyLimit(multipartMax)}`, 413, 'payload_too_large', { max_bytes: multipartMax })
+        }
         const raw = multipart ? await readMultipartBody(request, endpoint.multipart!) : await readJsonBody(request, maxBytes)
         if (!raw.ok && 'tooLarge' in raw && raw.tooLarge) {
           return apiError(bodyTooLargeMessage(maxBytes, { tier: endpoint.bodyLimit ?? 'default', multipart: Boolean(endpoint.multipart) }), 413, 'payload_too_large', { max_bytes: maxBytes })

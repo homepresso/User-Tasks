@@ -3,12 +3,14 @@
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { kickQueueProcessor } from '@/lib/process-queue'
-import { requirePermission } from '@/lib/permissions-server'
+import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
+import { resolveRedirectInviteRole } from '@/lib/invitation-roles'
 import { ensureTenantInvitation, INVITABLE_ROLES } from '@/lib/invitations'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask, type QueueTaskFacts } from '@/lib/tasks/queue-rules'
 import { acceptanceForAssignee, decideAcceptanceForAssignees } from '@/lib/tasks/queue-rules-server'
 
-import { createActorServiceClient } from '@/lib/cron-auth'
+import { createActorServiceClient, createServiceClient } from '@/lib/cron-auth'
+import { syncRuleVoters } from '@/lib/tasks/task-rules-sweep'
 /** Task-table and notification writes: end users hold no write grant on them (migration 20270130140000), so they run with the service role after this file's checks — carrying the acting user for the task triggers — always scoped to the task's workspace. */
 const taskWriter = (actorId: string | null | undefined) => createActorServiceClient(actorId) as any
 
@@ -180,7 +182,12 @@ export async function rerouteTask(
   const metadata = ((task as any).metadata ?? {}) as Record<string, any>
   const taskActions = ((metadata.task_actions ?? {}) as Record<string, any>)
   const allowInviteOnRedirect = action === 'redirect' && taskActions.allow_invite_on_redirect === true
-  const inviteRole = options.inviteRole ?? taskActions.invite_role ?? 'viewer'
+  // Redirecting needs only tasks.complete: the role is the task's configured one unless the
+  // caller may invite (team.invite), and Admin / Owner need team.change_roles.
+  const redirectPerms = await getUserPermissions()
+  const inviteRoleResult = resolveRedirectInviteRole({ requested: options.inviteRole, configured: taskActions.invite_role, has: (p) => redirectPerms.has(p) })
+  if (!inviteRoleResult.ok) throw new Error(inviteRoleResult.error)
+  const inviteRole = inviteRoleResult.role
   const redirectAssignmentMode = taskActions.redirect_assignment_mode === 'many' ? 'many' : 'single'
   const redirectRecipientLimitMode = taskActions.redirect_recipient_limit_mode === 'capped' ? 'capped' : 'unlimited'
   const redirectRecipientLimit = redirectRecipientLimitMode === 'capped'
@@ -298,6 +305,8 @@ export async function rerouteTask(
         }))
       )
     }
+    // Task rules: the redirected people take the redirecting person's place, or count as themselves.
+    await syncRuleVoters(createServiceClient() as any, taskId, { added: newAssignees.map((target) => String(target.id)), removed: removedIds, redirectedFrom: user.id })
 
     for (const target of resolvedUsers) {
       await taskWriter(user.id).from('notifications').insert({
@@ -668,7 +677,10 @@ export async function inviteToTask(
   const settings = redirectSettings(t.metadata)
   if (t.allow_reassign !== true || settings.mode !== 'many') throw new Error('Inviting people is not enabled for this task')
   if (requestedEmails.length && !settings.allowEmail) throw new Error('Inviting by email is not enabled for this task')
-  const inviteRole = (t.metadata?.task_actions?.invite_role ?? 'viewer') as (typeof INVITABLE_ROLES)[number]
+  const invitePerms = await getUserPermissions()
+  const inviteRoleResult = resolveRedirectInviteRole({ configured: t.metadata?.task_actions?.invite_role, has: (p) => invitePerms.has(p) })
+  if (!inviteRoleResult.ok) throw new Error(inviteRoleResult.error)
+  const inviteRole = inviteRoleResult.role
 
   // People in the task's workspace; unknown emails get an organisation invitation.
   const tenantId = String(t.tenant_id)
@@ -716,6 +728,8 @@ export async function inviteToTask(
         acceptance_status: accepted ? 'accepted' : 'pending', accepted_at: accepted ? now : null,
       }
     }))
+    // Task rules: people invited later count by their own groups (or not at all).
+    await syncRuleVoters(createServiceClient() as any, taskId, { added: added.map((p) => p.id), removed: [] })
     for (const p of added) {
       await taskWriter(user.id).from('notifications').insert({
         user_id: p.id, tenant_id: tenantId, type: 'task_assigned',

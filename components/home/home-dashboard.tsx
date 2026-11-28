@@ -31,6 +31,8 @@ import { HOME_QUERY_KEY } from "./shared"
 import { HomeContext, useHome, type HomeContextValue } from "./home-context"
 import { HomeGrid } from "./home-grid"
 import { HomeBuildAction } from "@/components/assistants/home-build-action"
+import { MobileHome } from "./mobile-home"
+import { useIsMobileNow } from "@/hooks/use-mobile"
 
 /** React Query key of my Home layout (not under HOME_QUERY_KEY: follow / claim invalidations needn't refetch it). */
 export const HOME_LAYOUT_QUERY_KEY = ["home-layout"] as const
@@ -46,6 +48,12 @@ export const HOME_LAYOUT_QUERY_KEY = ["home-layout"] as const
  * this browser.
  */
 export function HomeDashboard() {
+  // Phones get their own Home (what needs me, what I can start, where my requests are); the grid is for wider screens.
+  const mobile = useIsMobileNow()
+  return mobile ? <MobileHome /> : <HomeGridDashboard />
+}
+
+function HomeGridDashboard() {
   const { can, userId } = usePermissions()
   const queryClient = useQueryClient()
   const tabs = HOME_TABS.filter((t) => !t.perm || can(t.perm as never))

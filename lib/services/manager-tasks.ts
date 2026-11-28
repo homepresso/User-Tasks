@@ -13,13 +13,14 @@
  * filters, after the checks here.
  */
 
-import { listReports, loadReportingIndex, managerChain, wouldCreateCycle, isInManagerChain, MAX_REPORTING_DEPTH, type ReportingIndex } from '@/lib/reporting-lines'
+import { forgetReportingIndex, listReports, loadReportingIndex, managerChain, wouldCreateCycle, isInManagerChain, MAX_REPORTING_DEPTH, type ReportingIndex } from '@/lib/reporting-lines'
 import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
 import { invalidTaskStatusMessage } from '@/lib/tasks/status-filter'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient } from './_shared'
+import { chunked, keysetAll } from '@/lib/jobs/keyset-pages'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows */
 
@@ -31,9 +32,14 @@ export interface PersonSummary { id: string; display_name: string | null; email:
 async function people(db: AnySupabaseClient, ids: string[]): Promise<Map<string, PersonSummary>> {
   const unique = Array.from(new Set(ids.filter(Boolean)))
   if (!unique.length) return new Map()
-  const { data, error } = await (db as any).from('users').select('id, display_name, email').in('id', unique)
-  if (error) throw dbError(error)
-  return new Map(((data ?? []) as any[]).map((u) => [String(u.id), { id: String(u.id), display_name: u.display_name ?? null, email: u.email ?? null }]))
+  // .in() chunks: one call with every id is cut at the data API's 1,000 rows (and a very long URL).
+  const out = new Map<string, PersonSummary>()
+  for (const ids of chunked(unique)) {
+    const { data, error } = await (db as any).from('users').select('id, display_name, email').in('id', ids)
+    if (error) throw dbError(error)
+    for (const u of (data ?? []) as any[]) out.set(String(u.id), { id: String(u.id), display_name: u.display_name ?? null, email: u.email ?? null })
+  }
+  return out
 }
 
 async function requireMember(db: AnySupabaseClient, tenantId: string, userId: string) {
@@ -99,12 +105,14 @@ export async function setManager(ctx: ServiceContext, userId: string, managerUse
   if (next) {
     if (next === userId) throw ServiceError.validation('A member cannot be their own manager')
     await requireMember(db, ctx.tenantId, next).catch(() => { throw ServiceError.validation('The manager must be an active member of this workspace') })
+    forgetReportingIndex(db, ctx.tenantId) // the cycle check reads the lines as they are now
     const index = await loadReportingIndex(db, ctx.tenantId)
     if (wouldCreateCycle(index, userId, next)) throw ServiceError.validation('That manager reports to this member (directly or indirectly) — it would create a loop')
   }
   const { error } = await (db as any).from('user_memberships')
     .update({ manager_user_id: next, manager_source: next ? (options.source ?? 'manual') : null, manager_updated_at: new Date().toISOString() })
     .eq('tenant_id', ctx.tenantId).eq('user_id', userId)
+  forgetReportingIndex(db, ctx.tenantId)
   if (error) {
     if (/manager_cycle|manager_not_member/.test(error.message ?? '')) throw ServiceError.validation(error.message.replace(/^.*?: /, ''))
     throw dbError(error)
@@ -136,10 +144,14 @@ export async function listReportsOf(ctx: ServiceContext, managerId: string, opti
 export async function listReportingLines(ctx: ServiceContext) {
   requirePerm(ctx, 'team.view_members')
   const db = await serviceRoleClient(ctx)
-  const { data, error } = await (db as any).from('user_memberships')
-    .select('user_id, manager_user_id, manager_source').eq('tenant_id', ctx.tenantId).eq('is_active', true)
-  if (error) throw dbError(error)
-  const rows = (data ?? []) as any[]
+  // Every member (keyset pages): one select stops at the data API's 1,000 rows.
+  let rows: any[]
+  try {
+    rows = await keysetAll<any>(() => (db as any).from('user_memberships')
+      .select('id, user_id, manager_user_id, manager_source').eq('tenant_id', ctx.tenantId).eq('is_active', true))
+  } catch (error) {
+    throw dbError(error as { message?: string })
+  }
   const byId = await people(db, rows.map((r) => String(r.user_id)))
   const reportCount = new Map<string, number>()
   for (const r of rows) if (r.manager_user_id) reportCount.set(String(r.manager_user_id), (reportCount.get(String(r.manager_user_id)) ?? 0) + 1)

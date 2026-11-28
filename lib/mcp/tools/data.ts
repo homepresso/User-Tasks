@@ -49,6 +49,33 @@ const rowFilterSchema = z.object({
   value: z.any().optional().describe('Filter value when required by the operator'),
 })
 
+const MISSING_FUNCTION = new Set(['PGRST202', '42883'])
+const FALLBACK_SCAN_ROWS = 500
+
+/**
+ * Rows of ONE workspace whose content contains `query`, for the service-role
+ * MCP client: public.search_custom_table_rows_in_tenant (migration
+ * 20270203090000); before that migration, the newest rows of the workspace
+ * scanned here. Never the RLS-reliant search_custom_table_rows.
+ */
+export async function searchRowsInTenant(supabase: any, tenantId: string, query: string, limit: number): Promise<{ data: any[] | null; error: { message: string } | null }> {
+  const rpc = await supabase.rpc('search_custom_table_rows_in_tenant', { p_tenant_id: tenantId, q: query, lim: limit })
+  if (!rpc.error) return { data: (rpc.data ?? []) as any[], error: null }
+  if (!MISSING_FUNCTION.has(String(rpc.error.code))) return { data: null, error: rpc.error }
+  const { data, error } = await supabase.from('custom_table_rows')
+    .select('id, table_id, data, table:custom_tables(name)')
+    .eq('tenant_id', tenantId)
+    .order('updated_at', { ascending: false })
+    .limit(FALLBACK_SCAN_ROWS)
+  if (error) return { data: null, error }
+  const needle = query.toLowerCase()
+  const rows = ((data ?? []) as any[])
+    .filter((row) => JSON.stringify(row.data ?? {}).toLowerCase().includes(needle))
+    .slice(0, limit)
+    .map((row) => ({ id: row.id, table_id: row.table_id, data: row.data, table_name: row.table?.name ?? null }))
+  return { data: rows, error: null }
+}
+
 function getSearchableValue(value: unknown): string {
   if (value == null) return ''
   if (typeof value === 'string') return value
@@ -238,7 +265,10 @@ export function registerDataTools(server: McpToolServer, ctx: McpContext) {
         return mcpOk({ results, count: results.length, scope: 'scoped' })
       }
 
-      const { data, error } = await (supabase as any).rpc('search_custom_table_rows', { q: args.query, lim: limit })
+      // The MCP client is service-role (no RLS): the workspace must be in the
+      // query. search_custom_table_rows relies on RLS and would search every
+      // workspace's rows; its _in_tenant twin takes the workspace.
+      const { data, error } = await searchRowsInTenant(supabase, tenantId, args.query, limit)
       if (error) return mcpErr(error.message)
 
       const results = ((data ?? []) as any[]).map((row) => {

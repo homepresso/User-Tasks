@@ -3,7 +3,10 @@ import { resolveExpression } from "@/lib/expression-resolver";
 import { writeLifecycleEvent } from "@/lib/lifecycle-events";
 import { mergeTaskFieldValuesChecked } from "@/lib/forms/task-values";
 import { normalizeTaskFields } from "@/lib/task-field-schema";
-import { toKeySlug } from "@/lib/utils/slug";
+import { evaluateTaskRules, hasTaskRules, legacyTaskRules, tallyFromResponses, type RuleEvaluation } from "@/lib/tasks/task-rules";
+import { evaluateWithContext, loadTaskRuleContext, openNextStage, ruleResponseCheck } from "@/lib/tasks/task-rules-runtime";
+import { decideAcceptanceForAssignees } from "@/lib/tasks/queue-rules-server";
+import { queueFactsFromTask } from "@/lib/tasks/queue-rules";
 
 /**
  * Multi-assignee task completion — the single implementation used by every
@@ -28,19 +31,18 @@ export interface CompletionEvaluation {
   unanimousFailed: boolean;
 }
 
-function modalOutcome(
-  outcomeCounts: Record<string, number>,
-  fallback: string,
-): string {
-  return (
-    Object.entries(outcomeCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ??
-    fallback
-  );
+/** task_responses rows per page when a response is evaluated without the tally function (before 20270203140000). */
+export const RESPONSES_PAGE = 1000
+
+/** Evaluates an old custom rule's expressions (custom_rule_expression / custom_rule_outcome). */
+export function ruleExpression(expression: string, variables: Record<string, unknown>): unknown {
+  return resolveExpression(expression, { variables: variables as Record<string, any> })
 }
 
 /**
- * Pure rule evaluation. `latestOutcome` is the outcome the current responder
- * just submitted (used by first_response and as the general fallback).
+ * Old-style evaluation (completion_rule + a response list + a head count),
+ * kept for callers and tests: the rule is mapped onto task rules
+ * (legacyTaskRules) and decided by the one evaluator (evaluateTaskRules).
  */
 export function evaluateCompletionRule(opts: {
   rule: CompletionRule | string;
@@ -50,118 +52,25 @@ export function evaluateCompletionRule(opts: {
   meta: Record<string, any>;
 }): CompletionEvaluation {
   const { rule, responses, assigneeCount, latestOutcome, meta } = opts;
-
-  const responseCount = responses.length;
-  const outcomeCounts: Record<string, number> = {};
-  for (const r of responses) {
-    outcomeCounts[r.outcome] = (outcomeCounts[r.outcome] ?? 0) + 1;
-  }
-
-  let isComplete = false;
-  let winningOutcome = latestOutcome;
-  let unanimousFailed = false;
-
-  switch (rule) {
-    case "first_response":
-      isComplete = true;
-      winningOutcome = latestOutcome;
-      break;
-
-    case "all_complete":
-      isComplete = responseCount >= assigneeCount;
-      if (isComplete)
-        winningOutcome = modalOutcome(outcomeCounts, latestOutcome);
-      break;
-
-    case "consensus": {
-      const minResponses = meta.min_responses ?? Math.ceil(assigneeCount / 2);
-      if (responseCount >= minResponses) {
-        const sorted = Object.entries(outcomeCounts).sort(
-          (a, b) => b[1] - a[1],
-        );
-        if (sorted.length > 0) {
-          if (sorted.length === 1 || sorted[0][1] > sorted[1][1]) {
-            isComplete = true;
-            winningOutcome = sorted[0][0];
-          } else if (responseCount >= assigneeCount) {
-            // Everyone voted and it's a tie — first-sorted outcome wins.
-            isComplete = true;
-            winningOutcome = sorted[0][0];
-          }
-        }
-      }
-      break;
-    }
-
-    case "unanimous":
-      if (responseCount >= assigneeCount) {
-        const uniqueOutcomes = Object.keys(outcomeCounts);
-        isComplete = true;
-        if (uniqueOutcomes.length === 1) {
-          winningOutcome = uniqueOutcomes[0];
-        } else {
-          winningOutcome = modalOutcome(outcomeCounts, latestOutcome);
-          unanimousFailed = true;
-        }
-      }
-      break;
-
-    case "custom": {
-      // Real expression evaluation (previously a stub that stripped {{...}}).
-      // The builder documents response_count / assignee_count / outcome_counts
-      // and per-outcome outcome_<slug>_count variables.
-      const variables: Record<string, any> = {
-        response_count: responseCount,
-        assignee_count: assigneeCount,
-        outcome_counts: outcomeCounts,
-      };
-      for (const [key, count] of Object.entries(outcomeCounts)) {
-        variables[`outcome_${toKeySlug(key)}_count`] = count;
-      }
-      const expression = String(meta.custom_rule_expression ?? "").trim();
-      if (expression) {
-        try {
-          const result = resolveExpression(expression, { variables });
-          const normalized = String(result ?? "")
-            .trim()
-            .toLowerCase();
-          isComplete =
-            result === true ||
-            normalized === "true" ||
-            (Number(result) > 0 && normalized !== "");
-        } catch {
-          isComplete = responseCount >= assigneeCount; // fallback: all_complete
-        }
-      } else {
-        isComplete = responseCount >= assigneeCount;
-      }
-      if (isComplete) {
-        const outcomeExpr = String(meta.custom_rule_outcome ?? "").trim();
-        if (outcomeExpr) {
-          const resolved = String(
-            resolveExpression(outcomeExpr, { variables }) ?? "",
-          ).trim();
-          winningOutcome =
-            resolved || modalOutcome(outcomeCounts, latestOutcome);
-        } else {
-          winningOutcome = modalOutcome(outcomeCounts, latestOutcome);
-        }
-      }
-      break;
-    }
-
-    default:
-      isComplete = true;
-      break;
-  }
-
+  const rules = legacyTaskRules({ ...meta, completion_rule: rule }, assigneeCount);
+  // Ties: the order outcomes were first chosen in (the old stable sort).
+  const outcomes: string[] = [];
+  for (const r of responses) if (!outcomes.includes(r.outcome)) outcomes.push(r.outcome);
+  const evaluation = evaluateTaskRules({
+    rules,
+    tally: tallyFromResponses(responses, assigneeCount),
+    outcomes,
+    latestOutcome,
+    expression: ruleExpression,
+  });
+  const isComplete = evaluation.status === "decided";
   return {
     isComplete,
-    winningOutcome,
-    responseCount,
+    winningOutcome: isComplete ? evaluation.outcome ?? latestOutcome : latestOutcome,
+    responseCount: responses.length,
     assigneeCount,
-    outcomeCounts,
-    unanimousFailed,
+    outcomeCounts: evaluation.counts.outcome_counts,
+    unanimousFailed: isComplete && evaluation.marks === "unanimous_failed",
   };
 }
 
@@ -199,11 +108,27 @@ export interface ResumePayload {
    * values are `task_data`); there are no per-responder values.
    */
   responses: Array<{ user_id: string; outcome: string; outcome_notes: string; responded_at: string | null }>;
+  /** Which condition of the task rules decided it, the counts and the summary line — `{{rule_decision.condition}}`. */
+  rule_decision?: RuleDecisionRecord;
+}
+
+/** The task was completed or cancelled by someone else between this request loading it and writing its completion. */
+export class TaskAlreadyClosedError extends Error {
+  constructor() {
+    super("This task is already closed");
+    this.name = "TaskAlreadyClosedError";
+  }
 }
 
 export type RecordTaskResponseResult =
   | { status: "invalid"; errors: Record<string, string> }
-  | { status: "waiting"; responses: number; needed: number }
+  | {
+      status: "waiting";
+      responses: number;
+      needed: number;
+      /** The rule's state in plain words, who it waits on, and whether this response counted. */
+      rule?: { summary: string; waiting_on: string[]; counted: boolean; note: string | null };
+    }
   | {
       status: "completed";
       outcome: string;
@@ -277,6 +202,11 @@ export async function recordTaskResponse(params: {
     await bindFormFiles(createServiceClient() as any, tenantId, ids, { taskId });
   };
 
+  // Task rules (lib/tasks/task-rules.ts): may this person respond, and does it count?
+  // Refusals (changes off, separation of duties) throw before anything is recorded.
+  const explicitRules = hasTaskRules(taskMeta);
+  const check = explicitRules && userId ? await ruleResponseCheck(supabase, task, userId) : null;
+
   // Record this response. Userless API keys can't vote per-user — treat as
   // first_response-style completion under the synthetic (null) responder.
   if (userId) {
@@ -305,49 +235,26 @@ export async function recordTaskResponse(params: {
       outcome_notes: outcomeNotes ?? null,
       completion_rule: completionRule,
       via: source,
+      ...(check?.previousOutcome && check.previousOutcome !== outcome ? { previous_outcome: check.previousOutcome } : {}),
+      ...(check && !check.counts ? { counted: false, rule_note: check.note } : {}),
       ...behalfMeta,
     },
   });
 
-  const { data: allResponses } = await (supabase as any)
-    .from("task_responses")
-    .select("user_id, outcome, outcome_notes, responded_at")
-    .eq("task_id", taskId);
-  const responses = (allResponses ?? []) as Array<{
-    user_id: string;
-    outcome: string;
-    outcome_notes?: string | null;
-    responded_at?: string | null;
-  }>;
-  if (!userId && responses.length === 0) {
+  // The rule's tally in one statement (task_rule_tally); before that
+  // migration, every response in keyset pages as before.
+  const taskRules = await loadTaskRuleContext(supabase, task);
+  if (!userId && !taskRules.tally.buckets.some((b) => b.outcome) && !Object.keys(taskRules.tally.uncounted ?? {}).length) {
     // Synthetic single response so the evaluation has something to count.
-    responses.push({ user_id: "api", outcome: outcome || "completed" });
+    const pending = taskRules.tally.buckets.find((b) => !b.outcome && !b.excluded && b.groups.length === 0);
+    if (pending) { pending.count -= 1; pending.weight -= 1; }
+    taskRules.tally.buckets.push({ groups: [], stage: taskRules.stage, outcome: outcome || "completed", active: true, excluded: false, count: 1, weight: 1 });
   }
+  const evaluation = evaluateWithContext(taskRules, task, { latestOutcome: outcome, expression: ruleExpression });
+  const responseCount = evaluation.counts.responses;
+  const outcomeCounts = evaluation.counts.outcome_counts;
 
-  let assigneeCount = 1;
-  if (task.assigned_team_id) {
-    const { count } = await (supabase as any)
-      .from("user_teams")
-      .select("*", { count: "exact", head: true })
-      .eq("team_id", task.assigned_team_id);
-    assigneeCount = count ?? 1;
-  }
-  const { count: collabCount } = await (supabase as any)
-    .from("task_assignees")
-    .select("*", { count: "exact", head: true })
-    .eq("task_id", taskId);
-  if (collabCount && collabCount > 0)
-    assigneeCount = Math.max(assigneeCount, collabCount);
-
-  const evaluation = evaluateCompletionRule({
-    rule: completionRule,
-    responses,
-    assigneeCount,
-    latestOutcome: outcome,
-    meta,
-  });
-
-  if (evaluation.unanimousFailed) {
+  if (evaluation.marks === "unanimous_failed") {
     await writeLifecycleEvent({
       supabase,
       tenantId,
@@ -355,37 +262,67 @@ export async function recordTaskResponse(params: {
       eventType: "task_unanimous_failed",
       actorId,
       metadata: {
-        outcome_counts: evaluation.outcomeCounts,
-        winning_outcome: evaluation.winningOutcome,
+        outcome_counts: outcomeCounts,
+        winning_outcome: evaluation.outcome,
       },
     });
   }
 
-  if (!evaluation.isComplete) {
+  if (evaluation.status !== "decided") {
+    // A stage passed: the next stage's people get the task (once, guarded by the state row).
+    if (evaluation.status === "advance" && evaluation.advance_to !== undefined) {
+      const added = await openNextStage(supabase, task, evaluation.advance_to - 1, (ids) =>
+        decideAcceptanceForAssignees(supabase, { tenantId, assigneeIds: ids, facts: { ...queueFactsFromTask(task as any, { assignedBy: null, origins: ["workflow"] }), assignment: "collaborative" } }),
+      );
+      if (added) {
+        await writeLifecycleEvent({
+          supabase, tenantId, taskId, eventType: "task_rule_stage", actorId,
+          metadata: { stage: evaluation.advance_to, passed: evaluation.decided_by?.label ?? null, added: added.length, summary: evaluation.summary },
+        });
+      }
+    }
+    const firstImpossible = evaluation.status === "impossible" && !taskMeta.rule_impossible_at;
+    if (firstImpossible) {
+      await writeLifecycleEvent({
+        supabase, tenantId, taskId, eventType: "task_rule_impossible", actorId,
+        metadata: { reason: evaluation.reason ?? null, summary: evaluation.summary },
+      });
+    }
+    // Only while the task is open: never overwrite a decision made meanwhile.
     await (supabase as any)
       .from("tasks")
       .update({
         metadata: {
           ...meta,
-          response_count: evaluation.responseCount,
-          outcome_counts: evaluation.outcomeCounts,
+          response_count: responseCount,
+          outcome_counts: outcomeCounts,
+          rule_summary: evaluation.summary,
+          ...(firstImpossible ? { rule_impossible_at: now } : {}),
         },
       })
       .eq("id", taskId)
-      .eq("tenant_id", tenantId);
+      .eq("tenant_id", tenantId)
+      .not("status", "in", "(completed,cancelled)");
     await bindTaskFiles();
     return {
       status: "waiting",
-      responses: evaluation.responseCount,
-      needed: evaluation.assigneeCount,
+      responses: responseCount,
+      needed: evaluation.counts.eligible,
+      rule: { summary: evaluation.summary, waiting_on: evaluation.waiting_on, counted: check ? check.counts : true, note: check?.note ?? null },
     };
   }
+  const winningOutcome = evaluation.outcome ?? outcome;
+  const ruleDecision = ruleDecisionRecord(evaluation, winningOutcome, now);
 
-  await (supabase as any)
+  // Only while the task is still open: the request loaded it open, but
+  // another responder (or a cancel) may have closed it since. Without this
+  // both "completed" it — the later write replaced the outcome on the task
+  // while the workflow resumed with the earlier one.
+  const { data: closedNow, error: completeError } = await (supabase as any)
     .from("tasks")
     .update({
       status: "completed",
-      outcome: evaluation.winningOutcome,
+      outcome: winningOutcome,
       outcome_notes: outcomeNotes || null,
       actioned_by: actorId,
       actioned_on_behalf_of: onBehalf ? userId : null,
@@ -394,14 +331,21 @@ export async function recordTaskResponse(params: {
       acceptance_status: "accepted",
       metadata: {
         ...meta,
-        response_count: evaluation.responseCount,
-        outcome_counts: evaluation.outcomeCounts,
+        response_count: responseCount,
+        outcome_counts: outcomeCounts,
         completion_rule: completionRule,
+        rule_summary: evaluation.summary,
+        rule_decision: ruleDecision,
       },
     })
     .eq("id", taskId)
-    .eq("tenant_id", tenantId);
+    .eq("tenant_id", tenantId)
+    .not("status", "in", "(completed,cancelled)")
+    .select("id");
+  if (completeError) throw new Error(`Could not complete the task: ${completeError.message}`);
+  if (!closedNow?.length) throw new TaskAlreadyClosedError();
   await bindTaskFiles();
+  await recordRuleDecision(supabase, { tenantId, taskId, actorId, explicit: explicitRules, eligible: evaluation.counts.eligible, decision: ruleDecision });
 
   // A task form linked to a reusable form: a form submission (and the
   // "Form submitted" trigger), whichever surface completed it.
@@ -414,7 +358,7 @@ export async function recordTaskResponse(params: {
       tenantId,
       task: { ...task, metadata: meta },
       userId,
-      outcome: evaluation.winningOutcome,
+      outcome: winningOutcome,
       values: templateValues,
       buttonId: params.buttonId ?? null,
     });
@@ -451,10 +395,10 @@ export async function recordTaskResponse(params: {
 
   return {
     status: "completed",
-    outcome: evaluation.winningOutcome,
-    responses: evaluation.responseCount,
+    outcome: winningOutcome,
+    responses: responseCount,
     resume: {
-      outcome: evaluation.winningOutcome,
+      outcome: winningOutcome,
       outcome_notes: outcomeNotes || "",
       actioned_by: actorId,
       actioned_by_name: actionedByName,
@@ -467,11 +411,67 @@ export async function recordTaskResponse(params: {
       actioned_on_behalf_of_name: onBehalfOfName,
       on_behalf_note: onBehalf?.note ?? "",
       user_task_id: taskId,
-      response_count: evaluation.responseCount,
-      outcome_counts: evaluation.outcomeCounts,
+      response_count: responseCount,
+      outcome_counts: outcomeCounts,
       task_data: templateValues,
       attachments,
-      responses: responses.filter((r) => r.user_id !== "api").slice(0, 200).map((r) => ({ user_id: String(r.user_id), outcome: String(r.outcome ?? ""), outcome_notes: String(r.outcome_notes ?? ""), responded_at: r.responded_at ?? null })),
+      responses: await firstResponses(supabase, taskId),
+      rule_decision: ruleDecision,
     },
   };
+}
+
+/** The first 200 responses (in the order given) for {{responses}} — one bounded read. */
+export async function firstResponses(supabase: SupabaseClient, taskId: string): Promise<ResumePayload["responses"]> {
+  const { data } = await (supabase as any)
+    .from("task_responses")
+    .select("user_id, outcome, outcome_notes, responded_at")
+    .eq("task_id", taskId)
+    .order("responded_at", { ascending: true })
+    .limit(200);
+  return ((data ?? []) as any[]).map((r) => ({ user_id: String(r.user_id), outcome: String(r.outcome ?? ""), outcome_notes: String(r.outcome_notes ?? ""), responded_at: r.responded_at ?? null }));
+}
+
+/** What decided a task (task metadata, the state row, the timeline, {{rule_decision}}). */
+export interface RuleDecisionRecord {
+  outcome: string;
+  kind: string;
+  condition: string;
+  condition_id: string;
+  summary: string;
+  counts: RuleEvaluation["counts"];
+  progress: RuleEvaluation["progress"];
+  decided_at: string;
+}
+
+export function ruleDecisionRecord(evaluation: RuleEvaluation, outcome: string, at: string): RuleDecisionRecord {
+  return {
+    outcome,
+    kind: evaluation.decided_by?.kind ?? "decision",
+    condition: evaluation.decided_by?.label ?? "",
+    condition_id: evaluation.decided_by?.id ?? "",
+    summary: evaluation.summary,
+    counts: evaluation.counts,
+    progress: evaluation.progress.slice(0, 50),
+    decided_at: at,
+  };
+}
+
+/**
+ * After the winning close: the decision on the state row (rules tasks) and
+ * in the timeline (task_rule_decided — which condition decided it). Single
+ * person tasks with an old first_response rule get no extra event.
+ */
+export async function recordRuleDecision(supabase: SupabaseClient, input: { tenantId: string; taskId: string; actorId: string | null; explicit: boolean; eligible: number; decision: RuleDecisionRecord; via?: string }) {
+  if (input.explicit) {
+    await (supabase as any).from("task_rule_state")
+      .update({ decided_at: input.decision.decided_at, decision: input.decision, updated_at: input.decision.decided_at })
+      .eq("task_id", input.taskId).is("decided_at", null)
+      .then(() => undefined, () => undefined);
+  }
+  if (!input.explicit && input.eligible <= 1) return;
+  await writeLifecycleEvent({
+    supabase, tenantId: input.tenantId, taskId: input.taskId, eventType: "task_rule_decided", actorId: input.actorId,
+    metadata: { outcome: input.decision.outcome, kind: input.decision.kind, condition: input.decision.condition, summary: input.decision.summary, counts: input.decision.counts, ...(input.via ? { via: input.via } : {}) },
+  });
 }

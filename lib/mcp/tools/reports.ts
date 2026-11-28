@@ -574,6 +574,21 @@ export function configReadsRunVariables(config: Partial<ReportConfig>): boolean 
     && Array.isArray(join.columns) && join.columns.some((column: unknown) => isRunVariableColumnKey(column)))
 }
 
+/**
+ * Can someone with these permissions run a report with this config? The same
+ * rule executeReportPreview enforces (assertReportSourceAccess), as a yes / no
+ * for lists: the Reports page hides reports the viewer could only open to an
+ * error. null permissions (an owner-equivalent credential) run everything.
+ */
+export function canRunReportConfig(config: Partial<ReportConfig>, permissions: Iterable<string> | null | undefined): boolean {
+  try {
+    assertReportSourceAccess(config, permissions)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function assertReportSourceAccess(config: Partial<ReportConfig>, permissions: Iterable<string> | null | undefined): void {
   if (!permissions) return
   const granted = new Set(permissions)

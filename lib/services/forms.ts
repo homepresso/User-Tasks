@@ -29,6 +29,7 @@
  */
 
 import { normalizeFormDefinition, linkedFormIds, pinFormVersions, FORM_NODE_TYPES, type FormDefinition } from '@/lib/forms/definition'
+import { keysetAll } from '@/lib/jobs/keyset-pages'
 import {
   blockingFormThemeIssues, formatFormThemeIssues, FormThemeOverridesSchema, FormThemeRefSchema,
   parseFormThemeOverrides, type FormThemeOverrides, type FormThemeRef,
@@ -528,22 +529,29 @@ async function deletingWorkflowIds(db: AnySupabaseClient, tenantId: string): Pro
   return new Set(((data ?? []) as any[]).map((r) => String(r.target_id)))
 }
 
+/** Workflows per page of the usage index (each row carries its whole definition). */
+const USAGE_PAGE = 200
+
 /** form id → usages across the tenant's workflows (drafts + active published versions). */
 async function usageIndex(db: AnySupabaseClient, tenantId: string): Promise<Map<string, FormUsage[]>> {
   const out = new Map<string, FormUsage[]>()
   const add = (formId: string, usage: FormUsage) => out.set(formId, [...(out.get(formId) ?? []), usage])
-  const { data: workflows, error } = await (db as any).from('workflows').select('id, name, nodes, trigger_config').eq('tenant_id', tenantId).limit(5000)
-  if (error) throw dbError(error)
-  const deleting = await deletingWorkflowIds(db, tenantId)
+  // Every workflow and active version, in id keyset pages, the three reads
+  // at once. (`.limit(5000)` was cut at the data API's 1,000 rows, so in a
+  // workspace with more workflows a form could show — and be deleted — as
+  // unused while a workflow past the cut still linked it.)
+  const [workflows, versions, deleting] = await Promise.all([
+    keysetAll<any>(() => (db as any).from('workflows').select('id, name, nodes, trigger_config').eq('tenant_id', tenantId), USAGE_PAGE).catch((error) => { throw dbError(error) }),
+    keysetAll<any>(() => (db as any).from('workflow_versions').select('id, workflow_id, nodes, trigger_config').eq('tenant_id', tenantId).eq('is_active', true), USAGE_PAGE).catch((error) => { throw dbError(error) }),
+    deletingWorkflowIds(db, tenantId),
+  ])
   const names = new Map<string, string>()
-  for (const wf of (workflows ?? []) as any[]) {
+  for (const wf of workflows) {
     if (deleting.has(String(wf.id))) continue
     names.set(wf.id, wf.name)
     collectUsages(wf.nodes, wf.trigger_config, (formId, node, pinned) => add(formId, { workflow_id: wf.id, workflow_name: wf.name, ...node, where: 'draft', pinned_version: pinned }))
   }
-  const { data: versions, error: versionError } = await (db as any).from('workflow_versions').select('workflow_id, nodes, trigger_config').eq('tenant_id', tenantId).eq('is_active', true).limit(5000)
-  if (versionError) throw dbError(versionError)
-  for (const v of (versions ?? []) as any[]) {
+  for (const v of versions) {
     if (deleting.has(String(v.workflow_id))) continue
     collectUsages(v.nodes, v.trigger_config, (formId, node, pinned) => add(formId, { workflow_id: v.workflow_id, workflow_name: names.get(v.workflow_id) ?? 'Workflow', ...node, where: 'published', pinned_version: pinned }))
   }

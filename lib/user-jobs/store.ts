@@ -58,6 +58,18 @@ export async function readJobObject(ref: string): Promise<Uint8Array | null> {
   return object ? readAll(object.body) : null
 }
 
+/** A job's stored input (missing is fine). */
+export async function deleteJobInput(tenantId: string, jobId: string): Promise<void> {
+  const storage = await provider()
+  await storage.delete(JOB_RESULTS_BUCKET, [`${tenantId}/${jobId}/input`])
+}
+
+/** Copy one object within the bucket (server-side where the provider can). */
+export async function copyJobObject(fromKey: string, toKey: string): Promise<void> {
+  const storage = await provider()
+  await storage.copy(JOB_RESULTS_BUCKET, fromKey, toKey, { upsert: true })
+}
+
 /** Stream + metadata for a download (null when gone). */
 export async function openJobObject(ref: string) {
   const parsed = parseStorageRef(ref)

@@ -31,3 +31,16 @@ export function isoDateTime(options: { offset?: boolean } = {}) {
     .regex(options.offset ? ISO_DATETIME_OFFSET : ISO_DATETIME_UTC, { message: 'Invalid ISO date-time' })
     .meta({ format: 'date-time' })
 }
+
+/**
+ * A strict ISO 8601 timestamp as databases hand them back (keyset cursors):
+ * `YYYY-MM-DDTHH:MM[:SS[.fff]]` with `Z` or an offset (`±HH`, `±HHMM`,
+ * `±HH:MM`), a real calendar date. Unlike Date.parse — which accepts
+ * `Jan 1 2026 (anything)` — nothing but digits and the separators gets
+ * through, so a value that passes is safe to put in a PostgREST filter.
+ */
+const ISO_TIMESTAMP = new RegExp(`^${DATE}T${TIME}(?:Z|[+-](?:[01]\\d|2[0-3])(?::?[0-5]\\d)?)$`)
+
+export function isStrictIsoTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 40 && ISO_TIMESTAMP.test(value) && Number.isFinite(Date.parse(value))
+}

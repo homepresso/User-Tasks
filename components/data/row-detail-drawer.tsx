@@ -17,6 +17,7 @@ import { Card } from '@/components/ui/card'
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { focusFirstField } from '@/components/ui/dialog'
 import { DialogBody, DialogFooter } from '@/components/ui/dialog'
 import { updateRow, deleteRow } from '@/app/actions/data-store'
 import { uploadDataTableFile } from '@/app/actions/uploads'
@@ -85,6 +86,9 @@ export function RowDetailDrawer({ open, onOpenChange, row, columns, tableId }: R
   const [confirm, confirmDialog] = useConfirm()
   const [editData, setEditData] = useState<Record<string, any>>({})
   const [dirty, setDirty] = useState(false)
+  // Cells changed in this drawer: only these are saved, so a concurrent edit
+  // of another cell of the row (someone else, a workflow) is not undone.
+  const [touched, setTouched] = useState<Set<string>>(() => new Set())
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -106,12 +110,14 @@ export function RowDetailDrawer({ open, onOpenChange, row, columns, tableId }: R
     if (row) {
       setEditData(normalizeRowData(row.data, columns))
       setDirty(false)
+      setTouched(new Set())
       setError(null)
     }
   }, [row?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function updateField(name: string, value: any) {
     setEditData(prev => ({ ...prev, [name]: value }))
+    setTouched(prev => (prev.has(name) ? prev : new Set(prev).add(name)))
     setDirty(true)
   }
 
@@ -120,8 +126,9 @@ export function RowDetailDrawer({ open, onOpenChange, row, columns, tableId }: R
     setSaving(true)
     setError(null)
     try {
-      await updateRow(row.id, editData)
+      await updateRow(row.id, Object.fromEntries([...touched].map((key) => [key, editData[key]])))
       setDirty(false)
+      setTouched(new Set())
       // Invalidate so the parent list refreshes with the new data and
       // the drawer's next open picks up fresh metadata (updated_at, etc).
       queryClient.invalidateQueries({ queryKey: ['custom-table-rows', tableId] })
@@ -180,6 +187,13 @@ export function RowDetailDrawer({ open, onOpenChange, row, columns, tableId }: R
       {row && (
         <SheetContent
           size="lg"
+          // Touch screens: reading a row shouldn't pop the keyboard up over it (no auto-focus on the first field).
+          onOpenAutoFocus={(e: Event) => {
+            if (!window.matchMedia("(pointer: coarse)").matches) { focusFirstField(e); return }
+            // Focus the sheet itself: screen readers land in it, and no keyboard opens.
+            e.preventDefault()
+            ;(e.target as HTMLElement | null)?.focus?.()
+          }}
           title="Row details"
           description={
             <button
