@@ -5,8 +5,8 @@
  * audit rows they write, cache reloads, and that a deleted workspace takes
  * its overrides with it.
  *
- * Runs only when EVENT_STREAM_DB_URL is set (and DATABASE_URL points the
- * app's service client at the same database). Rows are committed and
+ * Runs only when EVENT_STREAM_DB_URL is set; the suite points the app's
+ * service client at the same database (DB_PROVIDER=postgres, DATABASE_URL). Rows are committed and
  * removed afterwards.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -27,10 +27,19 @@ async function cleanup(db: Client) {
   await db.query('DELETE FROM public.tenants WHERE id = $1', [TENANT])
 }
 
+// The app's service client goes to this same database through the postgres db
+// provider. The supabase db CI variants set neither DATABASE_URL nor a Supabase
+// URL / service key for the app, so point it here for the suite.
+const ENV_KEYS = ['DB_PROVIDER', 'DATABASE_URL'] as const
+const savedEnv: Record<string, string | undefined> = {}
+
 describe.skipIf(!DB_URL)('instance limits (real database)', () => {
   const db = new Client({ connectionString: DB_URL })
 
   beforeAll(async () => {
+    for (const key of ENV_KEYS) savedEnv[key] = process.env[key]
+    process.env.DB_PROVIDER = 'postgres'
+    process.env.DATABASE_URL = DB_URL
     await db.connect()
     await cleanup(db)
     await db.query(`INSERT INTO public.tenants (id, name, slug) VALUES ($1, 'limits db', 'limits-db')`, [TENANT])
@@ -38,6 +47,12 @@ describe.skipIf(!DB_URL)('instance limits (real database)', () => {
   afterAll(async () => {
     await cleanup(db)
     await db.end()
+    const { closePostgresDb } = await import('@/lib/providers/db/postgres')
+    await closePostgresDb()
+    for (const key of ENV_KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = savedEnv[key]
+    }
   }, 60_000)
 
   it('instance_settings accepts limits.<category>.<name> keys and still refuses malformed ones', async () => {

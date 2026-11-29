@@ -8,7 +8,9 @@
  *     — 403 otherwise;
  *  2. burst rate limit (per person / per workspace) and the workspace's
  *     limits (messages per person per day, monthly cost cap) — 429;
- *  3. the provider connection (decrypted key / integration);
+ *  3. the provider connection (decrypted key / integration) — or, with no
+ *     provider of the workspace's own, the UserTasks trial (lib/assistants/trial.ts:
+ *     metered, on by default for a workspace with nothing saved);
  *  4. the CURRENT screen's untrusted context and the tools for it, filtered
  *     by the person's permissions and the Agent's tool groups:
  *       form help      a fillable form on screen → get_form,
@@ -58,7 +60,9 @@ import { DEFAULT_TURN_LIMITS, modelAcceptsImages, runAssistantTurn, type Assista
 import { formForModel, sanitizeSnapshot } from './form-values'
 import { AssistantLimitError, checkAssistantLimits, recordAssistantUsage } from './limits'
 import { assistantInstructions } from './prompts'
-import { AssistantConfigError, availabilitySettings, connectionForProfile, loadAssistantSettings, type AssistantConnection } from './settings'
+import { AssistantConfigError, connectionForProfile, loadAssistantSettings, type AssistantConnection } from './settings'
+import { TRIAL_PROVIDER, assistantTrialMeter, effectiveAssistantSettings, profileUsesTrial, trialConnection } from './trial'
+import type { ModelCallMeter } from '@/lib/agent-executor'
 import { matchProfile, profileLimits, profileTaskActions, profileTools, screenArea, withProfileInstructions } from './profiles'
 import { formTools } from './tools/form'
 import { openItemOf, whereToBuildTool } from './tools/choice'
@@ -110,6 +114,8 @@ export interface PreparedTurn {
   connection: AssistantConnection
   /** The Agent profile that chose the configuration (null: the Default profile); recorded on the usage row. */
   profile: { id: string; name: string } | null
+  /** The UserTasks trial's meter when the turn runs on the trial (every model call reserves / settles credit). */
+  meter?: ModelCallMeter | null
   instructions: string
   context: Record<string, unknown> | null
   tools: AssistantToolDef[]
@@ -214,8 +220,10 @@ async function taskHistory(ctx: ServiceContext, taskId: string): Promise<TaskEve
 export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatRequest, deps: ChatDeps): Promise<PreparedTurn> {
   if (!ctx.actorId || !ctx.permissions) throw new AssistantRequestError('Not signed in', 401, 'unauthorized')
   const db = deps.serviceDb
-  const row = await loadAssistantSettings(db, ctx.tenantId)
-  const settings = availabilitySettings(row)
+  // The workspace's own settings, or (no provider of its own, cloud) the UserTasks trial.
+  const effective = await effectiveAssistantSettings(db, ctx.tenantId, await loadAssistantSettings(db, ctx.tenantId))
+  const row = effective.row
+  const settings = effective.availability
   if (!row || !settings?.usable) throw new AssistantRequestError('The Agent is not set up in this workspace', 403, 'not_configured')
 
   // Availability for this person (and the form / task's form on screen).
@@ -260,18 +268,26 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
 
   // The person's model: their profile's, else the workspace default (resolved here, every request).
   let connection: AssistantConnection
+  let meter: ModelCallMeter | null = null
   const ruleThinking: ThinkingLevel | null = profile?.thinking_level ?? null
-  try {
-    connection = await connectionForProfile(db, row, profile)
-    const baseUrl = profile ? (profile.connection === 'key' ? profile.base_url : profile.connection === 'default' && row.key_source === 'key' ? row.base_url : null) : row.key_source === 'key' ? row.base_url : null
-    if (baseUrl) {
-      const { validateBaseUrl } = await import('@/lib/services/assistants')
-      await validateBaseUrl(baseUrl)
+  if (effective.trial && profileUsesTrial(profile)) {
+    // The trial: its model and output cap whatever the profile names; the key only in this connection's headers.
+    meter = assistantTrialMeter(db, ctx.tenantId)
+    if (!meter) throw new AssistantRequestError('The Agent is not set up in this workspace', 403, 'not_configured')
+    connection = trialConnection()
+  } else {
+    try {
+      connection = await connectionForProfile(db, row, profile)
+      const baseUrl = profile ? (profile.connection === 'key' ? profile.base_url : profile.connection === 'default' && row.key_source === 'key' ? row.base_url : null) : row.key_source === 'key' ? row.base_url : null
+      if (baseUrl) {
+        const { validateBaseUrl } = await import('@/lib/services/assistants')
+        await validateBaseUrl(baseUrl)
+      }
+    } catch (error) {
+      if (error instanceof AssistantConfigError) throw new AssistantRequestError(error.message, 400, 'config')
+      if ((error as any)?.name === 'ServiceError') throw new AssistantRequestError((error as Error).message, 400, 'config')
+      throw error
     }
-  } catch (error) {
-    if (error instanceof AssistantConfigError) throw new AssistantRequestError(error.message, 400, 'config')
-    if ((error as any)?.name === 'ServiceError') throw new AssistantRequestError((error as Error).message, 400, 'config')
-    throw error
   }
 
   // A form opted out of form help is not read at all (its values never reach the model).
@@ -432,6 +448,7 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     // Thinking level: the profile's → the help group's → the default card's → the provider's default.
     connection: { ...connection, thinking: resolveThinkingLevel({ rule: ruleThinking, group: row.agent.thinking_levels?.[capability], base: row.agent.thinking_level }) },
     profile: profile ? { id: profile.id, name: profile.name } : null,
+    meter,
     // The profile's instructions only ever come AFTER ours (and say ours win).
     instructions: withProfileInstructions([assistantInstructions({ groups, openItem: Boolean(openItem), canBuild: tools.some((t) => t.mode === 'write' && !ADMIN_WRITE_SET.has(t.name) && !t.name.startsWith('task_') && t.name !== 'workflows_run_now'), runWorkflows, apps: tools.some((t) => t.name === 'apps_apply_spec'), admin: adminOn ? { canChange: adminCanChange } : null, taskActions }), personBlock].filter(Boolean).join('\n\n'), profile),
     context: Object.keys(context).length ? context : null,
@@ -454,6 +471,7 @@ export async function runPreparedTurn(ctx: ServiceContext, prepared: PreparedTur
     onEvent: deps.onEvent,
     signal: deps.signal,
     fetchImpl: deps.fetchImpl,
+    meter: prepared.meter ?? null,
   })
   if (result.failure || result.retries) {
     // Telemetry: provider failures and retries (sanitised: code, provider, status, request id, attempts — never the body or keys).
@@ -478,7 +496,8 @@ export async function runPreparedTurn(ctx: ServiceContext, prepared: PreparedTur
     tenantId: ctx.tenantId,
     userId: ctx.actorId,
     capability: prepared.capability,
-    provider: prepared.connection.provider,
+    // A trial turn is recorded (and priced) as the trial: its own price table, never the workspace's overrides.
+    provider: prepared.connection.trial ? TRIAL_PROVIDER : prepared.connection.provider,
     model: prepared.connection.model,
     modelRule: prepared.profile?.id ?? null,
     status: result.status,

@@ -24,7 +24,7 @@
  * ever act with the signed-in person's own permissions, so a forged history
  * gains nothing.
  */
-import { addUsage, callModel, type AgentUsage, type RetryInfo, type StreamState } from '@/lib/agent-executor'
+import { addUsage, callModel, MeterRefusedError, type AgentUsage, type ModelCallMeter, type RetryInfo, type StreamState } from '@/lib/agent-executor'
 import { classifyFailure, describeFailure, retryStatusMessage, type AgentFailureCode, type AgentFailureView } from '@/lib/agents/errors'
 import type { RetryPolicy } from '@/lib/agents/retry'
 import { chatBodyParams, providerFileSupport, type AgentProviderKind } from '@/lib/agents/provider'
@@ -147,6 +147,12 @@ export interface TurnInput {
   sleep?: (ms: number) => Promise<void>
   /** Retry policy overrides (default: lib/agents/retry.ts retryPolicy — env, then 4 attempts / 45 s). */
   retryPolicy?: Partial<RetryPolicy>
+  /**
+   * Platform-paid calls (the UserTasks trial: lib/assistants/trial.ts): every
+   * model call reserves credit first and settles after (a refusal ends the
+   * turn with its message: credit used, call limits).
+   */
+  meter?: ModelCallMeter | null
 }
 
 export interface TurnResult {
@@ -586,6 +592,26 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
     return result('failed', 'Nothing to answer')
   }
 
+  /** One model call, metered when the platform pays for it (reserve before, settle after — always, so a reservation is charged or released). */
+  const metered = async (b: Record<string, unknown>, run: () => ReturnType<typeof callModel>): ReturnType<typeof callModel> => {
+    const meter = input.meter
+    if (!meter) return run()
+    let reservation: unknown
+    try {
+      reservation = await meter.reserve(b)
+    } catch (error) {
+      if (error instanceof MeterRefusedError) throw error
+      console.warn('[assistants] could not reserve trial credit:', (error as Error)?.message)
+      throw new MeterRefusedError('The UserTasks trial is unavailable right now — try again in a minute, or add your own model provider in Settings → Agent.')
+    }
+    const call = await run()
+    try {
+      await meter.settle(reservation, { ok: call.ok, usage: call.ok ? addUsage({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, call.json?.usage) ?? null : null })
+    } catch (error) {
+      console.error('[assistants] could not settle trial credit:', (error as Error)?.message)
+    }
+    return call
+  }
   const streamState: StreamState = { enabled: true, includeUsage: input.connection.provider !== 'perplexity' }
   const offered = () => input.tools.filter((t) => !t.group || activeGroups.has(t.group))
   let providerTools = input.tools.length ? toolsForProvider(offered()) : undefined
@@ -648,28 +674,36 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
     // The thinking level (lib/agents/reasoning.ts): only for models known to take it; dropped (and remembered) if the provider rejects it.
     const { provider, model } = input.connection
     let thinking = input.connection.thinking && !thinkingRejected(provider, model) ? thinkingParams(provider, model, input.connection.thinking, { native }) : {}
-    const send = (b: Record<string, unknown>) => (native
+    const send = (b: Record<string, unknown>) => metered(b, () => (native
       ? callModel(messagesUrl(input.connection.url), messagesHeaders(input.connection.headers), toMessagesBody(b), { ...opts, stream: { ...stream, state: { enabled: streamState.enabled, includeUsage: false } }, dialect: 'anthropic' })
-      : callModel(input.connection.url, input.connection.headers, b, opts))
-    let call = await send({ ...body, ...thinking })
-    if (!call.ok && call.kind === 'bad_request' && Object.keys(thinking).length) {
-      console.warn('[assistants] the provider rejected the thinking level; retrying without it:', call.error)
-      rememberThinkingRejected(provider, model)
-      thinking = {}
-      call = await send(body)
-    }
-    // A PDF the provider refused (too many pages, encrypted, damaged…): again without PDFs sent whole — the model gets their text or a note.
-    if (!call.ok && call.kind === 'bad_request' && sentPdf(body.messages as Array<Record<string, unknown>>)) {
-      console.warn('[assistants] the provider rejected a PDF; retrying with the fallbacks:', call.error)
-      pdfRefused = String(call.error ?? 'rejected').replace(/\s+/g, ' ').slice(0, 200)
-      body.messages = messagesNow()
+      : callModel(input.connection.url, input.connection.headers, b, opts)))
+    let call: Awaited<ReturnType<typeof callModel>>
+    try {
       call = await send({ ...body, ...thinking })
-    }
-    if (native && !call.ok && (call.kind === 'bad_request' || call.kind === 'not_found')) {
-      console.warn('[assistants] native Messages request rejected; using the compatibility endpoint for this turn:', call.error)
-      native = false
-      // Claude's document blocks are native-only: the compatibility endpoint gets the PDFs' fallbacks.
-      call = await callModel(input.connection.url, input.connection.headers, { ...withoutThinking(body), messages: messagesNow() }, opts)
+      if (!call.ok && call.kind === 'bad_request' && Object.keys(thinking).length) {
+        console.warn('[assistants] the provider rejected the thinking level; retrying without it:', call.error)
+        rememberThinkingRejected(provider, model)
+        thinking = {}
+        call = await send(body)
+      }
+      // A PDF the provider refused (too many pages, encrypted, damaged…): again without PDFs sent whole — the model gets their text or a note.
+      if (!call.ok && call.kind === 'bad_request' && sentPdf(body.messages as Array<Record<string, unknown>>)) {
+        console.warn('[assistants] the provider rejected a PDF; retrying with the fallbacks:', call.error)
+        pdfRefused = String(call.error ?? 'rejected').replace(/\s+/g, ' ').slice(0, 200)
+        body.messages = messagesNow()
+        call = await send({ ...body, ...thinking })
+      }
+      if (native && !call.ok && (call.kind === 'bad_request' || call.kind === 'not_found')) {
+        console.warn('[assistants] native Messages request rejected; using the compatibility endpoint for this turn:', call.error)
+        native = false
+        // Claude's document blocks are native-only: the compatibility endpoint gets the PDFs' fallbacks.
+        const fallback = { ...withoutThinking(body), messages: messagesNow() }
+        call = await metered(fallback, () => callModel(input.connection.url, input.connection.headers, fallback, opts))
+      }
+    } catch (error) {
+      // The trial's meter refused the call (credit used, call limits): the turn ends with its message.
+      if (error instanceof MeterRefusedError) return result('failed', error.message)
+      throw error
     }
     if (!call.ok) {
       if (call.kind === 'cancelled') return result('cancelled', call.error)

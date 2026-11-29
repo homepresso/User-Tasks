@@ -113,6 +113,8 @@ export interface AssistantConnection {
   thinking?: ThinkingLevel
   /** The connection's own output limit (a self-hosted server's "Max output tokens"); caps each call. */
   maxOutputTokens?: number
+  /** The UserTasks trial (lib/assistants/trial.ts): metered, recorded as the trial. */
+  trial?: true
 }
 
 export class AssistantConfigError extends Error {

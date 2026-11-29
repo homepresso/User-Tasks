@@ -47,7 +47,6 @@ import { serverQuery } from '@/lib/server-read'
 import { ApprovalPanel, HistoryPanel, KnowledgePanel, LimitsPanel, McpToolAdder, TestsPanel } from './agent-panels'
 import { FlaskConical, History as HistoryIcon } from 'lucide-react'
 import { DataGrantsPanel, dataAccessSummary, type DataAccessValue } from './data-grants-panel'
-import { AgentTrialNotice, noProviderLabel, useAgentTrial } from './agent-trial'
 
 function isAiIntegration(i: { type: string; config: any; is_ai?: boolean }) {
   return i.is_ai ?? isAiProviderIntegration(i)
@@ -206,7 +205,6 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() => JSON.stringify(initialState))
   const queryClient = useQueryClient()
   const { data: usage } = useQuery({ queryKey: ['agent-usage', initial.id], queryFn: () => serverQuery('agents.usage', { agentId: initial.id }) })
-  const { data: trial } = useAgentTrial()
   const [tab, setTab] = useState<Tab>('identity')
   const [showPlayground, setShowPlayground] = useState(false)
   const [showAddTool, setShowAddTool] = useState(false)
@@ -648,7 +646,7 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
             </Field>
             <Field label="Provider">
               <Select value={agent.integration_id ?? ''} onChange={e => update({ integration_id: e.target.value || null })}>
-                <option value="">{noProviderLabel(trial)}</option>
+                <option value="">Select AI provider…</option>
                 {aiIntegrations.map(i => <option key={i.id} value={i.id}>{i.name} ({i.type})</option>)}
               </Select>
             </Field>
@@ -667,7 +665,6 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
               <Badge key={badge} tone="brand">{badge}</Badge>
             ))}
           </div>
-          {!agent.integration_id && trial?.in_use && <div className="border-t border-border-subtle px-4 py-3"><AgentTrialNotice trial={trial} /></div>}
         </Card>
 
         <div className="flex gap-4">

@@ -22,6 +22,7 @@ import { AgentProfiles, toProfileDrafts, type ProfileDraft } from './agent-profi
 import { ThinkingLevelSelect } from './thinking-level-select'
 import { THINKING_LABELS, THINKING_LEVELS, type ThinkingLevel } from '@/lib/agents/reasoning'
 import { agentProviderKind } from '@/lib/agents/provider'
+import { AssistantTrialNotice } from './assistant-trial'
 import { removeAssistantKeyAction, testAssistantConnectionAction, updateAssistantSettingsAction } from '@/app/actions/assistants'
 import {
   AGENT_TOOL_GROUPS, ASSISTANT_PROVIDERS, PROVIDER_PRESETS, TOOL_GROUP_LABELS,
@@ -169,7 +170,9 @@ export function AssistantsSettings() {
       setKey('')
       setNotice(res.data.configured
         ? { tone: 'success', message: res.data.agent.enabled ? 'Saved. People you allowed now see the Agent.' : 'Saved. Turn the Agent on below for it to appear.' }
-        : { tone: 'warning', message: 'Saved. Add an API key (or pick a connection) for the Agent to appear.' })
+        : res.data.trial?.in_use
+          ? { tone: 'success', message: res.data.agent.enabled ? 'Saved. The Agent runs on the UserTasks trial until you add your own provider.' : 'Saved. Turn the Agent on below for it to appear (on the UserTasks trial until you add your own provider).' }
+          : { tone: 'warning', message: 'Saved. Add an API key (or pick a connection) for the Agent to appear.' })
       await refresh()
     } finally { setBusy(null) }
   }
@@ -190,7 +193,7 @@ export function AssistantsSettings() {
       const res = await removeAssistantKeyAction()
       if (!res.ok) { setNotice({ tone: 'error', message: res.error }); return }
       setConfirmRemove(false)
-      setNotice({ tone: 'success', message: 'The API key was removed. The Agent is hidden until a key is saved again.' })
+      setNotice({ tone: 'success', message: res.data.trial?.in_use ? 'The API key was removed. The Agent is back on the UserTasks trial until a key is saved again.' : 'The API key was removed. The Agent is hidden until a key is saved again.' })
       await refresh()
     } finally { setBusy(null) }
   }
@@ -207,10 +210,12 @@ export function AssistantsSettings() {
         </p>
       </div>
 
-      <InlineNotice
-        tone={data.configured ? 'success' : 'warning'}
-        message={data.configured ? `Connected to ${PROVIDER_PRESETS[data.provider].label}${data.model ? ` (${data.model})` : ''}.` : 'Not set up: the Agent is shown to no one until a provider key is saved and the Agent is turned on.'}
-      />
+      {!data.configured && data.trial
+        ? <AssistantTrialNotice trial={data.trial} configured={data.configured} />
+        : <InlineNotice
+            tone={data.configured ? 'success' : 'warning'}
+            message={data.configured ? `Connected to ${PROVIDER_PRESETS[data.provider].label}${data.model ? ` (${data.model})` : ''}.` : 'Not set up: the Agent is shown to no one until a provider key is saved and the Agent is turned on.'}
+          />}
       {notice && <InlineNotice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} />}
 
       {/* ── Connection ── */}

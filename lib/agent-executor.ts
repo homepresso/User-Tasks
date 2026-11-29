@@ -189,7 +189,7 @@ export interface AgentResult {
 }
 
 /**
- * Metering of model calls paid for by the platform (the agent trial,
+ * Metering of model calls paid for by the platform (generic; the UserTasks trial uses it for the built-in Agent,
  * lib/agents/trial.ts): `reserve` runs before every model call and throws a
  * MeterRefusedError to stop the run (credit spent, rate limit); `settle`
  * runs after it with the call's outcome — never skipped, so a reservation is
@@ -256,7 +256,7 @@ export interface ExecuteAgentOptions {
    * request for the rest of the run; the result is the same either way.
    */
   stream?: boolean
-  /** Platform-paid model calls (the agent trial): reserve before / settle after every call. */
+  /** Platform-paid model calls: reserve before / settle after every call (no user-built agent run passes one today). */
   meter?: ModelCallMeter
   /** Test seams. */
   fetchImpl?: typeof fetch
@@ -763,7 +763,7 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
       } catch (error) {
         if (error instanceof MeterRefusedError) return failed(error.message, error.kind)
         console.warn('[agents] could not reserve trial credit:', (error as Error)?.message)
-        return failed('The agent trial is unavailable right now — try again in a minute, or add your own model provider in Integrations.', 'provider_unavailable')
+        return failed('Metered model calls are unavailable right now — try again in a minute.', 'provider_unavailable')
       }
     }
 

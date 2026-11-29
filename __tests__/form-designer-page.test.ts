@@ -125,6 +125,13 @@ describe('one designer, two frames', () => {
     expect(html).not.toContain('data-testid="dialog-agent-button"')
   })
 
+  it('a new (unsaved) form has no ⋯ menu: every item needs a saved form, and an empty menu opened to nothing', () => {
+    const page = read('components/forms/designer/form-designer-page.tsx')
+    expect(page).toContain('menu: form ? (api) => (')
+    expect(page).not.toMatch(/menu: \(api\) => form \?/)
+    expect(read('components/forms/designer/form-designer.tsx')).toContain('{page?.menu && (')
+  })
+
   it('read only without forms.edit: View only, no Save', () => {
     const html = renderPage({ page: { backHref: FORMS_LIBRARY_HREF, backLabel: 'Back to forms', readOnly: true } })
     expect(html).toContain('data-designer-read-only=""')

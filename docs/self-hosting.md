@@ -183,8 +183,9 @@ Local development: `APP_BASE_DOMAIN=localhost`, then open
 Sign in on that address itself: browsers don't share cookies between
 `localhost` and its subdomains.
 
-Agent trial (optional, off by default when self-hosted): to let workspaces
-without their own AI provider run agents on a model you pay for, set
+UserTasks trial (optional, off by default when self-hosted): to let
+workspaces without their own provider in Settings → Agent use the built-in
+Agent on a model you pay for (agents built in Agents never use it), set
 `AGENT_TRIAL_ANTHROPIC_API_KEY` (an Anthropic API key) and
 `AGENT_TRIAL_ENABLED=true`. Each workspace gets a lifetime credit of
 `AGENT_TRIAL_BUDGET_USD` (default 10, USD) on `AGENT_TRIAL_MODEL` (default
@@ -194,7 +195,7 @@ $0.10, 5-minute cache writes $2.50, 1-hour cache writes $4.00 per 1M tokens).
 Limits: `AGENT_TRIAL_MAX_TOKENS` (8192 output tokens per call),
 `AGENT_TRIAL_CALLS_PER_MINUTE` (20) and `AGENT_TRIAL_CALLS_PER_DAY` (600) per
 workspace. Needs migration `20270205130000_agent_trial.sql`. The key is only
-read from the environment and only used by agent runs; it is never stored,
+read from the environment and only used by the built-in Agent's model calls; it is never stored,
 logged or returned. The cloud edition turns the trial on whenever the key is
 set (`AGENT_TRIAL_ENABLED=false` turns it off). See /docs/agent-trial.
 

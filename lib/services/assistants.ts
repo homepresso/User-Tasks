@@ -29,10 +29,12 @@ import { modelEgressMessageFor } from '@/lib/agents/model-egress'
 import { discoverModels } from '@/lib/agents/model-discovery'
 import { lastFour, mergeAgentSettings, normalizeAgentSettings, normalizeLimits, resolveAvailability, storedAgentSettings, userAllowed, type AvailabilityUser } from '@/lib/assistants/config'
 import {
-  AssistantConfigError, availabilitySettings, loadAssistantSettings, loadIntegration, loadRuleKeys, presentSettings, resolveConnection, rowForRule, testConnection,
+  AssistantConfigError, loadAssistantSettings, loadIntegration, loadRuleKeys, presentSettings, resolveConnection, rowForRule, testConnection,
   type AssistantSettingsRow,
 } from '@/lib/assistants/settings'
 import { usageSnapshot } from '@/lib/assistants/limits'
+import { assistantUsesTrial, effectiveAssistantSettings, profileUsesTrial, trialConnectionInfo, trialRow } from '@/lib/assistants/trial'
+import { trialSettings, trialStatus } from '@/lib/agents/trial'
 import { normalizeModelRules } from '@/lib/assistants/model-rules'
 import {
   MAX_PROFILE_INSTRUCTIONS, MAX_PROFILES, PROFILE_AREAS, matchProfile, normalizeProfiles, profileLimits, profilesFromModelRules, profileTools,
@@ -40,7 +42,7 @@ import {
 } from '@/lib/assistants/profiles'
 import {
   AGENT_TOOL_GROUPS, NO_ASSISTANTS, PROVIDER_PRESETS, formAssistantSetting, isAssistantProvider,
-  type AgentToolGroup, type AssistantAvailability, type AssistantLimits, type AssistantSettingsInput, type AssistantSettingsView, type ProfileInput,
+  type AgentToolGroup, type AssistantAvailability, type AssistantLimits, type AssistantSettingsInput, type AssistantSettingsView, type AssistantTrialView, type ProfileInput,
 } from '@/lib/assistants/types'
 import { requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, SECRET_PLACEHOLDER, serviceRoleClient } from './_shared'
@@ -68,11 +70,33 @@ async function aiIntegrations(db: AnySupabaseClient, tenantId: string): Promise<
     .map((i) => ({ id: String(i.id), name: String(i.name ?? i.type), type: String(i.type ?? '') }))
 }
 
+/** The UserTasks trial's credit for this workspace (null: this server doesn't offer it). Never the key. */
+export async function assistantTrialView(db: AnySupabaseClient, tenantId: string, inUse: boolean): Promise<AssistantTrialView | null> {
+  if (!trialSettings().enabled) return null
+  const t = await trialStatus(db as never, tenantId)
+  return {
+    in_use: inUse && t.eligible, eligible: t.eligible, label: t.label, model: t.model, budget_usd: t.budget_usd, spent_usd: t.spent_usd,
+    remaining_usd: t.remaining_usd, used: t.used, warning: t.warning, exhausted: t.exhausted, message: t.message,
+  }
+}
+
+/** The settings view plus the trial's credit (whether the Agent now runs on it). */
+async function presentWithTrial(db: AnySupabaseClient, tenantId: string, row: AssistantSettingsRow | null): Promise<AssistantSettingsView> {
+  const view = presentSettings(row)
+  const onTrial = await assistantUsesTrial(db as never, tenantId, row).catch(() => false)
+  const trial = await assistantTrialView(db, tenantId, onTrial).catch(() => null)
+  return trial ? { ...view, trial } : view
+}
+
 export async function getAssistantSettings(ctx: ServiceContext): Promise<AssistantSettingsView & { integrations: AssistantIntegrationOption[]; transcription_integrations: AssistantIntegrationOption[]; agent_transcribes: boolean }> {
   requirePerm(ctx, 'assistants.manage')
   const db = await serviceRoleClient(ctx)
   const row = await loadAssistantSettings(db, ctx.tenantId)
-  const view = presentSettings(row)
+  // On the UserTasks trial with nothing saved yet, the Agent is on (what a request does): the page shows the switch on.
+  const onTrial = await assistantUsesTrial(db as never, ctx.tenantId, row).catch(() => false)
+  const stored = presentSettings(row)
+  const view = onTrial && !row ? { ...stored, agent: trialRow(ctx.tenantId, null).agent } : stored
+  const trial = await assistantTrialView(db, ctx.tenantId, onTrial).catch(() => null)
   const { agentIntegrationType, transcriptionConfigured } = await import('@/lib/assistants/transcribe')
   const [usage, integrations, unpriced, transcription, ownType] = await Promise.all([
     usageSnapshot(db, ctx.tenantId, null, view.limits.cost_currency).catch(() => undefined),
@@ -83,7 +107,7 @@ export async function getAssistantSettings(ctx: ServiceContext): Promise<Assista
   ])
   // Whether the Agent's own connection transcribes (the Dictation card's "Agent's connection" choice).
   const agentTranscribes = row ? transcriptionConfigured({ ...row, agent: { ...row.agent, dictation: { ...row.agent.dictation, integration_id: null } } }, ownType) : false
-  return { ...view, ...(usage ? { usage } : {}), ...(unpriced.length ? { unpriced_models: unpriced } : {}), integrations, transcription_integrations: transcription, agent_transcribes: agentTranscribes }
+  return { ...view, ...(usage ? { usage } : {}), ...(unpriced.length ? { unpriced_models: unpriced } : {}), ...(trial ? { trial } : {}), integrations, transcription_integrations: transcription, agent_transcribes: agentTranscribes }
 }
 
 /**
@@ -203,7 +227,7 @@ export async function updateAssistantSettings(ctx: ServiceContext, input: Assist
   }
   if (input.limits !== undefined) patch.limits = normalizeLimits({ ...(current?.limits ?? {}), ...input.limits })
   for (const k of Object.keys(patch)) if (!['api_key', 'key_last4'].includes(k)) changed.push(k === 'capabilities' ? 'agent' : k)
-  if (!Object.keys(patch).length) return presentSettings(current)
+  if (!Object.keys(patch).length) return presentWithTrial(db, ctx.tenantId, current)
   // A connection change voids the last test result.
   if (['provider', 'key_source', 'integration_id', 'base_url', 'model', 'api_key'].some((k) => k in patch)) {
     patch.last_test_status = null
@@ -224,7 +248,7 @@ export async function updateAssistantSettings(ctx: ServiceContext, input: Assist
     summary: `Agent settings changed (${[...new Set(changed)].join(', ')})`,
     metadata: { kind: 'ai_assistants', changed: [...new Set(changed)], provider: saved?.provider ?? null, agent: agentSummary(saved) },
   })
-  return presentSettings(saved)
+  return presentWithTrial(db, ctx.tenantId, saved)
 }
 
 /**
@@ -378,7 +402,7 @@ export async function removeAssistantKey(ctx: ServiceContext): Promise<Assistant
   const { error } = await (db as any).from('assistant_settings').update({ api_key: null, key_last4: null, last_test_status: null, last_test_message: null, last_tested_at: null, updated_by: ctx.actorId }).eq('tenant_id', ctx.tenantId)
   if (error) throw dbError(error)
   void audit(ctx, { objectType: 'workspace', objectId: ctx.tenantId, action: 'update', summary: 'Agent key removed', metadata: { kind: 'ai_assistants', changed: ['key removed'] } })
-  return presentSettings(await loadAssistantSettings(db, ctx.tenantId))
+  return presentWithTrial(db, ctx.tenantId, await loadAssistantSettings(db, ctx.tenantId))
 }
 
 /**
@@ -479,8 +503,10 @@ export function agentHistoryKey(userId: string, tenantId: string): string {
 export async function getAssistantAvailability(ctx: ServiceContext, target: { formId?: string | null; taskId?: string | null; area?: ProfileArea | null; dictation?: boolean } = {}): Promise<AssistantAvailability> {
   if (!ctx.actorId || !ctx.permissions) return { ...NO_ASSISTANTS }
   const db = await serviceRoleClient(ctx)
-  const row = await loadAssistantSettings(db, ctx.tenantId).catch(() => null)
-  const settings = availabilitySettings(row)
+  // The workspace's own settings, or (no provider of its own, cloud) the UserTasks trial's.
+  const effective = await effectiveAssistantSettings(db, ctx.tenantId, await loadAssistantSettings(db, ctx.tenantId).catch(() => null)).catch(() => null)
+  const row = effective?.row ?? null
+  const settings = effective?.availability ?? null
   if (!settings?.usable) return { ...NO_ASSISTANTS }
   const [user, form] = await Promise.all([
     availabilityUser(db, ctx.tenantId, ctx.actorId, ctx.permissions),
@@ -488,7 +514,10 @@ export async function getAssistantAvailability(ctx: ServiceContext, target: { fo
   ])
   // The profile follows the screen's area: a task / form target is that area; otherwise the panel says.
   const area = target.taskId ? 'tasks' : target.formId ? 'forms' : target.area ?? null
-  const availability = resolveAvailability(settings, user, { formKnown: form.known, formSetting: form.setting, area })
+  const resolved = resolveAvailability(settings, user, { formKnown: form.known, formSetting: form.setting, area })
+  // On the UserTasks trial: the credit left (the panel shows the 80% warning / credit-used message).
+  const trial = effective?.trial && resolved.agent ? await assistantTrialView(db, ctx.tenantId, true).catch(() => null) : null
+  const availability = trial ? { ...resolved, trial } : resolved
   if (!target.dictation || !availability.agent || !row) return availability
   return { ...availability, dictation: await dictationFor(db, row) }
 }
@@ -560,7 +589,8 @@ export async function attachmentUploadOptions(ctx: ServiceContext): Promise<{ vi
   const availability = await getAssistantAvailability(ctx)
   if (!availability.agent) return null
   const db = await serviceRoleClient(ctx)
-  const row = await loadAssistantSettings(db, ctx.tenantId)
+  const effective = await effectiveAssistantSettings(db, ctx.tenantId, await loadAssistantSettings(db, ctx.tenantId))
+  const row = effective.row
   if (!row) return null
   const { modelAcceptsImages } = await import('@/lib/assistants/engine')
   const { resolvePersonModel } = await import('@/lib/assistants/profiles')
@@ -569,7 +599,8 @@ export async function attachmentUploadOptions(ctx: ServiceContext): Promise<{ vi
   const person = { userId: ctx.actorId, roleIds: user.roleIds, teamIds: user.teamIds }
   // The person's actual connection (an Integrations connection names its provider only here); the model choice when it can't be resolved.
   let resolved: { provider: AgentProviderKind | string; model: string; url: string | null }
-  try {
+  if (effective.trial && profileUsesTrial(matchProfile(row.agent.profiles, person))) resolved = trialConnectionInfo()
+  else try {
     const { resolvePersonConnection } = await import('@/lib/assistants/settings')
     const { connection } = await resolvePersonConnection(db, row, person)
     resolved = { provider: connection.provider, model: connection.model, url: connection.url }

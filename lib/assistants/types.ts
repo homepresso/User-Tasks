@@ -207,6 +207,31 @@ export interface AssistantLimits {
   max_request_tokens: number
 }
 
+/**
+ * The UserTasks trial as Settings → Agent and the Agent panel see it
+ * (lib/assistants/trial.ts): the credit in USD and why it can't be used.
+ * Never a key or an endpoint.
+ */
+export interface AssistantTrialView {
+  /** The Agent runs on the trial now (no provider of the workspace's own; the workspace may use it). */
+  in_use: boolean
+  /** The workspace may use the trial (not suspended / opted out). */
+  eligible: boolean
+  /** "Claude Sonnet 5.5" */
+  label: string
+  model: string
+  budget_usd: number
+  spent_usd: number
+  remaining_usd: number
+  /** Share of the credit used, 0–1. */
+  used: number
+  /** 80% or more used (and some left). */
+  warning: boolean
+  exhausted: boolean
+  /** The 80% warning / credit-used message (points to adding a provider in Settings → Agent), or null. */
+  message: string | null
+}
+
 /** The settings as the admin page sees them. The key is never included — only whether one is saved and its last 4 characters. */
 export interface AssistantSettingsView {
   configured: boolean
@@ -229,6 +254,8 @@ export interface AssistantSettingsView {
   usage?: { messages_today: number; cost_this_month: number; currency: string; unpriced_calls: number }
   /** Configured models without a price (the monthly cost cap can't count them). */
   unpriced_models?: string[]
+  /** The UserTasks trial (present only where this server offers it). */
+  trial?: AssistantTrialView
 }
 
 export interface AssistantSettingsInput {
@@ -268,6 +295,8 @@ export interface AssistantAvailability {
   profile?: ClientProfile | null
   /** Dictation in the panel (null / absent: off). Engine and language only — never a connection. */
   dictation?: ClientDictation | null
+  /** The Agent runs on the UserTasks trial: its credit (absent: the workspace's own provider). */
+  trial?: AssistantTrialView
 }
 
 export const NO_ASSISTANTS: AssistantAvailability = { agent: false, form_read: false, form: false, task: false, designer: false, admin: false }

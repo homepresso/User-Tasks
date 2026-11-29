@@ -3,7 +3,7 @@
 import { useExtensionNodeCatalog } from '@/components/extensions/extensions-provider'
 import { useState, useEffect, useReducer, useId } from "react"
 import { useDraggable } from "@dnd-kit/core"
-import { NODE_CATALOG, nodeColorCategory, nodeColorTextVar, type NodeType } from "@/lib/workflow-schema"
+import { INSTANCE_ADMIN_NODE_TYPES, NODE_CATALOG, nodeColorCategory, nodeColorTextVar, type NodeType } from "@/lib/workflow-schema"
 import { getWorkflowActivityDisplayName, getWorkflowActivityPresentation, getWorkflowActivitySetupNotes, getWorkflowActivitySummary } from "@/lib/extensibility"
 import {
   Plus, RefreshCw, CheckCircle, Clock, GitBranch, GitMerge, Repeat, RotateCw, Timer,
@@ -196,9 +196,18 @@ export function NodePalette({ onAddNode, onAddCustomActivity, tenantId, disabled
 
   const q = search.toLowerCase()
   const extensionNodes = useExtensionNodeCatalog()
+  // Instance-admin-only steps (UserTasks Instance) are listed for instance admins only.
+  const [instanceAdmin, setInstanceAdmin] = useState(false)
+  useEffect(() => {
+    let live = true
+    import('@/app/actions/infrastructure').then(({ canViewInfrastructureAction }) => canViewInfrastructureAction())
+      .then((ok) => { if (live) setInstanceAdmin(ok === true) }).catch(() => undefined)
+    return () => { live = false }
+  }, [])
+  const catalog = NODE_CATALOG.filter((n) => instanceAdmin || !INSTANCE_ADMIN_NODE_TYPES.has(n.type))
 
   // Get favorite items for the favorites section
-  const favoriteItems = NODE_CATALOG.filter(n => favorites.has(n.type))
+  const favoriteItems = catalog.filter(n => favorites.has(n.type))
     .filter(n => !q || n.label.toLowerCase().includes(q) || n.description.toLowerCase().includes(q))
   const filteredCustomActivities = customActivities.filter((activity: any) => {
     if (activity.enabled === false) return false
@@ -241,7 +250,7 @@ export function NodePalette({ onAddNode, onAddCustomActivity, tenantId, disabled
     })
   }
   for (const cat of categories) {
-    const items = NODE_CATALOG.filter((n) => n.category === cat.key && (!q || n.label.toLowerCase().includes(q) || n.description.toLowerCase().includes(q)))
+    const items = catalog.filter((n) => n.category === cat.key && (!q || n.label.toLowerCase().includes(q) || n.description.toLowerCase().includes(q)))
     if (items.length === 0) continue
     groups.push({
       key: cat.key,

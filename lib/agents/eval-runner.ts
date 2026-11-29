@@ -13,9 +13,7 @@ import { checkExpectations, normalizeExpectations, parseRubricVerdict, rubricPro
 import { loadAgentForRun } from './prepare'
 import { runAgent } from './run'
 import { chatBodyParams, resolveAgentEndpoint } from './provider'
-import { addUsage, MeterRefusedError, type ModelCallMeter } from '@/lib/agent-executor'
-import { trialEndpoint, trialPrice, trialSettings } from './trial'
-import { createTrialMeter } from './trial-meter'
+import { addUsage, type ModelCallMeter } from '@/lib/agent-executor'
 
 export interface EvalRunnerParams {
   db: SupabaseClient
@@ -27,14 +25,8 @@ export interface EvalRunnerParams {
   fetchImpl?: typeof fetch
 }
 
-/** The judge's endpoint, model and (agent trial) meter: the same model the agent runs on. */
-function judgeConnection(params: EvalRunnerParams, loaded: Awaited<ReturnType<typeof loadAgentForRun>>): { url: string; headers: Record<string, string>; kind: ReturnType<typeof resolveAgentEndpoint>['kind']; model: string; meter: ModelCallMeter | null } {
-  if (loaded.trial) {
-    const settings = trialSettings()
-    const price = trialPrice(settings.model)
-    if (!settings.enabled || !price) throw new MeterRefusedError('The agent trial is not available on this server')
-    return { ...trialEndpoint(), kind: 'anthropic', model: settings.model, meter: createTrialMeter({ db: params.db, tenantId: params.tenantId, agentId: params.agentId, settings, price }) }
-  }
+/** The judge's endpoint and model: the same model the agent runs on (a meter only for platform-paid calls: none today). */
+function judgeConnection(_params: EvalRunnerParams, loaded: Awaited<ReturnType<typeof loadAgentForRun>>): { url: string; headers: Record<string, string>; kind: ReturnType<typeof resolveAgentEndpoint>['kind']; model: string; meter: ModelCallMeter | null } {
   const endpoint = resolveAgentEndpoint(loaded.integration)
   return { url: endpoint.url, headers: endpoint.headers, kind: endpoint.kind, model: String(loaded.agent.model ?? '').trim(), meter: null }
 }

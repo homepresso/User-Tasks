@@ -296,7 +296,8 @@ export function FormDesignerPage({ formId, returnTo, step = null }: { formId: st
         render: () => <div className="space-y-4" data-designer-access=""><FormAccessSections formId={form.id} formName={form.name} /></div>,
       }] : []),
     ],
-    menu: (api) => form ? (
+    // Every action needs a saved form; a new form has no "⋯" menu (an empty one opened to nothing).
+    menu: form ? (api) => (
       <>
         {canSubmit && <DropdownMenuItem icon={<Link2 />} onSelect={() => void copyLink()}>Copy link</DropdownMenuItem>}
         {canSubmit && <DropdownMenuItem icon={<QrCode />} onSelect={() => setDialog('qr')} data-form-qr-button="">QR code &amp; embed…</DropdownMenuItem>}
@@ -333,7 +334,7 @@ export function FormDesignerPage({ formId, returnTo, step = null }: { formId: st
           </>
         )}
       </>
-    ) : null,
+    ) : undefined,
   }
 
   const overrides = themeOverridesOf(initial, themes)

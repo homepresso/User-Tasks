@@ -282,6 +282,9 @@ export const NODE_CATALOG: {
   { type: 'live_reference', label: 'Live Reference', icon: 'RefreshCw', category: 'section', color: '#10B981', description: 'Fetch fresh data on demand when variables are referenced' },
 ]
 
+/** Steps only UserTasks instance admins see in the designer (the server refuses them for anyone else too). */
+export const INSTANCE_ADMIN_NODE_TYPES: ReadonlySet<string> = new Set(['instance_admin'])
+
 // ─── Node colour category (design system, docs/design/ui-polish-spec.md §5.5) ───
 // The catalog's `color` stays as the legacy fallback (MCP descriptions, tests,
 // stored `node_color` overrides). Cards, palette and minimap take their colour

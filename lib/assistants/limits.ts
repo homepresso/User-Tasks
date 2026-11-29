@@ -23,6 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgentUsage } from '@/lib/agent-executor'
 import { formatCost, priceUsage, resolvePrice } from '@/lib/agents/pricing'
 import { monthStartIso, priceLayers } from '@/lib/agents/costs'
+import { TRIAL_PROVIDER, trialPrice } from '@/lib/agents/trial'
 import type { AssistantCapability, AssistantLimits } from './types'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped table */
@@ -110,7 +111,8 @@ export interface UsageRecord {
 export async function priceAssistantUsage(db: SupabaseClient, tenantId: string, provider: string, model: string, usage: AgentUsage, usageMissing: boolean) {
   if (usageMissing) return { status: 'unknown' as const, amount: null, currency: null }
   try {
-    const price = resolvePrice(await priceLayers(db, tenantId), provider, model)
+    // The UserTasks trial: its own price table only (a workspace's price overrides never apply).
+    const price = provider === TRIAL_PROVIDER ? trialPrice(model) : resolvePrice(await priceLayers(db, tenantId), provider, model)
     const cost = priceUsage(usage, price)
     return { status: cost.status, amount: cost.amount, currency: cost.currency }
   } catch {

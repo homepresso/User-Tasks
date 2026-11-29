@@ -1,21 +1,22 @@
 /**
- * The agent trial (server only): a model the platform pays for, so a beta
- * (cloud) workspace can run agents before it brings its own provider.
+ * The UserTasks trial (server only): a model the platform pays for, so a
+ * beta (cloud) workspace can use the built-in Agent (the in-product
+ * assistant) before it brings its own provider.
  *
+ *  - Who uses it: ONLY the in-product Agent (lib/assistants/trial.ts), when
+ *    the workspace has no usable provider of its own in Settings → Agent.
+ *    Saving a provider there replaces it; the credit left stays. User-built
+ *    agents (agent designer, Run Agent steps, evals) never use the trial.
  *  - The key comes ONLY from the server env AGENT_TRIAL_ANTHROPIC_API_KEY.
  *    It is read in trialEndpoint() alone, put in the request headers of the
- *    agent executor's model calls and nowhere else: never stored, returned,
- *    logged, exported or shown (trialSettings() / trialStatus() never carry
- *    it). The generic reference executor and HTTP connector never see it.
+ *    Agent's model calls and nowhere else: never stored, returned, logged,
+ *    exported or shown (trialSettings() / trialStatus() never carry it).
  *  - On by default in the cloud edition when the key is set
  *    (AGENT_TRIAL_ENABLED=false turns it off); self-hosted only with
  *    AGENT_TRIAL_ENABLED=true as well.
- *  - Every workspace has a lifetime credit (AGENT_TRIAL_BUDGET_USD, default
- *    $10.00). No grant step: the credit row appears on the first call
+ *  - Every workspace has its own lifetime credit (AGENT_TRIAL_BUDGET_USD,
+ *    default $10.00). No grant step: the credit row appears on the first call
  *    (migration 20270205130000_agent_trial.sql).
- *  - Which agents use it: an agent with no provider selected, in a workspace
- *    with no AI provider of its own (lib/agents/prepare.ts loadAgentForRun).
- *    Adding a provider switches those agents to it; the credit left stays.
  *  - Metering: createTrialMeter() (lib/agents/trial-meter.ts) reserves the call's worst-case cost before
  *    every model call (atomically, in the database: agent_trial_reserve) and
  *    settles the actual cost from the provider's reported usage after it
@@ -36,10 +37,10 @@ type Env = Record<string, string | undefined>
 
 /** agent_runs.provider of a trial run (priced from TRIAL_MODEL_PRICES only, never a workspace's price overrides). */
 export const TRIAL_PROVIDER = 'usertasks_trial'
-/** The stand-in integration id of a trial run (never a row of `integrations`). */
-export const TRIAL_INTEGRATION_ID = 'usertasks-trial'
 export const TRIAL_DEFAULT_MODEL = 'claude-sonnet-5-5'
-const TRIAL_BASE_URL = 'https://api.anthropic.com'
+export const TRIAL_BASE_URL = 'https://api.anthropic.com'
+/** Where a workspace replaces the trial with its own provider. */
+export const TRIAL_SETTINGS_PATH = '/settings/assistants'
 
 /** Prices per 1M tokens in USD. Cache writes: 5-minute TTL at 1.25× input, 1-hour TTL at 2× input. */
 export interface TrialModelPrice { input: number; output: number; cache_read: number; cache_write_5m: number; cache_write_1h: number }
@@ -149,15 +150,15 @@ export function formatUsd(amount: number): string {
 
 /** The message of a run stopped because the credit is spent. */
 export function trialExhaustedMessage(budgetUsd: number): string {
-  return `Your agent trial has used its ${formatUsd(budgetUsd)} budget. Add your own model provider in Integrations to keep using agents.`
+  return `Your UserTasks trial has used its ${formatUsd(budgetUsd)} credit. Add your own model provider in Settings → Agent to keep using the Agent.`
 }
 
-export const TRIAL_IN_USE_MESSAGE = 'The agent trial credit left is held by this workspace\'s other agent runs in progress (or is less than this request needs). Try again when they finish, or add your own model provider in Integrations.'
+export const TRIAL_IN_USE_MESSAGE = 'The UserTasks trial credit left is held by this workspace\'s other Agent requests in progress (or is less than this request needs). Try again when they finish, or add your own model provider in Settings → Agent.'
 
 /**
- * The trial's chat endpoint and headers, the key in them. Only the agent
- * executor path (lib/agents/prepare.ts buildAgentRun, the eval judge) calls
- * this; the result is never stored or returned.
+ * The trial's chat endpoint and headers, the key in them. Only the Agent's
+ * turn (lib/assistants/trial.ts trialConnection, used by
+ * lib/assistants/chat.ts) calls this; the result is never stored or returned.
  */
 export function trialEndpoint(env: Env = process.env): { url: string; headers: Record<string, string> } {
   const key = String(env.AGENT_TRIAL_ANTHROPIC_API_KEY ?? '').trim()
@@ -174,7 +175,7 @@ export function usableProvider(row: any): { id: string; type: string; name: stri
   return resolveAgentEndpoint(resolved).apiKey || providerAllowsNoKey(resolved) ? resolved : null
 }
 
-/** The workspace's own AI provider for agents with none chosen: the first usable one added. */
+/** The workspace's own AI provider for user-built agents with none chosen: the first usable one added (not trial related). */
 export async function workspaceDefaultProvider(db: SupabaseClient, tenantId: string): Promise<ReturnType<typeof usableProvider>> {
   const { data: rows } = await (db as any).from('integrations').select('id, name, type, config, is_active, created_at')
     .eq('tenant_id', tenantId).order('created_at', { ascending: true }).limit(200)
@@ -210,7 +211,7 @@ export interface TrialStatus {
   message: string | null
 }
 
-/** The workspace's trial credit (what the agent designer and Agents → Costs show). */
+/** The workspace's trial credit (what Settings → Agent, the Agent panel and Agents → Costs show). */
 export async function trialStatus(db: SupabaseClient, tenantId: string, env: Env = process.env): Promise<TrialStatus> {
   const s = trialSettings(env)
   const [eligible, credit] = await Promise.all([
@@ -226,7 +227,7 @@ export async function trialStatus(db: SupabaseClient, tenantId: string, env: Env
     used, warning: !exhausted && used >= 0.8, exhausted, calls: Number(credit?.calls) || 0,
     message: !s.enabled || !eligible ? null
       : exhausted ? trialExhaustedMessage(s.budgetUsd)
-      : used >= 0.8 ? `Your agent trial has ${formatUsd(remaining)} of ${formatUsd(s.budgetUsd)} left. Add your own model provider in Integrations to keep using agents when it runs out.`
+      : used >= 0.8 ? `Your UserTasks trial has ${formatUsd(remaining)} of ${formatUsd(s.budgetUsd)} left. Add your own model provider in Settings → Agent to keep using the Agent when it runs out.`
       : null,
   }
 }

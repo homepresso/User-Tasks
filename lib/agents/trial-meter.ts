@@ -1,5 +1,5 @@
 /**
- * The agent trial's meter (server only; lib/agents/trial.ts): reserve the
+ * The UserTasks trial's meter (server only; lib/agents/trial.ts; used by the Agent: lib/assistants/engine.ts): reserve the
  * call's worst-case cost before every model call — atomically, in the
  * database (agent_trial_reserve locks the workspace's credit row) — and
  * settle the actual cost from the provider's reported usage after it.
@@ -32,9 +32,9 @@ export function createTrialMeter(params: {
   return {
     async reserve(body) {
       const minute = await limiter(`agent-trial:minute:${tenantId}`, { max: settings.callsPerMinute, windowMs: 60_000 })
-      if (!minute.ok) throw new MeterRefusedError(`The agent trial allows ${settings.callsPerMinute} model calls a minute per workspace — try again in ${Math.max(1, Math.ceil(minute.retryAfterMs / 1000))} s, or add your own model provider in Integrations.`, 'rate_limited')
+      if (!minute.ok) throw new MeterRefusedError(`The UserTasks trial allows ${settings.callsPerMinute} model calls a minute per workspace — try again in ${Math.max(1, Math.ceil(minute.retryAfterMs / 1000))} s, or add your own model provider in Settings → Agent.`, 'rate_limited')
       const day = await limiter(`agent-trial:day:${tenantId}`, { max: settings.callsPerDay, windowMs: 86_400_000 })
-      if (!day.ok) throw new MeterRefusedError(`The agent trial allows ${settings.callsPerDay} model calls a day per workspace — try again tomorrow, or add your own model provider in Integrations.`, 'rate_limited')
+      if (!day.ok) throw new MeterRefusedError(`The UserTasks trial allows ${settings.callsPerDay} model calls a day per workspace — try again tomorrow, or add your own model provider in Settings → Agent.`, 'rate_limited')
       const est = estimateCallCost(body, price)
       const { data, error } = await (db as any).rpc('agent_trial_reserve', {
         p_tenant_id: tenantId, p_amount: est.max, p_min_amount: est.min, p_budget: settings.budgetUsd, p_stale_seconds: STALE_SECONDS,

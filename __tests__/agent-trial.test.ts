@@ -1,10 +1,11 @@
 /**
- * The agent trial (lib/agents/trial.ts, trial-meter.ts, prepare.ts):
- * metering math for all four token types, cloud vs self-hosted defaults,
- * provider precedence, the executor's reserve / settle hooks, the "credit
- * used" refusal, and that the platform key never leaks (results, run
- * records, logs, status / usage views, the MCP usage tool's service).
- * Anthropic HTTP is always mocked; the real API is never called.
+ * The UserTasks trial (lib/agents/trial.ts, trial-meter.ts): metering math
+ * for all four token types, cloud vs self-hosted defaults, the generic
+ * executor meter hooks, the "credit used" refusal, that user-built agents
+ * never use the trial (lib/agents/prepare.ts), and that the key is read by
+ * the trial module alone and reached only through the built-in Agent
+ * (lib/assistants/trial.ts; the Agent's own trial tests:
+ * __tests__/assistant-trial.test.ts). Anthropic HTTP is always mocked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -138,8 +139,8 @@ describe('trial settings: cloud vs self-hosted', () => {
   })
 
   it('the exhausted message', () => {
-    expect(trialExhaustedMessage(10)).toBe('Your agent trial has used its $10 budget. Add your own model provider in Integrations to keep using agents.')
-    expect(trialExhaustedMessage(12.5)).toContain('$12.50 budget')
+    expect(trialExhaustedMessage(10)).toBe('Your UserTasks trial has used its $10 credit. Add your own model provider in Settings → Agent to keep using the Agent.')
+    expect(trialExhaustedMessage(12.5)).toContain('$12.50 credit')
   })
 })
 
@@ -207,7 +208,7 @@ describe('the meter in the agent executor', () => {
     const meter = createTrialMeter({ db: db.client, tenantId: TENANT, agentId: AGENT, settings: trialSettings(CLOUD), price: sonnet(), limiter: allow })
     const fetchImpl = vi.fn(async () => okResponse())
     const result = await executeAgent(config, 'hi', { meter, fetchImpl: fetchImpl as any, maxRetries: 0 })
-    expect(result).toMatchObject({ status: 'failed', error_kind: 'budget', error: 'Your agent trial has used its $10 budget. Add your own model provider in Integrations to keep using agents.' })
+    expect(result).toMatchObject({ status: 'failed', error_kind: 'budget', error: trialExhaustedMessage(10) })
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
@@ -243,82 +244,50 @@ function workspace(opts: { integrationId?: string | null; integrations?: any[]; 
 }
 const OPENAI = { id: '0a000000-0000-4000-8000-00000000b001', tenant_id: TENANT, name: 'Our OpenAI', type: 'openai', is_active: true, created_at: '2026-11-01T00:00:00Z', config: { base_url: 'https://api.openai.com', auth_config: { key_value: 'sk-own-key-000000000000000000' } } }
 
-describe('provider precedence', () => {
-  it('an agent with its own provider uses it (trial unaffected)', async () => {
+describe('user-built agents never use the trial', () => {
+  it('an agent with its own provider uses it', async () => {
     Object.assign(process.env, CLOUD)
     const loaded = await loadAgentForRun(workspace({ integrationId: OPENAI.id, integrations: [OPENAI] }).client, TENANT, AGENT)
-    expect(loaded.trial).toBeFalsy()
     expect(loaded.integration.id).toBe(OPENAI.id)
   })
 
-  it('no provider chosen: the workspace\'s own provider, else the trial, else the old error', async () => {
+  it('no provider chosen: the workspace\'s own provider, else the "no AI provider" error — even in the cloud with the trial key set', async () => {
     Object.assign(process.env, CLOUD)
     const own = await loadAgentForRun(workspace({ integrations: [OPENAI] }).client, TENANT, AGENT)
     expect(own).toMatchObject({ workspaceDefault: true, integration: { id: OPENAI.id } })
-    const trial = await loadAgentForRun(workspace().client, TENANT, AGENT)
-    expect(trial.trial).toBe(true)
-    expect(JSON.stringify(trial)).not.toContain(KEY)
-    delete process.env.AGENT_TRIAL_ANTHROPIC_API_KEY
-    await expect(loadAgentForRun(workspace().client, TENANT, AGENT)).rejects.toBeInstanceOf(AgentRunError)
+    expect('trial' in own).toBe(false)
+    await expect(loadAgentForRun(workspace().client, TENANT, AGENT)).rejects.toThrow(/no AI provider/)
   })
 
-  it('a chosen provider that is gone is an error (never a silent switch to the trial)', async () => {
+  it('a chosen provider that is gone is an error', async () => {
     Object.assign(process.env, CLOUD)
     await expect(loadAgentForRun(workspace({ integrationId: OPENAI.id }).client, TENANT, AGENT)).rejects.toThrow(/not found in this workspace/)
   })
 
-  it('no trial for a suspended / opted-out workspace, nor on self-hosted by default', async () => {
+  it('a run on the workspace provider has no trial meter and is not recorded as the trial', async () => {
     Object.assign(process.env, CLOUD)
-    await expect(loadAgentForRun(workspace({ tenantSettings: { suspended: true } }).client, TENANT, AGENT)).rejects.toThrow(/no AI provider/)
-    await expect(loadAgentForRun(workspace({ tenantSettings: { agent_trial_disabled: true } }).client, TENANT, AGENT)).rejects.toThrow(/no AI provider/)
-    process.env.DEPLOYMENT_MODE = 'self_hosted'
-    await expect(loadAgentForRun(workspace().client, TENANT, AGENT)).rejects.toThrow(/no AI provider/)
-  })
-
-  it('a trial run: the trial model, the max-tokens cap, the meter, recorded as the trial', async () => {
-    Object.assign(process.env, CLOUD, { AGENT_TRIAL_MAX_TOKENS: '4096' })
-    const db = workspace()
+    const db = workspace({ integrations: [OPENAI] })
     const loaded = await loadAgentForRun(db.client, TENANT, AGENT)
     const prepared = await buildAgentRun({ db: db.client, tenantId: TENANT, loaded, actingUserId: null })
-    expect(prepared.config).toMatchObject({ model: 'claude-sonnet-5-5', maxTokens: 4096, provider: 'anthropic', apiKey: '' })
-    expect(prepared.recordProvider).toBe(TRIAL_PROVIDER)
-    expect(prepared.options.meter).toBeTruthy()
+    expect(prepared.options.meter).toBeUndefined()
+    expect(prepared.recordProvider).not.toBe(TRIAL_PROVIDER)
+    expect(JSON.stringify(prepared.config)).not.toContain(KEY)
+  })
+
+  it('an agent run with no provider never calls Anthropic with the trial key', async () => {
+    Object.assign(process.env, CLOUD)
+    http.respond = () => okResponse()
+    const db = workspace()
+    await expect((async () => runAgent({ db: db.client, tenantId: TENANT, loaded: await loadAgentForRun(db.client, TENANT, AGENT), message: 'hello', actingUserId: null, callerType: 'api' }))()).rejects.toBeInstanceOf(AgentRunError)
+    expect(http.calls).toEqual([])
+    expect(db.calls.filter((c: any) => String(c?.rpc ?? c?.fn ?? '').startsWith('agent_trial'))).toEqual([])
   })
 })
 
 /* ── The key never leaks ── */
 
 describe('the platform key never leaks', () => {
-  it('not in the run result, the run record, the steps or the logs — even when the provider errors', async () => {
-    Object.assign(process.env, CLOUD)
-    const logs: string[] = []
-    for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logs.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')) })
-    const db = workspace()
-    for (const respond of [
-      () => okResponse(),
-      // A provider error that echoes the credential back.
-      () => new Response(JSON.stringify({ error: { type: 'authentication_error', message: `invalid x-api-key ${KEY}` } }), { status: 401 }),
-    ]) {
-      http.respond = respond
-      const outcome = await runAgent({ db: db.client, tenantId: TENANT, loaded: await loadAgentForRun(db.client, TENANT, AGENT), message: 'hello', actingUserId: null, callerType: 'api' })
-      expect(JSON.stringify(outcome)).not.toContain(KEY)
-      expect(outcome.provider).toBe(TRIAL_PROVIDER)
-    }
-    // It was sent to Anthropic (and only there).
-    expect(http.calls.length).toBeGreaterThan(0)
-    for (const c of http.calls) {
-      expect(new URL(c.url).hostname).toBe('api.anthropic.com')
-      expect(c.init.headers.Authorization).toBe(`Bearer ${KEY}`)
-    }
-    expect(JSON.stringify(db.tables)).not.toContain(KEY)
-    expect(JSON.stringify(db.calls)).not.toContain(KEY)
-    expect(logs.join('\n')).not.toContain(KEY)
-    // The run was recorded as a trial run, priced at the trial prices.
-    const run = (db.tables.agent_runs ?? [])[0] as any
-    expect(run).toMatchObject({ tenant_id: TENANT, cost_status: 'priced', cost_currency: 'USD' })
-  })
-
-  it('not in the trial status (designer / Costs / GET /agents/usage / the MCP usage tool all read it)', async () => {
+  it('not in the trial status (Settings → Agent / Costs / GET /agents/usage / the MCP usage tool all read it)', async () => {
     Object.assign(process.env, CLOUD)
     const db = workspace()
     db.tables.agent_trial_credits = [{ tenant_id: TENANT, spent_usd: 8.5, calls: 12 }]
@@ -330,7 +299,7 @@ describe('the platform key never leaks', () => {
     expect(await trialStatus(db.client, TENANT)).toMatchObject({ remaining_usd: 0, exhausted: true, warning: false, message: trialExhaustedMessage(10) })
   })
 
-  it('the trial key is not reachable from the reference executor / HTTP connector code', async () => {
+  it('the trial key is read by the trial module only, and only the built-in Agent\'s connection reaches it', async () => {
     const { readFileSync, readdirSync, statSync } = await import('node:fs')
     const { join } = await import('node:path')
     const files: string[] = []
@@ -341,6 +310,6 @@ describe('the platform key never leaks', () => {
     // Only the trial module reads the variable (plus the installer's list of secret env names, which never prints it).
     expect(readers).toEqual(['lib/agents/trial.ts', 'lib/install/profile.ts'].sort())
     const importers = files.filter((f) => /from '\.\/trial'|agents\/trial'/.test(readFileSync(f, 'utf8')) && /trialEndpoint/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(process.cwd().length + 1)).sort()
-    expect(importers).toEqual(['lib/agents/eval-runner.ts', 'lib/agents/prepare.ts'])
+    expect(importers).toEqual(['lib/assistants/trial.ts'])
   })
 })

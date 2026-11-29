@@ -13,8 +13,12 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, Pool } from 'pg'
+import { dbCapabilities, setRoleSql } from './helpers/db-capabilities'
 
 const DB_URL = process.env.EVENT_STREAM_DB_URL
+// Managed PostgreSQL may not give service_role BYPASSRLS: the app (pg-query)
+// then runs service-role calls as the schema owner, and so does this test.
+const CAPS = await dbCapabilities()
 const uid = (key: string) => {
   const h = createHash('md5').update(`agent-trial-db:${key}:${process.pid}`).digest('hex')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
@@ -106,7 +110,7 @@ describe.skipIf(!DB_URL)('agent trial credit (postgres)', () => {
         await c.query('ROLLBACK')
       }
       await c.query('BEGIN')
-      await c.query('SET LOCAL ROLE service_role')
+      await c.query(setRoleSql('service_role', CAPS))
       expect((await c.query('SELECT public.agent_trial_reserve($1, 0.01, 0, 10, 900) AS r', [B])).rows[0].r.ok).toBe(true)
       await c.query('ROLLBACK')
     } finally {

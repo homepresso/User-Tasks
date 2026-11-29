@@ -30,6 +30,8 @@ See [Using the Agent](/docs/ai-assistants/using) for each screen, with example p
 
 ## Set up a provider
 
+On the UserTasks cloud you can skip this at first: until you save a provider here, the Agent runs on the [UserTasks trial](/docs/agent-trial) (Claude Sonnet 5.5, $10.00 of credit per workspace), and this page shows the credit left. Saving your own provider replaces the trial.
+
 You need **Manage the Agent** (\`assistants.manage\`). Owner and Admin have it. Open **Settings → Agent** (\`/settings/assistants\`). The page has five cards: **Provider (default model)**, **Agent**, **Profiles**, **Limits** and **Privacy**.
 
 In **Provider (default model)**:
@@ -428,6 +430,7 @@ Background work runs as you, with your permissions and the same limits as any ot
 | *The AI provider declined this request under its content policy…* | The provider's safety filter refused it. | Rephrase the request. |
 | *This model can't use the tools the Agent needs…* | The model doesn't support tool calling. | An admin picks a model that does. |
 | *The Agent isn't set up yet…* | No provider is configured (or its key can't be read). | An admin sets it up in **Settings → Agent**. |
+| *Your UserTasks trial has used its $10 credit…* | The workspace's [trial](/docs/agent-trial) credit is used. | An admin adds a provider in **Settings → Agent**. |
 
 Each error bubble has:
 

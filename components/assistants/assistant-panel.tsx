@@ -25,6 +25,8 @@ import {
   removePendingAttachment, requestRerunTest, retryAgent, sendAgentMessage, setAgentOpen, stopAgent, useAgentState,
 } from './agent-store'
 import { FailureNotice, RetryNote, WorkingBubble } from './agent-status'
+import { AssistantTrialLine } from '@/components/settings/assistant-trial'
+import { usePermissions } from '@/lib/permissions-context'
 import { describeFailure, failureFromMessage } from '@/lib/agents/errors'
 
 /**
@@ -134,6 +136,7 @@ export function AgentDialogButton() {
 
 function ChatBody({ onClose }: { onClose: () => void }) {
   const agent = useAgentState()
+  const { can } = usePermissions()
   const [draft, setDraft] = useState('')
   const [dragging, setDragging] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -232,6 +235,7 @@ function ChatBody({ onClose }: { onClose: () => void }) {
       </div>
 
       <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-ui" data-testid="assistant-messages">
+        <AssistantTrialLine trial={agent.availability?.trial} canManage={can('assistants.manage')} />
         {!agent.items.length && (
           <div className="space-y-2">
             <p className="text-xs text-fg-muted">One assistant on every screen: it keeps this conversation as you move between tasks, forms and the builders. Every change is shown for you to confirm first. You can attach a form design or a process (image, PDF, Word, Excel, BPMN) to build from.</p>

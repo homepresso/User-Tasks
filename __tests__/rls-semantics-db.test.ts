@@ -849,6 +849,20 @@ describe.skipIf(!DB_URL)('RLS semantics snapshot (local DB)', () => {
       params: Object.values(key),
     })
 
+    /**
+     * Undo a probe and drop its savepoint. ROLLBACK TO keeps the savepoint, so
+     * the next SAVEPOINT nested inside it: every probe added a level, and once
+     * a write gave a level an XID all its ancestors got one too and held it to
+     * the end of the transaction. With ~150 tables the transactionid locks
+     * passed the shared lock table (max_locks_per_transaction × connections)
+     * and probes failed with 53200 "out of shared memory" (v0.4.4 CI). The
+     * rolled-back state is the same either way.
+     */
+    async function undoProbe(): Promise<void> {
+      await db.query('ROLLBACK TO SAVEPOINT probe')
+      await db.query('RELEASE SAVEPOINT probe')
+    }
+
     /** Run one statement in a savepoint; 'ok:<rowCount>' or the SQLSTATE. */
     async function probe(sql: string, params: unknown[]): Promise<string> {
       await db.query('SAVEPOINT probe')
@@ -858,7 +872,7 @@ describe.skipIf(!DB_URL)('RLS semantics snapshot (local DB)', () => {
       } catch (e) {
         return `err:${(e as { code?: string }).code ?? 'unknown'}`
       } finally {
-        await db.query('ROLLBACK TO SAVEPOINT probe')
+        await undoProbe()
       }
     }
 
@@ -918,7 +932,7 @@ describe.skipIf(!DB_URL)('RLS semantics snapshot (local DB)', () => {
         } catch (e) {
           entry.select = `err:${(e as { code?: string }).code}`
         } finally {
-          await db.query('ROLLBACK TO SAVEPOINT probe')
+          await undoProbe()
         }
         const insert: Record<string, string> = {}
         for (const [label, values] of inserts) {

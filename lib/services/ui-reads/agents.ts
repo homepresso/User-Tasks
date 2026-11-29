@@ -210,7 +210,7 @@ export const reads = {
     },
   }),
 
-  /** The workspace's agent trial credit: remaining, warning, spend per day, which provider agents without one use. */
+  /** The workspace's UserTasks trial credit (it powers the built-in Agent): remaining, warning, spend per day, whether the Agent runs on it now. */
   'agents.trial': defineRead({
     args: NO_ARGS,
     perm: 'agents.view',

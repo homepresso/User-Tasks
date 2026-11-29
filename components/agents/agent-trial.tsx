@@ -1,12 +1,11 @@
 'use client'
 
 /**
- * The agent trial in the UI (lib/agents/trial.ts, read 'agents.trial'):
- *  - AgentTrialNotice: the agent designer's line under the provider —
- *    "Using the UserTasks trial model (Claude Sonnet 5.5) · $7.42 of $10.00
- *    left", the 80% warning and the "credit used" message;
- *  - AgentTrialPanel: Agents → Costs & budgets, the credit and spend per day.
- * Shown only when the server offers the trial. USD always.
+ * The UserTasks trial in Agents → Costs & budgets (lib/agents/trial.ts, read
+ * 'agents.trial'): the built-in Agent's trial credit and its spend per day.
+ * (Settings → Agent shows the same credit where the Agent is set up:
+ * components/settings/assistant-trial.tsx.) Shown only when the server
+ * offers the trial. USD always.
  */
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -33,7 +32,6 @@ export interface AgentTrialData {
   exhausted: boolean
   calls: number
   message: string | null
-  default_provider: { id: string; name: string | null; type: string } | null
   in_use: boolean
   daily: Array<{ day: string; cost_usd: number; calls: number; tokens: number }>
 }
@@ -48,27 +46,6 @@ export function useAgentTrial() {
   })
 }
 
-/** The provider list's "no provider chosen" option. */
-export function noProviderLabel(trial: AgentTrialData | undefined): string {
-  if (trial?.default_provider) return `Workspace default (${trial.default_provider.name ?? trial.default_provider.type})`
-  if (trial?.enabled && trial.eligible) return `UserTasks trial model (${trial.label})`
-  return 'Select AI provider…'
-}
-
-/** "Using the UserTasks trial model (Claude Sonnet 5.5) · $7.42 of $10.00 left" for "no provider chosen" agents. */
-export function AgentTrialNotice({ trial }: { trial: AgentTrialData | undefined }) {
-  if (!trial?.in_use) return null
-  const line = `Using the UserTasks trial model (${trial.label}) · ${usd(trial.remaining_usd)} of ${usd(trial.budget_usd)} left`
-  const integrations = <Button asChild size="sm" variant="secondary"><Link href="/integrations">Add your own provider</Link></Button>
-  return (
-    <div data-testid="agent-trial-notice">
-      {trial.exhausted ? <InlineNotice tone="danger" message={trial.message ?? line} actions={integrations} />
-        : trial.warning ? <InlineNotice tone="warning" message={<><strong className="font-semibold">{line}.</strong> {trial.message}</>} actions={integrations} />
-        : <InlineNotice tone="info" message={<>{line}. The model field applies once you add your own provider in Integrations.</>} />}
-    </div>
-  )
-}
-
 /** Agents → Costs & budgets: the trial credit and its spend per day. */
 export function AgentTrialPanel() {
   const { data: trial } = useAgentTrial()
@@ -80,9 +57,10 @@ export function AgentTrialPanel() {
   }
   return (
     <Card padding="none" className="mb-4" data-testid="agent-trial-panel">
-      <CardHeader title="Agent trial" description={trial.in_use
-        ? `Agents without a provider run on the UserTasks trial model (${trial.label}) until the ${usd(trial.budget_usd)} credit is used.`
-        : `This workspace uses its own provider (${trial.default_provider?.name ?? trial.default_provider?.type ?? 'chosen on each agent'}); the trial credit left stays available.`} />
+      <CardHeader title="UserTasks trial (the Agent)" description={trial.in_use
+        ? `The built-in Agent runs on the UserTasks trial model (${trial.label}) until the ${usd(trial.budget_usd)} credit is used.`
+        : 'The built-in Agent uses this workspace\'s own provider (Settings → Agent); the trial credit left stays available.'}
+        actions={<Button asChild size="sm" variant="secondary"><Link href="/settings/assistants">Agent settings</Link></Button>} />
       <CardBody className="space-y-3">
         {trial.message && <InlineNotice tone={trial.exhausted ? 'danger' : 'warning'} message={trial.message} />}
         <StatGrid>
