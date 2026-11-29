@@ -66,7 +66,8 @@ const TYPE_OPTIONS: Array<{ value: ImportableColumnType; label: string }> = [
 
 const SKIP = '__skip__'
 const NEW = '__new__'
-const LIMITS_TEXT = `CSV, TSV or Excel (.xlsx), up to ${formatLimitBytes(DATA_IMPORT_LIMITS.maxBytes)} and ${DATA_IMPORT_LIMITS.maxRows.toLocaleString('en-US')} rows`
+/** The workspace's import limits (instance limits imports.*, sent by the server: components/limits/client-limits-bridge). */
+const limitsText = () => `CSV, TSV or Excel (.xlsx), up to ${formatLimitBytes(DATA_IMPORT_LIMITS.maxBytes)} and ${DATA_IMPORT_LIMITS.maxRows.toLocaleString('en-US')} rows`
 
 export interface ImportWizardTable {
   id: string
@@ -423,7 +424,7 @@ export function ImportWizard({ open, onOpenChange, table, createName }: {
       <DialogContent
         size="xl"
         title={creating ? 'Create a table from a file' : `Import into ${table?.name}`}
-        description={LIMITS_TEXT}
+        description={limitsText()}
         data-testid="import-wizard"
       >
         <ol className="flex shrink-0 gap-1 overflow-x-auto px-6 pt-3 text-xs max-sm:px-4" aria-label="Import steps">
@@ -449,7 +450,7 @@ export function ImportWizard({ open, onOpenChange, table, createName }: {
               >
                 <FileUp className="size-6 text-fg-muted" aria-hidden="true" />
                 <span className="text-sm font-medium text-fg">{reading ? 'Reading the file…' : loaded ? 'Choose another file' : 'Drop a file here, or click to choose'}</span>
-                <span className="text-xs text-fg-muted">{LIMITS_TEXT}. The first row must be the column headers.</span>
+                <span className="text-xs text-fg-muted">{limitsText()}. The first row must be the column headers.</span>
               </button>
               {readError && <InlineNotice tone="danger" message={readError} />}
               {loaded && parsed && (

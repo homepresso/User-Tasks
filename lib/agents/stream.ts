@@ -95,11 +95,13 @@ export class SseParser {
 export function anthropicUsage(u: Record<string, any>): Record<string, any> {
   const read = Number(u.cache_read_input_tokens) || 0
   const written = Number(u.cache_creation_input_tokens) || 0
+  // The 1-hour share of the writes (usage.cache_creation.ephemeral_1h_input_tokens), billed at 2× input.
+  const written1h = Math.min(written, Number(u.cache_creation?.ephemeral_1h_input_tokens) || 0)
   const prompt = (Number(u.input_tokens) || 0) + read + written
   const completion = Number(u.output_tokens) || 0
   return {
     prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion,
-    ...(read || written ? { prompt_tokens_details: { ...(read ? { cached_tokens: read } : {}), ...(written ? { cache_write_tokens: written } : {}) } } : {}),
+    ...(read || written ? { prompt_tokens_details: { ...(read ? { cached_tokens: read } : {}), ...(written ? { cache_write_tokens: written } : {}), ...(written1h ? { cache_write_1h_tokens: written1h } : {}) } } : {}),
   }
 }
 

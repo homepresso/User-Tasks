@@ -20,6 +20,7 @@ import { invalidateDataTableTriggerCache } from '@/lib/data-table-workflow-trigg
 import type { AuditObjectType } from '@/lib/audit-log'
 import { getDb, requirePerm, ServiceError, type ServiceContext } from './context'
 import { dbError } from './_shared'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped service-role rows */
 
@@ -28,8 +29,10 @@ export const BULK_DELETE_TYPES = [
 ] as const
 export type BulkDeleteType = (typeof BULK_DELETE_TYPES)[number]
 
-/** At most this many ids per call (the selection is one page or "select all" of a list). */
-export const MAX_BULK_IDS = 5_000
+/** At most this many ids per call (the selection is one page or "select all" of a list): instance limit data_tables.bulk_delete_max_rows, default 5000. */
+export function maxBulkIds(): number {
+  return limitValue('data_tables.bulk_delete_max_rows')
+}
 /** Ids per `in.(…)` read: longer URLs are refused by the API gateway. */
 const BATCH = 100
 
@@ -77,7 +80,8 @@ export interface BulkDeleteResult {
 
 function cleanIds(ids: string[]): string[] {
   const unique = Array.from(new Set((Array.isArray(ids) ? ids : []).map((id) => String(id ?? '').trim()).filter(Boolean)))
-  if (unique.length > MAX_BULK_IDS) throw ServiceError.validation(`At most ${MAX_BULK_IDS} items per bulk delete`)
+  const maxIds = maxBulkIds()
+  if (unique.length > maxIds) throw ServiceError.validation(`At most ${maxIds} items per bulk delete`)
   return unique
 }
 

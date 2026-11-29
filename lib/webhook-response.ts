@@ -1,3 +1,4 @@
+import { limitValue } from '@/lib/limits/state'
 /**
  * Headers for a workflow-built HTTP response (middleware / Respond to
  * webhook, app/api/webhooks/inbound). The workflow author chooses the status,
@@ -60,12 +61,10 @@ export function safeWebhookResponseHeaders(input: Record<string, unknown> | null
 
 /** Largest accepted webhook body (env WEBHOOK_MAX_BODY_BYTES, default 5 MB). */
 export function webhookMaxBodyBytes(): number {
-  const value = Number(process.env.WEBHOOK_MAX_BODY_BYTES)
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 5 * 1024 * 1024
+  return limitValue('api.webhook_max_body_bytes')
 }
 
 /** Calls per webhook per minute (env WEBHOOK_RATE_LIMIT_PER_MINUTE, default 1200). */
 export function webhookRateLimitPerMinute(): number {
-  const value = Number(process.env.WEBHOOK_RATE_LIMIT_PER_MINUTE)
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 1200
+  return limitValue('api.webhook_rate_limit_per_minute')
 }

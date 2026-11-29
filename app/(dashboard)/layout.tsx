@@ -14,6 +14,8 @@ import { enforceAppVisitor } from '@/lib/apps/sign-in-server'
 import { redirectToSetupIfNeeded } from '@/lib/setup/server'
 import { ExtensionsProvider } from '@/components/extensions/extensions-provider'
 import { loadExtensionUiState } from '@/lib/extensions/ui-server'
+import { ClientLimitsBridge } from '@/components/limits/client-limits-bridge'
+import { clientLimits } from '@/lib/limits/server'
 
 export async function generateMetadata(): Promise<Metadata> {
   const theme = await loadSessionWorkspaceTheme()
@@ -45,11 +47,14 @@ export default async function DashboardLayout({
   // Extensions usable in this workspace (lib/extensions/ui-server): empty, with
   // no database call, in a build without extensions.
   const extensionUi = await loadExtensionUiState()
+  // Instance limits client checks use (lib/limits): cached, no per-request database read.
+  const limits = await clientLimits(workspace ? workspace.current ?? workspace.home : null)
   return (
     <>
       {/* Theme web fonts, served from this origin (/fonts/g/…). */}
       <FontLinks hrefs={fontHrefs} />
       <style id="workspace-theme" dangerouslySetInnerHTML={{ __html: themeStylesheet(theme) }} />
+      <ClientLimitsBridge values={limits} />
       <WorkspaceThemeProvider theme={theme}>
         <DashboardAuthProvider currentTenantId={workspace ? workspace.current : undefined}>
           <ExtensionsProvider initial={extensionUi}>

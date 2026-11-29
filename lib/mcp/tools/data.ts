@@ -468,7 +468,7 @@ export function registerDataTools(server: McpToolServer, ctx: McpContext) {
     const tableId = await resolveTableRef(writeCtx(), args.table_id)
     const { table_id: _ref, file_base64, csv_text, ...rest } = args as Record<string, any>
     if (!file_base64 && typeof csv_text !== 'string') throw new Error('Pass file_base64 (with file_name) or csv_text')
-    const bytes = file_base64 ? decodeBase64(file_base64) : new TextEncoder().encode(String(csv_text))
+    const bytes = file_base64 ? decodeBase64(file_base64, writeCtx().tenantId) : new TextEncoder().encode(String(csv_text))
     const options: DataImportOptions = { ...rest, file_name: String(rest.file_name ?? '').trim() || 'import.csv' }
     if (!options.dry_run) {
       const plan = await planImport(writeCtx(), tableId, bytes, { ...options, dry_run: true })

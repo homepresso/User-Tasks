@@ -35,6 +35,7 @@ import { EVENT_COLUMNS, EVENT_SEVERITIES, severitiesFrom, typeGlobToLike } from 
 import { decryptCredentials, type LogDestinationFilters } from '@/lib/services/log-destinations'
 import { deliverEvents, type DeliverResult, type FetchLike } from './deliver'
 import type { ShipEvent } from './formats/types'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- log_destinations / event_stream are not in the generated client typing */
 
@@ -358,8 +359,7 @@ export async function runShipper(deps: ShipperDeps): Promise<ShipperSummary> {
   const watermark = new Watermark(deps.settleMs ?? SETTLE_MS)
   const summary: ShipperSummary = { worker_id: workerId, claims: 0, events_sent: 0, failures: 0, destinations: {}, duration_ms: 0 }
 
-  const envConcurrency = Number(process.env.LOG_SHIP_CONCURRENCY)
-  const lanes = Math.max(1, Math.min(16, Math.floor(deps.concurrency ?? (Number.isFinite(envConcurrency) && envConcurrency > 0 ? envConcurrency : 4))))
+  const lanes = Math.max(1, Math.min(16, Math.floor(deps.concurrency ?? limitValue('jobs.log_ship_concurrency'))))
 
   // Each lane claims (leased per lane id, so lanes never share a destination) and ships on its own.
   const lane = async (laneId: string) => {

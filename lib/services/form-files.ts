@@ -50,6 +50,7 @@ import { hasPerm, isAnonymous, rateSubject, requirePerm, ServiceError, type AnyS
 import { dbError, serviceRoleClient } from './_shared'
 import { loadReportingIndex, type ReportingIndex } from '@/lib/reporting-lines'
 import { hasSignatureColumns, type ListFieldConfig } from '@/lib/forms/list-field'
+import { limitValue } from '@/lib/limits/state'
 import { holdsNestedSignatures, listSignatureUploadKeys, mapNestedSignatures, nestedSignatureCells, resolveFileControl, signatureFieldForColumn } from '@/lib/forms/signature-cells'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- form_files is not in the generated Database types */
@@ -86,20 +87,14 @@ export interface FormFileRow {
   upload_session?: string | null
 }
 
-function envNumber(name: string, fallback: number, min: number, max: number): number {
-  const raw = process.env[name]
-  const n = raw === undefined || raw === '' ? NaN : Number(raw)
-  return Number.isFinite(n) && n >= min ? Math.min(n, max) : fallback
+/** Largest single attachment (limit uploads.form_attachment_max_mb: FORM_ATTACHMENT_MAX_MB, default 25, at most 45; per workspace). */
+export function instanceMaxMb(tenantId?: string | null): number {
+  return limitValue('uploads.form_attachment_max_mb', { tenantId })
 }
 
-/** Largest single attachment on this instance (FORM_ATTACHMENT_MAX_MB, default 25, at most 45). */
-export function instanceMaxMb(): number {
-  return envNumber('FORM_ATTACHMENT_MAX_MB', 25, 0.1, 45)
-}
-
-/** Hours an upload stays pending before housekeeping removes it (FORM_ATTACHMENT_PENDING_HOURS, default 24). */
+/** Hours an upload stays pending before housekeeping removes it (limit uploads.form_attachment_pending_hours: FORM_ATTACHMENT_PENDING_HOURS, default 24). */
 export function pendingTtlHours(): number {
-  return envNumber('FORM_ATTACHMENT_PENDING_HOURS', 24, 1, 24 * 14)
+  return limitValue('uploads.form_attachment_pending_hours')
 }
 
 /**
@@ -121,9 +116,9 @@ function streamedTooLarge(): ServiceError {
   return new ServiceError('validation_error', `This file is larger than the server's upload limit (${mb} MB). Use a storage provider with direct uploads (Supabase, S3 / MinIO, Azure Blob, Google Cloud Storage)${process.env.VERCEL ? '' : ' or raise FORM_UPLOAD_MAX_BODY_MB (and the reverse proxy\'s body limit)'}`, { status: 413 })
 }
 
-/** Pending uploads one person may hold in a workspace (FORM_ATTACHMENT_PENDING_LIMIT, default 200). */
-function pendingLimit(): number {
-  return Math.floor(envNumber('FORM_ATTACHMENT_PENDING_LIMIT', 200, 1, 100_000))
+/** Pending uploads one person may hold in a workspace (limit uploads.form_attachment_pending_limit: FORM_ATTACHMENT_PENDING_LIMIT, default 200). */
+function pendingLimit(tenantId?: string | null): number {
+  return limitValue('uploads.form_attachment_pending_limit', { tenantId })
 }
 
 let ensured: Promise<void> | null = null
@@ -335,7 +330,7 @@ async function checkUploadQuota(ctx: ServiceContext, db: AnySupabaseClient, cont
   }
   const { count: pendingCount } = await (db as any).from('form_files').select('id', { count: 'exact', head: true })
     .eq('tenant_id', ctx.tenantId).eq('uploaded_by', ctx.actorId).in('status', ['uploading', 'pending']).gte('created_at', since)
-  if ((pendingCount ?? 0) >= pendingLimit()) throw new ServiceError('rate_limited', 'You have too many unsubmitted uploads — submit or remove some first')
+  if ((pendingCount ?? 0) >= pendingLimit(ctx.tenantId)) throw new ServiceError('rate_limited', 'You have too many unsubmitted uploads — submit or remove some first')
   if (repeated) return
   const [contextColumn, contextValue] = Object.entries(contextColumns(context, contextId))[0]
   const { count: fieldCount } = await (db as any).from('form_files').select('id', { count: 'exact', head: true })
@@ -423,7 +418,7 @@ export async function uploadFormFile(ctx: ServiceContext, input: UploadFormFileI
 
   const bytes = input.bytes
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw ServiceError.validation('The file is empty')
-  const limits = anonymousLimits(ctx, attachmentLimits(uploadConfigFor(field), { required: field.required, instanceMaxMb: instanceMaxMb() }))
+  const limits = anonymousLimits(ctx, attachmentLimits(uploadConfigFor(field), { required: field.required, instanceMaxMb: instanceMaxMb(ctx.tenantId) }))
   if (isAnonymous(ctx)) await assertAnonymousType(sanitizeFileName(input.name))
   if (bytes.byteLength > limits.maxFileBytes) throw tooLarge(limits.maxFileBytes)
   if (input.declared_size !== undefined && input.declared_size !== null && Number(input.declared_size) !== bytes.byteLength) {
@@ -473,9 +468,9 @@ export async function uploadFormFile(ctx: ServiceContext, input: UploadFormFileI
 
 /* ── Direct-to-storage uploads ───────────────────────────────────────── */
 
-/** How long a direct upload may take between init and complete (FORM_ATTACHMENT_UPLOAD_WINDOW_MINUTES, default 15). */
+/** How long a direct upload may take between init and complete (limit uploads.direct_upload_window_minutes: FORM_ATTACHMENT_UPLOAD_WINDOW_MINUTES, default 15). */
 export function uploadWindowMinutes(): number {
-  return Math.floor(envNumber('FORM_ATTACHMENT_UPLOAD_WINDOW_MINUTES', 15, 1, 120))
+  return limitValue('uploads.direct_upload_window_minutes')
 }
 
 export interface InitDirectUploadInput {
@@ -509,7 +504,7 @@ export async function initDirectUpload(ctx: ServiceContext, input: InitDirectUpl
   await rateLimited(ctx)
   const size = Number(input.size)
   if (!Number.isInteger(size) || size <= 0) throw ServiceError.validation('The file is empty')
-  const limits = attachmentLimits(uploadConfigFor(field), { required: field.required, instanceMaxMb: instanceMaxMb() })
+  const limits = attachmentLimits(uploadConfigFor(field), { required: field.required, instanceMaxMb: instanceMaxMb(ctx.tenantId) })
   if (size > limits.maxFileBytes) throw tooLarge(limits.maxFileBytes)
   const name = sanitizeFileName(input.name)
   const ext = fileExtension(name)
@@ -587,7 +582,7 @@ export async function completeDirectUpload(ctx: ServiceContext, fileId: string):
       : row.context_kind === 'start' ? { kind: 'start', workflowId: row.workflow_id } : { kind: 'test', workflowId: row.workflow_id }
     if (!context.kind || !(context as Record<string, unknown>)[context.kind === 'form' ? 'formId' : context.kind === 'task' ? 'taskId' : 'workflowId']) throw ServiceError.notFound('Upload not found')
     const { field } = await resolveUploadField(ctx, db, context, row.field_key)
-    const limits = attachmentLimits(uploadConfigFor(field), { required: field.required, instanceMaxMb: instanceMaxMb() })
+    const limits = attachmentLimits(uploadConfigFor(field), { required: field.required, instanceMaxMb: instanceMaxMb(ctx.tenantId) })
     const head = await provider.head(FORM_FILES_BUCKET, row.storage_key)
     if (!head) throw ServiceError.validation('The file did not arrive — try again')
     if (head.size > limits.maxFileBytes) throw tooLarge(limits.maxFileBytes)
@@ -994,8 +989,10 @@ export function formFileTarget(value: unknown): { id?: string; key?: string } | 
   return null
 }
 
-/** Largest file a workflow step reads into memory. */
-export const WORKFLOW_FILE_MAX_BYTES = 50 * 1024 * 1024
+/** Largest file a workflow step reads into memory (limit uploads.workflow_file_read_max_bytes, default 50 MB). */
+export function workflowFileMaxBytes(): number {
+  return limitValue('uploads.workflow_file_read_max_bytes')
+}
 
 /**
  * Read a form file for a workflow run of `tenantId` (service): only that
@@ -1016,9 +1013,10 @@ export async function readWorkflowFile(db: AnySupabaseClient, tenantId: string, 
   const provider = await storage()
   const object = await provider.get(FORM_FILES_BUCKET, row.storage_key)
   if (!object) return null
-  if (object.size > WORKFLOW_FILE_MAX_BYTES) {
+  const maxBytes = workflowFileMaxBytes()
+  if (object.size > maxBytes) {
     await object.body.cancel().catch(() => {})
-    throw new Error(`"${row.name}" is too large for a workflow step (${WORKFLOW_FILE_MAX_BYTES / 1024 / 1024} MB at most)`)
+    throw new Error(`"${row.name}" is too large for a workflow step (${Math.round(maxBytes / 1024 / 1024)} MB at most)`)
   }
   const bytes = await readAll(object.body)
   return { name: row.name, mime_type: row.mime_type, size: bytes.byteLength, bytes }

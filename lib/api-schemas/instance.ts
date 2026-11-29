@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { isoDateTime } from '@/lib/zod-datetime'
 import { INVITABLE_ROLES } from '@/lib/invitation-roles'
 import { defineEndpoint } from './registry'
+import { limitChangeBody, limitHistoryQuery, limitResetQuery, limitsListQuery } from '@/lib/limits/schemas'
 
 /**
  * Instance admin ("cloud admin") operations (/api/v1/instance/*): monitor
@@ -141,7 +142,57 @@ export const reactivateInstanceLicenceEndpoint = action('POST', '/instance/works
 export const resumeInstancePausedRunsEndpoint = action('POST', '/instance/workspaces/{id}/resume-paused-runs', 'resumeInstancePausedRuns', 'Resume workflow runs paused by a lapsed licence', 'resume-paused-runs', idParam,
   z.object({ extension_id: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).optional(), reason, idempotency_key: idempotency }), ['id'])
 
+/* ── Instance limits (lib/limits) ─────────────────────────────────────── */
+
+const LIMITS_NOTE = `${AUTH_NOTE} Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.`
+
+// Checked against the registry after the instance admin check (unknown key → 404), so non-admins always get 404.
+const limitKeyParam = z.object({ key: z.string().min(1).max(100).describe('Limit key, e.g. uploads.form_attachment_max_mb') })
+const limitView = z.looseObject({
+  key: z.string(), label: z.string(), category: z.string(), unit: z.string(), value: z.number(), source: z.string(), locked: z.boolean(),
+  default: z.number(), min: z.number(), max: z.number(), env: z.string(), workspace_overridable: z.boolean(), warnings: z.array(z.string()),
+})
+const limitChange = z.looseObject({
+  result: z.looseObject({ key: z.string(), outcome: z.enum(['ok', 'noop']), scope: z.enum(['instance', 'workspace']), workspace_id: z.string().nullable(), old_value: z.number().nullable(), new_value: z.number().nullable(), limit: limitView }),
+})
+
+export const listInstanceLimitsEndpoint = defineEndpoint({
+  method: 'GET', path: '/instance/limits', operationId: 'listInstanceLimits', tags,
+  summary: 'Every instance limit with its effective value, source, default and safe range (instance admin)', description: LIMITS_NOTE,
+  permission: null, query: limitsListQuery, response: z.looseObject({ limits: z.array(limitView), overrides: z.array(z.looseObject({})) }), listKey: 'limits',
+  cli: { resource: 'instance', verb: 'limits' },
+})
+export const getInstanceLimitEndpoint = defineEndpoint({
+  method: 'GET', path: '/instance/limits/{key}', operationId: 'getInstanceLimit', tags,
+  summary: 'One instance limit (instance admin)', description: LIMITS_NOTE,
+  permission: null, params: limitKeyParam, query: z.object({ workspace_id: z.string().uuid().optional().describe('As it applies to this workspace') }), response: z.looseObject({ limit: limitView }),
+  cli: { resource: 'instance', verb: 'limit', positional: ['key'] },
+})
+export const setInstanceLimitEndpoint = defineEndpoint({
+  method: 'PUT', path: '/instance/limits/{key}', operationId: 'setInstanceLimit', tags,
+  summary: 'Change an instance limit, or override it for one workspace (instance admin)', description: LIMITS_NOTE,
+  permission: null, params: limitKeyParam, body: limitChangeBody, response: limitChange,
+  cli: { resource: 'instance', verb: 'limit-set', positional: ['key'] },
+})
+export const resetInstanceLimitEndpoint = defineEndpoint({
+  method: 'DELETE', path: '/instance/limits/{key}', operationId: 'resetInstanceLimit', tags,
+  summary: 'Reset an instance limit to its environment value or default, or remove a workspace override (instance admin)', description: LIMITS_NOTE,
+  permission: null, params: limitKeyParam, query: limitResetQuery, response: limitChange,
+  cli: { resource: 'instance', verb: 'limit-reset', positional: ['key'] },
+})
+export const listInstanceLimitHistoryEndpoint = defineEndpoint({
+  method: 'GET', path: '/instance/limits/history', operationId: 'listInstanceLimitHistory', tags,
+  summary: 'Limit changes: who, when, old and new value, reason (instance admin)', description: LIMITS_NOTE,
+  permission: null, query: limitHistoryQuery, response: z.looseObject({ history: z.array(z.looseObject({})) }), listKey: 'history',
+  cli: { resource: 'instance', verb: 'limits-history' },
+})
+
 export const instanceEndpoints = [
+  listInstanceLimitsEndpoint,
+  listInstanceLimitHistoryEndpoint,
+  getInstanceLimitEndpoint,
+  setInstanceLimitEndpoint,
+  resetInstanceLimitEndpoint,
   getInstanceOverviewEndpoint,
   listInstanceAlertsEndpoint,
   listInstanceWorkspacesEndpoint,

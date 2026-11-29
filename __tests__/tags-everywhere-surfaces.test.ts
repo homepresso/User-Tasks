@@ -18,6 +18,8 @@ import { describe, expect, it } from 'vitest'
 import { TAG_OBJECT_TYPE_KEYS, TAG_OBJECT_TYPE_LABELS } from '@/lib/tags/object-types'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
+/** A list spread over several files ("a.tsx+b.tsx"): their sources together. */
+const readList = (files: string) => files.split('+').map(read).join('\n')
 
 /** Object lists: [file, kind, has row selection]. */
 const LISTS: Array<[string, 'table' | 'cards' | 'both', boolean]> = [
@@ -30,7 +32,8 @@ const LISTS: Array<[string, 'table' | 'cards' | 'both', boolean]> = [
   ['components/extensibility/form-controls-view.tsx', 'cards', false],
   ['components/extensibility/workflow-activities-view.tsx', 'both', true],
   ['components/apps/apps-landing.tsx', 'cards', false],
-  ['components/packages/packages-settings.tsx', 'cards', false],
+  // Authored here: rows in packages-settings, the toolbar (tag filter) in authored-library.
+  ['components/packages/packages-settings.tsx+components/packages/authored-library.tsx', 'cards', false],
   ['components/integrations/integrations-view.tsx', 'both', false],
   ['components/agents/agent-list.tsx', 'both', true],
   ['app/(dashboard)/automations/schedules/page.tsx', 'table', false],
@@ -38,7 +41,7 @@ const LISTS: Array<[string, 'table' | 'cards' | 'both', boolean]> = [
 
 describe('object lists show and edit tags', () => {
   it.each(LISTS)('%s has a Tags column / chips, "Tags…" and a tag filter', (file, kind, selectable) => {
-    const src = read(file)
+    const src = readList(file)
     if (kind !== 'cards') expect(src, 'Tags column header').toMatch(/data-tags-column|data-form-tags|>Tags<\/TH>/)
     if (kind !== 'table') expect(src, 'tag chips on cards').toMatch(/data-tags-cell|TagList|tagBadges/)
     expect(src, 'per-row Tags…').toMatch(/TagsActionButton|Tags…|onTags|InlineTagEditor|tagEditor/)
@@ -47,7 +50,7 @@ describe('object lists show and edit tags', () => {
   })
 
   it('every taggable type except tasks and references is editable from an object list', () => {
-    const all = LISTS.map(([file]) => read(file)).join('\n')
+    const all = LISTS.map(([file]) => readList(file)).join('\n')
     for (const type of TAG_OBJECT_TYPE_KEYS) {
       if (type === 'tasks' || type === 'references') continue
       expect(all, type).toMatch(new RegExp(`(ObjectTagsDialog|InlineTagEditor)[\\s\\S]{0,200}?type="${type}"|type="${type}"[\\s\\S]{0,80}?(ids|id)=|setIntegrationTags|setWorkflowTags|updateWorkflowTags|tagEditor`))

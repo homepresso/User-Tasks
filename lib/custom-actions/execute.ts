@@ -24,6 +24,7 @@ import { ACTION_LIMITS, type ActionErrorCode, type ActionLogEntry, type ActionMa
 import { actionManifestOf, checkActionOutputs, clampLimits, operationOf, prepareActionInputs } from './manifest'
 import { createActionHost, type DataGrant } from './host'
 import { maxTimeoutMs, runInSandbox } from './sandbox'
+import { limitValue } from '@/lib/limits/state'
 
 export const ACTION_COLUMNS = 'id, tenant_id, name, key, status, enabled, runtime, version, source_code, manifest, demo_inputs, approved_hosts, data_grants, sha256'
 
@@ -129,7 +130,8 @@ export async function executeStoredAction(params: ExecuteActionParams): Promise<
 
   const limits = clampLimits((manifest as { limits?: unknown }).limits)
   const requested = Number(params.timeoutMs)
-  const timeoutMs = Math.min(maxTimeoutMs(), Number.isFinite(requested) && requested > 0 ? Math.min(requested, ACTION_LIMITS.maxTimeoutMs) : limits.timeout_ms)
+  // The operator ceiling: env (sandbox.ts, shared with @user-tasks/action) and the instance limit (Settings → Limits).
+  const timeoutMs = Math.min(maxTimeoutMs(), limitValue('integrations.custom_action_max_timeout_ms'), Number.isFinite(requested) && requested > 0 ? Math.min(requested, ACTION_LIMITS.maxTimeoutMs) : limits.timeout_ms)
   const started = Date.now()
 
   const needsSecrets = (manifest.capabilities?.credentials?.length ?? 0) > 0

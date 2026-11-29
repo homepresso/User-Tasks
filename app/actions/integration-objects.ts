@@ -6,17 +6,32 @@ import { fromSession } from '@/lib/services/context'
 import * as objects from '@/lib/services/objects'
 
 /*
- * Composite objects from the integrations view (they were written from the
- * browser before): create, delete and generate references, through
- * lib/services/objects — the same code /api/v1/objects and the MCP tools use,
- * which also queues the GitHub-sync changes.
+ * Composite objects from the integrations view: create, edit, test, delete
+ * and generate references, through lib/services/objects — the same code
+ * /api/v1/objects, the MCP tools and the CLI use, which also checks the
+ * permissions, writes the audit entries and queues the GitHub-sync changes.
  */
 
-export async function createIntegrationObject(input: { name: string; description?: string | null; sources: objects.ObjectSourceInput[] }): Promise<ActionResult<{ id: string; name: string }>> {
+type SourcesInput = objects.ObjectSourceInput[]
+
+export async function createIntegrationObject(input: { name: string; description?: string | null; sources: SourcesInput }): Promise<ActionResult<{ id: string; name: string }>> {
   return runAction('createIntegrationObject', 'Could not create the object.', async () => {
     const result = await objects.createObject(await fromSession(), input)
     return result.object
   })
+}
+
+export async function updateIntegrationObject(objectId: string, input: { name?: string; description?: string | null; sources?: SourcesInput }): Promise<ActionResult<{ id: string; name: string; changed: boolean }>> {
+  return runAction('updateIntegrationObject', 'Could not save the object.', async () => {
+    const result = await objects.updateObject(await fromSession(), objectId, input)
+    return { id: result.id, name: result.name, changed: result.changed }
+  })
+}
+
+/** Run a saved object, or the builder's unsaved sources (with or without an object id), with sample inputs. */
+export async function testIntegrationObject(input: { objectId?: string | null; sources?: SourcesInput; inputs?: Record<string, unknown> }): Promise<ActionResult<Awaited<ReturnType<typeof objects.testObject>>>> {
+  return runAction('testIntegrationObject', 'Could not test the object.', async () =>
+    objects.testObject(await fromSession(), input.objectId ?? null, { sources: input.sources, inputs: input.inputs }))
 }
 
 export async function deleteIntegrationObject(objectId: string): Promise<ActionResult<{ deleted_reference_count: number }>> {
@@ -26,9 +41,9 @@ export async function deleteIntegrationObject(objectId: string): Promise<ActionR
   })
 }
 
-export async function generateIntegrationObjectReferences(objectId: string): Promise<ActionResult<{ created: number }>> {
+export async function generateIntegrationObjectReferences(objectId: string): Promise<ActionResult<{ created: number; updated: number }>> {
   return runAction('generateIntegrationObjectReferences', 'Could not generate the references.', async () => {
-    const { created } = await objects.generateObjectReferences(await fromSession(), objectId)
-    return { created }
+    const { created, updated } = await objects.generateObjectReferences(await fromSession(), objectId)
+    return { created, updated }
   })
 }

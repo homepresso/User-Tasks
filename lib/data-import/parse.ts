@@ -15,23 +15,26 @@
  */
 
 import { CsvError, parseCsv } from '@/lib/org/csv'
+import { limitValue } from '@/lib/limits/state'
 
 /**
  * Import limits: the file size (as uploaded), data rows (header excluded),
- * columns and characters per cell. `batchSize` rows are written per
+ * columns and characters per cell — instance limits imports.* (lib/limits:
+ * Settings → Limits; per workspace inside withLimitTenant). The browser
+ * reads the defaults; the import wizard gets the effective values as props. `batchSize` rows are written per
  * database call; imports above `syncRows` run as a background job.
  */
 export const DATA_IMPORT_LIMITS = {
-  /** File size (unpacked). 25 MB: a 50,000-row x 60-column .xlsx is ~18 MB. */
-  maxBytes: 25 * 1024 * 1024,
-  maxRows: 50_000,
-  maxColumns: 200,
-  maxCellLength: 32_000,
-  batchSize: 500,
-  syncRows: 5_000,
+  /** File size (unpacked). 25 MB by default: a 50,000-row x 60-column .xlsx is ~18 MB. */
+  get maxBytes() { return limitValue('imports.max_file_bytes') },
+  get maxRows() { return limitValue('imports.max_rows') },
+  get maxColumns() { return limitValue('imports.max_columns') },
+  get maxCellLength() { return limitValue('imports.max_cell_chars') },
+  get batchSize() { return limitValue('imports.batch_size') },
+  get syncRows() { return limitValue('imports.sync_rows') },
   /** Row errors returned in a report (the error-rows download carries them all). */
   maxReportedErrors: 1_000,
-} as const
+}
 
 export type ImportFileFormat = 'csv' | 'tsv' | 'xlsx'
 export type ImportDelimiter = ',' | ';' | '\t'

@@ -6,6 +6,7 @@ import {
   eventStreamRetentionHours,
 } from '@/lib/log-export/retention'
 import { keysetAll } from './keyset-pages'
+import { limitValue } from '@/lib/limits/state'
 
 /**
  * Cleanup expired observability logs based on per-tenant retention policy.
@@ -43,8 +44,7 @@ import { keysetAll } from './keyset-pages'
 // Finished queue rows are transient scheduling state — keep a short window
 // for debugging then purge regardless of tenant log retention.
 function queueRetentionDays(): number {
-  const value = Number(process.env.QUEUE_RETENTION_DAYS)
-  return Number.isFinite(value) && value > 0 ? value : 7
+  return limitValue('jobs.queue_retention_days')
 }
 const QUEUE_PURGE_BATCH = 5000
 const QUEUE_PURGE_MAX_BATCHES = 200

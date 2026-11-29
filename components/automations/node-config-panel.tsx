@@ -31,7 +31,10 @@ import { validateWorkflowWiring } from "@/lib/workflow-wiring"
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow-schema"
 import { nodeCatalogEntry, nodeColorCategory, nodeColorVar } from "@/lib/workflow-schema"
-import { Plus, X, ChevronDown, ChevronRight, Database, ArrowUp, ArrowDown } from "lucide-react"
+import { Plus, X, ChevronDown, ChevronRight, Database, ArrowUp, ArrowDown, Settings2, SlidersHorizontal, Mail, Send, Paperclip, Globe, ListPlus, FileInput, ArrowRightFromLine, Workflow, Table2 } from "lucide-react"
+import { SegmentedControl } from "@/components/ui/segmented-control"
+import { ConfigField, ConfigHint, ConfigOutputs, ConfigSection, InfoTip, configLabelClass } from "./config-section"
+import { joinSummary } from "@/lib/config-sections"
 import { useLinkedForms } from "./linked-forms"
 import { VariableInput, TriggerTypeProvider } from "./variable-input"
 import { CustomActionConfig } from "./custom-action-config"
@@ -39,9 +42,7 @@ import { FormSubmittedTriggerConfig } from "@/components/automations/form-submit
 import { StartFormPageSection } from "@/components/forms/start-form-page";
 import { NodeFormSection } from '@/components/forms/node-form-section'
 import { normalizeTaskFields, valueFields } from '@/lib/task-field-schema'
-import { QUEUE_BEHAVIOURS, QUEUE_BEHAVIOUR_LABELS, normaliseQueueBehaviour } from '@/lib/tasks/queue-rules'
 import { CallReferenceConfig } from "./call-reference-config"
-import { TaskRulesBuilder } from "./task-rules-builder"
 import { EmailTemplateMapping } from "./email-template-mapping"
 import { TriggerFilterConfig } from "./trigger-filter-config"
 import { DocWordConfig, DocExcelConfig, DocPowerPointConfig } from "./doc-config-panels"
@@ -60,14 +61,45 @@ import { LoopCollectionPicker } from './loop-collection-picker'
 import { HttpResponseModelEditor } from './response-model-editor'
 import { AgentPinBadge } from './agent-pin-badge'
 import { sanitizeSvg as sanitizeIconSvg } from '@/lib/sanitize-svg'
-import { useDirectoryCapabilities } from './aad-group-assignment'
-import { AssigneeTargetsPicker } from './assignee-targets-picker'
-import { effectiveAssigneeTargets, mayResolveToSeveral, usesAssigneeList } from '@/lib/tasks/multi-assignee'
+import { UserTaskConfig } from './user-task-config'
+import { useRoleOptions, useUserOptions } from './config-options'
 
 const SWITCH_COLORS = ["var(--theme-chart-1)", "var(--theme-chart-2)", "var(--theme-chart-3)", "var(--theme-chart-4)", "var(--theme-chart-5)", "var(--theme-chart-6)", "var(--theme-chart-7)", "var(--theme-chart-8)"]
 const PANEL_QUERY_DEFAULTS = {
   refetchOnWindowFocus: false,
 } as const
+
+/** Steps whose outputs are auto-named from an output prefix. */
+const OUTPUT_PREFIX_NODE_TYPES: string[] = ['call_reference', 'live_reference', 'http_request', 'call_sub_workflow', 'decision_table', 'user_task', 'server_event', 'run_agent', 'retention_policies']
+/** Triggers: no On error choice. */
+const NO_ERROR_HANDLING_NODE_TYPES: string[] = ['task_created', 'task_received', 'task_submitted', 'task_updated', 'task_completed', 'task_rejected', 'workflow_error', 'workflow_sla', 'retention_policy_review', 'retention_policy_executed', 'data_table_event', 'form_submitted', 'middleware_received', 'schedule', 'webhook_received', 'esign_event', 'agent_error']
+/** Triggers and routing steps: no Execution choice. */
+const NO_EXECUTION_MODE_NODE_TYPES: string[] = ['task_created', 'task_received', 'task_submitted', 'task_updated', 'task_completed', 'task_rejected', 'workflow_error', 'workflow_sla', 'retention_policy_review', 'retention_policy_executed', 'data_table_event', 'form_submitted', 'middleware_received', 'schedule', 'webhook_received', 'esign_event', 'agent_error', 'condition', 'switch_case', 'end_workflow', 'placeholder']
+/** Steps that lay their settings out in their own sections (others get one "Settings" section). */
+const SECTIONED_NODE_TYPES = new Set<string>(['user_task', 'send_email', 'http_request', 'call_sub_workflow', 'decision_table'])
+
+/** The collapsed Step settings line: "Stops on error · waits for result". */
+function stepSettingsSummary(node: WorkflowNode): string {
+  const isTrigger = nodeCatalogEntry(node.type)?.category === 'trigger'
+  return joinSummary(
+    node.config.node_color || node.config.node_icon_svg ? 'Custom appearance' : '',
+    OUTPUT_PREFIX_NODE_TYPES.includes(node.type) && node.config._output_prefix ? `Prefix ${node.config._output_prefix}` : '',
+    NO_ERROR_HANDLING_NODE_TYPES.includes(node.type) ? '' : node.onError === 'continue' ? 'Continues on error' : 'Stops on error',
+    NO_EXECUTION_MODE_NODE_TYPES.includes(node.type) ? '' : node.executionMode === 'async' ? 'fire & forget' : 'waits for result',
+    isTrigger ? (node.config.interrupted_steps === 'retry' ? 'Interrupted steps run again' : 'Interrupted steps fail') : '',
+  ) || 'Appearance'
+}
+
+/** One "Settings" section around a step's fields, unless the step draws its own sections. Empty: hidden. */
+function NodeSettingsFrame({ sectioned, scope, children }: { sectioned: boolean; scope: string; children: React.ReactNode }) {
+  if (sectioned) return <>{children}</>
+  return (
+    <ConfigSection id="settings" scope={scope} title="Settings" icon={<SlidersHorizontal />} collapsible={false}
+      className="has-[>[data-config-section-body]:empty]:hidden">
+      {children}
+    </ConfigSection>
+  )
+}
 
 interface NodeConfigPanelProps {
   node: WorkflowNode | null
@@ -108,33 +140,6 @@ function useDecisionTableOptions() {
   return useQuery({
     queryKey: ['decision-table-options'],
     queryFn: async () => (await serverRead('automations.decisionTableOptions')).data ?? [],
-    staleTime: 60_000,
-    ...PANEL_QUERY_DEFAULTS,
-  })
-}
-
-function useUserOptions(queryKey: string) {
-  return useQuery({
-    queryKey: [queryKey],
-    queryFn: async () => (await serverRead('automations.userOptions')).data ?? [],
-    staleTime: 60_000,
-    ...PANEL_QUERY_DEFAULTS,
-  })
-}
-
-function useTeamOptions(queryKey: string) {
-  return useQuery({
-    queryKey: [queryKey],
-    queryFn: async () => (await serverRead('automations.teamOptions')).data ?? [],
-    staleTime: 60_000,
-    ...PANEL_QUERY_DEFAULTS,
-  })
-}
-
-function useRoleOptions(queryKey: string) {
-  return useQuery({
-    queryKey: [queryKey],
-    queryFn: async () => (await serverRead('automations.roleOptions')).data ?? [],
     staleTime: 60_000,
     ...PANEL_QUERY_DEFAULTS,
   })
@@ -453,151 +458,14 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
         </InlineNotice>
       )}
 
-      {/* Label */}
+      {/* Step name */}
       <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-1.5">Label</label>
-        <Input value={node.label} onChange={(e) => onUpdateNode(node.id, { label: e.target.value })} />
+        <ConfigField label="Step name">
+          <Input value={node.label} onChange={(e) => onUpdateNode(node.id, { label: e.target.value })} />
+        </ConfigField>
       </div>
 
-      {/* Appearance — custom color + custom SVG icon (stored in config, so
-          it exports/imports and syncs like any other node setting) */}
-      <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Appearance</label>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {['#22C55E', '#3B82F6', '#F59E0B', '#8B5CF6', '#EC4899', '#06B6D4', '#EF4444', '#64748B'].map((swatch) => (
-            <button
-              key={swatch}
-              type="button"
-              title={swatch}
-              onClick={() => updateConfig('node_color', node.config.node_color === swatch ? undefined : swatch)}
-              aria-label={`Colour ${swatch}`}
-              aria-pressed={node.config.node_color === swatch}
-              className={`h-5 w-5 rounded-full border-2 transition-transform hover:scale-110 ${node.config.node_color === swatch ? 'border-fg' : 'border-transparent'}`}
-              style={{ backgroundColor: swatch }}
-            />
-          ))}
-          <input
-            type="color"
-            value={node.config.node_color ?? catalog?.color ?? '#6B7280'}
-            onChange={(e) => updateConfig('node_color', e.target.value)}
-            title="Custom color"
-            aria-label="Custom color"
-            className="h-5 w-7 cursor-pointer rounded border border-border bg-transparent p-0"
-          />
-          {node.config.node_color && (
-            <button
-              type="button"
-              onClick={() => updateConfig('node_color', undefined)}
-              className="text-xs text-fg-muted underline-offset-4 hover:text-fg hover:underline"
-            >
-              Reset color
-            </button>
-          )}
-        </div>
-        <div className="mt-2 flex items-center gap-2">
-          <label
-            className="cursor-pointer rounded-md border border-dashed border-border px-2 py-1 text-xs font-medium text-fg-muted hover:border-border-strong hover:text-fg"
-          >
-            {node.config.node_icon_svg ? 'Replace custom icon (SVG)' : 'Upload custom icon (SVG)'}
-            <input
-              type="file"
-              accept=".svg,image/svg+xml"
-              className="hidden"
-              onChange={async (e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (!file) return
-                const text = await file.text()
-                const { sanitizeSvg } = await import('@/lib/sanitize-svg')
-                const clean = sanitizeSvg(text)
-                if (clean) updateConfig('node_icon_svg', clean)
-              }}
-            />
-          </label>
-          {node.config.node_icon_svg && (
-            <>
-              <span
-                className="inline-flex h-5 w-5 items-center justify-center overflow-hidden [&_svg]:h-4 [&_svg]:w-4"
-                dangerouslySetInnerHTML={{ __html: sanitizeIconSvg(String(node.config.node_icon_svg)) ?? '' }}
-              />
-              <button
-                type="button"
-                onClick={() => updateConfig('node_icon_svg', undefined)}
-                className="text-xs text-fg-muted underline-offset-4 hover:text-fg hover:underline"
-              >
-                Remove icon
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Output prefix — for nodes that produce auto-named variables */}
-      {['call_reference', 'live_reference', 'http_request', 'call_sub_workflow', 'decision_table', 'user_task', 'server_event', 'run_agent', 'retention_policies'].includes(node.type) && (
-        <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">Output prefix</label>
-          <Input
-            value={node.config._output_prefix ?? ""}
-            onChange={(e) => updateConfig("_output_prefix", e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
-            placeholder={node.type === 'run_agent' ? runAgentOutputPrefix(node.config) : deriveOutputPrefix(node)}
-            className="font-mono"
-          />
-          <p className="text-xs mt-0.5 text-fg-muted">
-            {node.type === 'run_agent'
-              ? <>Variables: {'{{'}{runAgentOutputPrefix(node.config)}_&lt;output&gt;{'}}'} for each declared output</>
-              : <>Variables: {'{{'}{deriveOutputPrefix(node)}_{node.type === 'retention_policies' ? 'retention_policy_id' : 'response'}{'}}'}</>}
-          </p>
-        </div>
-      )}
-
-      {/* Error handling — show on all non-trigger nodes */}
-      {!['task_created', 'task_received', 'task_submitted', 'task_updated', 'task_completed', 'task_rejected', 'workflow_error', 'workflow_sla', 'retention_policy_review', 'retention_policy_executed', 'data_table_event', 'form_submitted', 'middleware_received', 'schedule', 'webhook_received', 'esign_event', 'agent_error'].includes(node.type) && (
-        <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">On error</label>
-          <div className="flex gap-0.5 rounded-md bg-muted p-0.5">
-            {[
-              { val: 'stop', label: 'Stop workflow' },
-              { val: 'continue', label: 'Continue' },
-            ].map(o => (
-              <button key={o.val} type="button"
-                onClick={() => onUpdateNode(node.id, { onError: o.val as any })}
-                className={`flex-1 text-xs font-medium py-1 rounded transition-colors ${(node.onError ?? 'stop') === o.val ? 'bg-panel text-fg shadow-elev-1' : 'text-fg-muted hover:text-fg'}`}>
-                {o.label}
-              </button>
-            ))}
-          </div>
-          {node.onError === 'continue' && (
-            <p className="text-xs mt-1 text-fg-muted">
-              On error: sets {'{{has_error}}'}, {'{{last_error}}'}, {'{{last_error_node}}'} and continues to next nodes
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Execution mode — show on action/operation nodes */}
-      {!['task_created', 'task_received', 'task_submitted', 'task_updated', 'task_completed', 'task_rejected', 'workflow_error', 'workflow_sla', 'retention_policy_review', 'retention_policy_executed', 'data_table_event', 'form_submitted', 'middleware_received', 'schedule', 'webhook_received', 'esign_event', 'agent_error', 'condition', 'switch_case', 'end_workflow', 'placeholder'].includes(node.type) && (
-        <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">Execution</label>
-          <div className="flex gap-0.5 rounded-md bg-muted p-0.5">
-            {[
-              { val: 'sync', label: 'Wait for result', desc: 'Next step runs after this completes' },
-              { val: 'async', label: 'Fire & forget', desc: 'Next step runs immediately' },
-            ].map(o => (
-              <button key={o.val} type="button"
-                onClick={() => onUpdateNode(node.id, { executionMode: o.val as any })}
-                className={`flex-1 text-xs font-medium py-1 rounded transition-colors ${(node.executionMode ?? 'sync') === o.val ? 'bg-panel text-fg shadow-elev-1' : 'text-fg-muted hover:text-fg'}`}>
-                {o.label}
-              </button>
-            ))}
-          </div>
-          {node.executionMode === 'async' && (
-            <p className="text-xs mt-1 text-fg-muted">
-              Async: output variables won't be available to subsequent nodes
-            </p>
-          )}
-        </div>
-      )}
-
+      <NodeSettingsFrame sectioned={SECTIONED_NODE_TYPES.has(node.type)} scope={node.type}>
       {/* ─── Webhook trigger info ─── */}
       {(node.type === "webhook_received" || node.type === "middleware_received") && (
         <Card variant="inset" padding="sm">
@@ -623,7 +491,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
         <>
           <TriggerFilterConfig config={node.config} onUpdate={updateConfig} />
           <div className="mt-3">
-            <label className="block text-xs font-medium mb-1.5 text-fg-muted">Task form (optional)</label>
+            <label className={configLabelClass}>Task form (optional)</label>
             <NodeFormSection variant="task_trigger" node={node} allNodes={allNodes ?? []} onPatch={batchUpdateConfig} onUpdateOtherNode={(id, config) => onUpdateNode(id, { config })} />
           </div>
         </>
@@ -649,22 +517,6 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {/* ─── A trigger that starts from the start form: its form page ("Publish as form page") ─── */}
       {workflowId && node.type !== "form_submitted" && nodeCatalogEntry(node.type)?.category === "trigger" && (
         <StartFormPageSection workflowId={workflowId} />
-      )}
-
-      {/* ─── Any trigger: what a step interrupted by a lost worker does on recovery (lib/workflow-checkpoints.ts) ─── */}
-      {nodeCatalogEntry(node.type)?.category === "trigger" && (
-        <div className="mt-3" data-interrupted-steps>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">If a step is interrupted</label>
-          <Select value={node.config.interrupted_steps === "retry" ? "retry" : "fail"} onChange={(e) => updateConfig("interrupted_steps", e.target.value === "retry" ? "retry" : undefined)}>
-            <option value="fail">Fail it as outcome unknown (On error decides)</option>
-            <option value="retry">Run it again</option>
-          </Select>
-          <p className="mt-1 text-xs text-fg-muted">
-            When the server running this workflow stops in the middle of a step, the run continues after the last completed step.
-            Steps that can safely run twice (emails, data table writes, GET/PUT/DELETE requests, requests with an Idempotency-Key) run again;
-            for other steps choose whether to run them again or fail them.
-          </p>
-        </div>
       )}
 
       {/* ─── Form submitted trigger ─── */}
@@ -790,7 +642,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">SLA label</label>
+            <label className={configLabelClass}>SLA label</label>
             <VariableInput
               value={node.config.sla_label ?? ""}
               onChange={(value) => updateConfig("sla_label", value)}
@@ -798,7 +650,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Due mode</label>
+            <label className={configLabelClass}>Due mode</label>
             <Select
               value={node.config.mode ?? 'relative'}
               onChange={(e) => updateConfig("mode", e.target.value)}
@@ -811,7 +663,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
 
           {(node.config.mode ?? 'relative') === 'exact' ? (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Due at</label>
+              <label className={configLabelClass}>Due at</label>
               <VariableInput
                 value={node.config.due_at ?? ''}
                 onChange={(value) => updateConfig('due_at', value)}
@@ -822,7 +674,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           ) : (
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-medium mb-1.5">Amount</label>
+                <label className={configLabelClass}>Amount</label>
                 <VariableInput
                   value={String(node.config.amount ?? 4)}
                   onChange={(value) => updateConfig("amount", value)}
@@ -831,7 +683,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Unit</label>
+                <label className={configLabelClass}>Unit</label>
                 <Select
                   value={node.config.unit ?? 'hours'}
                   onChange={(e) => updateConfig("unit", e.target.value)}
@@ -847,7 +699,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           )}
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Warning mode</label>
+            <label className={configLabelClass}>Warning mode</label>
             <Select
               value={node.config.warning_mode ?? 'relative'}
               onChange={(e) => updateConfig("warning_mode", e.target.value)}
@@ -860,7 +712,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
 
           {(node.config.warning_mode ?? 'relative') === 'exact' ? (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Warning at</label>
+              <label className={configLabelClass}>Warning at</label>
               <VariableInput
                 value={node.config.warning_at ?? ''}
                 onChange={(value) => updateConfig('warning_at', value)}
@@ -871,7 +723,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           ) : (
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-medium mb-1.5">Warn before</label>
+                <label className={configLabelClass}>Warn before</label>
                 <VariableInput
                   value={String(node.config.warning_amount ?? 1)}
                   onChange={(value) => updateConfig("warning_amount", value)}
@@ -880,7 +732,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Warning unit</label>
+                <label className={configLabelClass}>Warning unit</label>
                 <Select
                   value={node.config.warning_unit ?? node.config.unit ?? 'hours'}
                   onChange={(e) => updateConfig("warning_unit", e.target.value)}
@@ -1229,156 +1081,170 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {/* ─── HTTP Request ─── */}
       {node.type === "http_request" && (
         <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
-          {/* Method + URL */}
-          <div className="flex gap-2">
-            <Select value={node.config.method ?? "GET"} onChange={(e) => updateConfig("method", e.target.value)}
-              className="font-semibold" wrapperClassName="w-24 shrink-0">
-              <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option>
-            </Select>
-            <VariableInput value={node.config.url ?? ""} onChange={(value) => updateConfig("url", value)}
-              placeholder="https://api.example.com/{{path}}" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
-          </div>
-
-          {/* Auth */}
-          <div>
-            <label className="block text-xs font-medium mb-1.5 text-fg-muted">Authentication</label>
-            <Select value={node.config.auth_type ?? "none"} onChange={(e) => updateConfig("auth_type", e.target.value)}>
-              <option value="none">None</option>
-              <option value="bearer">Bearer Token</option>
-              <option value="api_key">API Key</option>
-              <option value="basic">Basic Auth</option>
-            </Select>
-            {node.config.auth_type === "bearer" && (
-              <VariableInput value={node.config.auth_token ?? ""} onChange={(value) => updateConfig("auth_token", value)}
-                placeholder="{{api_key}} or token" extraVariables={extraVariables} wrapperClassName="mt-1" />
-            )}
-            {node.config.auth_type === "api_key" && (
-              <div className="flex gap-1 mt-1">
-                <Input value={node.config.auth_key_name ?? "X-API-Key"} onChange={(e) => updateConfig("auth_key_name", e.target.value)}
-                  placeholder="Header name" className="font-mono w-28" />
-                <VariableInput value={node.config.auth_key_value ?? ""} onChange={(value) => updateConfig("auth_key_value", value)}
-                  placeholder="{{api_key}}" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
-              </div>
-            )}
-            {node.config.auth_type === "basic" && (
-              <div className="flex gap-1 mt-1">
-                <VariableInput value={node.config.auth_username ?? ""} onChange={(value) => updateConfig("auth_username", value)}
-                  placeholder="Username" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
-                <Input value={node.config.auth_password ?? ""} onChange={(e) => updateConfig("auth_password", e.target.value)}
-                  placeholder="Password" className="font-mono flex-1" type="password" />
-              </div>
-            )}
-          </div>
-
-          {/* Headers */}
-          <div>
-            <label className="block text-xs font-medium mb-1.5 text-fg-muted">Headers</label>
-            {((node.config.headers ?? []) as { key: string; value: string }[]).map((h, i) => (
-              <div key={i} className="flex gap-1 mb-1">
-                <Input value={h.key} onChange={(e) => {
-                  const updated = [...(node.config.headers ?? [])]; updated[i] = { ...updated[i], key: e.target.value }
-                  updateConfig("headers", updated)
-                }} placeholder="Header name" className="font-mono flex-1" />
-                <VariableInput value={h.value} onChange={(value) => {
-                  const updated = [...(node.config.headers ?? [])]; updated[i] = { ...updated[i], value: value }
-                  updateConfig("headers", updated)
-                }} placeholder="{{variable}} or value" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
-                <IconButton size="sm" label="Remove header" icon={<X />} onClick={() => updateConfig("headers", (node.config.headers ?? []).filter((_: any, j: number) => j !== i))} />
-              </div>
-            ))}
-            <button onClick={() => updateConfig("headers", [...(node.config.headers ?? []), { key: '', value: '' }])}
-              className="text-xs font-medium text-primary-text underline-offset-4 hover:underline">+ Add header</button>
-          </div>
-
-          <label className="flex items-start gap-2 text-xs" data-idempotency-header>
-            <Checkbox checked={node.config.idempotency_header === true}
-              onChange={(e) => updateConfig("idempotency_header", e.target.checked ? true : undefined)} />
-            <span>
-              Send an Idempotency-Key header
-              <span className="block text-fg-muted">The same key on every retry of this step, so a service that supports it does not act twice when a run is recovered.</span>
-            </span>
-          </label>
-
-          {/* Query Params */}
-          <div>
-            <label className="block text-xs font-medium mb-1.5 text-fg-muted">Query parameters</label>
-            {((node.config.params ?? []) as { key: string; value: string }[]).map((p, i) => (
-              <div key={i} className="flex gap-1 mb-1">
-                <Input value={p.key} onChange={(e) => {
-                  const updated = [...(node.config.params ?? [])]; updated[i] = { ...updated[i], key: e.target.value }
-                  updateConfig("params", updated)
-                }} placeholder="Param name" className="font-mono flex-1" />
-                <VariableInput value={p.value} onChange={(value) => {
-                  const updated = [...(node.config.params ?? [])]; updated[i] = { ...updated[i], value: value }
-                  updateConfig("params", updated)
-                }} placeholder="{{variable}} or value" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
-                <IconButton size="sm" label="Remove parameter" icon={<X />} onClick={() => updateConfig("params", (node.config.params ?? []).filter((_: any, j: number) => j !== i))} />
-              </div>
-            ))}
-            <button onClick={() => updateConfig("params", [...(node.config.params ?? []), { key: '', value: '' }])}
-              className="text-xs font-medium text-primary-text underline-offset-4 hover:underline">+ Add parameter</button>
-          </div>
-
-          {/* Body */}
-          {node.config.method !== "GET" && (
-            <div>
-              <label className="block text-xs font-medium mb-1.5 text-fg-muted">Body</label>
-              <Select value={node.config.content_type ?? "json"} onChange={(e) => updateConfig("content_type", e.target.value)}
-                wrapperClassName="mb-1">
-                <option value="json">JSON</option>
-                <option value="form">Form URL Encoded</option>
-                <option value="multipart">Multipart form (files)</option>
-                <option value="binary">Binary (one file)</option>
-                <option value="text">Plain Text</option>
-                <option value="none">No Body</option>
+          <ConfigSection id="request" scope="http_request" title="Request" icon={<Globe />}
+            summary={joinSummary(`${node.config.method ?? "GET"} ${node.config.url || "no URL"}`, (node.config.auth_type ?? "none") !== "none" ? `${node.config.auth_type} auth` : "")}>
+            {/* Method + URL */}
+            <div className="flex gap-2">
+              <Select value={node.config.method ?? "GET"} aria-label="Method" onChange={(e) => updateConfig("method", e.target.value)}
+                className="font-semibold" wrapperClassName="w-24 shrink-0">
+                <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option>
               </Select>
-              {node.config.content_type === "multipart" && (
-                <div className="space-y-1" data-multipart-parts>
-                  {((node.config.multipart ?? []) as { key: string; value: string; type?: string }[]).map((part, i) => (
-                    <div key={i} className="flex gap-1">
-                      <Input value={part.key} onChange={(e) => {
-                        const updated = [...(node.config.multipart ?? [])]; updated[i] = { ...updated[i], key: e.target.value }
-                        updateConfig("multipart", updated)
-                      }} placeholder="Part name" className="font-mono w-24 shrink-0" />
-                      <Select value={part.type ?? "text"} aria-label="Part type" onChange={(e) => {
-                        const updated = [...(node.config.multipart ?? [])]; updated[i] = { ...updated[i], type: e.target.value }
-                        updateConfig("multipart", updated)
-                      }} size="sm" wrapperClassName="w-auto shrink-0">
-                        <option value="text">Text</option>
-                        <option value="file">File(s)</option>
-                      </Select>
-                      <VariableInput value={part.value ?? ""} onChange={(value) => {
-                        const updated = [...(node.config.multipart ?? [])]; updated[i] = { ...updated[i], value }
-                        updateConfig("multipart", updated)
-                      }} placeholder={part.type === "file" ? "{{item}} or {{task_data.files}}" : "{{variable}} or value"} extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
-                      <IconButton size="sm" label="Remove part" icon={<X />} onClick={() => updateConfig("multipart", (node.config.multipart ?? []).filter((_: any, j: number) => j !== i))} />
-                    </div>
-                  ))}
-                  <button onClick={() => updateConfig("multipart", [...(node.config.multipart ?? []), { key: '', value: '', type: 'text' }])}
-                    className="text-xs font-medium text-primary-text underline-offset-4 hover:underline">+ Add part</button>
-                  <p className="text-xs text-fg-muted">A File(s) part sends a form attachment (or each file of a list) with its name and type.</p>
+              <VariableInput value={node.config.url ?? ""} onChange={(value) => updateConfig("url", value)} ariaLabel="URL"
+                placeholder="https://api.example.com/{{path}}" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
+            </div>
+
+            {/* Auth */}
+            <div>
+              <label className={configLabelClass}>Authentication</label>
+              <Select value={node.config.auth_type ?? "none"} onChange={(e) => updateConfig("auth_type", e.target.value)}>
+                <option value="none">None</option>
+                <option value="bearer">Bearer Token</option>
+                <option value="api_key">API Key</option>
+                <option value="basic">Basic Auth</option>
+              </Select>
+              {node.config.auth_type === "bearer" && (
+                <VariableInput value={node.config.auth_token ?? ""} onChange={(value) => updateConfig("auth_token", value)}
+                  placeholder="{{api_key}} or token" extraVariables={extraVariables} wrapperClassName="mt-1" />
+              )}
+              {node.config.auth_type === "api_key" && (
+                <div className="flex gap-1 mt-1">
+                  <Input value={node.config.auth_key_name ?? "X-API-Key"} onChange={(e) => updateConfig("auth_key_name", e.target.value)}
+                    placeholder="Header name" className="font-mono w-28" />
+                  <VariableInput value={node.config.auth_key_value ?? ""} onChange={(value) => updateConfig("auth_key_value", value)}
+                    placeholder="{{api_key}}" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
                 </div>
               )}
-              {node.config.content_type === "binary" && (
-                <VariableInput value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)}
-                  placeholder="{{item}} — the file sent as the body" extraVariables={extraVariables} />
-              )}
-              {!["none", "multipart", "binary"].includes(node.config.content_type ?? "json") && (
-                <VariableInput multiline rows={4} value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)}
-                  placeholder={(node.config.content_type ?? "json") === "json" ? '{"key": "{{task.title}}"}' : (node.config.content_type === "form" ? 'key={{value}}&key2={{value2}}' : 'Plain text body...')} extraVariables={extraVariables} />
+              {node.config.auth_type === "basic" && (
+                <div className="flex gap-1 mt-1">
+                  <VariableInput value={node.config.auth_username ?? ""} onChange={(value) => updateConfig("auth_username", value)}
+                    placeholder="Username" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
+                  <Input value={node.config.auth_password ?? ""} onChange={(e) => updateConfig("auth_password", e.target.value)}
+                    placeholder="Password" className="font-mono flex-1" type="password" />
+                </div>
               )}
             </div>
+
+          </ConfigSection>
+          <ConfigSection id="headers" scope="http_request" title="Headers & parameters" icon={<ListPlus />}
+            defaultOpen={Boolean((node.config.headers ?? []).length || (node.config.params ?? []).length)}
+            summary={joinSummary(`${(node.config.headers ?? []).length} header${(node.config.headers ?? []).length === 1 ? "" : "s"}`, `${(node.config.params ?? []).length} parameter${(node.config.params ?? []).length === 1 ? "" : "s"}`, node.config.idempotency_header ? "Idempotency-Key" : "")}>
+            {/* Headers */}
+            <div>
+              <label className={configLabelClass}>Headers</label>
+              {((node.config.headers ?? []) as { key: string; value: string }[]).map((h, i) => (
+                <div key={i} className="flex gap-1 mb-1">
+                  <Input value={h.key} onChange={(e) => {
+                    const updated = [...(node.config.headers ?? [])]; updated[i] = { ...updated[i], key: e.target.value }
+                    updateConfig("headers", updated)
+                  }} placeholder="Header name" className="font-mono flex-1" />
+                  <VariableInput value={h.value} onChange={(value) => {
+                    const updated = [...(node.config.headers ?? [])]; updated[i] = { ...updated[i], value: value }
+                    updateConfig("headers", updated)
+                  }} placeholder="{{variable}} or value" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
+                  <IconButton size="sm" label="Remove header" icon={<X />} onClick={() => updateConfig("headers", (node.config.headers ?? []).filter((_: any, j: number) => j !== i))} />
+                </div>
+              ))}
+              <button onClick={() => updateConfig("headers", [...(node.config.headers ?? []), { key: '', value: '' }])}
+                className="text-xs font-medium text-primary-text underline-offset-4 hover:underline">+ Add header</button>
+            </div>
+
+            {/* Query Params */}
+            <div>
+              <label className={configLabelClass}>Query parameters</label>
+              {((node.config.params ?? []) as { key: string; value: string }[]).map((p, i) => (
+                <div key={i} className="flex gap-1 mb-1">
+                  <Input value={p.key} onChange={(e) => {
+                    const updated = [...(node.config.params ?? [])]; updated[i] = { ...updated[i], key: e.target.value }
+                    updateConfig("params", updated)
+                  }} placeholder="Param name" className="font-mono flex-1" />
+                  <VariableInput value={p.value} onChange={(value) => {
+                    const updated = [...(node.config.params ?? [])]; updated[i] = { ...updated[i], value: value }
+                    updateConfig("params", updated)
+                  }} placeholder="{{variable}} or value" extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
+                  <IconButton size="sm" label="Remove parameter" icon={<X />} onClick={() => updateConfig("params", (node.config.params ?? []).filter((_: any, j: number) => j !== i))} />
+                </div>
+              ))}
+              <button onClick={() => updateConfig("params", [...(node.config.params ?? []), { key: '', value: '' }])}
+                className="text-xs font-medium text-primary-text underline-offset-4 hover:underline">+ Add parameter</button>
+            </div>
+
+            <label className="flex items-start gap-2" data-idempotency-header>
+              <Checkbox checked={node.config.idempotency_header === true}
+                onChange={(e) => updateConfig("idempotency_header", e.target.checked ? true : undefined)} className="mt-0.5" />
+              <span>
+                <span className="block text-xs font-medium text-fg">Send an Idempotency-Key header</span>
+                <span className="block text-2xs text-fg-muted">Same key on every retry, so the service doesn&apos;t act twice.</span>
+              </span>
+            </label>
+          </ConfigSection>
+          {node.config.method !== "GET" && (
+            <ConfigSection id="body" scope="http_request" title="Body" icon={<FileInput />}
+              summary={(node.config.content_type ?? "json").toUpperCase()}>
+            {/* Body */}
+            {node.config.method !== "GET" && (
+              <div>
+                <label className={configLabelClass}>Content type</label>
+                <Select value={node.config.content_type ?? "json"} aria-label="Content type" onChange={(e) => updateConfig("content_type", e.target.value)}
+                  wrapperClassName="mb-1">
+                  <option value="json">JSON</option>
+                  <option value="form">Form URL Encoded</option>
+                  <option value="multipart">Multipart form (files)</option>
+                  <option value="binary">Binary (one file)</option>
+                  <option value="text">Plain Text</option>
+                  <option value="none">No Body</option>
+                </Select>
+                {node.config.content_type === "multipart" && (
+                  <div className="space-y-1" data-multipart-parts>
+                    {((node.config.multipart ?? []) as { key: string; value: string; type?: string }[]).map((part, i) => (
+                      <div key={i} className="flex gap-1">
+                        <Input value={part.key} onChange={(e) => {
+                          const updated = [...(node.config.multipart ?? [])]; updated[i] = { ...updated[i], key: e.target.value }
+                          updateConfig("multipart", updated)
+                        }} placeholder="Part name" className="font-mono w-24 shrink-0" />
+                        <Select value={part.type ?? "text"} aria-label="Part type" onChange={(e) => {
+                          const updated = [...(node.config.multipart ?? [])]; updated[i] = { ...updated[i], type: e.target.value }
+                          updateConfig("multipart", updated)
+                        }} size="sm" wrapperClassName="w-auto shrink-0">
+                          <option value="text">Text</option>
+                          <option value="file">File(s)</option>
+                        </Select>
+                        <VariableInput value={part.value ?? ""} onChange={(value) => {
+                          const updated = [...(node.config.multipart ?? [])]; updated[i] = { ...updated[i], value }
+                          updateConfig("multipart", updated)
+                        }} placeholder={part.type === "file" ? "{{item}} or {{task_data.files}}" : "{{variable}} or value"} extraVariables={extraVariables} wrapperClassName="flex-1 min-w-0" />
+                        <IconButton size="sm" label="Remove part" icon={<X />} onClick={() => updateConfig("multipart", (node.config.multipart ?? []).filter((_: any, j: number) => j !== i))} />
+                      </div>
+                    ))}
+                    <button onClick={() => updateConfig("multipart", [...(node.config.multipart ?? []), { key: '', value: '', type: 'text' }])}
+                      className="text-xs font-medium text-primary-text underline-offset-4 hover:underline">+ Add part</button>
+                    <p className="text-xs text-fg-muted">A File(s) part sends a form attachment (or each file of a list) with its name and type.</p>
+                  </div>
+                )}
+                {node.config.content_type === "binary" && (
+                  <VariableInput value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)}
+                    placeholder="{{item}} — the file sent as the body" extraVariables={extraVariables} />
+                )}
+                {!["none", "multipart", "binary"].includes(node.config.content_type ?? "json") && (
+                  <VariableInput multiline rows={4} value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)}
+                    placeholder={(node.config.content_type ?? "json") === "json" ? '{"key": "{{task.title}}"}' : (node.config.content_type === "form" ? 'key={{value}}&key2={{value2}}' : 'Plain text body...')} extraVariables={extraVariables} />
+                )}
+              </div>
+            )}
+
+            </ConfigSection>
           )}
+          <ConfigSection id="response" scope="http_request" title="Response" icon={<ArrowRightFromLine />}
+            summary={`Saved to {{${node.config.output_var || "http_response"}}}`}>
+            {/* Output Variable */}
+            <div>
+              <label className={configLabelClass}>Output variable</label>
+              <Input value={node.config.output_var ?? ""} onChange={(e) => updateConfig("output_var", e.target.value)}
+                placeholder="http_response" className="font-mono" />
+            </div>
 
-          {/* Output Variable */}
-          <div>
-            <label className="block text-xs font-medium mb-1.5 text-fg-muted">Output variable</label>
-            <Input value={node.config.output_var ?? ""} onChange={(e) => updateConfig("output_var", e.target.value)}
-              placeholder="http_response" className="font-mono" />
-          </div>
-
-          {/* Response model — makes the response pickable in later steps */}
-          <HttpResponseModelEditor config={node.config} outputPrefix={deriveOutputPrefix(node)} onUpdate={updateConfig} />
+            {/* Response model — makes the response pickable in later steps */}
+            <HttpResponseModelEditor config={node.config} outputPrefix={deriveOutputPrefix(node)} onUpdate={updateConfig} />
+          </ConfigSection>
         </div>
       )}
 
@@ -1429,7 +1295,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
         <>
           <div onPointerDown={(e) => e.stopPropagation()} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-fg-muted">
+              <label className="block text-xs font-medium text-fg">
                 Binding name
               </label>
               <Input
@@ -1475,7 +1341,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </p>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Task ID</label>
+            <label className={configLabelClass}>Task ID</label>
             <VariableInput value={node.config.target_task_id ?? ""} onChange={(value) => updateConfig("target_task_id", value)}
               placeholder="{{task_id}} (defaults to triggering task)" extraVariables={extraVariables} />
             <p className="text-xs mt-0.5 text-fg-muted">
@@ -1484,7 +1350,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Set status</label>
+            <label className={configLabelClass}>Set status</label>
             <Select value={node.config.status ?? ""} onChange={(e) => updateConfig("status", e.target.value)}>
               <option value="">— Don't change —</option>
               <option value="todo">To Do</option>
@@ -1496,19 +1362,19 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Set outcome</label>
+            <label className={configLabelClass}>Set outcome</label>
             <VariableInput value={node.config.outcome ?? ""} onChange={(value) => updateConfig("outcome", value)}
               placeholder="e.g. approved, rejected, or {{variable}}" extraVariables={extraVariables} />
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Outcome notes</label>
+            <label className={configLabelClass}>Outcome notes</label>
             <VariableInput value={node.config.outcome_notes ?? ""} onChange={(value) => updateConfig("outcome_notes", value)}
               placeholder="Auto-processed by workflow" extraVariables={extraVariables} />
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Set acceptance status</label>
+            <label className={configLabelClass}>Set acceptance status</label>
             <Select value={node.config.acceptance_status ?? ""} onChange={(e) => updateConfig("acceptance_status", e.target.value)}>
               <option value="">— Don't change —</option>
               <option value="accepted">Accepted</option>
@@ -1519,7 +1385,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Set priority</label>
+            <label className={configLabelClass}>Set priority</label>
             <Select value={node.config.priority ?? ""} onChange={(e) => updateConfig("priority", e.target.value)}>
               <option value="">— Don't change —</option>
               <option value="critical">Critical</option>
@@ -1530,7 +1396,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Reassign to</label>
+            <label className={configLabelClass}>Reassign to</label>
             <VariableInput value={node.config.assignee_id ?? ""} onChange={(value) => updateConfig("assignee_id", value)}
               placeholder="User ID or {{variable}}" extraVariables={extraVariables} />
           </div>
@@ -1590,13 +1456,13 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </p>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Value to switch on</label>
+            <label className={configLabelClass}>Value to switch on</label>
             <VariableInput value={node.config.field ?? ""} onChange={(value) => updateConfig("field", value)}
               placeholder="{{task.priority}} or {{task.status}}" extraVariables={extraVariables} />
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-2 text-fg-muted">
+            <label className="mb-2 block text-xs font-medium text-fg">
               Cases
             </label>
             <div className="space-y-1.5">
@@ -1705,14 +1571,14 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           {triggerType === 'middleware_received' && (
             <>
               <div className="pt-2 border-t border-border-subtle">
-                <label className="block text-xs font-medium mb-1.5">HTTP status code</label>
+                <label className={configLabelClass}>HTTP status code</label>
                 <VariableInput
                   value={node.config.response_status_code ?? "200"}
                   onChange={(value) => updateConfig("response_status_code", value)}
                   placeholder="200" extraVariables={extraVariables} />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Response body</label>
+                <label className={configLabelClass}>Response body</label>
                 <Select
                   value={node.config.response_body_mode ?? 'json'}
                   onChange={(e) => updateConfig('response_body_mode', e.target.value)}
@@ -1726,7 +1592,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
               </div>
               {(node.config.response_body_mode ?? 'json') === 'text' ? (
                 <div>
-                  <label className="block text-xs font-medium mb-1.5">Text response</label>
+                  <label className={configLabelClass}>Text response</label>
                   <VariableInput
                     value={node.config.response_body ?? ''}
                     onChange={(value) => updateConfig('response_body', value)}
@@ -1736,7 +1602,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 </div>
               ) : (node.config.response_body_mode ?? 'json') === 'json_variable' ? (
                 <div>
-                  <label className="block text-xs font-medium mb-1.5">JSON source</label>
+                  <label className={configLabelClass}>JSON source</label>
                   <VariableInput
                     value={node.config.response_json_body ?? ''}
                     onChange={(value) => updateConfig('response_json_body', value)}
@@ -1750,7 +1616,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
               ) : (node.config.response_body_mode ?? 'json') === 'file' ? (
                 <div className="space-y-2">
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">File source</label>
+                    <label className={configLabelClass}>File source</label>
                     <VariableInput
                       value={node.config.response_file_source ?? ''}
                       onChange={(value) => updateConfig('response_file_source', value)}
@@ -1762,7 +1628,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                     </p>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">File name</label>
+                    <label className={configLabelClass}>File name</label>
                     <VariableInput
                       value={node.config.response_file_name ?? ''}
                       onChange={(value) => updateConfig('response_file_name', value)}
@@ -1771,7 +1637,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Content type</label>
+                    <label className={configLabelClass}>Content type</label>
                     <VariableInput
                       value={node.config.response_file_content_type ?? ''}
                       onChange={(value) => updateConfig('response_file_content_type', value)}
@@ -1780,7 +1646,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Content disposition</label>
+                    <label className={configLabelClass}>Content disposition</label>
                     <Select
                       value={node.config.response_file_disposition ?? 'attachment'}
                       onChange={(e) => updateConfig('response_file_disposition', e.target.value)}
@@ -2203,66 +2069,54 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {/* ─── Send Email ─── */}
       {node.type === "send_email" && (
         <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
-          <div>
-            <label className="block text-xs font-medium mb-1.5">Email template</label>
-            <Select value={node.config.email_template_id ?? ""} onChange={(e) => batchUpdateConfig({ email_template_id: e.target.value || undefined, _template_variables: undefined })} >
-              <option value="">Custom subject and body</option>
-              {emailTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-            </Select>
-          </div>
-          {node.config.email_template_id && (
-            <EmailTemplateMapping
-              templateId={String(node.config.email_template_id)}
-              snapshot={node.config._template_variables}
-              mappings={node.config.template_variables}
-              onChange={({ mappings, snapshot }) => batchUpdateConfig({ ...(mappings !== undefined ? { template_variables: Object.keys(mappings).length ? mappings : undefined } : {}), ...(snapshot !== undefined ? { _template_variables: snapshot } : {}) })}
-              candidates={templateCandidates}
-              extraVariables={extraVariables}
-            />
-          )}
-          <div>
-            <label className="block text-xs font-medium mb-1.5">To</label>
-            <VariableInput value={node.config.to ?? ""} onChange={(value) => updateConfig("to", value)}
-              placeholder="email@example.com or {{task.assignee_email}}" extraVariables={extraVariables} />
-            <p className="text-xs mt-0.5 text-fg-muted">
-              Separate multiple addresses with commas
-            </p>
-          </div>
-          {!node.config.email_template_id && <>
-            <div>
-              <label className="block text-xs font-medium mb-1.5">Subject</label>
-              <VariableInput value={node.config.subject ?? ""} onChange={(value) => updateConfig("subject", value)} placeholder="Task {{task.title}} requires attention" extraVariables={extraVariables} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1.5">Body (HTML)</label>
-              <VariableInput multiline rows={6} value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)} placeholder={"<h2>Task update</h2>\n<p>Task <strong>{{task.title}}</strong> has been {{task.status}}.</p>"} extraVariables={extraVariables} />
-            </div>
-          </>}
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-medium mb-1.5">From (optional)</label>
+          <ConfigSection id="message" scope="send_email" title="Message" icon={<Mail />}
+            summary={joinSummary(node.config.to ? `To ${node.config.to}` : 'No recipient', node.config.email_template_id ? (emailTemplates.find((t) => t.id === node.config.email_template_id)?.name ?? 'Template') : node.config.subject)}
+            aside={<InfoTip label="About sending email">Emails go out through this instance&apos;s email provider (set up by an administrator). Without one, nothing is sent.</InfoTip>}>
+            <ConfigField label="Email template">
+              <Select value={node.config.email_template_id ?? ""} onChange={(e) => batchUpdateConfig({ email_template_id: e.target.value || undefined, _template_variables: undefined })} >
+                <option value="">Custom subject and body</option>
+                {emailTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+              </Select>
+            </ConfigField>
+            {node.config.email_template_id && (
+              <EmailTemplateMapping
+                templateId={String(node.config.email_template_id)}
+                snapshot={node.config._template_variables}
+                mappings={node.config.template_variables}
+                onChange={({ mappings, snapshot }) => batchUpdateConfig({ ...(mappings !== undefined ? { template_variables: Object.keys(mappings).length ? mappings : undefined } : {}), ...(snapshot !== undefined ? { _template_variables: snapshot } : {}) })}
+                candidates={templateCandidates}
+                extraVariables={extraVariables}
+              />
+            )}
+            <ConfigField label="To" bind="aria" hint="Separate several addresses with commas.">
+              <VariableInput value={node.config.to ?? ""} onChange={(value) => updateConfig("to", value)}
+                placeholder="email@example.com or {{task.assignee_email}}" extraVariables={extraVariables} />
+            </ConfigField>
+            {!node.config.email_template_id && <>
+              <ConfigField label="Subject" bind="aria">
+                <VariableInput value={node.config.subject ?? ""} onChange={(value) => updateConfig("subject", value)} placeholder="Task {{task.title}} requires attention" extraVariables={extraVariables} />
+              </ConfigField>
+              <ConfigField label="Body" bind="aria" hint="HTML.">
+                <VariableInput multiline rows={6} value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)} placeholder={"<h2>Task update</h2>\n<p>Task <strong>{{task.title}}</strong> has been {{task.status}}.</p>"} extraVariables={extraVariables} />
+              </ConfigField>
+            </>}
+          </ConfigSection>
+          <ConfigSection id="delivery" scope="send_email" title="Sender & attachments" icon={<Paperclip />} defaultOpen={Boolean(node.config.attachments)}
+            summary={joinSummary(node.config.from ? `From ${node.config.from}` : 'Default sender', node.config.reply_to ? `reply to ${node.config.reply_to}` : '', node.config.attachments ? 'attachments' : 'no attachments')}>
+            <ConfigField label="From" bind="aria" optional>
               <VariableInput value={node.config.from ?? ""} onChange={(value) => updateConfig("from", value)}
                 placeholder="Name <email>" extraVariables={extraVariables} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1.5">Reply-To (optional)</label>
+            </ConfigField>
+            <ConfigField label="Reply-To" bind="aria" optional>
               <VariableInput value={node.config.reply_to ?? ""} onChange={(value) => updateConfig("reply_to", value)}
                 placeholder="reply@example.com" extraVariables={extraVariables} />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1.5">Attachments (optional)</label>
-            <VariableInput value={node.config.attachments ?? ""} onChange={(value) => updateConfig("attachments", value || undefined)}
-              placeholder="{{task_data.documents}} — all files, or {{item}} in a loop" extraVariables={extraVariables} />
-            <p className="text-xs mt-0.5 text-fg-muted">
-              A form&apos;s Attachments field attaches every file; one file (<code>{'{{item}}'}</code> inside a Loop, a generated document) attaches one. Separate several with commas. Up to 20 files, 25 MB in total.
-            </p>
-          </div>
-          <div className="rounded-lg p-2 text-2xs bg-subtle text-fg-muted">
-            <p className="font-medium mb-0.5">Setup required:</p>
-            <p>Add <code className="font-mono text-primary-text">RESEND_API_KEY</code> to your .env.local file.</p>
-            <p>Free tier: 100 emails/day at <a href="https://resend.com" target="_blank" rel="noopener" className="underline">resend.com</a></p>
-          </div>
+            </ConfigField>
+            <ConfigField label="Attachments" bind="aria" optional hint="Up to 20 files, 25 MB in total."
+              info={<>A form&apos;s Attachments field attaches every file; one file (<code>{'{{item}}'}</code> inside a Loop, a generated document) attaches one. Separate several with commas.</>}>
+              <VariableInput value={node.config.attachments ?? ""} onChange={(value) => updateConfig("attachments", value || undefined)}
+                placeholder="{{task_data.documents}} — all files, or {{item}} in a loop" extraVariables={extraVariables} />
+            </ConfigField>
+          </ConfigSection>
         </div>
       )}
 
@@ -2277,13 +2131,13 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </Card>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Event name</label>
+            <label className={configLabelClass}>Event name</label>
             <VariableInput value={node.config.event_name ?? ""} onChange={(value) => updateConfig("event_name", value)}
               placeholder="e.g. order.processing" extraVariables={extraVariables} />
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Outbound action</label>
+            <label className={configLabelClass}>Outbound action</label>
             <p className="text-xs mb-1 text-fg-muted">How to notify the external system</p>
             <Select value={node.config.outbound_action ?? "none"} onChange={(e) => updateConfig("outbound_action", e.target.value)}>
               <option value="none">None (manual trigger)</option>
@@ -2322,7 +2176,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           )}
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Outbound payload</label>
+            <label className={configLabelClass}>Outbound payload</label>
             <div className="flex gap-0.5 rounded-md bg-muted p-0.5 mb-1.5">
               {[
                 { value: 'variables', label: 'Variable list' },
@@ -2359,7 +2213,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Expected return variables</label>
+            <label className={configLabelClass}>Expected return variables</label>
             <p className="text-xs mb-1 text-fg-muted">
               Every field in the callback payload is merged into the run by name automatically — list the ones you expect here so they appear in the variable picker for later steps.
             </p>
@@ -2410,7 +2264,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
             Middleware workflows are synchronous system flows and cannot pause for a human <code className="text-primary-text">User Task</code>.
           </InlineNotice>
         ) : (
-          <UserTaskConfig config={node.config} onUpdate={updateConfig} onBatchUpdate={batchUpdateConfig} extraVariables={extraVariables} emailTemplates={emailTemplates} templateCandidates={templateCandidates}
+          <UserTaskConfig key={node.id} config={node.config} onUpdate={updateConfig} onBatchUpdate={batchUpdateConfig} extraVariables={extraVariables} emailTemplates={emailTemplates} templateCandidates={templateCandidates}
             formSection={<NodeFormSection variant="user_task" node={node} allNodes={allNodes ?? []} allEdges={allEdges ?? []} workflowVariables={workflowVariables} workflowId={workflowId} onPatch={batchUpdateConfig} onUpdateOtherNode={(id, config) => onUpdateNode(id, { config })} />} />
         )
       )}
@@ -2450,7 +2304,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </Card>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Execution mode</label>
+            <label className={configLabelClass}>Execution mode</label>
             <div className="flex gap-0.5 rounded-md bg-muted p-0.5">
               {[
                 { val: 'parallel', label: 'All at once' },
@@ -2466,7 +2320,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">
+            <label className={configLabelClass}>
               Branches
               {(node.config.mode ?? 'parallel') === 'sequential' && (
                 <span className="ml-1 text-2xs font-normal text-fg-muted">
@@ -2543,7 +2397,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
             </p>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Note (optional)</label>
+            <label className={configLabelClass}>Note (optional)</label>
             <Textarea value={node.config.note ?? ""} onChange={(e) => updateConfig("note", e.target.value)}
               rows={2} className="resize-none"
               placeholder="What should this step do?" />
@@ -2560,12 +2414,12 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {node.type === "file_to_base64" && (
         <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
           <div>
-            <label className="block text-xs font-medium mb-1.5">File URL</label>
+            <label className={configLabelClass}>File URL</label>
             <VariableInput value={node.config.file_url ?? ""} onChange={(value) => updateConfig("file_url", value)}
               placeholder="{{file_url}} or https://..." extraVariables={extraVariables} />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Output variable</label>
+            <label className={configLabelClass}>Output variable</label>
             <Input value={node.config.output_var ?? "file_base64"} onChange={(e) => updateConfig("output_var", e.target.value)}
               className="font-mono" />
           </div>
@@ -2582,22 +2436,22 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {node.type === "base64_to_file" && (
         <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Base64 data</label>
+            <label className={configLabelClass}>Base64 data</label>
             <VariableInput value={node.config.base64_data ?? ""} onChange={(value) => updateConfig("base64_data", value)}
               placeholder="{{file_base64}}" extraVariables={extraVariables} />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">File name</label>
+            <label className={configLabelClass}>File name</label>
             <VariableInput value={node.config.file_name ?? ""} onChange={(value) => updateConfig("file_name", value)}
               placeholder="output.pdf" extraVariables={extraVariables} />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Content type (optional)</label>
+            <label className={configLabelClass}>Content type (optional)</label>
             <Input value={node.config.content_type ?? ""} onChange={(e) => updateConfig("content_type", e.target.value)}
               placeholder="application/pdf" className="font-mono" />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Output variable</label>
+            <label className={configLabelClass}>Output variable</label>
             <Input value={node.config.output_var ?? "file_url"} onChange={(e) => updateConfig("output_var", e.target.value)}
               className="font-mono" />
           </div>
@@ -2614,17 +2468,17 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {node.type === "download_file" && (
         <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
           <div>
-            <label className="block text-xs font-medium mb-1.5">URL</label>
+            <label className={configLabelClass}>URL</label>
             <VariableInput value={node.config.url ?? ""} onChange={(value) => updateConfig("url", value)}
               placeholder="https://example.com/file.pdf" extraVariables={extraVariables} />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">File name (optional)</label>
+            <label className={configLabelClass}>File name (optional)</label>
             <VariableInput value={node.config.file_name ?? ""} onChange={(value) => updateConfig("file_name", value)}
               placeholder="Auto-detect from URL/headers" extraVariables={extraVariables} />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Output variable</label>
+            <label className={configLabelClass}>Output variable</label>
             <Input value={node.config.output_var ?? "downloaded_file"} onChange={(e) => updateConfig("output_var", e.target.value)}
               className="font-mono" />
           </div>
@@ -2643,12 +2497,12 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
       {node.type === "read_file" && (
         <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
           <div>
-            <label className="block text-xs font-medium mb-1.5">File URL</label>
+            <label className={configLabelClass}>File URL</label>
             <VariableInput value={node.config.file_url ?? ""} onChange={(value) => updateConfig("file_url", value)}
               placeholder="{{file_url}} or https://..." extraVariables={extraVariables} />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Read as</label>
+            <label className={configLabelClass}>Read as</label>
             <Select value={node.config.encoding ?? "utf-8"} onChange={(e) => updateConfig("encoding", e.target.value)}>
               <option value="utf-8">Text (UTF-8)</option>
               <option value="base64">Base64</option>
@@ -2656,7 +2510,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
             </Select>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Output variable</label>
+            <label className={configLabelClass}>Output variable</label>
             <Input value={node.config.output_var ?? "file_content"} onChange={(e) => updateConfig("output_var", e.target.value)}
               className="font-mono" />
           </div>
@@ -2665,6 +2519,148 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
           </div>
         </div>
       )}
+      </NodeSettingsFrame>
+
+      {/* ─── Step settings: appearance, output prefix, errors, execution (every step; collapsed) ─── */}
+      <div onPointerDown={(e) => e.stopPropagation()}>
+        <ConfigSection id="step" scope={node.type} title="Step settings" icon={<Settings2 />} defaultOpen={false}
+          summary={stepSettingsSummary(node)}>
+          {/* Appearance — custom color + custom SVG icon (stored in config, so
+              it exports/imports and syncs like any other node setting) */}
+          <ConfigField label="Appearance" bind="group">
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {['#22C55E', '#3B82F6', '#F59E0B', '#8B5CF6', '#EC4899', '#06B6D4', '#EF4444', '#64748B'].map((swatch) => (
+                  <button
+                    key={swatch}
+                    type="button"
+                    title={swatch}
+                    onClick={() => updateConfig('node_color', node.config.node_color === swatch ? undefined : swatch)}
+                    aria-label={`Colour ${swatch}`}
+                    aria-pressed={node.config.node_color === swatch}
+                    className={`h-5 w-5 rounded-full border-2 transition-transform hover:scale-110 ${node.config.node_color === swatch ? 'border-fg' : 'border-transparent'}`}
+                    style={{ backgroundColor: swatch }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={node.config.node_color ?? catalog?.color ?? '#6B7280'}
+                  onChange={(e) => updateConfig('node_color', e.target.value)}
+                  title="Custom color"
+                  aria-label="Custom color"
+                  className="h-5 w-7 cursor-pointer rounded border border-border bg-transparent p-0"
+                />
+                {node.config.node_color && (
+                  <button
+                    type="button"
+                    onClick={() => updateConfig('node_color', undefined)}
+                    className="text-xs text-fg-muted underline-offset-4 hover:text-fg hover:underline"
+                  >
+                    Reset color
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <label
+                  className="cursor-pointer rounded-md border border-dashed border-border px-2 py-1 text-xs font-medium text-fg-muted hover:border-border-strong hover:text-fg"
+                >
+                  {node.config.node_icon_svg ? 'Replace custom icon (SVG)' : 'Upload custom icon (SVG)'}
+                  <input
+                    type="file"
+                    accept=".svg,image/svg+xml"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!file) return
+                      const text = await file.text()
+                      const { sanitizeSvg } = await import('@/lib/sanitize-svg')
+                      const clean = sanitizeSvg(text)
+                      if (clean) updateConfig('node_icon_svg', clean)
+                    }}
+                  />
+                </label>
+                {node.config.node_icon_svg && (
+                  <>
+                    <span
+                      className="inline-flex h-5 w-5 items-center justify-center overflow-hidden [&_svg]:h-4 [&_svg]:w-4"
+                      dangerouslySetInnerHTML={{ __html: sanitizeIconSvg(String(node.config.node_icon_svg)) ?? '' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateConfig('node_icon_svg', undefined)}
+                      className="text-xs text-fg-muted underline-offset-4 hover:text-fg hover:underline"
+                    >
+                      Remove icon
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </ConfigField>
+
+          {/* Output prefix — for nodes that produce auto-named variables */}
+          {OUTPUT_PREFIX_NODE_TYPES.includes(node.type) && (
+            <ConfigField label="Output prefix"
+              hint={node.type === 'run_agent'
+                ? <>Variables: {'{{'}{runAgentOutputPrefix(node.config)}_&lt;output&gt;{'}}'} for each declared output</>
+                : <>Variables: {'{{'}{deriveOutputPrefix(node)}_{node.type === 'retention_policies' ? 'retention_policy_id' : 'response'}{'}}'}</>}>
+              <Input
+                value={node.config._output_prefix ?? ""}
+                onChange={(e) => updateConfig("_output_prefix", e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                placeholder={node.type === 'run_agent' ? runAgentOutputPrefix(node.config) : deriveOutputPrefix(node)}
+                className="font-mono"
+              />
+            </ConfigField>
+          )}
+
+          {/* Error handling — show on all non-trigger nodes */}
+          {!NO_ERROR_HANDLING_NODE_TYPES.includes(node.type) && (
+            <ConfigField label="On error" bind="group"
+              hint={node.onError === 'continue' ? <>Sets {'{{has_error}}'}, {'{{last_error}}'} and {'{{last_error_node}}'}, then continues.</> : undefined}>
+              <SegmentedControl
+                size="sm"
+                aria-label="On error"
+                className="w-full [&>button]:flex-1"
+                value={(node.onError ?? 'stop') as 'stop' | 'continue'}
+                onValueChange={(v) => onUpdateNode(node.id, { onError: v as any })}
+                options={[{ value: 'stop', text: 'Stop workflow' }, { value: 'continue', text: 'Continue' }]}
+              />
+            </ConfigField>
+          )}
+
+          {/* Execution mode — show on action/operation nodes */}
+          {!NO_EXECUTION_MODE_NODE_TYPES.includes(node.type) && (
+            <ConfigField label="Execution" bind="group"
+              hint={node.executionMode === 'async' ? "Later steps can't use this step's outputs." : 'The next step runs after this one completes.'}>
+              <SegmentedControl
+                size="sm"
+                aria-label="Execution"
+                className="w-full [&>button]:flex-1"
+                value={(node.executionMode ?? 'sync') as 'sync' | 'async'}
+                onValueChange={(v) => onUpdateNode(node.id, { executionMode: v as any })}
+                options={[{ value: 'sync', text: 'Wait for result' }, { value: 'async', text: 'Fire & forget' }]}
+              />
+            </ConfigField>
+          )}
+
+          {/* Any trigger: what a step interrupted by a lost worker does on recovery (lib/workflow-checkpoints.ts) */}
+          {nodeCatalogEntry(node.type)?.category === "trigger" && (
+            <div data-interrupted-steps>
+              <ConfigField label="If a step is interrupted"
+                info={<>
+                  <p>When the server running this workflow stops in the middle of a step, the run continues after the last completed step.</p>
+                  <p>Steps that can safely run twice (emails, data table writes, GET/PUT/DELETE requests, requests with an Idempotency-Key) run again; for other steps choose whether to run them again or fail them.</p>
+                </>}>
+                <Select value={node.config.interrupted_steps === "retry" ? "retry" : "fail"} onChange={(e) => updateConfig("interrupted_steps", e.target.value === "retry" ? "retry" : undefined)}>
+                  <option value="fail">Fail it as outcome unknown (On error decides)</option>
+                  <option value="retry">Run it again</option>
+                </Select>
+              </ConfigField>
+            </div>
+          )}
+        </ConfigSection>
+      </div>
     </div>
     </DataPickerProvider>
     </TriggerTypeProvider>
@@ -2796,16 +2792,11 @@ function SubWorkflowConfig({ config, onUpdate, onBatchUpdate, extraVariables }: 
 
   return (
     <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
-      <Card variant="inset" padding="sm">
-        <p className="mb-1 text-xs font-medium text-fg">Call sub-workflow</p>
-        <p className="text-xs text-fg-muted">
-          Execute another workflow as a child process. Use the Execution toggle above to choose whether to wait for completion or fire and forget.
-        </p>
-      </Card>
-
-      {/* Workflow picker */}
+      <ConfigSection id="workflow" scope="call_sub_workflow" title="Workflow" icon={<Workflow />}
+        summary={config.sub_workflow_name || 'No workflow chosen'}
+        aside={<InfoTip label="About sub-workflows">Runs another workflow as a child. Step settings → Execution chooses whether to wait for it to finish or fire and forget.</InfoTip>}>
       <div>
-        <label className="block text-xs font-medium mb-1.5">Workflow</label>
+        <label className={configLabelClass}>Workflow</label>
         <AutocompleteSelect
           value={config.sub_workflow_id ?? ''}
           placeholder="Select a workflow..."
@@ -2827,15 +2818,13 @@ function SubWorkflowConfig({ config, onUpdate, onBatchUpdate, extraVariables }: 
         />
       </div>
 
+      </ConfigSection>
+
       {/* Dynamic variable inputs */}
       {selectedWorkflow && subVars.length > 0 && (
-        <div>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">
-            Input Variables ({subVars.length})
-          </label>
-          <p className="text-xs mb-2 text-fg-muted">
-            Map values to the sub-workflow's variables. Leave empty to use the default.
-          </p>
+        <ConfigSection id="inputs" scope="call_sub_workflow" title={`Inputs (${subVars.length})`} icon={<FileInput />}
+          summary={`${Object.values(inputMappings).filter(Boolean).length} of ${subVars.length} mapped`}>
+          <ConfigHint>Leave a value empty to use the variable&apos;s default.</ConfigHint>
           <div className="space-y-2">
             {subVars.map(v => (
               <div key={v.name}>
@@ -2854,20 +2843,17 @@ function SubWorkflowConfig({ config, onUpdate, onBatchUpdate, extraVariables }: 
               </div>
             ))}
           </div>
-        </div>
+        </ConfigSection>
       )}
 
       {selectedWorkflow && subVars.length === 0 && (
-        <p className="text-xs text-fg-muted">
-          This workflow has no input variables defined.
-        </p>
+        <ConfigHint>This workflow has no input variables.</ConfigHint>
       )}
 
-      <div className="rounded-lg p-2 text-2xs space-y-1 bg-subtle text-fg-muted">
-        <p className="font-semibold">Return variables:</p>
-        <p><code className="text-primary-text">{'{{sub_workflow_status}}'}</code> — completed/failed</p>
-        <p><code className="text-primary-text">{'{{sub_workflow_results}}'}</code> — node results from sub-workflow</p>
-      </div>
+      <ConfigOutputs scope="call_sub_workflow" items={[
+        { name: 'sub_workflow_status', description: 'completed or failed' },
+        { name: 'sub_workflow_results', description: 'the sub-workflow’s step results' },
+      ]} />
     </div>
   )
 }
@@ -2899,15 +2885,11 @@ function DecisionTableConfig({ config, onUpdate, onBatchUpdate, extraVariables }
 
   return (
     <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
-      <Card variant="inset" padding="sm">
-        <p className="mb-1 text-xs font-medium text-fg">Decision table</p>
-        <p className="text-xs text-fg-muted">
-          Send inputs into a business rule table and return the matched outputs to downstream workflow steps.
-        </p>
-      </Card>
-
+      <ConfigSection id="rule" scope="decision_table" title="Business rule" icon={<Table2 />}
+        summary={config.decision_table_name || 'No rule chosen'}
+        aside={<InfoTip label="About decision tables">Sends inputs into a business rule table and returns the matched outputs to later steps.</InfoTip>}>
       <div>
-        <label className="block text-xs font-medium mb-1.5">Business rule</label>
+        <label className={configLabelClass}>Business rule</label>
         <AutocompleteSelect
           value={config.decision_table_id ?? ''}
           placeholder="Select a business rule…"
@@ -2934,11 +2916,11 @@ function DecisionTableConfig({ config, onUpdate, onBatchUpdate, extraVariables }
         )}
       </div>
 
+      </ConfigSection>
+
       {inputDefs.length > 0 && (
-        <div>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">
-            Inputs ({inputDefs.length})
-          </label>
+        <ConfigSection id="inputs" scope="decision_table" title={`Inputs (${inputDefs.length})`} icon={<FileInput />}
+          summary={`${Object.values(inputMappings).filter(Boolean).length} of ${inputDefs.length} mapped`}>
           <div className="space-y-2">
             {inputDefs.map((input) => (
               <div key={input.key}>
@@ -2959,502 +2941,19 @@ function DecisionTableConfig({ config, onUpdate, onBatchUpdate, extraVariables }
               </div>
             ))}
           </div>
-        </div>
+        </ConfigSection>
       )}
 
-      {outputDefs.length > 0 && (
-        <div className="rounded-lg p-2 text-2xs space-y-1 bg-subtle text-fg-muted">
-          <p className="font-semibold">Outputs</p>
-          <p><code className="text-primary-text">{'{{matched}}'}</code> — true if a rule matched</p>
-          <p><code className="text-primary-text">{'{{outputs}}'}</code> — object containing all returned outputs</p>
-          {outputDefs.map((output) => (
-            <p key={output.key}>
-              <code className="text-primary-text">{`{{${output.key}}}`}</code> — {output.label || output.key}
-            </p>
-          ))}
-        </div>
-      )}
+      <ConfigOutputs scope="decision_table" items={outputDefs.length > 0 ? [
+        { name: 'matched', description: 'true if a rule matched' },
+        { name: 'outputs', description: 'all returned outputs' },
+        ...outputDefs.map((output) => ({ name: output.key, description: output.label || output.key })),
+      ] : []} />
     </div>
   )
 }
 
 // ─── User Task Config ───
-function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, emailTemplates, templateCandidates = [], formSection }: {
-  /** The Form section (designer, saved forms) — components/forms/node-form-section. */
-  formSection: React.ReactNode
-  config: Record<string, any>
-  onUpdate: (key: string, value: any) => void
-  onBatchUpdate: (updates: Record<string, any>) => void
-  extraVariables: { name: string; group: string }[]
-  emailTemplates: Array<{ id: string; name: string; subject: string }>
-  templateCandidates?: string[]
-}) {
-  const { data: users } = useUserOptions('all-users')
-  const { data: teams } = useTeamOptions('all-teams')
-  const { data: roles } = useRoleOptions('all-roles')
-  const directoryCapabilities = useDirectoryCapabilities()
-  // The completion rule matters only when several people respond (a claimed task: the claimer's response).
-  const assigneeTargets = effectiveAssigneeTargets(config)
-  const showCompletionRule = usesAssigneeList(config)
-    ? mayResolveToSeveral(assigneeTargets) && config.assignees_mode === 'everyone'
-    : true
-
-  const reminders = (config.reminders ?? []) as { offset_minutes: number }[]
-  const escalation = config.escalation as { type: string; user_id?: string; team_id?: string; after_minutes: number } | undefined
-
-  return (
-    <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
-      <Card variant="inset" padding="sm">
-        <p className="mb-1 text-xs font-medium text-fg">User task</p>
-        <p className="text-xs text-fg-muted">
-          Creates a task for one or more people, teams, roles or everyone. The workflow pauses until the task is actioned.
-        </p>
-      </Card>
-
-      {/* Title */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5">Task title</label>
-        <VariableInput value={config.task_title ?? ''} onChange={v => onUpdate('task_title', v)}
-          placeholder="e.g. Review {{task.title}}" extraVariables={extraVariables} />
-      </div>
-
-      {/* Description */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5">Instructions</label>
-        <VariableInput multiline rows={2} value={config.task_description ?? ''} onChange={(value) => onUpdate('task_description', value)}
-          placeholder="Describe what the assignee needs to do..." extraVariables={extraVariables} />
-      </div>
-
-      <div>
-        <label className="block text-xs font-medium mb-1.5">Assignment notification template</label>
-        <Select value={config.notification_template_id ?? ''} onChange={e => onBatchUpdate({ notification_template_id: e.target.value || undefined, _notification_template_variables: undefined })} >
-          <option value="">Default task notification</option>
-          {emailTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-        </Select>
-        <p className="mt-1 text-xs text-fg-muted">Uses the template subject and plain-text body for the assignee’s in-app notification.</p>
-        {config.notification_template_id && (
-          <div className="mt-2">
-            <EmailTemplateMapping
-              noun="Notification template"
-              templateId={String(config.notification_template_id)}
-              snapshot={config._notification_template_variables}
-              mappings={config.notification_template_variables}
-              onChange={({ mappings, snapshot }) => onBatchUpdate({ ...(mappings !== undefined ? { notification_template_variables: Object.keys(mappings).length ? mappings : undefined } : {}), ...(snapshot !== undefined ? { _notification_template_variables: snapshot } : {}) })}
-              candidates={templateCandidates}
-              extraVariables={extraVariables}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Priority */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5">Priority</label>
-        <Select value={config.task_priority ?? 'medium'} onChange={e => onUpdate('task_priority', e.target.value)}>
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-          <option value="critical">Critical</option>
-        </Select>
-      </div>
-
-      {/* ─── Assignment: any number of people, teams, roles, groups, everyone (lib/tasks/multi-assignee.ts) ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Assign to</label>
-        <AssigneeTargetsPicker config={config} users={users ?? []} teams={teams ?? []} roles={roles ?? []}
-          capabilities={directoryCapabilities} extraVariables={extraVariables} onBatchUpdate={onBatchUpdate} />
-      </div>
-
-      {/* ─── Queue behaviour (overrides the assignee's queue rules) ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Queue behaviour</label>
-        <Select
-          aria-label="Queue behaviour"
-          value={normaliseQueueBehaviour(config.queue_behaviour)}
-          onChange={(e) => onUpdate('queue_behaviour', e.target.value === 'rules' ? undefined : e.target.value)}
-          options={QUEUE_BEHAVIOURS.map((value) => ({ value, label: QUEUE_BEHAVIOUR_LABELS[value] }))}
-          data-queue-behaviour
-        />
-        <p className="mt-1 text-2xs text-fg-muted">
-          Queued tasks show as Queued in the assignee&apos;s task list until they accept or decline.
-        </p>
-      </div>
-
-      {/* ─── Redirect / Invite ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Task routing</label>
-        <div className="space-y-2 rounded-lg p-2.5 bg-subtle">
-          <label className="flex items-start gap-2 cursor-pointer">
-            <Checkbox
-              checked={!!config.allow_redirect}
-              onChange={e => {
-                const checked = e.target.checked
-                onBatchUpdate({
-                  allow_redirect: checked,
-                  allow_invite_on_redirect: checked ? !!config.allow_invite_on_redirect : false,
-                })
-              }}
-              className="mt-0.5"
-            />
-            <span>
-              <span className="block text-xs text-fg">Allow assignee to redirect task</span>
-              <span className="block text-2xs text-fg-muted">
-                Show redirect controls on the task so the current assignee can send it to another user.
-              </span>
-            </span>
-          </label>
-
-          <div className={`ml-5 ${config.allow_redirect ? '' : 'opacity-60'}`}>
-            <label className="text-xs font-medium block mb-1.5 text-fg-muted">Redirect to</label>
-            <Select
-              value={config.redirect_assignment_mode ?? 'single'}
-              disabled={!config.allow_redirect}
-              onChange={e => onUpdate('redirect_assignment_mode', e.target.value)}
-              
-            >
-              <option value="single">1 person</option>
-              <option value="many">Many people</option>
-            </Select>
-            <p className="text-xs mt-1 text-fg-muted">
-              {config.redirect_assignment_mode === 'many'
-                ? 'Redirecting will create a collaborative task for multiple assignees.'
-                : 'Redirecting will move the task to a single assignee.'}
-            </p>
-
-            {config.allow_redirect && config.redirect_assignment_mode === 'many' && (
-              <div className="mt-2 space-y-2">
-                <div>
-                  <label className="text-xs font-medium block mb-1.5 text-fg-muted">Recipient limit</label>
-                  <Select
-                    value={config.redirect_recipient_limit_mode ?? 'unlimited'}
-                    onChange={e => onUpdate('redirect_recipient_limit_mode', e.target.value)}
-                    
-                  >
-                    <option value="unlimited">Unlimited</option>
-                    <option value="capped">Up to a number</option>
-                  </Select>
-                </div>
-
-                {(config.redirect_recipient_limit_mode ?? 'unlimited') === 'capped' && (
-                  <div>
-                    <label className="text-xs font-medium block mb-1.5 text-fg-muted">Maximum people</label>
-                    <Input
-                      type="number"
-                      min={1}
-                      value={config.redirect_recipient_limit ?? 2}
-                      onChange={e => onUpdate('redirect_recipient_limit', Math.max(1, Number(e.target.value) || 1))}
-
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="ml-5 space-y-2">
-            <label className={`flex items-start gap-2 ${config.allow_redirect ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}>
-              <Checkbox
-                checked={!!config.allow_invite_on_redirect}
-                disabled={!config.allow_redirect}
-                onChange={e => onUpdate('allow_invite_on_redirect', e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="block text-xs text-fg">Allow invite by email</span>
-                <span className="block text-2xs text-fg-muted">
-                  If the redirect target is not already in the organisation, send them an invitation instead.
-                </span>
-              </span>
-            </label>
-
-            {!config.allow_redirect && (
-              <p className="text-xs text-fg-muted">
-                Enable redirect first to allow invite-by-email.
-              </p>
-            )}
-
-            {config.allow_redirect && config.allow_invite_on_redirect && (
-              <div>
-                <label className="text-xs font-medium block mb-1.5 text-fg-muted">Invite role</label>
-                <Select
-                  value={config.redirect_invite_role ?? 'viewer'}
-                  onChange={e => onUpdate('redirect_invite_role', e.target.value)}
-                  
-                >
-                  <option value="viewer">Viewer</option>
-                  <option value="member">Member</option>
-                  <option value="manager">Manager</option>
-                  <option value="admin">Admin</option>
-                  <option value="owner">Owner</option>
-                </Select>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* ─── Due Date ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Due date</label>
-        <div className="flex gap-0.5 rounded-md bg-muted p-0.5 mb-2">
-          {[
-            { val: 'absolute', label: 'Fixed date' },
-            { val: 'relative', label: 'Relative' },
-            { val: 'none', label: 'No due date' },
-          ].map(o => (
-            <button key={o.val} type="button"
-              onClick={() => onUpdate('due_date_mode', o.val)}
-              className={`flex-1 text-xs font-medium py-1 rounded transition-colors ${(config.due_date_mode ?? 'relative') === o.val ? 'bg-panel text-fg shadow-elev-1' : 'text-fg-muted hover:text-fg'}`}>
-              {o.label}
-            </button>
-          ))}
-        </div>
-
-        {config.due_date_mode === 'absolute' && (
-          <VariableInput value={config.due_date ?? ''} onChange={v => onUpdate('due_date', v)}
-            placeholder="2024-12-31 or {{variable}}" extraVariables={extraVariables} />
-        )}
-        {(config.due_date_mode ?? 'relative') === 'relative' && (
-          <div className="flex gap-2">
-            <Input type="number" value={config.due_offset_amount ?? 3}
-              onChange={e => onUpdate('due_offset_amount', Number(e.target.value))}
-              className="w-20" size="sm" min={1} />
-            <Select value={config.due_offset_unit ?? 'days'}
-              onChange={e => onUpdate('due_offset_unit', e.target.value)}
-              size="sm" wrapperClassName="flex-1">
-              <option value="minutes">Minutes</option>
-              <option value="hours">Hours</option>
-              <option value="days">Days</option>
-              <option value="weeks">Weeks</option>
-            </Select>
-            <span className="text-2xs self-center text-fg-muted">after creation</span>
-          </div>
-        )}
-      </div>
-
-      {/* ─── Reminders ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Reminders</label>
-        <div className="space-y-1.5">
-          {reminders.map((r, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <Input type="number" value={r.offset_minutes / 60} className="w-16" size="sm"
-                onChange={e => {
-                  const updated = [...reminders]
-                  updated[i] = { offset_minutes: Number(e.target.value) * 60 }
-                  onUpdate('reminders', updated)
-                }} />
-              <span className="text-2xs text-fg-muted">hours before due</span>
-              <IconButton size="sm" label="Remove reminder" icon={<X />} onClick={() => onUpdate('reminders', reminders.filter((_, j) => j !== i))} />
-            </div>
-          ))}
-        </div>
-        <Button variant="secondary" size="sm" className="w-full mt-1"
-          onClick={() => onUpdate('reminders', [...reminders, { offset_minutes: 1440 }])} leadingIcon={<Plus />}>
-          Add reminder
-        </Button>
-      </div>
-
-      {/* ─── Escalation ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Escalation</label>
-        <label className="flex items-center gap-2 cursor-pointer mb-2">
-          <Checkbox checked={!!config.escalation_enabled} onChange={e => onUpdate('escalation_enabled', e.target.checked)} />
-          <span className="text-xs text-fg">Escalate if not actioned by due date</span>
-        </label>
-        {config.escalation_enabled && (
-          <div className="space-y-2 rounded-lg p-2.5 bg-subtle">
-            <div className="flex gap-2">
-              <div className="flex-1">
-                <label className="text-xs font-medium block mb-1.5 text-fg-muted">Escalate after</label>
-                <div className="flex gap-1">
-                  <Input type="number" value={config.escalate_after_minutes ?? 60}
-                    onChange={e => onUpdate('escalate_after_minutes', Number(e.target.value))}
-                    className="w-14" size="sm" min={0} />
-                  <span className="text-2xs self-center text-fg-muted">min past due</span>
-                </div>
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium block mb-1.5 text-fg-muted">Escalate to</label>
-              <Select value={config.escalation_type ?? 'manager'}
-                onChange={e => onUpdate('escalation_type', e.target.value)}
-                >
-                <option value="manager">Assignee's Manager</option>
-                <option value="individual">Specific User</option>
-                <option value="team">Team</option>
-              </Select>
-            </div>
-            {config.escalation_type === 'individual' && (
-              <AutocompleteSelect
-                value={config.escalation_user_id ?? ''}
-                placeholder="Select user..."
-                options={(users ?? []).map((u: any) => ({ value: u.id, label: u.display_name, hint: u.email ?? undefined }))}
-                onChange={(value) => onUpdate('escalation_user_id', value)}
-              />
-            )}
-            {config.escalation_type === 'team' && (
-              <AutocompleteSelect
-                value={config.escalation_team_id ?? ''}
-                placeholder="Select team..."
-                options={(teams ?? []).map((t: any) => ({ value: t.id, label: t.name, hint: t.origin_label ?? undefined }))}
-                onChange={(value) => onUpdate('escalation_team_id', value)}
-              />
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* ─── Outcomes ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Outcomes</label>
-        <p className="text-xs mb-2 text-fg-muted">
-          Define the possible outcomes. Each creates a branch port on the canvas for routing the workflow.
-        </p>
-        <div className="space-y-1.5">
-          {((config.outcomes ?? []) as string[]).map((outcome, i) => (
-            <div key={i} className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: ['var(--theme-chart-1)', 'var(--theme-chart-2)', 'var(--theme-chart-3)', 'var(--theme-chart-4)', 'var(--theme-chart-5)', 'var(--theme-chart-6)', 'var(--theme-chart-7)', 'var(--theme-chart-8)'][i % 8] }} />
-              <Input value={outcome}
-                onChange={e => {
-                  const updated = [...(config.outcomes ?? [])]
-                  updated[i] = e.target.value
-                  onUpdate('outcomes', updated)
-                }}
-                className="flex-1" size="sm" placeholder={`Outcome ${i + 1}`} />
-              {(config.outcomes ?? []).length > 1 && (
-                <IconButton size="sm" label="Remove outcome" icon={<X />} className="shrink-0" onClick={() => onUpdate('outcomes', (config.outcomes ?? []).filter((_: any, j: number) => j !== i))} />
-              )}
-            </div>
-          ))}
-        </div>
-        <Button variant="secondary" size="sm" className="w-full mt-1.5"
-          onClick={() => onUpdate('outcomes', [...(config.outcomes ?? []), `Outcome ${(config.outcomes ?? []).length + 1}`])} leadingIcon={<Plus />}>
-          Add outcome
-        </Button>
-      </div>
-
-      {/* ─── Completion Rules ─── */}
-      {showCompletionRule && <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Task rules</label>
-        <TaskRulesBuilder config={config} users={users ?? []} teams={teams ?? []} roles={roles ?? []} onUpdate={onUpdate} />
-      </div>}
-
-      {showCompletionRule && !config.task_rules && <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Completion rule</label>
-        <p className="text-xs mb-2 text-fg-muted">
-          Or a simple rule: when multiple people are assigned, how is the task considered complete?
-        </p>
-        <Select value={config.completion_rule ?? 'first_response'}
-          onChange={e => onUpdate('completion_rule', e.target.value)}
-          >
-          <option value="first_response">First response (any one person)</option>
-          <option value="all_complete">All must complete</option>
-          <option value="consensus">Consensus (majority vote on same outcome)</option>
-          <option value="unanimous">Unanimous (all must choose same outcome)</option>
-          <option value="custom">Custom rule</option>
-        </Select>
-
-        {config.completion_rule === 'all_complete' && (
-          <p className="text-xs mt-1 text-fg-muted">
-            Every assignee must action the task. The workflow resumes after the last person responds.
-          </p>
-        )}
-
-        {config.completion_rule === 'consensus' && (
-          <div className="mt-2 space-y-1">
-            <p className="text-xs text-fg-muted">
-              The outcome with the most votes wins. In a tie, the first response wins.
-            </p>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-fg-muted">Min. responses required:</label>
-              <Input type="number" value={config.min_responses ?? 2}
-                onChange={e => onUpdate('min_responses', Number(e.target.value))}
-                className="w-14" size="sm" min={1} />
-            </div>
-          </div>
-        )}
-
-        {config.completion_rule === 'unanimous' && (
-          <p className="text-xs mt-1 text-fg-muted">
-            All assignees must respond. If they all chose the same outcome it wins; if not, the most chosen outcome wins and the history records that it was not unanimous.
-          </p>
-        )}
-
-        {config.completion_rule === 'custom' && (
-          <div className="mt-2 space-y-2">
-            <p className="text-xs text-fg-muted">
-              Define a custom completion condition using expressions.
-            </p>
-            <div>
-              <label className="text-xs font-medium block mb-1.5 text-fg-muted">Complete when</label>
-              <VariableInput value={config.custom_rule_expression ?? ''}
-                onChange={v => onUpdate('custom_rule_expression', v)}
-                placeholder='e.g. {{=AND(response_count >= 3, outcome_approve_count >= 2)}}'
-                extraVariables={[
-                  ...extraVariables,
-                  { name: 'response_count', group: 'Task Rule' },
-                  { name: 'assignee_count', group: 'Task Rule' },
-                  { name: 'outcome_counts', group: 'Task Rule' },
-                ]} />
-            </div>
-            <div>
-              <label className="text-xs font-medium block mb-1.5 text-fg-muted">Winning outcome</label>
-              <VariableInput value={config.custom_rule_outcome ?? ''}
-                onChange={v => onUpdate('custom_rule_outcome', v)}
-                placeholder='e.g. {{=IF(outcome_approve_count > outcome_reject_count, "Approved", "Rejected")}}'
-                extraVariables={extraVariables} />
-            </div>
-          </div>
-        )}
-      </div>}
-
-      {/* ─── Form (fields, grid layout, theme) ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">Form (optional)</label>
-        {formSection}
-      </div>
-
-      {/* ─── External form ─── */}
-      <div>
-        <label className="block text-xs font-medium mb-1.5 text-fg-muted">External form (optional)</label>
-        <div className="flex gap-0.5 rounded-md bg-muted p-0.5 mb-2">
-          {[
-            { val: 'none', label: 'None' },
-            { val: 'url', label: 'Custom URL' },
-          ].map(o => (
-            <button key={o.val} type="button"
-              onClick={() => onUpdate('form_type', o.val)}
-              className={`flex-1 text-xs font-medium py-1 rounded transition-colors ${(config.form_type === 'url' ? 'url' : 'none') === o.val ? 'bg-panel text-fg shadow-elev-1' : 'text-fg-muted hover:text-fg'}`}>
-              {o.label}
-            </button>
-          ))}
-        </div>
-        {config.form_type === 'url' && (
-          <div className="space-y-1.5">
-            <div>
-              <label className="text-xs font-medium block mb-1.5 text-fg-muted">Form URL</label>
-              <VariableInput value={config.form_url ?? ''} onChange={v => onUpdate('form_url', v)}
-                placeholder="https://forms.example.com/review?task_id={{user_task_id}}" extraVariables={extraVariables} />
-            </div>
-            <div className="text-2xs text-fg-muted">
-              Variables available in URL: <code className="text-primary-text">{'{{user_task_id}}'}</code>, <code className="text-primary-text">{'{{event_id}}'}</code>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-lg p-2 text-2xs space-y-1 bg-subtle text-fg-muted">
-        <p className="font-semibold">Workflow pauses until the task is actioned.</p>
-        <p>Return variables: <code className="text-primary-text">{'{{outcome}}'}</code>, <code className="text-primary-text">{'{{outcome_notes}}'}</code>, <code className="text-primary-text">{'{{actioned_by}}'}</code>, <code className="text-primary-text">{'{{task_data.<key>}}'}</code></p>
-        {(config.outcomes ?? []).length > 0 && (
-          <p>The workflow routes to the branch matching the outcome. Connect each outcome port below.</p>
-        )}
-      </div>
-    </div>
-  )
-}
-
 // ─── User Search Picker ───
 function UserSearchPicker({ users, selectedId, onSelect }: {
   users: { id: string; display_name: string; email: string }[]
@@ -3647,7 +3146,7 @@ function GovernanceRoleAssignmentConfig({
       </Card>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">User</label>
+        <label className={configLabelClass}>User</label>
         <UserSearchPicker
           users={users ?? []}
           selectedId={config.user_id ?? ''}
@@ -3665,7 +3164,7 @@ function GovernanceRoleAssignmentConfig({
       </div>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Role match</label>
+        <label className={configLabelClass}>Role match</label>
         <div className="flex gap-0.5 rounded-md bg-muted p-0.5 mb-2">
           {[
             { value: 'id', label: 'Select role' },
@@ -3758,17 +3257,17 @@ function InstanceAdminStepConfig({ config, onUpdate, extraVariables }: {
         </p>
       </Card>
       <div>
-        <label className="block text-xs font-medium mb-1.5">Mode</label>
+        <label className={configLabelClass}>Mode</label>
         <AutocompleteSelect value={mode} options={[{ value: 'read', label: 'Read data' }, { value: 'action', label: 'Act on a workspace’s behalf' }]} onChange={(v: string) => onUpdate('mode', v)} />
       </div>
       {mode === 'read' ? (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Dataset</label>
+          <label className={configLabelClass}>Dataset</label>
           <AutocompleteSelect value={config.dataset ?? ''} placeholder="Choose a dataset…" options={INSTANCE_DATASETS.map((d) => ({ value: d, label: d.replace(/_/g, ' ') }))} onChange={(v: string) => onUpdate('dataset', v)} />
         </div>
       ) : (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Action</label>
+          <label className={configLabelClass}>Action</label>
           <AutocompleteSelect value={config.action ?? ''} placeholder="Choose an action…" options={INSTANCE_ACTIONS.map((a) => ({ value: a, label: INSTANCE_ACTION_LABELS[a] }))} onChange={(v: string) => onUpdate('action', v)} />
         </div>
       )}
@@ -3805,7 +3304,7 @@ function PermissionCheckConfig({
       </Card>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">User</label>
+        <label className={configLabelClass}>User</label>
         <UserSearchPicker
           users={users ?? []}
           selectedId={config.user_id ?? ''}
@@ -3823,7 +3322,7 @@ function PermissionCheckConfig({
       </div>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Permission</label>
+        <label className={configLabelClass}>Permission</label>
         <AutocompleteSelect
           value={config.permission ?? ''}
           placeholder="Select a permission..."
@@ -3908,7 +3407,7 @@ function RetentionPoliciesWorkflowConfig({
       </div>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Operation</label>
+        <label className={configLabelClass}>Operation</label>
         <div className="grid grid-cols-2 gap-1">
           {[
             { value: 'list_policies', label: 'List Policies' },
@@ -3932,7 +3431,7 @@ function RetentionPoliciesWorkflowConfig({
       {operation === 'list_policies' && (
         <>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Scope filter (optional)</label>
+            <label className={configLabelClass}>Scope filter (optional)</label>
             <Select
               value={config.scope ?? ''}
               onChange={(e) => onUpdate('scope', e.target.value)}
@@ -3954,7 +3453,7 @@ function RetentionPoliciesWorkflowConfig({
       {operation === 'create_policy' && (
         <>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Policy name</label>
+            <label className={configLabelClass}>Policy name</label>
             <VariableInput
               value={config.name ?? ''}
               onChange={(value) => onUpdate('name', value)}
@@ -3963,7 +3462,7 @@ function RetentionPoliciesWorkflowConfig({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Description (optional)</label>
+            <label className={configLabelClass}>Description (optional)</label>
             <VariableInput
               value={config.description ?? ''}
               onChange={(value) => onUpdate('description', value)}
@@ -3972,7 +3471,7 @@ function RetentionPoliciesWorkflowConfig({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Policy mode</label>
+            <label className={configLabelClass}>Policy mode</label>
             <Select
               value={config.policy_mode ?? 'review'}
               onChange={(e) => onUpdate('policy_mode', e.target.value)}
@@ -3988,7 +3487,7 @@ function RetentionPoliciesWorkflowConfig({
 
           {(config.policy_mode ?? 'review') === 'review_on_exact_date' || (config.policy_mode ?? 'review') === 'purge_on_exact_date' ? (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Exact date</label>
+              <label className={configLabelClass}>Exact date</label>
               <VariableInput
                 value={config.exact_date ?? ''}
                 onChange={(value) => onUpdate('exact_date', value)}
@@ -3999,7 +3498,7 @@ function RetentionPoliciesWorkflowConfig({
           ) : (config.policy_mode ?? 'review') !== 'keep_forever' ? (
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-medium mb-1.5">Duration value</label>
+                <label className={configLabelClass}>Duration value</label>
                 <VariableInput
                   value={config.duration_value ?? ''}
                   onChange={(value) => onUpdate('duration_value', value)}
@@ -4008,7 +3507,7 @@ function RetentionPoliciesWorkflowConfig({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Duration unit</label>
+                <label className={configLabelClass}>Duration unit</label>
                 <Select
                   value={config.duration_unit ?? 'days'}
                   onChange={(e) => onUpdate('duration_unit', e.target.value)}
@@ -4023,7 +3522,7 @@ function RetentionPoliciesWorkflowConfig({
           ) : null}
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Applies to</label>
+            <label className={configLabelClass}>Applies to</label>
             <div className="grid grid-cols-2 gap-1">
               {[
                 { value: 'data_tables', label: 'Data Tables' },
@@ -4058,7 +3557,7 @@ function RetentionPoliciesWorkflowConfig({
 
       {(operation === 'delete_policy' || operation === 'list_assets' || operation === 'assign_policy') && (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Retention policy</label>
+          <label className={configLabelClass}>Retention policy</label>
           <SearchableEntityPicker
             items={selectablePolicies.map((policy: any) => ({
               id: policy.id,
@@ -4093,7 +3592,7 @@ function RetentionPoliciesWorkflowConfig({
       {operation === 'assign_policy' && (
         <>
           <div>
-            <label className="block text-xs font-medium mb-1.5">Target type</label>
+            <label className={configLabelClass}>Target type</label>
             <div className="grid grid-cols-2 gap-1">
               {[
                 { value: 'data_table', label: 'Data Table' },
@@ -4118,7 +3617,7 @@ function RetentionPoliciesWorkflowConfig({
 
           {selectedTargetType === 'data_table' && (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Data table</label>
+              <label className={configLabelClass}>Data table</label>
               <SearchableEntityPicker
                 items={(tables ?? []).map((table: any) => ({ id: table.id, name: table.name }))}
                 selectedId={config.target_id ?? ''}
@@ -4132,7 +3631,7 @@ function RetentionPoliciesWorkflowConfig({
           {selectedTargetType === 'data_row' && (
             <>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Data table</label>
+                <label className={configLabelClass}>Data table</label>
                 <SearchableEntityPicker
                   items={(tables ?? []).map((table: any) => ({ id: table.id, name: table.name }))}
                   selectedId={dataTableIdOf(config)}
@@ -4144,7 +3643,7 @@ function RetentionPoliciesWorkflowConfig({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Row ID</label>
+                <label className={configLabelClass}>Row ID</label>
                 <VariableInput
                   value={config.target_id ?? ''}
                   onChange={(value) => onUpdate('target_id', value)}
@@ -4279,7 +3778,7 @@ function WorkflowErrorTriggerConfig({ config, onUpdate }: {
       </div>
 
       <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-2 text-fg-muted">
+        <label className="mb-2 block text-xs font-medium text-fg">
           Source workflow scope
         </label>
         <Select
@@ -4301,7 +3800,7 @@ function WorkflowErrorTriggerConfig({ config, onUpdate }: {
 
       {scope === 'specific' && (
         <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-2 text-fg-muted">
+          <label className="mb-2 block text-xs font-medium text-fg">
             Failed workflow filters
           </label>
           <div className="max-h-56 overflow-auto rounded-lg border p-2 space-y-1.5 border-border bg-panel">
@@ -4381,7 +3880,7 @@ function WorkflowSlaTriggerConfig({ config, onUpdate }: {
       </div>
 
       <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-2 text-fg-muted">
+        <label className="mb-2 block text-xs font-medium text-fg">
           Source workflow scope
         </label>
         <Select
@@ -4403,7 +3902,7 @@ function WorkflowSlaTriggerConfig({ config, onUpdate }: {
 
       {scope === 'specific' && (
         <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-2 text-fg-muted">
+          <label className="mb-2 block text-xs font-medium text-fg">
             Workflow filters
           </label>
           <div className="max-h-56 overflow-auto rounded-lg border p-2 space-y-1.5 border-border bg-panel">
@@ -4441,7 +3940,7 @@ function WorkflowSlaTriggerConfig({ config, onUpdate }: {
       )}
 
       <div>
-        <label className="block text-xs font-medium mb-2 text-fg-muted">
+        <label className="mb-2 block text-xs font-medium text-fg">
           SLA events
         </label>
         <div className="grid grid-cols-2 gap-2">
@@ -4492,7 +3991,7 @@ function RetentionPolicyReviewTriggerConfig({ config, onUpdate }: {
       </div>
 
       <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-2 text-fg-muted">
+        <label className="mb-2 block text-xs font-medium text-fg">
           Policy scope
         </label>
         <Select
@@ -4514,7 +4013,7 @@ function RetentionPolicyReviewTriggerConfig({ config, onUpdate }: {
 
       {scope === 'specific' && (
         <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-2 text-fg-muted">
+          <label className="mb-2 block text-xs font-medium text-fg">
             Policy filters
           </label>
           <div className="max-h-56 overflow-auto rounded-lg border p-2 space-y-1.5 border-border bg-panel">
@@ -4588,7 +4087,7 @@ function RetentionPolicyExecutedTriggerConfig({ config, onUpdate }: {
       </div>
 
       <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-2 text-fg-muted">
+        <label className="mb-2 block text-xs font-medium text-fg">
           Action types
         </label>
         <div className="grid grid-cols-2 gap-1">
@@ -4617,7 +4116,7 @@ function RetentionPolicyExecutedTriggerConfig({ config, onUpdate }: {
       </div>
 
       <div onPointerDown={(e) => e.stopPropagation()}>
-        <label className="block text-xs font-medium mb-2 text-fg-muted">
+        <label className="mb-2 block text-xs font-medium text-fg">
           Policy scope
         </label>
         <Select
@@ -4639,7 +4138,7 @@ function RetentionPolicyExecutedTriggerConfig({ config, onUpdate }: {
 
       {scope === 'specific' && (
         <div onPointerDown={(e) => e.stopPropagation()}>
-          <label className="block text-xs font-medium mb-2 text-fg-muted">
+          <label className="mb-2 block text-xs font-medium text-fg">
             Policy filters
           </label>
           <div className="max-h-56 overflow-auto rounded-lg border p-2 space-y-1.5 border-border bg-panel">
@@ -4741,7 +4240,7 @@ function GoToActivityConfig({ config, onUpdate, onBatchUpdate, allNodes, current
       </Card>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Target activity</label>
+        <label className={configLabelClass}>Target activity</label>
         <AutocompleteSelect
           value={targetId}
           placeholder="Select an activity..."
@@ -4763,7 +4262,7 @@ function GoToActivityConfig({ config, onUpdate, onBatchUpdate, allNodes, current
 
       {targetNode && targetInputs.length > 0 && (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Input overrides</label>
+          <label className={configLabelClass}>Input overrides</label>
           <p className="text-xs mb-2 text-fg-muted">
             Leave empty to use the target's configured value. Set a value to override.
           </p>
@@ -4823,7 +4322,7 @@ function ServerEventReferenceInputs({ referenceId, mappings, onChange, extraVari
 
   return (
     <div>
-      <label className="block text-xs font-medium mb-1.5">Reference inputs</label>
+      <label className={configLabelClass}>Reference inputs</label>
       <p className="text-xs mb-1.5 text-fg-muted">
         Map values into this reference&apos;s declared inputs. Use <code>{'{{event_id}}'}</code> for the callback reference the external server must send back.
       </p>
@@ -4891,7 +4390,7 @@ function ServerEventReferencePicker({ referenceId, referenceName, onSelect }: {
 
   return (
     <div>
-      <label className="block text-xs font-medium mb-1.5">API reference</label>
+      <label className={configLabelClass}>API reference</label>
 
       {/* Selected display / trigger */}
       {referenceId && !pickerOpen ? (
@@ -5008,7 +4507,7 @@ function ServerEventTablePicker({ tableId, tableName, onSelect }: {
 
   return (
     <div>
-      <label className="block text-xs font-medium mb-1.5">Data table</label>
+      <label className={configLabelClass}>Data table</label>
       <AutocompleteSelect
         value={tableId}
         placeholder="Select a table..."
@@ -5111,7 +4610,7 @@ function MultiBranchConditionBuilder({
 
   return (
     <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
-      <label className="block text-xs font-medium text-fg-muted">
+      <label className="block text-xs font-medium text-fg">
         Branches
       </label>
       <p className="text-xs text-fg-muted">
@@ -5265,7 +4764,7 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
       </div>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Repeats</label>
+        <label className={configLabelClass}>Repeats</label>
         <Select value={mode} onChange={(e) => setMode(e.target.value)} >
           <option value="">Choose a schedule...</option>
           <option value="every_minutes">Every N minutes</option>
@@ -5279,7 +4778,7 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
 
       {mode === 'every_minutes' && (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Every how many minutes?</label>
+          <label className={configLabelClass}>Every how many minutes?</label>
           <Input type="number" min={1} max={1440} value={config.interval_minutes ?? 15}
             onChange={(e) => onUpdate('interval_minutes', Math.max(1, Number(e.target.value || 1)))}
             className="font-mono" />
@@ -5288,7 +4787,7 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
 
       {mode === 'hourly' && (
         <div>
-          <label className="block text-xs font-medium mb-1.5">At which minute of the hour?</label>
+          <label className={configLabelClass}>At which minute of the hour?</label>
           <Input type="number" min={0} max={59} value={config.minute_of_hour ?? 0}
             onChange={(e) => onUpdate('minute_of_hour', Math.min(59, Math.max(0, Number(e.target.value || 0))))}
             className="font-mono" />
@@ -5299,7 +4798,7 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
         <div className="grid grid-cols-2 gap-2">
           {mode === 'weekly' && (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Day of week</label>
+              <label className={configLabelClass}>Day of week</label>
               <AutocompleteSelect
                 value={String(config.day_of_week ?? 1)}
                 options={SCHEDULE_WEEKDAYS.map((label, value) => ({ value: String(value), label }))}
@@ -5309,14 +4808,14 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
           )}
           {mode === 'monthly' && (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Day of month</label>
+              <label className={configLabelClass}>Day of month</label>
               <Input type="number" min={1} max={31} value={config.day_of_month ?? 1}
                 onChange={(e) => onUpdate('day_of_month', Math.min(31, Math.max(1, Number(e.target.value || 1))))}
                 className="font-mono" />
             </div>
           )}
           <div>
-            <label className="block text-xs font-medium mb-1.5">At what time?</label>
+            <label className={configLabelClass}>At what time?</label>
             <Input type="time" value={config.time_of_day ?? '09:00'} onChange={(e) => onUpdate('time_of_day', e.target.value)}
               className="font-mono" />
           </div>
@@ -5325,7 +4824,7 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
 
       {mode === 'once' && (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Run at (UTC)</label>
+          <label className={configLabelClass}>Run at (UTC)</label>
           <Input type="datetime-local" value={String(config.run_at ?? '').slice(0, 16)}
             onChange={(e) => onUpdate('run_at', e.target.value ? `${e.target.value}:00.000Z` : '')}
             className="font-mono" />
@@ -5335,7 +4834,7 @@ function ScheduleTriggerConfig({ config, onUpdate, onBatchUpdate }: { config: Re
 
       {(mode === 'daily' || mode === 'weekly' || mode === 'monthly') && (
         <div>
-          <label className="block text-xs font-medium mb-1.5">Timezone</label>
+          <label className={configLabelClass}>Timezone</label>
           <AutocompleteSelect
             value={config.timezone ?? 'UTC'}
             placeholder="Search timezones..."
@@ -5405,7 +4904,7 @@ function DataTableTriggerConfig({ config, onUpdate }: { config: Record<string, a
       </div>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Data table</label>
+        <label className={configLabelClass}>Data table</label>
         <SearchableEntityPicker
           items={(tables ?? []).map((table) => ({ id: table.id, name: table.name }))}
           selectedId={dataTableIdOf(config)}
@@ -5418,7 +4917,7 @@ function DataTableTriggerConfig({ config, onUpdate }: { config: Record<string, a
       </div>
 
       <div>
-        <label className="block text-xs font-medium mb-1.5">Events</label>
+        <label className={configLabelClass}>Events</label>
         <div className="grid grid-cols-3 gap-1">
           {[
             { value: 'created', label: 'Row Created' },
@@ -5442,7 +4941,7 @@ function DataTableTriggerConfig({ config, onUpdate }: { config: Record<string, a
 
       {selectedTable && (
         <div>
-          <label className="block text-xs font-medium mb-1.5 text-fg-muted">
+          <label className={configLabelClass}>
             Trigger variables
           </label>
           <div className="space-y-0.5 rounded-lg p-2 bg-subtle">
@@ -5600,7 +5099,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
     <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
       {/* Operation — first, so context is clear */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Operation</label>
+        <label className={configLabelClass}>Operation</label>
         <div className="grid grid-cols-3 gap-1 sm:grid-cols-5">
           {(['list', 'get', 'insert', 'update', 'delete'] as const).map((op) => (
             <button
@@ -5636,7 +5135,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
 
       {/* Table selection */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Data table</label>
+        <label className={configLabelClass}>Data table</label>
         <SearchableEntityPicker
           items={(tables ?? []).map((table) => ({ id: table.id, name: table.name }))}
           selectedId={dataTableIdOf(config)}
@@ -5714,7 +5213,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
 
           {/* Sort */}
           <div>
-            <label className="block text-xs font-medium mb-1.5 text-fg-muted">
+            <label className={configLabelClass}>
               Sort
             </label>
             <div className="flex gap-1.5">
@@ -5742,7 +5241,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
           {/* Limit & Offset */}
           <div className="flex gap-2">
             <div className="flex-1">
-              <label className="block text-xs font-medium mb-1.5">Limit</label>
+              <label className={configLabelClass}>Limit</label>
               <Input
                 type="number"
                 value={config.limit ?? 100}
@@ -5751,7 +5250,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
               />
             </div>
             <div className="flex-1">
-              <label className="block text-xs font-medium mb-1.5">Offset</label>
+              <label className={configLabelClass}>Offset</label>
               <VariableInput
                 value={config.offset ?? ''}
                 onChange={(v) => onUpdate("offset", v)}
@@ -5764,7 +5263,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
           {/* Return columns preview */}
           {tableColumns.length > 0 && (
             <div>
-              <label className="block text-xs font-medium mb-1.5 text-fg-muted">
+              <label className={configLabelClass}>
                 Returned columns
               </label>
               <div className="flex flex-wrap gap-1">
@@ -5791,7 +5290,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
           {/* Return columns preview */}
           {selectedTable && tableColumns.length > 0 && (
             <div>
-              <label className="block text-xs font-medium mb-1.5 text-fg-muted">
+              <label className={configLabelClass}>
                 Returned columns
               </label>
               <div className="flex flex-wrap gap-1">
@@ -5821,7 +5320,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
           {/* Column values */}
           {selectedTable && (
             <div>
-              <label className="block text-xs font-medium mb-2 text-fg-muted">
+              <label className="mb-2 block text-xs font-medium text-fg">
                 Column values
               </label>
               <p className="text-xs mb-2 text-fg-muted">
@@ -5891,7 +5390,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
             {config.apply_retention_policy === true && (
               <>
                 <div>
-                  <label className="block text-xs font-medium mb-1.5">Retention policy</label>
+                  <label className={configLabelClass}>Retention policy</label>
                   <SearchableEntityPicker
                     items={rowRetentionPolicies.map((policy: any) => ({
                       id: policy.id,
@@ -5934,7 +5433,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
           {/* Manual JSON fallback */}
           {!selectedTable && config.table_id && (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Data (JSON)</label>
+              <label className={configLabelClass}>Data (JSON)</label>
               <VariableInput multiline rows={3} value={config.data ?? ""} onChange={(value) => onUpdate("data", value)}
                 placeholder={'{"name": "{{task.title}}"}'} extraVariables={extraVariables} />
             </div>
@@ -5951,7 +5450,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
       {config.table_id && (
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-fg-muted">
+            <label className="block text-xs font-medium text-fg">
               Output
             </label>
 
@@ -5962,7 +5461,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
               {operation === 'list' && (
                 <>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Rows variable name</label>
+                    <label className={configLabelClass}>Rows variable name</label>
                     <Input
                       value={config.output_rows_var ?? 'rows'}
                       onChange={(e) => onUpdate("output_rows_var", e.target.value.replace(/[^a-zA-Z0-9_]/g, '') || 'rows')}
@@ -5971,7 +5470,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Count variable name</label>
+                    <label className={configLabelClass}>Count variable name</label>
                     <Input
                       value={config.output_count_var ?? 'row_count'}
                       onChange={(e) => onUpdate("output_count_var", e.target.value.replace(/[^a-zA-Z0-9_]/g, '') || 'row_count')}
@@ -5983,7 +5482,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
               )}
               {operation === 'get' && (
                 <div>
-                  <label className="block text-xs font-medium mb-1.5">Row variable name</label>
+                  <label className={configLabelClass}>Row variable name</label>
                   <Input
                     value={config.output_row_var ?? 'row'}
                     onChange={(e) => onUpdate("output_row_var", e.target.value.replace(/[^a-zA-Z0-9_]/g, '') || 'row')}
@@ -5996,7 +5495,7 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
           )}
           {(operation === 'insert' || operation === 'update' || operation === 'delete') && (
             <div>
-              <label className="block text-xs font-medium mb-1.5">Row ID variable name</label>
+              <label className={configLabelClass}>Row ID variable name</label>
               <Input
                 value={config.output_row_id_var ?? 'row_id'}
                 onChange={(e) => onUpdate("output_row_id_var", e.target.value.replace(/[^a-zA-Z0-9_]/g, '') || 'row_id')}
@@ -6075,7 +5574,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
     <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()}>
       {/* Agent Selector */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Agent</label>
+        <label className={configLabelClass}>Agent</label>
         <AutocompleteSelect
           value={config.agent_id ?? ''}
           placeholder="Select an agent..."
@@ -6110,7 +5609,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Message / Prompt */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Prompt / message</label>
+        <label className={configLabelClass}>Prompt / message</label>
         <VariableInput multiline rows={4}
           value={config.user_message ?? ""}
           onChange={(value) => onUpdate("user_message", value)}
@@ -6119,7 +5618,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Files */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Files (optional)</label>
+        <label className={configLabelClass}>Files (optional)</label>
         <VariableInput value={config.files ?? ""} onChange={(value) => onUpdate("files", value || undefined)}
           placeholder="{{form.receipts}} or {{item}}" extraVariables={extraVariables} />
         <p className="text-xs mt-0.5 text-fg-muted">
@@ -6146,7 +5645,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
         {config.include_workflow_data === true && (
           <div className="ml-6 space-y-2">
             <div>
-              <label className="block text-xs font-medium mb-1.5">Which data</label>
+              <label className={configLabelClass}>Which data</label>
               <Select aria-label="Which workflow data" value={config.workflow_data_scope === 'fields' ? 'fields' : 'all'}
                 onChange={(e) => onUpdate('workflow_data_scope', e.target.value === 'fields' ? 'fields' : undefined)}>
                 <option value="all">All of the workflow&apos;s data</option>
@@ -6155,7 +5654,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
             </div>
             {config.workflow_data_scope === 'fields' && (
               <div>
-                <label className="block text-xs font-medium mb-1.5">Fields</label>
+                <label className={configLabelClass}>Fields</label>
                 <Input
                   value={Array.isArray(config.workflow_data_fields) ? config.workflow_data_fields.join(', ') : String(config.workflow_data_fields ?? '')}
                   onChange={(e) => onUpdate('workflow_data_fields', e.target.value || undefined)}
@@ -6181,7 +5680,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Output Variable */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Output variable name</label>
+        <label className={configLabelClass}>Output variable name</label>
         <Input
           value={config.output_variable ?? "agent_response"}
           onChange={(e) => onUpdate("output_variable", e.target.value)}
@@ -6198,7 +5697,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
       {selectedAgentOutputs.length > 0 && (
         <div className="space-y-2 rounded-lg bg-subtle p-3">
           <div>
-            <label className="block text-xs font-medium mb-1.5">Agent output variables</label>
+            <label className={configLabelClass}>Agent output variables</label>
             <p className="text-xs text-fg-muted">
               These are pulled from the selected agent and exposed as workflow variables automatically.
             </p>
@@ -6242,7 +5741,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Execution mode */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Run</label>
+        <label className={configLabelClass}>Run</label>
         <Select aria-label="Run mode" value={config.execution_mode ?? 'inline'} onChange={(e) => onUpdate('execution_mode', e.target.value === 'inline' ? undefined : e.target.value)}>
           <option value="inline">In this step (the run waits for the agent)</option>
           <option value="queued">On the agent queue (the run pauses and resumes when the agent finishes)</option>
@@ -6254,7 +5753,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Acting identity */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Act as</label>
+        <label className={configLabelClass}>Act as</label>
         <Select aria-label="Agent acts as" value={config.act_as ?? 'initiator'} onChange={(e) => onUpdate('act_as', e.target.value === 'initiator' ? undefined : e.target.value)}>
           <option value="initiator">The person who started the run (nobody for schedules, webhooks, public forms)</option>
           <option value="owner">The workflow owner</option>
@@ -6267,7 +5766,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Max Iterations */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Max tool iterations</label>
+        <label className={configLabelClass}>Max tool iterations</label>
         <Input
           type="number"
           min={1}
@@ -6280,7 +5779,7 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
 
       {/* Max Duration */}
       <div>
-        <label className="block text-xs font-medium mb-1.5">Max duration (ms)</label>
+        <label className={configLabelClass}>Max duration (ms)</label>
         <Input
           type="number"
           min={1000}

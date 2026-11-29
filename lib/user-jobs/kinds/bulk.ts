@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { getDb, requirePerm, ServiceError, type ServiceContext } from '@/lib/services/context'
 import { dbError } from '@/lib/services/_shared'
 import { describeGrant, OBJECT_PERMISSION_META, type ObjectPermissionType } from '@/lib/object-permission-types'
-import { BULK_DELETE_TYPES, bulkDeletePermission, bulkQueueDeletion, MAX_BULK_IDS, type BulkDeleteType } from '@/lib/services/bulk-delete'
+import { BULK_DELETE_TYPES, bulkDeletePermission, bulkQueueDeletion, maxBulkIds, type BulkDeleteType } from '@/lib/services/bulk-delete'
 import * as references from '@/lib/services/references'
 import * as apiKeys from '@/lib/services/api-keys'
 import * as activities from '@/lib/services/workflow-activities'
@@ -21,7 +21,7 @@ import { defineJobKind } from '../define'
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped service-role rows */
 
 const uuid = z.string().uuid()
-const ids = z.array(uuid).min(1).max(MAX_BULK_IDS)
+const ids = z.array(uuid).min(1).refine((list) => list.length <= maxBulkIds(), { message: 'Too many items for one bulk delete' })
 
 const OTHER_DELETE_TYPES = ['workflow_activity', 'reference', 'api_key'] as const
 type DeleteType = BulkDeleteType | (typeof OTHER_DELETE_TYPES)[number]

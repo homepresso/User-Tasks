@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { JOBS, dueJobs, floorToMinute, type JobContext, type JobDefinition, type Probe } from '@/lib/jobs/registry'
+import { limitValue } from '@/lib/limits/state'
 
 /**
  * The scheduler tick: runs every job from lib/jobs/registry.ts that is due in
@@ -73,14 +74,9 @@ export type TickOptions = {
   keepLock?: boolean
 }
 
-function envInt(name: string, fallback: number, min: number, max: number): number {
-  const value = Number(process.env[name])
-  return Number.isFinite(value) && value >= min ? Math.min(Math.floor(value), max) : fallback
-}
-
-/** Max jobs run at once by one tick (env CRON_TICK_CONCURRENCY, default 4). */
+/** Max jobs run at once by one tick (limit jobs.cron_tick_concurrency: CRON_TICK_CONCURRENCY, default 4). */
 export function tickConcurrency(): number {
-  return envInt('CRON_TICK_CONCURRENCY', TICK_CONCURRENCY, 1, 16)
+  return limitValue('jobs.cron_tick_concurrency')
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

@@ -27,6 +27,7 @@ import { executeWorkflow, resumeWorkflow, type NodeEvent, type WorkflowHttpRespo
 import type { RunInitiator } from "@/lib/workflow-initiator"
 import { RunNotResumableError } from "@/lib/workflow-run-errors"
 import { isProcessorProcess, notifyProcessing, processingHandoff, testRunsOnWorkers } from "./handoff"
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- run results and job rows are untyped JSON */
 
@@ -86,8 +87,7 @@ export function verifyEngineCall(tenantId: string, workflowId: string, signed: u
 
 /** Bounded wait for queued work a caller needs the result of (env PROCESSING_WAIT_TIMEOUT_MS, 1 s – 15 min). */
 export function processingWaitTimeoutMs(): number {
-  const value = Number(process.env.PROCESSING_WAIT_TIMEOUT_MS)
-  return Number.isFinite(value) && value > 0 ? Math.min(Math.max(Math.floor(value), 1000), 15 * 60_000) : 55_000
+  return limitValue('workflows.processing_wait_timeout_ms')
 }
 
 export class QueuedRunTimeoutError extends Error {

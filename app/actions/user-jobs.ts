@@ -9,6 +9,7 @@ import { enqueueUserJob, runUserJob } from '@/lib/user-jobs/runner'
 import { isUiJobKind } from '@/lib/user-jobs/kinds'
 import type { UserJobView } from '@/lib/user-jobs/types'
 import { createImportUpload, resolveImportUpload, type ImportUploadTarget } from '@/lib/services/import-uploads'
+import { limitValue } from '@/lib/limits/state'
 
 /*
  * Background jobs from the UI (components/jobs): start one, list mine, cancel,
@@ -19,8 +20,7 @@ import { createImportUpload, resolveImportUpload, type ImportUploadTarget } from
 
 /** How long the action waits for a quick job (env USER_JOB_INLINE_WAIT_MS, default 1.5 s; 0 = always in the background). */
 function inlineWaitMs(): number {
-  const value = Number(process.env.USER_JOB_INLINE_WAIT_MS)
-  return Number.isFinite(value) && value >= 0 ? Math.min(value, 10_000) : 1_500
+  return limitValue('jobs.user_job_inline_wait_ms')
 }
 
 export interface StartJobInput {

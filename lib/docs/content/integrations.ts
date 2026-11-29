@@ -347,6 +347,101 @@ The API takes \`reference_mode\` (\`all\`, \`none\` or \`selected\`) and \`refer
 `,
   },
   {
+    slug: 'integrations/objects',
+    title: 'Objects',
+    description: 'Join data tables and references into one queryable entity, test it in the builder, and call it from workflows, agents, forms and reports through its own reference.',
+    body: `
+An **object** joins a primary source with other sources into one result — for example *Customers* with their *Orders*, or a *Vendors* table with live risk scores from an API. Sources are [data tables](/docs/data-tables) and [references](/docs/integrations/references). Each object has its own reference, \`Object: <name>\`, that runs the join wherever references are used.
+
+Find objects under **Integrations → Objects**.
+
+## Build an object
+
+1. **New object**, then give it a name (and optionally a description).
+2. **Add table** or **Add reference** for the primary source. Its rows decide what comes back.
+3. Add the sources to join. For each one choose:
+   - **Joins to**: a source above it (the primary, or another joined source).
+   - **Field of** this source and **Field of** the source it joins to: the two fields that must be equal. Data table fields are the column keys plus \`id\` (the row id) and \`created_at\`. Reference fields come from the reference's outputs; you can also type a field path.
+   - **Join type**: *Left* keeps every row above (with no match the source is empty), *Inner* keeps only rows with a match, *Right* also adds this source's unmatched rows, *Full* keeps both sides' unmatched rows, *Cross* pairs every row with every row (no fields).
+4. **Test** runs the object with the sources as they are in the builder, before anything is saved, and shows the rows. Fix any field the builder points at, then **Create object**.
+
+The **alias** of a source (\`t1\`, \`orders\`) is how its fields appear in the result: letters, digits and \`_\`, unique within the object. **Make primary** moves a joined source to the top; the old primary then joins to it.
+
+Joined sources must join to a source above them, so each join can be resolved in order: \`customers\` → \`orders\` (on \`customer_id\`) → \`order_lines\` (on \`order_no\`).
+
+## Edit, test and delete
+
+Each object card has:
+
+- **Test**: run the saved object with sample inputs — how many rows (\`limit\`, at most 500), where to start (\`offset\`), an optional filter on a field of the primary source, and the inputs of any reference sources. The result shows the joined rows as a table (or JSON), each source's row count and time, any source that failed, and a note when a limit cut rows.
+- **Edit** (pencil): change the name, description, sources, fields and joins in the same builder, test, then **Save changes**. The object's reference keeps its id, so workflows that call it keep working; its inputs and outputs follow the new sources.
+- **More → Generate references**: add callable references for the object (see below). Running it again refreshes them in place instead of adding copies.
+- **More → Delete**: removes the object, its sources, its own reference and the references generated from it. Anything that calls those references stops working.
+
+Creating, editing and testing need **Edit integrations** (testing also works with **Test integrations**); generating references needs **Manage references**; deleting needs **Delete integrations**. Every create, edit, delete and generate is written to the audit log.
+
+## Results
+
+Rows come back nested by alias:
+
+\`\`\`json
+{
+  "rows": [
+    { "customers": { "id": "…", "customer_id": "C-1", "name": "Acme Corp", "created_at": "…" },
+      "orders": { "id": "…", "order_no": "O-101", "customer_id": "C-1", "total": 99.5, "created_at": "…" } },
+    { "customers": { "customer_id": "C-3", "name": "Initech", … }, "orders": null }
+  ],
+  "count": 2,
+  "first": { "customers": { … }, "orders": { … } },
+  "truncated": false
+}
+\`\`\`
+
+A primary row with several matches appears once per match; a left-joined source with no match is \`null\`. Values match as text, so \`1\` and \`"1"\` are equal and empty values never match. Rows are newest first.
+
+Limits: \`limit\` primary rows per call (default 50, at most 500). For left and inner joins only the matching rows of a joined table are read; right, full and cross joins read up to 5,000 rows of it. A call returns at most 2,000 joined rows. When a limit cuts rows the result says so (\`truncated\`, and a warning in Test).
+
+## Use an object
+
+The object's reference, \`Object: <name>\` (under the internal \`__objects__\` integration on the References tab), is a reference like any other: the **Call Reference** and **Live Reference** workflow nodes, agents' tools, form lookups and data tables, reports and MCP all call it.
+
+- **Inputs**: \`limit\`, \`offset\`, \`filter_column\` + \`filter_value\` (equality on a field of the primary source), and each reference source's inputs as \`<alias>.<input>\` (for example \`crm.region\`).
+- **Outputs**: \`rows\` (the list, for loops and data tables), \`count\`, and \`<alias>.<field>\` read from \`first\` — handy for a lookup: set \`filter_column\` to \`customer_id\` and read \`orders.total\`.
+
+A source that fails (a deleted table, a reference returning an error) fails the call, so the workflow sees the error. In Test the other sources still run and the failure is shown next to them.
+
+Reference sources run with the integration's credentials and are recorded in its call log. They run read-only: a reference that writes data can't be an object's source. An object's own reference can't be a source of another object.
+
+**Generate references** adds, for an object made only of data tables, **List All**, **Get by ID**, **Insert**, **Update** and **Delete** over the primary table (named \`<object>: …\`). For an object with reference sources it adds a passthrough per reference (it runs that reference) and a **List** per table.
+
+## API, MCP and CLI
+
+| | REST | MCP | CLI |
+|---|---|---|---|
+| List | \`GET /api/v1/objects\` | \`objects_list\` | \`usertasks objects list\` |
+| Get | \`GET /api/v1/objects/{id}\` | \`objects_get\` | \`usertasks objects get <id>\` |
+| Create | \`POST /api/v1/objects\` | \`objects_create\` | \`usertasks objects create\` |
+| Edit | \`PATCH /api/v1/objects/{id}\` | \`objects_update\` | \`usertasks objects update <id>\` |
+| Test | \`POST /api/v1/objects/{id}/test\` | \`objects_test\` | \`usertasks objects test <id>\` |
+| Delete | \`DELETE /api/v1/objects/{id}\` | \`objects_delete\` | \`usertasks objects delete <id>\` |
+
+Sources accept camelCase or snake_case keys; an edit takes the full source list (the \`sources\` that \`GET\` returns can be sent back as they are):
+
+\`\`\`bash
+usertasks objects create --set name="Customer orders" --set sources:='[
+  {"sourceType":"table","tableId":"<customers table id>","alias":"customers","isPrimary":true},
+  {"sourceType":"table","tableId":"<orders table id>","alias":"orders","joinType":"left",
+   "joinOnLocal":"customer_id","joinOnForeign":"customer_id","joinToAlias":"customers"}]'
+
+usertasks objects test <id> --set inputs:='{"limit":10,"filter_column":"customer_id","filter_value":"C-1"}'
+\`\`\`
+
+\`POST /objects/{id}/test\` also takes \`sources\` to test an edited list without saving it. It returns \`ok\`, \`rows\`, \`count\`, \`truncated\`, \`warnings\`, \`errors\` (\`[{ alias, message }]\`), \`sources\` (each with its \`fields\`, \`rows\` and \`ms\`) and \`timing.total_ms\`. Invalid sources are rejected with a 400 that names the source and field, with every problem in \`details.issues\`.
+
+Objects travel with their integrations in [configuration export and import](/docs/config-as-code): an imported object gets its own reference rebuilt from its sources.
+`,
+  },
+  {
     slug: 'integrations/connectors',
     title: 'Connectors',
     description: 'Pre-built integrations for AI providers, communication, cloud storage, databases, payments and productivity tools.',

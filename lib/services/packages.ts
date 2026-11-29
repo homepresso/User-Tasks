@@ -18,7 +18,7 @@
 import { buildManifestExport } from '@/lib/portability/export'
 import { DEPENDENCY_TYPES, resolveDependencyClosure, type AssetRef, type ClosureItem, type DependencyAssetType } from '@/lib/portability/dependencies'
 import { scrubSecretsForExport } from '@/lib/portability/scrub'
-import { exportTableRows, MAX_ROWS_PER_TABLE } from '@/lib/portability/table-rows'
+import { exportTableRows, maxRowsPerTable } from '@/lib/portability/table-rows'
 import { countAssets, findSecretLeaks, fromPackageFiles, toPackageFiles, type PackageContents } from '@/lib/packages/build'
 import {
   archivePackage,
@@ -39,8 +39,13 @@ import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type Servic
 import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
 import { isMissingTagsColumn, rowTags, selectWithTags, tagsNotApplied, tagsSafeWrite, validTags } from './tags-column'
 import { tagFilterValues } from '@/lib/tags/normalize'
+import { limitValue } from '@/lib/limits/state'
 
-export const PACKAGE_LIMITS = { maxFileBytes: 20 * 1024 * 1024, maxAssets: 2000 } as const
+/** Instance limits packages.max_file_bytes (default 20 MB) and packages.max_assets (default 2000). */
+export const PACKAGE_LIMITS = {
+  get maxFileBytes() { return limitValue('packages.max_file_bytes') },
+  get maxAssets() { return limitValue('packages.max_assets') },
+}
 
 /** Section and view permission per asset type a package can carry. */
 export const PACKAGE_ASSET_TYPES: Record<DependencyAssetType, { section: string; view: string; label: string }> = {
@@ -362,8 +367,8 @@ async function resolveContents(ctx: ServiceContext, db: AnySupabaseClient, pkg: 
     ...(item.type === 'data_table' ? { data_mode: pkg.data_modes[item.id] ?? 'schema', row_count: rowCounts.get(item.id) ?? 0 } : {}),
   }))
   for (const item of items) {
-    if (item.type === 'data_table' && item.data_mode === 'rows' && (item.row_count ?? 0) > MAX_ROWS_PER_TABLE) {
-      warnings.push(`${item.name}: ${item.row_count} rows; at most ${MAX_ROWS_PER_TABLE} rows per table can be packaged`)
+    if (item.type === 'data_table' && item.data_mode === 'rows' && (item.row_count ?? 0) > maxRowsPerTable()) {
+      warnings.push(`${item.name}: ${item.row_count} rows; at most ${maxRowsPerTable()} rows per table can be packaged`)
     }
   }
   for (const missing of closure.missing) warnings.push(`A ${missing.type.replace(/_/g, ' ')} (${missing.id}) used by ${missing.required_by.type.replace(/_/g, ' ')} ${missing.required_by.id} does not exist in this workspace`)

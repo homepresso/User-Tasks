@@ -18,9 +18,11 @@
  * re-run (the loops call tools only after a model call succeeded), and text
  * already streamed for a failed attempt is withdrawn (delta_reset).
  *
- * Defaults: 4 attempts within 45 s of waiting. Override with the env vars
- * AGENT_RETRY_MAX_ATTEMPTS (1–8) and AGENT_RETRY_MAX_WAIT_MS (0–120000).
+ * Defaults: 4 attempts within 45 s of waiting. Override with the instance
+ * limits agents.retry_max_attempts (1–8) and agents.retry_max_wait_ms
+ * (0–120000): Settings → Limits, or AGENT_RETRY_MAX_ATTEMPTS / AGENT_RETRY_MAX_WAIT_MS.
  */
+import { limitValue } from '@/lib/limits/state'
 
 export interface RetryPolicy {
   /** Attempts in all (1 = no retry). */
@@ -35,21 +37,16 @@ export interface RetryPolicy {
 
 export const DEFAULT_RETRY_POLICY: RetryPolicy = { maxAttempts: 4, maxWaitMs: 45_000, baseDelayMs: 1_000, maxDelayMs: 20_000 }
 
-function envInt(value: string | undefined, min: number, max: number): number | null {
-  if (value === undefined || value.trim() === '') return null
-  const n = Number(value)
-  if (!Number.isFinite(n)) return null
-  return Math.min(max, Math.max(min, Math.round(n)))
-}
-
-/** The policy from the environment (AGENT_RETRY_MAX_ATTEMPTS / AGENT_RETRY_MAX_WAIT_MS), then explicit overrides. */
+/**
+ * The policy from the instance limits agents.retry_max_attempts /
+ * agents.retry_max_wait_ms (Settings → Limits, else AGENT_RETRY_MAX_ATTEMPTS /
+ * AGENT_RETRY_MAX_WAIT_MS, else the defaults), then explicit overrides.
+ */
 export function retryPolicy(overrides: Partial<RetryPolicy> = {}, env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): RetryPolicy {
-  const attempts = envInt(env.AGENT_RETRY_MAX_ATTEMPTS, 1, 8)
-  const wait = envInt(env.AGENT_RETRY_MAX_WAIT_MS, 0, 120_000)
   return {
     ...DEFAULT_RETRY_POLICY,
-    ...(attempts !== null ? { maxAttempts: attempts } : {}),
-    ...(wait !== null ? { maxWaitMs: wait } : {}),
+    maxAttempts: limitValue('agents.retry_max_attempts', { env }),
+    maxWaitMs: limitValue('agents.retry_max_wait_ms', { env }),
     ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))),
   }
 }

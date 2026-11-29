@@ -108,6 +108,15 @@ describe.skipIf(!DB_URL || !CAPS?.supabase)('tenant settings lockdown (local sta
 
     editor = await signIn('editor@lockdown.test')
     member = await signIn('member@lockdown.test')
+    // With DB_PROVIDER=postgres the first REST call of a session is served by
+    // pg-query, which first verifies the token (the stack's JWKS) and loads its
+    // schema cache: in the full suite that took over the 5 s test timeout in
+    // both postgres-db CI jobs (v0.4.3). Do it here, under the hook timeout,
+    // with a read the tests below also rely on.
+    for (const client of [member, editor]) {
+      const { error } = await client.from('tenants').select('id').eq('id', TENANT)
+      if (error) throw error
+    }
   }, 60_000)
 
   afterAll(async () => {
@@ -140,7 +149,7 @@ describe.skipIf(!DB_URL || !CAPS?.supabase)('tenant settings lockdown (local sta
     // Still readable.
     const { data } = await member.from('tenants').select('id, name').eq('id', TENANT).single()
     expect(data).toMatchObject({ id: TENANT, name: 'Lockdown' })
-  })
+  }, 30_000)
 
   it('the server path writes for settings.edit holders (merging branding) and refuses plain members', async () => {
     const url = `${API_URL}/storage/v1/object/public/logos/${TENANT}/logo.png?t=1`
@@ -155,7 +164,7 @@ describe.skipIf(!DB_URL || !CAPS?.supabase)('tenant settings lockdown (local sta
     expect((await tenantRow()).branding).toEqual({ primary_color: '#123456', logo_url: url })
     await setWorkspaceLogo(editorCtx, null)
     expect((await tenantRow()).branding).toEqual({ primary_color: '#123456' })
-  })
+  }, 30_000) // 4.8 s of 5 in the postgres-db CI jobs (v0.4.3)
 
   it('users cannot point tenant_id / current_tenant_id at a workspace they do not belong to', async () => {
     const patch = (values: Record<string, unknown>) => member.from('users').update(values).eq('id', ids.member).select('id')

@@ -65,7 +65,7 @@ export const uninstallPackageHandler: ApiHandler = ({ ctx, params, body }) => un
 /** POST /data-tables/{id}/rows/import: inline up to DATA_IMPORT_LIMITS.syncRows rows; as a job in resumable batches. */
 export const importRowsHandler: ApiHandler = async ({ ctx, params, body, job }) => {
   const { file_base64, ...options } = body
-  const bytes = decodeBase64(file_base64)
+  const bytes = decodeBase64(file_base64, ctx.tenantId)
   if (!job) return importRowsNow(ctx, params.id, bytes, options)
   const step = await runImport(ctx, params.id, bytes, options, (job.checkpoint as ImportState | null) ?? null, { progress: job.progress, timeLeft: job.timeLeft })
   return step.done ? step.report : new ApiJobContinue(step.state, step.progress, step.message)

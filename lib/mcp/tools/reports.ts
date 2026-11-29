@@ -1,4 +1,5 @@
 import type { McpToolServer } from '../server'
+import { limitValue } from '@/lib/limits/state'
 import { normalizeTagList, tagFilterValues } from '@/lib/tags/normalize'
 import { selectWithTags } from '@/lib/services/tags-column'
 import { z } from 'zod'
@@ -60,7 +61,10 @@ function summarizeReport(report: any) {
   }
 }
 
-const MAX_RESULT_ROWS = 5000
+/** Rows a report returns at most (instance limit reports.preview_max_rows, default 5000; per workspace). */
+function maxResultRows(tenantId: string): number {
+  return limitValue('reports.preview_max_rows', { tenantId })
+}
 /** Rows per PostgREST request (its max_rows); larger reads page. */
 const QUERY_PAGE_SIZE = 1000
 const MAX_FILTER_VALUE_LENGTH = 1000
@@ -398,7 +402,7 @@ async function fetchJoinRows(
       .select('*')
       .eq('table_id', tableId)
       .eq('tenant_id', tenantId)
-      .limit(MAX_RESULT_ROWS)
+      .limit(maxResultRows(tenantId))
     if (error) throw new Error(error.message)
     const flattened = flattenDynamicRows(source, data ?? [])
     return flattened.filter((row) => uniqueLookupValues.includes(getValue(row, foreignField)))
@@ -413,7 +417,7 @@ async function fetchJoinRows(
   let query = (supabase as any)
     .from(source.table)
     .select(buildSelectClause(source, requiredKeys))
-    .limit(MAX_RESULT_ROWS)
+    .limit(maxResultRows(tenantId))
   for (const filter of source.baseFilters ?? []) {
     if (filter.operator === 'eq') query = query.eq(filter.field, filter.value)
   }
@@ -637,7 +641,7 @@ export async function executeReportPreview(
   if (source.virtual && isInstanceReportSourceKey(source.key)) {
     // UserTasks instance (instance admins only — options.actorId is the signed-in person / a user key's person).
     const allowedKeys = new Set(source.columns.map((column) => column.key))
-    const limit = rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), MAX_RESULT_ROWS))
+    const limit = rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), maxResultRows(tenantId)))
     let rows: any[] = await instanceReportRows(options.actorId ?? null, source.key, options.maxRows ? Math.max(options.maxRows, 1) : 2000)
     const derivedKeys = getDerivedReportColumnKeys(config)
     const filters = Array.isArray(config.filters) ? (config.filters as ReportFilter[]).filter((filter) => filter?.field) : []
@@ -676,7 +680,7 @@ export async function executeReportPreview(
       } catch { db = supabase }
     }
     const allowedKeys = new Set(source.columns.map((column) => column.key))
-    const limit = rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), MAX_RESULT_ROWS))
+    const limit = rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), maxResultRows(tenantId)))
     let rows: any[] = await buildAiUsageRows(db, tenantId, {
       bounds: aiUsageBounds(config as any),
       canSeePeople: granted ? granted.has(AI_USAGE_PERSON_PERMISSION) : false,
@@ -742,7 +746,7 @@ export async function executeReportPreview(
 
     return {
       source,
-      data: rows.slice(0, rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), MAX_RESULT_ROWS))),
+      data: rows.slice(0, rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), maxResultRows(tenantId)))),
       total: rows.length,
       available_columns: source.columns,
       joins: [] as ReportJoinConfig[],
@@ -819,7 +823,7 @@ export async function executeReportPreview(
     }
   }
 
-  const limit = rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), MAX_RESULT_ROWS))
+  const limit = rowCap(Math.min(Math.max(1, Number(config.row_limit) || 1000), maxResultRows(tenantId)))
   // Variable filters PostgREST can apply on the JSON text path; the rest
   // (number / date comparisons) run here, before grouping.
   const isServerScopedFilter = (filter: ReportFilter) => isScopedVariableColumnKey(source.key, filter.field)
@@ -831,7 +835,7 @@ export async function executeReportPreview(
   const needsWideFetch = (Array.isArray(config.filters) && config.filters.some((filter) => isClientScopedField(filter?.field) && !isServerScopedFilter(filter)))
     || isClientScopedField(config.sort?.field)
     || isClientScopedField(config.date_range?.field)
-  const fetchLimit = needsWideFetch ? Math.max(MAX_RESULT_ROWS, limit) : limit
+  const fetchLimit = needsWideFetch ? Math.max(maxResultRows(tenantId), limit) : limit
   let result: any[] = []
 
   if (isReferenceReportSourceKey(source.key)) {

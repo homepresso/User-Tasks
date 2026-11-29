@@ -1967,6 +1967,23 @@ export interface paths {
         patch: operations["updateObject"];
         trace?: never;
     };
+    "/objects/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a composite object with sample inputs: joined rows, per-source row counts and timing, errors and warnings */
+        post: operations["testObject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connectors/catalog": {
         parameters: {
             query?: never;
@@ -6670,6 +6687,74 @@ export interface paths {
          */
         post: operations["recoverAdminProcessingJob"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instance/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every instance limit with its effective value, source, default and safe range (instance admin)
+         * @description Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.
+         */
+        get: operations["listInstanceLimits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instance/limits/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Limit changes: who, when, old and new value, reason (instance admin)
+         * @description Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.
+         */
+        get: operations["listInstanceLimitHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instance/limits/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One instance limit (instance admin)
+         * @description Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.
+         */
+        get: operations["getInstanceLimit"];
+        /**
+         * Change an instance limit, or override it for one workspace (instance admin)
+         * @description Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.
+         */
+        put: operations["setInstanceLimit"];
+        post?: never;
+        /**
+         * Reset an instance limit to its environment value or default, or remove a workspace override (instance admin)
+         * @description Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.
+         */
+        delete: operations["resetInstanceLimit"];
         options?: never;
         head?: never;
         patch?: never;
@@ -14000,6 +14085,10 @@ export interface operations {
                             breakdown?: {
                                 [key: string]: unknown;
                             };
+                            /** @description Present when this server offers the agent trial: the workspace's trial credit in USD (budget_usd, spent_usd, remaining_usd, warning at 80%, exhausted), whether agents without a provider run on it (in_use), the workspace's own default provider and spend per day */
+                            trial?: {
+                                [key: string]: unknown;
+                            };
                         } & {
                             [key: string]: unknown;
                         };
@@ -19112,6 +19201,122 @@ export interface operations {
                         success: true;
                         data: {
                             object: {
+                                [key: string]: unknown;
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing, invalid or expired credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credential lacks the required permission or resource scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testObject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description limit (default 50, at most 500), offset, filter_column + filter_value (equality on a primary field), and each reference source's inputs as { "<alias>": { "<input>": value } } or "<alias>.<input>"
+                     * @default {}
+                     */
+                    inputs?: {
+                        [key: string]: unknown;
+                    };
+                    /** @description Test these sources instead of the stored ones (nothing is saved) */
+                    sources?: ({
+                        /** @enum {string} */
+                        source_type?: "table" | "reference";
+                        /** @enum {string} */
+                        sourceType?: "table" | "reference";
+                        table_id?: string | null;
+                        reference_id?: string | null;
+                        alias: string;
+                        is_primary?: boolean;
+                        join_type?: ("inner" | "left" | "right" | "full" | "cross") | null;
+                        join_on_local?: string | null;
+                        join_on_foreign?: string | null;
+                        join_to_alias?: string | null;
+                    } & {
+                        [key: string]: unknown;
+                    })[];
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        data: {
+                            ok: boolean;
+                            rows: {
+                                [key: string]: unknown;
+                            }[];
+                            count: number;
+                            truncated: boolean;
+                            warnings: string[];
+                            errors: ({
+                                alias: string;
+                                message: string;
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            sources: {
+                                [key: string]: unknown;
+                            }[];
+                            timing: {
+                                total_ms: number;
+                            } & {
                                 [key: string]: unknown;
                             };
                         } & {
@@ -76565,6 +76770,446 @@ export interface operations {
             };
             /** @description Rate limited */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listInstanceLimits: {
+        parameters: {
+            query?: {
+                /** @description Show values as they apply to this workspace (its overrides) */
+                workspace_id?: string;
+                /** @description Only this category */
+                category?: "uploads" | "imports" | "data_tables" | "reports" | "workflows" | "agents" | "api" | "documents" | "media" | "jobs" | "integrations" | "packages" | "realtime" | "platform";
+                /** @description Search keys, labels, descriptions and environment variable names */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        data: {
+                            limits: ({
+                                key: string;
+                                label: string;
+                                category: string;
+                                unit: string;
+                                value: number;
+                                source: string;
+                                locked: boolean;
+                                default: number;
+                                min: number;
+                                max: number;
+                                env: string;
+                                workspace_overridable: boolean;
+                                warnings: string[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            overrides: {
+                                [key: string]: unknown;
+                            }[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing, invalid or expired credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credential lacks the required permission or resource scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listInstanceLimitHistory: {
+        parameters: {
+            query?: {
+                /** @description Only this limit */
+                key?: string;
+                /** @description Only this workspace's overrides */
+                workspace_id?: string;
+                /** @description Entries (1-200, default 50) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        data: {
+                            history: {
+                                [key: string]: unknown;
+                            }[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing, invalid or expired credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credential lacks the required permission or resource scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getInstanceLimit: {
+        parameters: {
+            query?: {
+                /** @description As it applies to this workspace */
+                workspace_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Limit key, e.g. uploads.form_attachment_max_mb */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        data: {
+                            limit: {
+                                key: string;
+                                label: string;
+                                category: string;
+                                unit: string;
+                                value: number;
+                                source: string;
+                                locked: boolean;
+                                default: number;
+                                min: number;
+                                max: number;
+                                env: string;
+                                workspace_overridable: boolean;
+                                warnings: string[];
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing, invalid or expired credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credential lacks the required permission or resource scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setInstanceLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Limit key, e.g. uploads.form_attachment_max_mb */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The new value, in the limit's unit */
+                    value: number | string;
+                    /**
+                     * Format: uuid
+                     * @description Override for this workspace only (limits that allow it)
+                     */
+                    workspace_id?: string;
+                    /** @description Why (recorded in the instance admin audit trail) */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        data: {
+                            result: {
+                                key: string;
+                                /** @enum {string} */
+                                outcome: "ok" | "noop";
+                                /** @enum {string} */
+                                scope: "instance" | "workspace";
+                                workspace_id: string | null;
+                                old_value: number | null;
+                                new_value: number | null;
+                                limit: {
+                                    key: string;
+                                    label: string;
+                                    category: string;
+                                    unit: string;
+                                    value: number;
+                                    source: string;
+                                    locked: boolean;
+                                    default: number;
+                                    min: number;
+                                    max: number;
+                                    env: string;
+                                    workspace_overridable: boolean;
+                                    warnings: string[];
+                                } & {
+                                    [key: string]: unknown;
+                                };
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing, invalid or expired credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credential lacks the required permission or resource scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    resetInstanceLimit: {
+        parameters: {
+            query?: {
+                /** @description Remove this workspace's override instead of the instance value */
+                workspace_id?: string;
+                /** @description Why (recorded in the instance admin audit trail) */
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Limit key, e.g. uploads.form_attachment_max_mb */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        data: {
+                            result: {
+                                key: string;
+                                /** @enum {string} */
+                                outcome: "ok" | "noop";
+                                /** @enum {string} */
+                                scope: "instance" | "workspace";
+                                workspace_id: string | null;
+                                old_value: number | null;
+                                new_value: number | null;
+                                limit: {
+                                    key: string;
+                                    label: string;
+                                    category: string;
+                                    unit: string;
+                                    value: number;
+                                    source: string;
+                                    locked: boolean;
+                                    default: number;
+                                    min: number;
+                                    max: number;
+                                    env: string;
+                                    workspace_overridable: boolean;
+                                    warnings: string[];
+                                } & {
+                                    [key: string]: unknown;
+                                };
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing, invalid or expired credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credential lacks the required permission or resource scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -7,6 +7,7 @@ import { getConnectorDefinition } from '@/lib/connectors/registry'
 import { GITHUB_CONNECTOR_KEY } from '@/lib/github-sync/connection'
 import { logDestinationManifestRow } from '@/lib/services/log-destinations'
 import { isObjectBackedReference } from './normalize'
+import { isObjectQueryReference } from '@/lib/objects/model'
 import { scrubSecretsForExport, SECRET_PLACEHOLDER } from './scrub'
 import { selectWithTags } from '@/lib/services/tags-column'
 
@@ -178,7 +179,9 @@ export async function buildManifestExport(
         : { data: [] }
 
       payload.objects = (objects ?? []).map((objectRow: any) => {
-        const generatedReference = objectBackedReferences.find((reference: any) => String(reference?.request_config?.object_id ?? '') === String(objectRow.id))
+        // The object's own reference (not a CRUD / passthrough one "Generate references" added).
+        const ofObject = objectBackedReferences.filter((reference: any) => String(reference?.request_config?.object_id ?? '') === String(objectRow.id))
+        const generatedReference = ofObject.find((reference: any) => isObjectQueryReference(reference)) ?? ofObject[0]
         return {
           ...objectRow,
           sources: (objectSources ?? []).filter((source: any) => source.object_id === objectRow.id),

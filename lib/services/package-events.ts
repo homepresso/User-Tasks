@@ -17,6 +17,7 @@ import { scrubSecretsForExport } from '@/lib/portability/scrub'
 import { isUuid } from '@/lib/portability/plan'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, dbError, serviceRoleClient, type Page } from './_shared'
+import { ilikeOrFilter } from '@/lib/utils'
 
 export const PACKAGE_EVENT_ACTIONS = ['install', 'upgrade', 'reinstall', 'downgrade', 'reconfigure', 'uninstall'] as const
 export const PACKAGE_EVENT_STATUSES = ['succeeded', 'partial', 'failed'] as const
@@ -176,6 +177,24 @@ export interface PackageEventFilters {
   /** ISO date / timestamp bounds on created_at (until is inclusive of that day when a date). */
   since?: string | null
   until?: string | null
+  /** Words in the package name or slug, the summary, the error or a version (every word must match). */
+  q?: string | null
+  /** Time order: newest first (desc, the default) or oldest first (asc). */
+  order?: 'asc' | 'desc' | string | null
+}
+
+/** Columns the history search looks in. */
+export const PACKAGE_EVENT_SEARCH_COLUMNS = ['package_name', 'package_slug', 'summary', 'error', 'from_version', 'to_version'] as const
+
+/** The search words (at most 5, each at most 100 characters). */
+export function eventSearchWords(q: string | null | undefined): string[] {
+  return String(q ?? '').slice(0, 200).trim().split(/\s+/).filter(Boolean).slice(0, 5).map((w) => w.slice(0, 100))
+}
+
+export function eventOrder(order: string | null | undefined): 'asc' | 'desc' {
+  if (!order || order === 'desc') return 'desc'
+  if (order === 'asc') return 'asc'
+  throw ServiceError.validation(`Unknown order "${order}" (asc or desc)`)
 }
 
 function csvList(value: string | null | undefined, allowed: readonly string[], label: string): string[] {
@@ -237,7 +256,10 @@ async function buildQuery(ctx: ServiceContext, db: any, filters: PackageEventFil
   const until = parseBound(filters.until, true)
   if (since) query = query.gte('created_at', since)
   if (until) query = query[/^\d{4}-\d{2}-\d{2}$/.test(filters.until ?? '') ? 'lt' : 'lte']('created_at', until)
-  return { query: query.order('created_at', { ascending: false }).order('id', { ascending: false }) }
+  // Search: each word in one of the columns (one or() per word, all of them must match).
+  for (const word of eventSearchWords(filters.q)) query = query.or(ilikeOrFilter([...PACKAGE_EVENT_SEARCH_COLUMNS], word))
+  const ascending = eventOrder(filters.order) === 'asc'
+  return { query: query.order('created_at', { ascending }).order('id', { ascending }) }
 }
 
 export async function listPackageEvents(ctx: ServiceContext, filters: PackageEventFilters, page: Page) {

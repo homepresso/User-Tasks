@@ -49,7 +49,8 @@ import { canonicalJson, sha256Hex, type PackageRequirement, type RequirementFiel
 import { applyRequirementValues, nonSecretValues, requirementStatus, setAt, type RequirementState, type RequirementValues } from '@/lib/packages/requirements'
 import { assigneeWriter, checkPackageAssignees, stripAssigneeInfo, withAssigneeInfo, type AssigneeCheck } from './package-assignees'
 import { compareSemver, satisfiesRange } from '@/lib/packages/semver'
-import { LIBRARY_MAX, type LibraryFacts } from '@/lib/packages/library'
+import type { LibraryFacts } from '@/lib/packages/library'
+import { limitValue } from '@/lib/limits/state'
 import { GALLERY_CATEGORIES } from '@/lib/gallery/types'
 import officialGalleryIndex from '@/public/gallery/index.json'
 import { applyConfig, type ConfigApplyResult } from './config'
@@ -880,18 +881,23 @@ export async function listPackageInstalls(ctx: ServiceContext, page: Page) {
  * category, tags (gallery and the package authored here), a newer version
  * (gallery or authored here), whether all of its workflows are off, and the
  * names of its items. The list itself is filtered in the browser
- * (lib/packages/library.ts).
+ * (lib/packages/library.ts); `total` counts every install of the workspace,
+ * so a capped list can say how many are not shown.
  */
 export async function listPackageLibrary(ctx: ServiceContext) {
   requirePerm(ctx, 'packages.view')
   const db = await admin(ctx)
-  const { data, error } = await (db as any).from('package_installs').select(INSTALL_COLUMNS).eq('tenant_id', ctx.tenantId)
-    .order('installed_at', { ascending: false }).limit(LIBRARY_MAX + 1)
+  // Instance limit packages.library_max (default LIBRARY_MAX = 1000).
+  const libraryMax = limitValue('packages.library_max')
+  const { data, error, count } = await (db as any).from('package_installs').select(INSTALL_COLUMNS, { count: 'exact' }).eq('tenant_id', ctx.tenantId)
+    .order('installed_at', { ascending: false }).order('id').limit(libraryMax + 1)
   if (error) throw dbError(error)
   const rows = ((data ?? []) as any[])
-  const capped = rows.length > LIBRARY_MAX
-  const installs = rows.slice(0, LIBRARY_MAX)
-  if (!installs.length) return { installs: [], capped: false }
+  const capped = rows.length > libraryMax
+  const installs = rows.slice(0, libraryMax)
+  // Every install of the workspace (the page says how many are not listed when capped).
+  const total = typeof count === 'number' ? count : installs.length
+  if (!installs.length) return { installs: [], capped: false, total: 0 }
   const ids = installs.map((row) => String(row.id))
 
   // Items (names) and the installed workflows' on/off state.
@@ -931,6 +937,7 @@ export async function listPackageLibrary(ctx: ServiceContext) {
   }
   return {
     capped,
+    total,
     installs: installs.map((row) => {
       const install = presentInstall(row)
       const entry = gallery.get(String(row.package_uid))

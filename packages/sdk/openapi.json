@@ -13585,6 +13585,12 @@
                           "type": "object",
                           "properties": {},
                           "additionalProperties": {}
+                        },
+                        "trial": {
+                          "description": "Present when this server offers the agent trial: the workspace's trial credit in USD (budget_usd, spent_usd, remaining_usd, warning at 80%, exhausted), whether agents without a provider run on it (in_use), the workspace's own default provider and spend per day",
+                          "type": "object",
+                          "properties": {},
+                          "additionalProperties": {}
                         }
                       },
                       "required": [
@@ -23833,6 +23839,280 @@
         "x-usertasks-cli": {
           "resource": "objects",
           "verb": "delete",
+          "positional": [
+            "id"
+          ]
+        }
+      }
+    },
+    "/objects/{id}/test": {
+      "post": {
+        "operationId": "testObject",
+        "summary": "Run a composite object with sample inputs: joined rows, per-source row counts and timing, errors and warnings",
+        "tags": [
+          "Objects"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Resource id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "inputs": {
+                    "default": {},
+                    "description": "limit (default 50, at most 500), offset, filter_column + filter_value (equality on a primary field), and each reference source's inputs as { \"<alias>\": { \"<input>\": value } } or \"<alias>.<input>\"",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  "sources": {
+                    "description": "Test these sources instead of the stored ones (nothing is saved)",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "source_type": {
+                          "type": "string",
+                          "enum": [
+                            "table",
+                            "reference"
+                          ]
+                        },
+                        "sourceType": {
+                          "type": "string",
+                          "enum": [
+                            "table",
+                            "reference"
+                          ]
+                        },
+                        "table_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "reference_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "alias": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "is_primary": {
+                          "type": "boolean"
+                        },
+                        "join_type": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "inner",
+                                "left",
+                                "right",
+                                "full",
+                                "cross"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "join_on_local": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "join_on_foreign": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "join_to_alias": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "alias"
+                      ],
+                      "additionalProperties": {},
+                      "description": "One source; exactly one must be primary. camelCase keys (sourceType, tableId, …) are also accepted."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": {}
+                          }
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "errors": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "alias": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "alias",
+                              "message"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": {}
+                          }
+                        },
+                        "timing": {
+                          "type": "object",
+                          "properties": {
+                            "total_ms": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "total_ms"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "rows",
+                        "count",
+                        "truncated",
+                        "warnings",
+                        "errors",
+                        "sources",
+                        "timing"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Credential lacks the required permission or resource scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "integrations.test",
+        "x-usertasks-cli": {
+          "resource": "objects",
+          "verb": "test",
           "positional": [
             "id"
           ]
@@ -288138,6 +288418,986 @@
           "verb": "recover",
           "positional": [
             "id"
+          ]
+        }
+      }
+    },
+    "/instance/limits": {
+      "get": {
+        "operationId": "listInstanceLimits",
+        "summary": "Every instance limit with its effective value, source, default and safe range (instance admin)",
+        "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+        "tags": [
+          "Instance admin (cloud)"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "description": "Show values as they apply to this workspace (its overrides)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "Only this category",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "uploads",
+                "imports",
+                "data_tables",
+                "reports",
+                "workflows",
+                "agents",
+                "api",
+                "documents",
+                "media",
+                "jobs",
+                "integrations",
+                "packages",
+                "realtime",
+                "platform"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Search keys, labels, descriptions and environment variable names",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "limits": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "category": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              },
+                              "source": {
+                                "type": "string"
+                              },
+                              "locked": {
+                                "type": "boolean"
+                              },
+                              "default": {
+                                "type": "number"
+                              },
+                              "min": {
+                                "type": "number"
+                              },
+                              "max": {
+                                "type": "number"
+                              },
+                              "env": {
+                                "type": "string"
+                              },
+                              "workspace_overridable": {
+                                "type": "boolean"
+                              },
+                              "warnings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "label",
+                              "category",
+                              "unit",
+                              "value",
+                              "source",
+                              "locked",
+                              "default",
+                              "min",
+                              "max",
+                              "env",
+                              "workspace_overridable",
+                              "warnings"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "overrides": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": {}
+                          }
+                        }
+                      },
+                      "required": [
+                        "limits",
+                        "overrides"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Credential lacks the required permission or resource scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": null,
+        "x-usertasks-cli": {
+          "resource": "instance",
+          "verb": "limits",
+          "listKey": "limits"
+        }
+      }
+    },
+    "/instance/limits/history": {
+      "get": {
+        "operationId": "listInstanceLimitHistory",
+        "summary": "Limit changes: who, when, old and new value, reason (instance admin)",
+        "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+        "tags": [
+          "Instance admin (cloud)"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "description": "Only this limit",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "description": "Only this workspace's overrides",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Entries (1-200, default 50)",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "history": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": {}
+                          }
+                        }
+                      },
+                      "required": [
+                        "history"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Credential lacks the required permission or resource scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": null,
+        "x-usertasks-cli": {
+          "resource": "instance",
+          "verb": "limits-history",
+          "listKey": "history"
+        }
+      }
+    },
+    "/instance/limits/{key}": {
+      "get": {
+        "operationId": "getInstanceLimit",
+        "summary": "One instance limit (instance admin)",
+        "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+        "tags": [
+          "Instance admin (cloud)"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Limit key, e.g. uploads.form_attachment_max_mb",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "description": "As it applies to this workspace",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "limit": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "category": {
+                              "type": "string"
+                            },
+                            "unit": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "number"
+                            },
+                            "source": {
+                              "type": "string"
+                            },
+                            "locked": {
+                              "type": "boolean"
+                            },
+                            "default": {
+                              "type": "number"
+                            },
+                            "min": {
+                              "type": "number"
+                            },
+                            "max": {
+                              "type": "number"
+                            },
+                            "env": {
+                              "type": "string"
+                            },
+                            "workspace_overridable": {
+                              "type": "boolean"
+                            },
+                            "warnings": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "label",
+                            "category",
+                            "unit",
+                            "value",
+                            "source",
+                            "locked",
+                            "default",
+                            "min",
+                            "max",
+                            "env",
+                            "workspace_overridable",
+                            "warnings"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "limit"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Credential lacks the required permission or resource scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": null,
+        "x-usertasks-cli": {
+          "resource": "instance",
+          "verb": "limit",
+          "positional": [
+            "key"
+          ]
+        }
+      },
+      "put": {
+        "operationId": "setInstanceLimit",
+        "summary": "Change an instance limit, or override it for one workspace (instance admin)",
+        "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+        "tags": [
+          "Instance admin (cloud)"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Limit key, e.g. uploads.form_attachment_max_mb",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "maxLength": 40
+                      }
+                    ],
+                    "description": "The new value, in the limit's unit"
+                  },
+                  "workspace_id": {
+                    "description": "Override for this workspace only (limits that allow it)",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "description": "Why (recorded in the instance admin audit trail)",
+                    "type": "string",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "value"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "ok",
+                                "noop"
+                              ]
+                            },
+                            "scope": {
+                              "type": "string",
+                              "enum": [
+                                "instance",
+                                "workspace"
+                              ]
+                            },
+                            "workspace_id": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "old_value": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "new_value": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "limit": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "category": {
+                                  "type": "string"
+                                },
+                                "unit": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "number"
+                                },
+                                "source": {
+                                  "type": "string"
+                                },
+                                "locked": {
+                                  "type": "boolean"
+                                },
+                                "default": {
+                                  "type": "number"
+                                },
+                                "min": {
+                                  "type": "number"
+                                },
+                                "max": {
+                                  "type": "number"
+                                },
+                                "env": {
+                                  "type": "string"
+                                },
+                                "workspace_overridable": {
+                                  "type": "boolean"
+                                },
+                                "warnings": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "label",
+                                "category",
+                                "unit",
+                                "value",
+                                "source",
+                                "locked",
+                                "default",
+                                "min",
+                                "max",
+                                "env",
+                                "workspace_overridable",
+                                "warnings"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "outcome",
+                            "scope",
+                            "workspace_id",
+                            "old_value",
+                            "new_value",
+                            "limit"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Credential lacks the required permission or resource scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": null,
+        "x-usertasks-cli": {
+          "resource": "instance",
+          "verb": "limit-set",
+          "positional": [
+            "key"
+          ]
+        }
+      },
+      "delete": {
+        "operationId": "resetInstanceLimit",
+        "summary": "Reset an instance limit to its environment value or default, or remove a workspace override (instance admin)",
+        "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+        "tags": [
+          "Instance admin (cloud)"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Limit key, e.g. uploads.form_attachment_max_mb",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "description": "Remove this workspace's override instead of the instance value",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "description": "Why (recorded in the instance admin audit trail)",
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "ok",
+                                "noop"
+                              ]
+                            },
+                            "scope": {
+                              "type": "string",
+                              "enum": [
+                                "instance",
+                                "workspace"
+                              ]
+                            },
+                            "workspace_id": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "old_value": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "new_value": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "limit": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "category": {
+                                  "type": "string"
+                                },
+                                "unit": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "number"
+                                },
+                                "source": {
+                                  "type": "string"
+                                },
+                                "locked": {
+                                  "type": "boolean"
+                                },
+                                "default": {
+                                  "type": "number"
+                                },
+                                "min": {
+                                  "type": "number"
+                                },
+                                "max": {
+                                  "type": "number"
+                                },
+                                "env": {
+                                  "type": "string"
+                                },
+                                "workspace_overridable": {
+                                  "type": "boolean"
+                                },
+                                "warnings": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "label",
+                                "category",
+                                "unit",
+                                "value",
+                                "source",
+                                "locked",
+                                "default",
+                                "min",
+                                "max",
+                                "env",
+                                "workspace_overridable",
+                                "warnings"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "outcome",
+                            "scope",
+                            "workspace_id",
+                            "old_value",
+                            "new_value",
+                            "limit"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Credential lacks the required permission or resource scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": null,
+        "x-usertasks-cli": {
+          "resource": "instance",
+          "verb": "limit-reset",
+          "positional": [
+            "key"
           ]
         }
       }

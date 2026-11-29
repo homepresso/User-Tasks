@@ -4735,6 +4735,40 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "destructive": true
   },
   {
+    "operationId": "testObject",
+    "method": "POST",
+    "path": "/objects/{id}/test",
+    "resource": "objects",
+    "verb": "test",
+    "summary": "Run a composite object with sample inputs: joined rows, per-source row counts and timing, errors and warnings",
+    "permission": "integrations.test",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "inputs",
+          "type": "object",
+          "required": false,
+          "description": "limit (default 50, at most 500), offset, filter_column + filter_value (equality on a primary field), and each reference source's inputs as { \"<alias>\": { \"<input>\": value } } or \"<alias>.<input>\""
+        },
+        {
+          "name": "sources",
+          "type": "array",
+          "required": false,
+          "description": "Test these sources instead of the stored ones (nothing is saved)"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
     "operationId": "getConnectorCatalog",
     "method": "GET",
     "path": "/connectors/catalog",
@@ -15228,6 +15262,192 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "paginated": false,
     "envelope": true,
     "destructive": false
+  },
+  {
+    "operationId": "listInstanceLimits",
+    "method": "GET",
+    "path": "/instance/limits",
+    "resource": "instance",
+    "verb": "limits",
+    "summary": "Every instance limit with its effective value, source, default and safe range (instance admin)",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "workspace_id",
+        "flag": "workspace-id",
+        "description": "Show values as they apply to this workspace (its overrides)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "category",
+        "flag": "category",
+        "description": "Only this category",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "uploads",
+          "imports",
+          "data_tables",
+          "reports",
+          "workflows",
+          "agents",
+          "api",
+          "documents",
+          "media",
+          "jobs",
+          "integrations",
+          "packages",
+          "realtime",
+          "platform"
+        ]
+      },
+      {
+        "name": "q",
+        "flag": "q",
+        "description": "Search keys, labels, descriptions and environment variable names",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "listKey": "limits",
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "listInstanceLimitHistory",
+    "method": "GET",
+    "path": "/instance/limits/history",
+    "resource": "instance",
+    "verb": "limits-history",
+    "summary": "Limit changes: who, when, old and new value, reason (instance admin)",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "key",
+        "flag": "key",
+        "description": "Only this limit",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "workspace_id",
+        "flag": "workspace-id",
+        "description": "Only this workspace's overrides",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "listKey": "history",
+    "paginated": false,
+    "cursor": true,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "getInstanceLimit",
+    "method": "GET",
+    "path": "/instance/limits/{key}",
+    "resource": "instance",
+    "verb": "limit",
+    "summary": "One instance limit (instance admin)",
+    "permission": null,
+    "positional": [
+      "key"
+    ],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "workspace_id",
+        "flag": "workspace-id",
+        "description": "As it applies to this workspace",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "setInstanceLimit",
+    "method": "PUT",
+    "path": "/instance/limits/{key}",
+    "resource": "instance",
+    "verb": "limit-set",
+    "summary": "Change an instance limit, or override it for one workspace (instance admin)",
+    "permission": null,
+    "positional": [
+      "key"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "value",
+          "required": true,
+          "description": "The new value, in the limit's unit"
+        },
+        {
+          "name": "workspace_id",
+          "type": "string",
+          "required": false,
+          "description": "Override for this workspace only (limits that allow it)"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "required": false,
+          "description": "Why (recorded in the instance admin audit trail)"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "resetInstanceLimit",
+    "method": "DELETE",
+    "path": "/instance/limits/{key}",
+    "resource": "instance",
+    "verb": "limit-reset",
+    "summary": "Reset an instance limit to its environment value or default, or remove a workspace override (instance admin)",
+    "permission": null,
+    "positional": [
+      "key"
+    ],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "workspace_id",
+        "flag": "workspace-id",
+        "description": "Remove this workspace's override instead of the instance value",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "reason",
+        "flag": "reason",
+        "description": "Why (recorded in the instance admin audit trail)",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
   },
   {
     "operationId": "getInstanceOverview",

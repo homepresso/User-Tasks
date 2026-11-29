@@ -23,7 +23,7 @@ import type { ReportFilter } from '@/lib/report-sources'
 import { isPlainObject } from '@/lib/utils/guards'
 
 export const MAX_REPORT_CHARTS = 8
-/** Rows a chart aggregates at most (newest first); a larger result is flagged `truncated`. */
+/** Default rows a chart aggregates at most (newest first; instance limit reports.chart_row_cap); a larger result is flagged `truncated`. */
 export const REPORT_CHART_ROW_CAP = 10_000
 export const MAX_CHART_CATEGORIES = 50
 

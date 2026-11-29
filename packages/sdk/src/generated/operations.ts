@@ -890,6 +890,12 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "envelope": true
   },
   {
+    "operationId": "testObject",
+    "method": "POST",
+    "path": "/objects/{id}/test",
+    "envelope": true
+  },
+  {
     "operationId": "getConnectorCatalog",
     "method": "GET",
     "path": "/connectors/catalog",
@@ -2978,6 +2984,38 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "recoverAdminProcessingJob",
     "method": "POST",
     "path": "/admin/processing/jobs/{id}/recover",
+    "envelope": true
+  },
+  {
+    "operationId": "listInstanceLimits",
+    "method": "GET",
+    "path": "/instance/limits",
+    "envelope": true,
+    "listKey": "limits"
+  },
+  {
+    "operationId": "listInstanceLimitHistory",
+    "method": "GET",
+    "path": "/instance/limits/history",
+    "envelope": true,
+    "listKey": "history"
+  },
+  {
+    "operationId": "getInstanceLimit",
+    "method": "GET",
+    "path": "/instance/limits/{key}",
+    "envelope": true
+  },
+  {
+    "operationId": "setInstanceLimit",
+    "method": "PUT",
+    "path": "/instance/limits/{key}",
+    "envelope": true
+  },
+  {
+    "operationId": "resetInstanceLimit",
+    "method": "DELETE",
+    "path": "/instance/limits/{key}",
     "envelope": true
   },
   {

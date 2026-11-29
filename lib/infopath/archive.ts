@@ -15,18 +15,13 @@
 import { createHash } from 'node:crypto'
 import { CabError, isCab, readCab } from './cab'
 import { isZip, openZip, ZipLimitError } from '@/lib/documents/zip'
+import { limitValue } from '@/lib/limits/state'
 
 const MB = 1024 * 1024
 
-function envMb(name: string, fallback: number, max: number): number {
-  const raw = typeof process !== 'undefined' ? process.env?.[name] : undefined
-  const n = raw ? Number(raw) : NaN
-  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback
-}
-
 export const INFOPATH_LIMITS = {
   /** Largest upload (INFOPATH_MAX_MB, default 20 MB). Hosted (serverless) uploads are capped lower by the request body limit: see INFOPATH_UPLOAD_MAX_BYTES. */
-  get maxInputBytes() { return envMb('INFOPATH_MAX_MB', 20, 100) * MB },
+  get maxInputBytes() { return limitValue('imports.infopath_max_mb') * MB },
   maxFiles: 1000,
   maxFileBytes: 32 * MB,
   maxTotalBytes: 96 * MB,

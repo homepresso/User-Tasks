@@ -375,10 +375,10 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     object_id: z.string().describe('Object ID'),
   }, async (args) => run(async () => objects.getObject(readCtx(), args.object_id)))
 
-  server.tool('objects_create', 'Create a composite object that joins multiple data tables and/or existing references. The first source must be primary; later sources can join to the primary or another alias using join_type, join_on_local, join_on_foreign, and join_to_alias. The object also auto-creates a base callable reference under the internal __objects__ integration.', {
+  server.tool('objects_create', 'Create a composite object that joins multiple data tables and/or existing references. Exactly one source is primary; every other source joins to a source above it: joinOnLocal is a field of the joined source, joinOnForeign a field of joinToAlias (joinType left, inner, right, full or cross). Data table fields are column keys plus id and created_at. The object also creates its own callable reference ("Object: <name>", under the internal __objects__ integration) that returns { rows, count, first }; run objects_test to check the joins.', {
     name: z.string().describe('Object name'),
     description: z.string().optional().describe('Object description'),
-    sources: z.string().describe('JSON string array of object sources. Example: [{"sourceType":"table","tableId":"tbl_1","alias":"orders","isPrimary":true},{"sourceType":"table","tableId":"tbl_2","alias":"customers","isPrimary":false,"joinType":"left","joinOnLocal":"customer_id","joinOnForeign":"id","joinToAlias":"orders"}]'),
+    sources: z.string().describe('JSON string array of object sources. Example: [{"sourceType":"table","tableId":"tbl_1","alias":"orders","isPrimary":true},{"sourceType":"table","tableId":"tbl_2","alias":"customers","isPrimary":false,"joinType":"left","joinOnLocal":"customer_id","joinOnForeign":"customer_id","joinToAlias":"orders"}]'),
   }, async (args) => {
     const sourcesArg = parseJsonArg<unknown[]>(args.sources, 'sources')
     if (!sourcesArg.ok) return mcpErr('sources must be a valid JSON string array')
@@ -405,6 +405,20 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
       const { changed, ...object } = await objects.updateObject(writeCtx(), args.object_id, { name: args.name, description: args.description, sources })
       return { updated: changed, object }
     })
+  })
+
+  server.tool('objects_test', 'Run a composite object with sample inputs and return the joined rows (nested by source alias), each source\'s row count, timing and error, and warnings when a limit cut rows. Pass sources to test an edited source list without saving it. Reference sources make real (read-only) calls.', {
+    object_id: z.string().describe('Object ID'),
+    inputs: z.record(z.string(), z.any()).optional().describe('limit (default 50, max 500), offset, filter_column + filter_value (equality on a primary field), reference source inputs as {"<alias>": {"<input>": value}}'),
+    sources: z.union([z.string(), z.array(z.record(z.string(), z.any()))]).optional().describe('Optional replacement sources to test (JSON string array or array); nothing is saved'),
+  }, async (args) => {
+    let sources: unknown
+    if (typeof args.sources === 'string') {
+      const parsed = parseJsonArg<unknown[]>(args.sources, 'sources')
+      if (!parsed.ok) return mcpErr('sources must be a valid JSON string array')
+      sources = parsed.value
+    } else sources = args.sources
+    return run(async () => objects.testObject(writeCtx(), args.object_id, { inputs: args.inputs ?? {}, ...(sources !== undefined ? { sources } : {}) }))
   })
 
   server.tool('objects_delete', 'Delete a composite object, its join sources, and any auto-generated references tied to the object.', {

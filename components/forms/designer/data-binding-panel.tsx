@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Ban, Check, Database, ExternalLink, Info, Link2, Lock, Plus, Unlink } from 'lucide-react'
 import { SearchInput } from '@/components/ui/input'
+import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import { serverRead } from '@/lib/server-read'
 import type { DesignerField, DesignerState } from '@/lib/forms/designer-state'
 import { bindingCapabilities, type DataBindingKind, type FormDataBinding } from '@/lib/forms/data-binding'
@@ -274,10 +275,9 @@ export function DataBindingSettings({ state, source, readOnly, onChange }: {
         <div className="space-y-2">
           <div>
             <label htmlFor="data-binding-table" className="mb-0.5 block text-2xs font-semibold text-fg-muted">Data table</label>
-            <select id="data-binding-table" className={inputClass} value={binding?.kind === 'table' ? binding.source_id : ''} disabled={readOnly || tablesLoading} onChange={(e) => chooseTable(e.target.value)}>
-              <option value="">{tablesLoading ? 'Loading…' : 'Choose a table…'}</option>
-              {tables.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
+            <AutocompleteSelect id="data-binding-table" className="w-full" value={binding?.kind === 'table' ? binding.source_id : ''} disabled={readOnly || tablesLoading}
+              onChange={(v) => chooseTable(v)} placeholder={tablesLoading ? 'Loading…' : 'Search tables…'} emptyLabel="No tables match"
+              options={tables.map((t: any) => ({ value: String(t.id), label: String(t.name) }))} />
           </div>
           {binding?.kind === 'table' && (<>
             <div>
@@ -305,10 +305,9 @@ export function DataBindingSettings({ state, source, readOnly, onChange }: {
         <div className="space-y-2">
           <div>
             <label htmlFor="data-binding-reference" className="mb-0.5 block text-2xs font-semibold text-fg-muted">API reference</label>
-            <select id="data-binding-reference" className={inputClass} value={binding?.kind === 'reference' ? binding.source_id : ''} disabled={readOnly || refsLoading} onChange={(e) => chooseReference(e.target.value)}>
-              <option value="">{refsLoading ? 'Loading…' : 'Choose a reference…'}</option>
-              {(refs?.rows ?? []).map((r) => <option key={r.id} value={String(r.id)}>{String(r.name)}{r.integration?.name ? ` · ${r.integration.name}` : ''}</option>)}
-            </select>
+            <AutocompleteSelect id="data-binding-reference" className="w-full" value={binding?.kind === 'reference' ? binding.source_id : ''} disabled={readOnly || refsLoading}
+              onChange={(v) => chooseReference(v)} placeholder={refsLoading ? 'Loading…' : 'Search references…'} emptyLabel="No references match"
+              options={(refs?.rows ?? []).map((r) => ({ value: String(r.id), label: String(r.name), hint: r.integration?.name ? String(r.integration.name) : undefined }))} />
             {refs?.error && <p className="mt-0.5 text-2xs text-danger">{refs.error}</p>}
           </div>
           {binding?.kind === 'reference' && refInputs.length > 0 && (
@@ -362,11 +361,14 @@ export function BoundToProperty({ field, source, mapping, busy, readOnly, onBind
         <p className="text-xs">{currentField ? `${currentField.label} (${currentField.typeLabel})` : current ?? 'Not bound'}{locked ? ' · managed by the connection' : ''}</p>
       ) : (
         <div className="flex items-center gap-1">
-          <select id={id} className={inputClass} value={current ?? ''} disabled={busy} onChange={(e) => onBind(e.target.value || null)}>
-            <option value="">Not bound</option>
-            {current && !compatible.some((f) => f.key === current) && <option value={current}>{currentField?.label ?? current} (doesn&apos;t fit a {TASK_FIELD_TYPE_LABELS[field.type as TaskFieldType] ?? field.type} field)</option>}
-            {compatible.map((f) => <option key={f.key} value={f.key}>{f.label} ({f.typeLabel})</option>)}
-          </select>
+          <AutocompleteSelect id={id} className="min-w-0 flex-1" value={current ?? ''} disabled={busy} clearable
+            onChange={(v) => onBind(v || null)} placeholder="Not bound · search fields…" emptyLabel="No matching fields"
+            options={[
+              ...(current && !compatible.some((f) => f.key === current)
+                ? [{ value: current, label: currentField?.label ?? current, hint: `doesn't fit a ${TASK_FIELD_TYPE_LABELS[field.type as TaskFieldType] ?? field.type} field` }]
+                : []),
+              ...compatible.map((f) => ({ value: f.key, label: f.label, hint: f.typeLabel })),
+            ]} />
           {current && <button type="button" className="shrink-0 rounded p-1 text-fg-muted hover:text-fg" aria-label="Clear the binding" title="Clear the binding" disabled={busy} onClick={() => onBind(null)}><Unlink size={12} /></button>}
         </div>
       )}

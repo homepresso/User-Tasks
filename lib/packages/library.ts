@@ -19,6 +19,7 @@
  */
 
 import { compareSemver } from './semver'
+import { pageOf } from './list-paging'
 
 export const LIBRARY_MAX = 1000
 export const LIBRARY_PAGE_SIZES = [25, 50, 100] as const
@@ -237,7 +238,6 @@ export function libraryFacets(rows: LibraryRow[]): LibraryFacets {
 /** Filter, sort and cut one page (the page is clamped to the last one). */
 export function queryLibrary<R extends LibraryRow>(rows: R[], f: LibraryFilters): { rows: R[]; total: number; page: number } {
   const matched = rows.filter((row) => matchesLibrary(row, f)).sort((a, b) => compareLibrary(a, b, f.sort, f.dir))
-  const pages = Math.max(1, Math.ceil(matched.length / f.pageSize))
-  const page = Math.min(Math.max(1, f.page), pages)
-  return { rows: matched.slice((page - 1) * f.pageSize, page * f.pageSize), total: matched.length, page }
+  const { rows: pageRows, total, page } = pageOf(matched, f.page, f.pageSize)
+  return { rows: pageRows, total, page }
 }

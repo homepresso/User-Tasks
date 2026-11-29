@@ -464,6 +464,8 @@ Copy \`.env.example\` to \`.env.local\` (for \`npm run dev\` / \`npm start\`) or
 | \`USER_JOB_RESULT_TTL_HOURS\` | 168 | How long finished background jobs and their files are kept |
 | \`USER_JOB_INLINE_WAIT_MS\` | 1500 | How long a click waits for a quick background job before handing it to the background (0 = always in the background) |
 | \`NODE_EXTRA_CA_CERTS\` | — | Trust a private CA for integrations, connectors and log destinations |
+
+These and every other operational limit (upload sizes, import rows, grid caps, workflow and agent limits) can also be changed without a redeploy: see [Limits](/docs/self-hosting/limits).
 `,
   },
   {
@@ -488,6 +490,61 @@ Copy \`.env.example\` to \`.env.local\` (for \`npm run dev\` / \`npm start\`) or
     description: 'Settings → Query: report metrics from flat rollup tables (kept current in the same transaction as each change) or real-time queries, per service, app and widget; cache TTLs; permissions, accuracy (exact counts, percentiles within 9.1%), backfill, reconcile, the report-rollups job and usertasks-admin rollups.',
     body: `
 ::include docs/query-settings.md
+`,
+  },
+  {
+    slug: 'self-hosting/limits',
+    title: 'Limits',
+    description: 'Every operational limit — upload sizes, spreadsheet rows and cells, data table caps, report, workflow, agent and API limits — with its default, safe range and environment variable; change them in Settings → Limits, with usertasks-admin limits or the API, per instance or per workspace, without a redeploy.',
+    body: `
+UserTasks bounds the work one request, job or workspace can do: the largest upload, the rows and cells of an imported spreadsheet, how long a data table query may run, how many steps a workflow run may take, how many agent runs a person may start a minute. Every one of those limits is listed below with its default, its **safe range** and the environment variable that sets it. Instance administrators can change them **without a redeploy**:
+
+- **Settings → Limits** (instance administrators: \`INSTANCE_ADMIN_EMAILS\` or \`usertasks-admin instance-admins add\`): search, see where each value comes from, change it, reset it to the default, override it for one workspace, and see who changed what.
+- **\`usertasks-admin limits list | get | set | reset\`** on the server, for scripts and air-gapped installs.
+- **\`/api/v1/instance/limits\`** (\`usertasks instance limits\`, \`limit\`, \`limit-set\`, \`limit-reset\`, \`limits-history\`) with an instance administrator's own API key or sign-in.
+
+A change reaches every server within about 30 seconds (at once with a shared cache store: \`CACHE_PROVIDER=postgres\` or \`redis\`). Until something is changed every limit keeps exactly the value it had before limits were configurable.
+
+## Which value applies
+
+| Order | Source | Set with |
+|---|---|---|
+| 1 | **Pinned** environment value | \`LIMITS_PINNED=key1,key2\` (or \`*\`): those limits use their environment variable (or the default) and are locked in the UI, the CLI and the API |
+| 2 | **Workspace override** | Settings → Limits with a workspace picked, \`usertasks-admin limits set <key> <value> --tenant <workspace id>\`, or the API's \`workspace_id\` — only for limits marked *per workspace* |
+| 3 | **Instance setting** | Settings → Limits, \`usertasks-admin limits set <key> <value>\`, \`PUT /api/v1/instance/limits/{key}\` (stored as the \`limits.<key>\` instance setting) |
+| 4 | **Environment variable** | The variable in the table (existing variables such as \`FORM_ATTACHMENT_MAX_MB\` keep working; the others are \`LIMIT_<KEY>\`) |
+| 5 | **Default** | — |
+
+Every value is clamped into the safe range. The range's ceiling is a hard limit for memory, the deployment platform or the database (the table says why); Settings → Limits warns when a value is near it, and when it is above what the platform allows (on Vercel, request bodies stop at about 4.5 MB and functions at their time limit, whatever a limit says). An environment value below the minimum is clamped up, except zero or negative values where they are not allowed, which are ignored (the default applies).
+
+**Who can change limits.** Instance administrators only. No workspace role — not even a workspace owner — can read or change them, so a workspace cannot raise its own limits; an instance administrator can give one workspace more (or less) with an override.
+
+**Audit.** Every change, no-op and refused change is recorded in the instance admin audit trail (\`/api/v1/instance/audit\`, action \`limits.*\`) with who, when, the old and the new value and the reason; a workspace override is also recorded in that workspace's own audit log as "UserTasks support (on behalf)". The admin CLI records its changes as \`cli:<actor>\`. Changes are refused until the audit table exists (migration \`20270129090000_instance_admin.sql\`); workspace overrides need \`20270205110000_instance_limits.sql\`.
+
+## Examples
+
+\`\`\`bash
+usertasks-admin limits list --category uploads
+usertasks-admin limits get imports.max_rows
+usertasks-admin limits set uploads.form_attachment_max_mb 40 --reason "Engineering drawings"
+usertasks-admin limits set imports.max_rows 200000 --tenant 7c9e6679-7425-40de-944b-e07fc1f90ae7
+usertasks-admin limits reset uploads.form_attachment_max_mb
+\`\`\`
+
+Pin a value so nobody can change it from the UI:
+
+\`\`\`bash
+FORM_ATTACHMENT_MAX_MB=10
+LIMITS_PINNED=uploads.form_attachment_max_mb
+\`\`\`
+
+## Not configurable here
+
+Some limits are deliberately not in the registry: security controls (sign-in lockouts and session lengths are sign-in settings; ReDoS, zip-bomb and SSRF guards inside parsers; the bcrypt password length), limits enforced by database constraints or functions (listed as *fixed* below, with how to change them), limits imposed by outside services (email provider message sizes, log destination batch sizes, model context windows) and interface constants.
+
+## Reference
+
+::instance-limits
 `,
   },
   {

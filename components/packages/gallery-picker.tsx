@@ -7,7 +7,10 @@
  * fetched and downloaded through this instance's server
  * (/api/internal/gallery/*), so the browser only talks to its own origin.
  * The chosen .utpkg goes to the import wizard, which verifies it like any
- * other file.
+ * other file. Search, category, source, native-only and sort narrow the
+ * list; it shows GALLERY_STEP entries at a time with "Show more" and the
+ * count, and starts again from the first step when any of them changes
+ * (lib/packages/list-paging showMoreWindow).
  */
 
 import { useMemo, useState } from 'react'
@@ -28,6 +31,10 @@ import { browse, BROWSE_SORTS, DEFAULT_BROWSE_STATE, indexEntryToBrowseItem, isN
 import { appCardFrame, CardBody } from '@/components/gallery/gallery-card'
 import { categoryIcon } from '@/components/gallery/gallery-icons'
 import { Modal } from './requirements-form'
+import { showMore, showMoreWindow, type ShowMoreState } from '@/lib/packages/list-paging'
+
+/** Entries per step of "Show more" (two columns of 12). */
+export const GALLERY_STEP = 24
 
 /** The public gallery pages live on usertasks.com (self-hosted instances serve the files, not the marketing pages). */
 const SITE = 'https://usertasks.com'
@@ -75,6 +82,7 @@ export function GalleryPicker({ open, onOpenChange, onPick, installedUids, initi
   const [nativeOnly, setNativeOnly] = useState(false)
   const [sort, setSort] = useState<BrowseSort>('featured')
   const [loading, setLoading] = useState<string | null>(null)
+  const [windowState, setWindowState] = useState<ShowMoreState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const index = useQuery({
     queryKey: ['package-gallery-index'],
@@ -109,6 +117,10 @@ export function GalleryPicker({ open, onOpenChange, onPick, installedUids, initi
     native: nativeOnly,
     sort,
   }).map((item) => ({ item, entry: entries.byKey.get(item.key)! })), [entries, query, category, source, nativeOnly, tab, sort])
+  // The window starts again whenever what is listed changes (tab, search, filters, sort).
+  const windowKey = JSON.stringify([tab, query.trim(), tab === 'packages' ? category : 'all', source, nativeOnly, sort])
+  const { shown, remaining } = showMoreWindow(windowState, windowKey, GALLERY_STEP, packages.length)
+  const visible = packages.slice(0, shown)
 
   const pick = async (entry: GalleryIndexEntry) => {
     setError(null)
@@ -175,10 +187,12 @@ export function GalleryPicker({ open, onOpenChange, onPick, installedUids, initi
         {index.error && <InlineNotice tone="error" message={(index.error as Error).message} />}
         {error && <InlineNotice tone="error" message={error} />}
         {index.data && packages.length > 0 && (
-          <p className="num text-xs text-fg-muted" aria-live="polite" data-testid="gallery-count">{packages.length} {packages.length === 1 ? 'result' : 'results'}</p>
+          <p className="num text-xs text-fg-muted" aria-live="polite" data-testid="gallery-count">
+            {remaining > 0 ? `Showing ${shown} of ${packages.length} results` : `${packages.length} ${packages.length === 1 ? 'result' : 'results'}`}
+          </p>
         )}
         <ul className="grid gap-3 sm:grid-cols-2">
-          {packages.map(({ item, entry: p }, index) => {
+          {visible.map(({ item, entry: p }, index) => {
             const origin = p.source ?? 'official'
             const installed = installedUids.has(p.id)
             const Icon = categoryIcon(p.category)
@@ -220,6 +234,13 @@ export function GalleryPicker({ open, onOpenChange, onPick, installedUids, initi
             )
           })}
         </ul>
+        {remaining > 0 && (
+          <div className="flex justify-center">
+            <Button variant="secondary" size="sm" onClick={() => setWindowState(showMore(windowState, windowKey, GALLERY_STEP))} data-testid="gallery-show-more">
+              Show {Math.min(GALLERY_STEP, remaining)} more <span className="num text-fg-muted">({remaining} left)</span>
+            </Button>
+          </div>
+        )}
         {index.data && !packages.length && (
           <EmptyState size="sm" variant={query || category !== 'all' || source !== 'all' || nativeOnly ? 'no-results' : 'first-run'}
             title={tab === 'controls' && !controlCount ? 'This instance ships no form controls in its gallery yet' : tab === 'actions' && !actionCount ? 'This instance ships no workflow actions in its gallery yet' : 'No package matches'} />

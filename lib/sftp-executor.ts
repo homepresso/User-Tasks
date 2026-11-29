@@ -20,6 +20,7 @@ import { lookup } from 'node:dns/promises'
 import net from 'node:net'
 import { posix } from 'node:path'
 import { assertSafeEgressHost, assertSafeEgressUrl } from './egress-guard'
+import { limitValue } from '@/lib/limits/state'
 
 export interface SftpReferenceResult {
   status: number
@@ -34,8 +35,7 @@ const MAX_LIST_ENTRIES = 1000
 const DEFAULT_TIMEOUT_MS = 60_000
 
 export function maxSftpBytes(): number {
-  const env = Number(process.env.SFTP_MAX_BYTES)
-  return Number.isFinite(env) && env > 0 ? Math.floor(env) : 25 * 1024 * 1024
+  return limitValue('workflows.sftp_max_bytes')
 }
 
 export class SftpError extends Error {

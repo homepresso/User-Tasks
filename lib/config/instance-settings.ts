@@ -10,6 +10,7 @@ import { KMS_SECRET_OPTIONS } from '@/lib/providers/kms/options'
 import { isSecretRef } from './secret-refs'
 import { pinIdpInitiatedDefaults } from '@/lib/providers/auth/sso/idp-initiated'
 import { validateHousekeepingSetting } from './housekeeping'
+import { validateLimitSetting } from '@/lib/limits/resolve'
 import { validateEgressSetting } from '@/lib/egress-policy'
 import { validateEmbedSetting } from '@/lib/embedding'
 import { INSTANCE_QUERY_SETTING, querySettingsSchema } from '@/lib/reports/data-source'
@@ -138,6 +139,7 @@ function validate(key: string, value: unknown): void {
   }
   try {
     validateHousekeepingSetting(key, value)
+    validateLimitSetting(key, value)
     validateEgressSetting(key, value)
     validateEmbedSetting(key, value)
   } catch (e) {

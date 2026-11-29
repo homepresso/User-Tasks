@@ -3,12 +3,15 @@
 /**
  * Package history: the timeline of every install, upgrade, reinstall,
  * downgrade, reconfigure (Complete setup) and uninstall in this workspace,
- * failed attempts included. Filters (package, action, status, user, dates),
- * a detail sheet with the plan / diff that was applied, and CSV export.
- * Reads lib/services/package-events through the packages server actions.
+ * failed attempts included. Search (package, summary, error, version),
+ * filters (package, action, status, user, dates), newest or oldest first
+ * (the toolbar's sort or the When header), server paging with a page size
+ * remembered per user, a detail sheet with the plan / diff that was applied,
+ * and CSV export of the same list. Reads lib/services/package-events through
+ * the packages server actions.
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, History } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -16,7 +19,7 @@ import { formatAbsolute, formatDateTime, formatRelative } from '@/lib/format/dat
 import { Button } from '@/components/ui/button'
 import { Badge, StatusPill as UiStatusPill, Tag, type Tone } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { Input, SearchInput } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -24,16 +27,24 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Pagination } from '@/components/ui/list-controls'
 import { Table, THead, TBody, TR, TH, TD, Truncate } from '@/components/ui/table'
 import { InlineNotice } from '@/components/ui/inline-notice'
+import { SortableTH } from '@/components/tasks/sortable-header'
 import { getPackageEventAction, listPackageEventsAction } from '@/app/actions/packages'
 import { useJobs } from '@/components/jobs/jobs-provider'
+import { usePersistedChoice } from '@/hooks/use-list-sort'
 import { friendlyReason } from './uninstall-dialog'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- stored plans are free-form JSON */
 
 type EventRow = Extract<Awaited<ReturnType<typeof listPackageEventsAction>>, { ok: true }>['data']['events'][number]
-export interface HistoryFilters { package?: string; action?: string; status?: string; actor?: string; since?: string; until?: string }
+export interface HistoryFilters { package?: string; action?: string; status?: string; actor?: string; since?: string; until?: string; q?: string; order?: 'asc' | 'desc' }
 
-const PAGE = 50
+export const HISTORY_PAGE_SIZES = [25, 50, 100] as const
+const PAGE_SIZE_CHOICES = HISTORY_PAGE_SIZES.map(String) as readonly string[]
+const HISTORY_ORDERS = [{ value: 'desc', label: 'Newest first' }, { value: 'asc', label: 'Oldest first' }]
+/** Filters that narrow the list (the order does not). */
+export function historyFiltered(filters: HistoryFilters): boolean {
+  return Object.entries(filters).some(([key, value]) => key !== 'order' && Boolean(value))
+}
 
 export const ACTION_LABEL: Record<string, string> = {
   install: 'Installed', upgrade: 'Upgraded', reinstall: 'Reinstalled', downgrade: 'Downgraded', reconfigure: 'Reconfigured', uninstall: 'Uninstalled',
@@ -95,16 +106,33 @@ export function PackageHistory({ filters, onFiltersChange, packages }: {
   packages: Array<{ value: string; label: string }>
 }) {
   const [page, setPage] = useState(0)
+  const [sizeChoice, setSizeChoice] = usePersistedChoice('packages-history-page-size', PAGE_SIZE_CHOICES, '50')
+  const pageSize = Number(sizeChoice)
   const [openId, setOpenId] = useState<string | null>(null)
   const jobs = useJobs()
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const clean = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, v]) => v)) as HistoryFilters, [filters])
   const events = useQuery({
-    queryKey: ['package-events', clean, page],
-    queryFn: async () => { const r = await listPackageEventsAction(clean, { limit: PAGE, offset: page * PAGE }); if (!r.ok) throw new Error(r.error); return r.data },
+    queryKey: ['package-events', clean, page, pageSize],
+    queryFn: async () => { const r = await listPackageEventsAction(clean, { limit: pageSize, offset: page * pageSize }); if (!r.ok) throw new Error(r.error); return r.data },
+    placeholderData: (previous) => previous,
   })
   const set = (patch: HistoryFilters) => { setPage(0); onFiltersChange({ ...filters, ...patch }) }
+  const order = filters.order ?? 'desc'
+  // Search as you type (debounced); a cleared filter (Clear filters, another package's History) resets the box.
+  const [search, setSearch] = useState(filters.q ?? '')
+  const [syncedQ, setSyncedQ] = useState(filters.q ?? '')
+  if ((filters.q ?? '') !== syncedQ) {
+    setSyncedQ(filters.q ?? '')
+    if ((filters.q ?? '') !== search.trim()) setSearch(filters.q ?? '')
+  }
+  useEffect(() => {
+    const q = search.trim()
+    if (q === (filters.q ?? '')) return
+    const timer = setTimeout(() => { setPage(0); onFiltersChange({ ...filters, q: q || undefined }) }, 300)
+    return () => clearTimeout(timer)
+  }, [search, filters, onFiltersChange])
   const seen = new Map<string, string>(packages.map((p) => [p.value, p.label]))
   for (const e of events.data?.events ?? []) if (e.package_uid && !seen.has(e.package_uid)) seen.set(e.package_uid, e.package_name)
   const exportCsv = async () => {
@@ -120,28 +148,36 @@ export function PackageHistory({ filters, onFiltersChange, packages }: {
     }
   }
   const total = events.data?.total ?? 0
-  const filtered = Object.keys(clean).length > 0
+  const filtered = historyFiltered(clean)
+  const clearFilters = () => { setPage(0); setSearch(''); onFiltersChange(filters.order ? { order: filters.order } : {}) }
 
   return (
     <div className="space-y-3" data-testid="package-history">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Package history">
+        <SearchInput value={search} onValueChange={setSearch} placeholder="Search package, summary, error, version…" aria-label="Search package history"
+          wrapperClassName="w-full md:max-w-[16rem]" data-testid="history-search" />
         <Select size="sm" wrapperClassName="w-auto" aria-label="Package" value={filters.package ?? ''} onChange={(e) => set({ package: e.target.value || undefined })} data-testid="history-filter-package"
           options={[{ value: '', label: 'All packages' }, ...[...seen].map(([value, label]) => ({ value, label }))]} />
         <Select size="sm" wrapperClassName="w-auto" aria-label="Action" value={filters.action ?? ''} onChange={(e) => set({ action: e.target.value || undefined })} data-testid="history-filter-action"
           options={[{ value: '', label: 'All actions' }, ...Object.entries(ACTION_LABEL).map(([value, label]) => ({ value, label }))]} />
         <Select size="sm" wrapperClassName="w-auto" aria-label="Status" value={filters.status ?? ''} onChange={(e) => set({ status: e.target.value || undefined })}
           options={[{ value: '', label: 'Any status' }, { value: 'succeeded', label: 'Succeeded' }, { value: 'partial', label: 'Partial' }, { value: 'failed', label: 'Failed' }]} />
-        <Input size="sm" className="w-48" aria-label="User (email)" placeholder="User email" defaultValue={filters.actor ?? ''} onBlur={(e) => set({ actor: e.target.value.trim() || undefined })} onKeyDown={(e) => { if (e.key === 'Enter') set({ actor: (e.target as HTMLInputElement).value.trim() || undefined }) }} />
+        <Input key={filters.actor ?? ''} size="sm" className="w-full sm:w-48" aria-label="User (email)" placeholder="User email" defaultValue={filters.actor ?? ''} onBlur={(e) => set({ actor: e.target.value.trim() || undefined })} onKeyDown={(e) => { if (e.key === 'Enter') set({ actor: (e.target as HTMLInputElement).value.trim() || undefined }) }} />
         <span className="flex items-center gap-1 text-xs text-fg-muted">
           <Input size="sm" type="date" className="num w-36" aria-label="From" value={filters.since ?? ''} onChange={(e) => set({ since: e.target.value || undefined })} />
           to
           <Input size="sm" type="date" className="num w-36" aria-label="To" value={filters.until ?? ''} onChange={(e) => set({ until: e.target.value || undefined })} />
         </span>
         <div className="ml-auto flex items-center gap-2">
-          {filtered && <Button size="sm" variant="ghost" onClick={() => { setPage(0); onFiltersChange({}) }}>Clear filters</Button>}
+          <Select size="sm" wrapperClassName="w-auto" aria-label="Sort by" value={order} onChange={(e) => set({ order: e.target.value === 'asc' ? 'asc' : undefined })} data-testid="history-order"
+            options={HISTORY_ORDERS} />
+          {filtered && <Button size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Button>}
           <Button size="sm" variant="secondary" leadingIcon={<Download />} onClick={() => void exportCsv()} loading={exporting} disabled={total === 0} data-testid="history-export">Export CSV</Button>
         </div>
       </div>
+      {filtered && events.data && (
+        <p className="num text-xs text-fg-muted" aria-live="polite" data-testid="history-count">{total} {total === 1 ? 'event' : 'events'} match</p>
+      )}
       {error && <InlineNotice tone="error" message={error} onDismiss={() => setError(null)} />}
       {events.error && <InlineNotice tone="error" message={(events.error as Error).message} />}
 
@@ -150,37 +186,43 @@ export function PackageHistory({ filters, onFiltersChange, packages }: {
           <EmptyState size="sm" icon={History} variant={filtered ? 'no-results' : 'first-run'}
             title={filtered ? 'No history for these filters' : 'No history yet'}
             description="Every install, upgrade, setup change and uninstall is recorded here — including attempts that failed."
-            action={filtered ? { label: 'Clear filters', onClick: () => { setPage(0); onFiltersChange({}) } } : undefined} />
+            action={filtered ? { label: 'Clear filters', onClick: clearFilters } : undefined} />
         </Card>
       ) : (
         <Table label="Package history">
           <THead>
             <tr>
-              <TH col="date">When</TH>
+              <SortableTH col="date" sortKey="created_at" sort={{ key: 'created_at', dir: order }} label="When"
+                onSort={() => set({ order: order === 'desc' ? 'asc' : undefined })}>When</SortableTH>
               <TH col="name">Package</TH>
               <TH col="status">Action</TH>
-              <TH>Version</TH>
+              <TH className="max-md:hidden">Version</TH>
               <TH col="status">Status</TH>
-              <TH col="people">By</TH>
-              <TH col="text">Items</TH>
+              <TH col="people" className="max-md:hidden">By</TH>
+              <TH col="text" className="max-md:hidden">Items</TH>
             </tr>
           </THead>
           <TBody>
             {(events.data?.events ?? []).map((e) => (
               <TR key={e.id} interactive onClick={() => setOpenId(e.id)} data-testid="history-row">
                 <TD className="num whitespace-nowrap text-fg-muted"><Tooltip content={formatAbsolute(e.created_at)}><span>{formatRelative(e.created_at)}</span></Tooltip></TD>
-                <TD className="max-w-0 font-medium"><Truncate text={e.package_name} /></TD>
+                <TD className="max-w-0 font-medium">
+                  <Truncate text={e.package_name} />
+                  <span className="block truncate text-xs font-normal text-fg-muted md:hidden">{[versionText(e), actorText(e)].filter(Boolean).join(' · ')}</span>
+                </TD>
                 <TD className="whitespace-nowrap">{ACTION_LABEL[e.action] ?? e.action}</TD>
-                <TD className="whitespace-nowrap font-mono text-xs">{versionText(e)}</TD>
+                <TD className="whitespace-nowrap font-mono text-xs max-md:hidden">{versionText(e)}</TD>
                 <TD><StatusPill status={e.status} /></TD>
-                <TD className="whitespace-nowrap">{actorText(e)} <span className="text-xs text-fg-muted">· {CHANNEL_LABEL[e.channel] ?? e.channel}</span></TD>
-                <TD className="num max-w-[18rem] text-xs text-fg-muted">{e.status === 'failed' ? <span className="line-clamp-1 text-danger">{e.error}</span> : <span className="block truncate">{countsText(e)}</span>}</TD>
+                <TD className="whitespace-nowrap max-md:hidden">{actorText(e)} <span className="text-xs text-fg-muted">· {CHANNEL_LABEL[e.channel] ?? e.channel}</span></TD>
+                <TD className="num max-w-[18rem] text-xs text-fg-muted max-md:hidden">{e.status === 'failed' ? <span className="line-clamp-1 text-danger">{e.error}</span> : <span className="block truncate">{countsText(e)}</span>}</TD>
               </TR>
             ))}
           </TBody>
         </Table>
       )}
-      <Pagination page={page + 1} pageSize={PAGE} total={total} onPageChange={(p) => setPage(p - 1)} noun="events" />
+      <Pagination page={page + 1} pageSize={pageSize} total={total} noun="events"
+        onPageChange={(p) => setPage(p - 1)} onPageSizeChange={(size) => { setSizeChoice(String(size)); setPage(0) }}
+        pageSizeOptions={HISTORY_PAGE_SIZES} pageSizeResetsPage={false} />
       <EventDrawer eventId={openId} onClose={() => setOpenId(null)} />
     </div>
   )

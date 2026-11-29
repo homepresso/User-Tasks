@@ -125,9 +125,10 @@ describe('a field\'s "Bound to"', () => {
   it('lists the source fields its type can hold, with clear; read only when the mapping is locked', () => {
     const html = renderToStaticMarkup(createElement(BoundToProperty, { field: state.fields[0], source, mapping: sourceMapping(state, source), busy: false, onBind: () => {} }))
     expect(html).toContain('data-bound-to="name"')
-    expect(html).toMatch(/<option value="name" selected="">Name \(Text\)<\/option>/)
-    expect(html).toContain('<option value="region">Region (Lookup)</option>')
-    expect(html).not.toContain('value="credit"')
+    // An autocomplete (search as you type), showing the bound field; the list opens on focus.
+    expect(html).toMatch(/id="bound-to-[^"]*"[^>]*aria-haspopup="listbox"|aria-haspopup="listbox"[^>]*id="bound-to-/)
+    expect(html).toContain('Name')
+    expect(read('components/forms/designer/data-binding-panel.tsx')).toMatch(/<AutocompleteSelect id=\{id\}[\s\S]*?compatible\.map\(\(f\) => \(\{ value: f\.key, label: f\.label, hint: f\.typeLabel \}\)\)/)
     expect(html).toContain('aria-label="Clear the binding"')
     expect(html).toContain('Loads from Customers (read only).')
     const locked: FormSourceState = { ...source, description: { ...source.description!, mappings: [{ field: 'customer', source: 'name', locked: true }] } }

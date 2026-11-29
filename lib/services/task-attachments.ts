@@ -43,12 +43,13 @@ import { formatStorageRef, parseStorageRef } from '@/lib/storage/refs'
 import { signedObjectQuery } from '@/lib/storage/signing'
 import { attachmentLimits, BLOCKED_EXTENSIONS, fileExtension, isTypeAllowed, kindForExtension, sanitizeFileName, storageSafeName } from '@/lib/forms/attachments'
 import type { TaskFieldDef } from '@/lib/task-field-schema'
-import { attachmentTypeSuggestions, TASK_ATTACHMENT_LIMITS, validateAttachmentMeta, type TaskAttachment, type TaskAttachmentMeta } from '@/lib/task-attachments'
+import { attachmentTypeSuggestions, validateAttachmentMeta, type TaskAttachment, type TaskAttachmentMeta } from '@/lib/task-attachments'
 import { hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError, serviceRoleClient } from './_shared'
+import { limitValue } from '@/lib/limits/state'
 import {
   attachmentUrl, FORM_FILES_BUCKET, formFilesStorage, instanceMaxMb, streamedUploadMaxBytes, uploadWindowMinutes, verifyUploadBytes,
-  WORKFLOW_FILE_MAX_BYTES, type FormFileRow, type WorkflowFileBytes,
+  workflowFileMaxBytes, type FormFileRow, type WorkflowFileBytes,
 } from './form-files'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task_attachments is not in the generated Database types */
@@ -81,24 +82,20 @@ export interface TaskAttachmentRow {
 /** A synthetic Attachments field: any safe type, the instance's size cap. */
 const ATTACHMENT_FIELD: TaskFieldDef = { key: 'task_attachments', label: 'Attachment', type: 'attachments' }
 
-function envNumber(name: string, fallback: number, min: number, max: number): number {
-  const raw = process.env[name]
-  const n = raw === undefined || raw === '' ? NaN : Number(raw)
-  return Number.isFinite(n) && n >= min ? Math.min(n, max) : fallback
+/** Largest attachment (limit uploads.form_attachment_max_mb: FORM_ATTACHMENT_MAX_MB, default 25 MB; per workspace). */
+export function maxAttachmentBytes(tenantId?: string | null): number {
+  const mb = instanceMaxMb(tenantId)
+  return attachmentLimits({ max_file_mb: mb }, { instanceMaxMb: mb }).maxFileBytes
 }
 
-/** Largest attachment (the instance's FORM_ATTACHMENT_MAX_MB, default 25 MB). */
-export function maxAttachmentBytes(): number {
-  return attachmentLimits({ max_file_mb: instanceMaxMb() }, { instanceMaxMb: instanceMaxMb() }).maxFileBytes
+/** Attachments per task (limit uploads.task_attachments_per_task: TASK_ATTACHMENT_MAX_PER_TASK, default 100; per workspace). */
+export function perTaskLimit(tenantId?: string | null): number {
+  return limitValue('uploads.task_attachments_per_task', { tenantId })
 }
 
-function perTaskLimit(): number {
-  return Math.floor(envNumber('TASK_ATTACHMENT_MAX_PER_TASK', TASK_ATTACHMENT_LIMITS.perTask, 1, 10_000))
-}
-
-/** Days a deleted attachment is kept before the cleanup job removes it (TASK_ATTACHMENT_DELETED_RETENTION_DAYS, default 30; 0 = at once). */
+/** Days a deleted attachment is kept before the cleanup job removes it (limit uploads.task_attachment_deleted_retention_days: TASK_ATTACHMENT_DELETED_RETENTION_DAYS, default 30; 0 = at once). */
 export function deletedRetentionDays(): number {
-  return envNumber('TASK_ATTACHMENT_DELETED_RETENTION_DAYS', 30, 0, 3650)
+  return limitValue('uploads.task_attachment_deleted_retention_days')
 }
 
 export function presentTaskAttachment(row: TaskAttachmentRow, names?: Map<string, string>): TaskAttachment {
@@ -249,7 +246,7 @@ export async function listTaskAttachments(ctx: ServiceContext, taskId: string): 
     can_add: access.work,
     legal_hold: access.held,
     type_suggestions: attachmentTypeSuggestions(((used ?? []) as any[]).map((r) => String(r.type ?? ''))),
-    max_file_bytes: maxAttachmentBytes(),
+    max_file_bytes: maxAttachmentBytes(ctx.tenantId),
   }
 }
 
@@ -285,8 +282,8 @@ function metaOrThrow(input: { name?: unknown; type?: unknown; description?: unkn
   return meta.value
 }
 
-function tooLarge(): ServiceError {
-  return new ServiceError('validation_error', `Files must be ${Math.round(maxAttachmentBytes() / 1024 / 1024 * 10) / 10} MB or smaller`, { status: 413 })
+function tooLarge(tenantId?: string | null): ServiceError {
+  return new ServiceError('validation_error', `Files must be ${Math.round(maxAttachmentBytes(tenantId) / 1024 / 1024 * 10) / 10} MB or smaller`, { status: 413 })
 }
 
 function streamedTooLarge(): ServiceError {
@@ -303,7 +300,8 @@ async function rateLimited(ctx: ServiceContext) {
 async function checkQuota(db: AnySupabaseClient, tenantId: string, taskId: string) {
   const { count } = await (db as any).from('task_attachments').select('id', { count: 'exact', head: true })
     .eq('tenant_id', tenantId).eq('task_id', taskId).is('deleted_at', null)
-  if ((count ?? 0) >= perTaskLimit()) throw new ServiceError('rate_limited', `A task can hold at most ${perTaskLimit()} attachments — delete some first`)
+  const perTask = perTaskLimit(tenantId)
+  if ((count ?? 0) >= perTask) throw new ServiceError('rate_limited', `A task can hold at most ${perTask} attachments — delete some first`)
 }
 
 function storageKey(tenantId: string, taskId: string, id: string, fileName: string): string {
@@ -344,7 +342,7 @@ export async function addTaskAttachment(ctx: ServiceContext, input: AddTaskAttac
   const meta = metaOrThrow(input, fileName)
   const bytes = input.bytes
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw ServiceError.validation('The file is empty')
-  if (bytes.byteLength > maxAttachmentBytes()) throw tooLarge()
+  if (bytes.byteLength > maxAttachmentBytes(ctx.tenantId)) throw tooLarge(ctx.tenantId)
   if (input.declared_size !== undefined && input.declared_size !== null && Number(input.declared_size) !== bytes.byteLength) {
     if (Number(input.declared_size) > streamedUploadMaxBytes()) throw streamedTooLarge()
     throw ServiceError.validation('The upload was incomplete — try again')
@@ -361,7 +359,7 @@ export async function addTaskAttachment(ctx: ServiceContext, input: AddTaskAttac
 async function storeVerified(db: AnySupabaseClient, input: {
   tenantId: string; taskId: string; meta: TaskAttachmentMeta; fileName: string; bytes: Uint8Array; uploadedBy: string | null; runId: string | null
 }): Promise<TaskAttachmentRow> {
-  const checked = await verifyUploadBytes(ATTACHMENT_FIELD, input.fileName, input.bytes, maxAttachmentBytes())
+  const checked = await verifyUploadBytes(ATTACHMENT_FIELD, input.fileName, input.bytes, maxAttachmentBytes(input.tenantId))
   const id = crypto.randomUUID()
   const key = storageKey(input.tenantId, input.taskId, id, input.fileName)
   const provider = await formFilesStorage()
@@ -424,7 +422,7 @@ export async function initTaskAttachmentUpload(ctx: ServiceContext, input: InitT
   const meta = metaOrThrow(input, fileName)
   const size = Number(input.size)
   if (!Number.isInteger(size) || size <= 0) throw ServiceError.validation('The file is empty')
-  if (size > maxAttachmentBytes()) throw tooLarge()
+  if (size > maxAttachmentBytes(ctx.tenantId)) throw tooLarge(ctx.tenantId)
   const ext = fileExtension(fileName)
   if (BLOCKED_EXTENSIONS.has(ext) || !isTypeAllowed(undefined, ext, kindForExtension(ext))) {
     throw new ServiceError('validation_error', ext ? `.${ext} files are not allowed` : 'Files without an extension are not allowed', { status: 415 })
@@ -432,7 +430,7 @@ export async function initTaskAttachmentUpload(ctx: ServiceContext, input: InitT
   await checkQuota(db, ctx.tenantId, input.task_id)
   const server = (): InitTaskAttachmentResult => {
     if (size > streamedUploadMaxBytes()) throw streamedTooLarge()
-    return { mode: 'server', max_bytes: Math.min(streamedUploadMaxBytes(), maxAttachmentBytes()) }
+    return { mode: 'server', max_bytes: Math.min(streamedUploadMaxBytes(), maxAttachmentBytes(ctx.tenantId)) }
   }
   const provider = await formFilesStorage()
   if (typeof provider.createUploadUrl !== 'function') return server()
@@ -479,12 +477,12 @@ export async function completeTaskAttachmentUpload(ctx: ServiceContext, attachme
     await requireWork(ctx, db, row.task_id)
     const head = await provider.head(FORM_FILES_BUCKET, row.storage_key)
     if (!head) throw ServiceError.validation('The file did not arrive — try again')
-    if (head.size > maxAttachmentBytes()) throw tooLarge()
+    if (head.size > maxAttachmentBytes(ctx.tenantId)) throw tooLarge(ctx.tenantId)
     const object = await provider.get(FORM_FILES_BUCKET, row.storage_key)
     if (!object) throw ServiceError.validation('The file did not arrive — try again')
     const bytes = await readAll(object.body)
     if (bytes.byteLength !== Number(row.size)) throw ServiceError.validation('The uploaded file is not the one that was announced — try again')
-    const checked = await verifyUploadBytes(ATTACHMENT_FIELD, row.file_name, bytes, maxAttachmentBytes())
+    const checked = await verifyUploadBytes(ATTACHMENT_FIELD, row.file_name, bytes, maxAttachmentBytes(ctx.tenantId))
     if (checked.rewritten || head.contentType !== checked.mime) {
       await provider.put(FORM_FILES_BUCKET, row.storage_key, checked.body, { contentType: checked.mime, cacheControl: 'private, no-store', upsert: true })
     }
@@ -676,9 +674,10 @@ export async function readTaskAttachmentForWorkflow(db: AnySupabaseClient, tenan
   const provider = await formFilesStorage()
   const object = await provider.get(FORM_FILES_BUCKET, row.storage_key)
   if (!object) return null
-  if (object.size > WORKFLOW_FILE_MAX_BYTES) {
+  const maxBytes = workflowFileMaxBytes()
+  if (object.size > maxBytes) {
     await object.body.cancel().catch(() => {})
-    throw new Error(`"${row.file_name}" is too large for a workflow step (${WORKFLOW_FILE_MAX_BYTES / 1024 / 1024} MB at most)`)
+    throw new Error(`"${row.file_name}" is too large for a workflow step (${Math.round(maxBytes / 1024 / 1024)} MB at most)`)
   }
   const bytes = await readAll(object.body)
   return { name: row.file_name, mime_type: row.mime_type, size: bytes.byteLength, bytes }
@@ -706,7 +705,7 @@ export async function addTaskAttachmentFromWorkflow(db: AnySupabaseClient, input
   const meta = validateAttachmentMeta(input, fileName)
   if (!meta.ok) throw new Error(`Add task attachment: ${Object.values(meta.errors)[0]}`)
   if (!(input.bytes instanceof Uint8Array) || !input.bytes.byteLength) throw new Error('Add task attachment: the file is empty')
-  if (input.bytes.byteLength > maxAttachmentBytes()) throw new Error(`Add task attachment: files must be ${Math.round(maxAttachmentBytes() / 1024 / 1024)} MB or smaller`)
+  if (input.bytes.byteLength > maxAttachmentBytes(input.tenantId)) throw new Error(`Add task attachment: files must be ${Math.round(maxAttachmentBytes(input.tenantId) / 1024 / 1024)} MB or smaller`)
   await checkQuota(db, input.tenantId, input.taskId).catch((e) => { throw new Error(`Add task attachment: ${e instanceof Error ? e.message : e}`) })
   const row = await storeVerified(db, {
     tenantId: input.tenantId, taskId: input.taskId, meta: meta.value, fileName, bytes: input.bytes, uploadedBy: null,

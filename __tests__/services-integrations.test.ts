@@ -268,7 +268,7 @@ describe('integration services: side effects', () => {
     await expect(objects.createObject(ctx, { name: 'o', sources: [{ sourceType: 'table', tableId: 'tbl-b', alias: 'a', isPrimary: true }] }))
       .rejects.toMatchObject({ status: 400, message: 'Data table not found: tbl-b' })
     await expect(objects.createObject(ctx, { name: 'o', sources: [{ source_type: 'table', table_id: 'tbl-b', alias: 'a' }] }))
-      .rejects.toMatchObject({ message: 'Exactly one primary source is required' })
+      .rejects.toMatchObject({ message: 'Mark one source as the primary' })
   })
 })
 

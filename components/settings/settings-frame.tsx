@@ -34,6 +34,7 @@ import {
   UsersRound,
   Wand2,
   Gauge,
+  Ruler,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Select } from "@/components/ui/select"
@@ -128,6 +129,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       { label: "Setup wizard", href: "/settings/setup", icon: Wand2, instanceAdmin: true },
       { label: "On-premises gateways", href: "/settings/gateways", icon: Network, permission: "integrations.view" },
       { label: "Infrastructure", href: "/settings/infrastructure", icon: Server, instanceAdmin: true },
+      { label: "Limits", href: "/settings/limits", icon: Ruler, instanceAdmin: true },
       { label: "Workspace DNS", href: "/settings/workspace-dns", icon: Globe, instanceAdmin: true },
       { label: "Licence", href: "/settings/licence", icon: BadgeCheck, instanceAdmin: true },
       { label: "Packages", href: "/settings/packages", icon: Package, permission: "packages.view" },

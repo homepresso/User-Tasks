@@ -33,6 +33,8 @@ export interface ModelPrice {
   cached_input_per_1m: number | null
   /** Cache writes (Anthropic: 5-minute TTL, 1.25× input); absent / null = billed at the input price. */
   cache_write_per_1m?: number | null
+  /** 1-hour cache writes (Anthropic: 2× input); absent / null = billed at the 5-minute cache-write price. */
+  cache_write_1h_per_1m?: number | null
   currency: string
   /** YYYY-MM-DD the price applies from. */
   effective_date: string
@@ -73,14 +75,14 @@ export const PRICE_SOURCES: Record<string, { url: string; as_of: string; verifie
   bedrock: { url: 'https://aws.amazon.com/bedrock/pricing/', as_of: '2026-11-07', verified: 'litellm' },
 }
 
-const list = (provider: string, model: string, input: number, output: number, cached: number | null, note?: string, cacheWrite?: number, effective = PRICES_AS_OF): ModelPrice => ({
+const list = (provider: string, model: string, input: number, output: number, cached: number | null, note?: string, cacheWrite?: number, effective = PRICES_AS_OF, cacheWrite1h?: number): ModelPrice => ({
   provider, model, input_per_1m: input, output_per_1m: output, cached_input_per_1m: cached, currency: 'USD', effective_date: effective,
-  ...(cacheWrite !== undefined ? { cache_write_per_1m: cacheWrite } : {}), ...(note ? { note } : {}),
+  ...(cacheWrite !== undefined ? { cache_write_per_1m: cacheWrite } : {}), ...(cacheWrite1h !== undefined ? { cache_write_1h_per_1m: cacheWrite1h } : {}), ...(note ? { note } : {}),
   ...(PRICE_SOURCES[provider] ? { source_url: PRICE_SOURCES[provider].url } : {}),
 })
 const round = (n: number) => Math.round(n * 100_000) / 100_000
-/** Anthropic list price: cache writes (5-minute TTL) at 1.25× input. */
-const claude = (model: string, input: number, output: number, cached: number, note?: string): ModelPrice => list('anthropic', model, input, output, cached, note, round(input * 1.25))
+/** Anthropic list price: cache writes at 1.25× input (5-minute TTL) and 2× input (1-hour TTL). */
+const claude = (model: string, input: number, output: number, cached: number, note?: string): ModelPrice => list('anthropic', model, input, output, cached, note, round(input * 1.25), PRICES_AS_OF, round(input * 2))
 
 const OPENAI: readonly ModelPrice[] = [
   // developers.openai.com/api/docs/pricing, standard tier; gpt-5.4 / 5.5 / 5.6 up to 272K input tokens — longer prompts cost more.
@@ -237,6 +239,7 @@ export function normalizePriceList(value: unknown): { prices: ModelPrice[]; erro
     const output = finiteNonNeg(raw?.output_per_1m)
     const cached = finiteNonNeg(raw?.cached_input_per_1m)
     const cacheWrite = finiteNonNeg(raw?.cache_write_per_1m)
+    const cacheWrite1h = finiteNonNeg(raw?.cache_write_1h_per_1m)
     const currency = String(raw?.currency ?? 'USD').trim().toUpperCase()
     const date = String(raw?.effective_date ?? '').trim() || '1970-01-01'
     if (!model || model.length > 200) { errors.push(`row ${i + 1}: model is required`); return }
@@ -247,6 +250,7 @@ export function normalizePriceList(value: unknown): { prices: ModelPrice[]; erro
     prices.push({
       provider, model, input_per_1m: input, output_per_1m: output, cached_input_per_1m: cached, currency, effective_date: date,
       ...(cacheWrite !== null ? { cache_write_per_1m: cacheWrite } : {}),
+      ...(cacheWrite1h !== null ? { cache_write_1h_per_1m: cacheWrite1h } : {}),
       ...(typeof raw?.source_url === 'string' && raw.source_url.trim() ? { source_url: raw.source_url.trim().slice(0, 300) } : {}),
       ...(typeof raw?.note === 'string' && raw.note.trim() ? { note: raw.note.trim().slice(0, 200) } : {}),
     })
@@ -282,17 +286,21 @@ export function resolvePrice(
 
 /**
  * Cost of token usage at a price: cache reads at the cached price, cache
- * writes at the cache-write price (when the price has one), the rest of the
- * prompt at the input price. prompt_tokens includes cached and written tokens.
+ * writes at the cache-write price (when the price has one; 1-hour writes at
+ * the 1-hour price, else the 5-minute one), the rest of the prompt at the
+ * input price. prompt_tokens includes cached and written tokens;
+ * cache_write_tokens includes the 1-hour writes (cache_write_1h_tokens).
  */
-export function costOf(usage: Pick<AgentUsage, 'prompt_tokens' | 'completion_tokens' | 'cached_tokens' | 'cache_write_tokens'> | null | undefined, price: ModelPrice): number {
+export function costOf(usage: Pick<AgentUsage, 'prompt_tokens' | 'completion_tokens' | 'cached_tokens' | 'cache_write_tokens' | 'cache_write_1h_tokens'> | null | undefined, price: ModelPrice): number {
   const prompt = Math.max(0, Number(usage?.prompt_tokens) || 0)
   const completion = Math.max(0, Number(usage?.completion_tokens) || 0)
   const cached = Math.min(prompt, Math.max(0, Number(usage?.cached_tokens) || 0))
   const written = Math.min(prompt - cached, Math.max(0, Number(usage?.cache_write_tokens) || 0))
+  const written1h = Math.min(written, Math.max(0, Number(usage?.cache_write_1h_tokens) || 0))
   const cachedPrice = price.cached_input_per_1m ?? price.input_per_1m
   const writePrice = price.cache_write_per_1m ?? price.input_per_1m
-  const amount = ((prompt - cached - written) * price.input_per_1m + cached * cachedPrice + written * writePrice + completion * price.output_per_1m) / 1_000_000
+  const write1hPrice = price.cache_write_1h_per_1m ?? writePrice
+  const amount = ((prompt - cached - written) * price.input_per_1m + cached * cachedPrice + (written - written1h) * writePrice + written1h * write1hPrice + completion * price.output_per_1m) / 1_000_000
   return Math.round(amount * 1e10) / 1e10
 }
 

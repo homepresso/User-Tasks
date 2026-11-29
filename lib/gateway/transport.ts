@@ -29,7 +29,6 @@
 import { getServiceDb } from '@/lib/providers/db'
 import { markRemoteTransport, TransportUnavailableError, type TransportContext } from '@/lib/integrations/transports'
 import {
-  DEFAULT_JOB_TIMEOUT_MS,
   INSTANCE_OFFLINE_AFTER_MS,
   JOB_METHODS,
   MAX_JOB_TIMEOUT_MS,
@@ -42,6 +41,7 @@ import {
   type JobMethod,
 } from './protocol'
 import { awaitJob, enqueueJob, GatewayQueueError, isMissingTableError } from './queue'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- service-role client, untyped tables */
 
@@ -150,7 +150,7 @@ export async function gatewayTransportFactory(ctx: TransportContext): Promise<ty
     const problem = validateJobPath(path)
     if (problem) throw new GatewayUnavailableError(`Invalid request path: ${problem}`, 'invalid_url')
     const body = await bodyToBuffer(init.body ?? null)
-    const timeoutMs = Math.min(MAX_JOB_TIMEOUT_MS, Math.max(5_000, Number(process.env.GATEWAY_JOB_TIMEOUT_MS) || DEFAULT_JOB_TIMEOUT_MS * 2))
+    const timeoutMs = Math.min(MAX_JOB_TIMEOUT_MS, limitValue('integrations.gateway_job_timeout_ms', { tenantId }))
     const jobId = await enqueueJob({
       tenantId,
       gatewayId: state.id,

@@ -288,6 +288,13 @@
  * (task rules: who takes part, the open stage, the decision): no client
  * grants — every caller gets 42501 for every statement. No existing table
  * entry changed (its trigger on user_memberships only writes task_rule_state).
+ * 20270205110000_instance_limits.sql added tenant_limit_overrides (instance
+ * admins' per-workspace limit overrides): no client grants — every caller
+ * gets 42501 for every statement. No existing table entry changed.
+ * 20270205130000_agent_trial.sql added agent_trial_credits,
+ * agent_trial_reservations and agent_trial_usage (the agent trial credit,
+ * in-flight reservations and per-call ledger): no client grants — every
+ * caller gets 42501 for every statement. No existing table entry changed.
  *
  * 20270130090000_audit_actor_integrity.sql revoked UPDATE, DELETE and
  * TRUNCATE on object_audit_log, permission_audit_log and lifecycle_events
@@ -733,6 +740,12 @@ const SPECS: Spec[] = [
   // Task rules (20270203140000): who takes part in a rules task and its state / decision — service role only.
   { table: 'task_rule_voters', make: (k, v) => ({ tenant_id: TENANT[k], task_id: id('tasks', k, v === 'row' ? 'row' : 'dep'), user_id: OWNER[k], groups: ['g1'] }), touch: 'weight' },
   { table: 'task_rule_state', make: (k, v) => ({ tenant_id: TENANT[k], task_id: id('tasks', k, v === 'row' ? 'row' : 'dep') }), touch: 'stage' },
+  // Instance limits (20270205110000): per-workspace overrides set by instance admins — service role only.
+  { table: 'tenant_limit_overrides', make: (k, v) => ({ tenant_id: TENANT[k], key: `uploads.rls_${v}`, value: 1 }), touch: 'value' },
+  // Agent trial (20270205130000): credit, reservations, ledger — service role only.
+  { table: 'agent_trial_credits', variants: ['row'], insertVariant: 'row', make: (k) => ({ tenant_id: TENANT[k], spent_usd: 1 }), touch: 'calls' },
+  { table: 'agent_trial_reservations', make: (k) => ({ tenant_id: TENANT[k], amount_usd: 0.5 }), touch: 'amount_usd' },
+  { table: 'agent_trial_usage', make: (k, v) => ({ id: parseInt(uid(`agent_trial_usage:${k}:${v}`).slice(0, 7), 16), tenant_id: TENANT[k], model: 'claude-sonnet-5-5', cost_usd: 0.01 }), touch: 'model' },
 ]
 
 /** Tables seeded by the fixture setup itself rather than SPECS. */

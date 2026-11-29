@@ -16,8 +16,6 @@ import { writeAudit } from '@/lib/audit-log'
 export const dynamic = 'force-dynamic'
 
 const MAX_BODY_BYTES = 20 * 2 ** 20
-const MAX_ROWS = 100_000
-const MAX_COLUMNS = 200
 
 function safeFilename(raw: unknown): string {
   const name = String(raw ?? '').replace(/[^\w.\- ]+/g, '').trim().slice(0, 100)
@@ -45,17 +43,18 @@ export async function POST(request: NextRequest) {
 
   const columns = Array.isArray(body.columns) ? body.columns.map((c) => String(c ?? '')) : null
   const rows = Array.isArray(body.rows) ? body.rows : null
-  if (!columns || columns.length === 0 || columns.length > MAX_COLUMNS || !rows || rows.length > MAX_ROWS) {
-    return NextResponse.json({ error: `columns (1-${MAX_COLUMNS}) and rows (up to ${MAX_ROWS}) are required` }, { status: 400 })
-  }
-
   // Array-of-arrays keeps column order and duplicate labels intact.
-  const { buildReportWorkbook } = await import('@/lib/user-jobs/kinds/reports')
+  const { buildReportWorkbook, maxReportColumns, maxReportRows } = await import('@/lib/user-jobs/kinds/reports')
+  const tenantId = await getCurrentTenantId()
+  const maxColumns = maxReportColumns()
+  const maxRows = maxReportRows(tenantId)
+  if (!columns || columns.length === 0 || columns.length > maxColumns || !rows || rows.length > maxRows) {
+    return NextResponse.json({ error: `columns (1-${maxColumns}) and rows (up to ${maxRows}) are required` }, { status: 400 })
+  }
   const buffer = await buildReportWorkbook(columns, rows)
   const xl = await import('@/lib/excel')
 
   const filename = safeFilename(body.filename)
-  const tenantId = await getCurrentTenantId()
   if (tenantId) {
     await writeAudit({
       supabase, tenantId, actorId: user.id, objectType: 'report', objectId: 'excel', action: 'export',

@@ -18,7 +18,7 @@ import { applyAuthHeaders } from "./integrations/attach-auth";
 import {
   connectorFetch,
   MAX_BINARY_RESPONSE_BYTES,
-  MAX_STRUCTURED_RESPONSE_BYTES,
+  referenceResponseMaxBytes,
   providerErrorMessage,
   readCappedBody,
 } from "./integrations/http";
@@ -34,6 +34,7 @@ import { truncateForStorage } from "./truncate";
 import { mergeRowData } from "./data-table-row-merge";
 import { referenceInputText } from "./reference-input-utils";
 import { isCustomReference } from "./custom-references/types";
+import { objectReferenceData, runObject } from "./objects/run";
 
 interface ExecuteReferenceOptions {
   supabase: SupabaseClient;
@@ -81,7 +82,12 @@ interface ExecuteReferenceOptions {
   dbWrite?: { maxAffected?: number; dryRun?: boolean };
   /** Internal (custom reference REST dry run): render the request and return it without sending. */
   previewRequest?: boolean;
+  /** Internal (composite objects): how many objects deep this call is. */
+  objectDepth?: number;
 }
+
+/** An object's reference source may itself be an object's reference, this many levels deep. */
+const MAX_OBJECT_DEPTH = 2;
 
 export interface ExecuteReferenceResult {
   status: number;
@@ -482,7 +488,13 @@ export function settingsFromConfig(integrationConfig: any): Record<string, any> 
 }
 
 async function executeLoadedReference(
-  {
+  opts: ExecuteReferenceOptions,
+  ref: any,
+  integration: any,
+  integrationConfig: any,
+  integrationTenantId: string,
+): Promise<ExecuteReferenceResult> {
+  const {
     supabase,
     inputValues,
     timeout = 30000,
@@ -492,12 +504,7 @@ async function executeLoadedReference(
     caller,
     dbWrite,
     previewRequest,
-  }: ExecuteReferenceOptions,
-  ref: any,
-  integration: any,
-  integrationConfig: any,
-  integrationTenantId: string,
-): Promise<ExecuteReferenceResult> {
+  } = opts;
   let effectiveRef: any = ref;
   if (integration?.type && (ref as any).request_config?.connector_template) {
     const { getConnectorDefinition } = await import("@/lib/connectors/registry");
@@ -519,6 +526,54 @@ async function executeLoadedReference(
       status: 200,
       data: { request: { method, url: String(reqConfig?.path_template ?? ""), headers: {}, body: inputValues } },
       log: { ...logContext, url: null },
+    };
+  }
+
+  // ── Composite objects (lib/objects): the object's own reference runs the
+  // object (primary + joins); a generated per-reference passthrough runs
+  // the linked reference. Reference sources run through this executor again
+  // (same identity, egress guard and call log), at most two objects deep.
+  if (reqConfig?._executor === "object" && reqConfig?.object_id && !reqConfig?.table_id) {
+    const depth = opts.objectDepth ?? 0;
+    if (depth >= MAX_OBJECT_DEPTH) throw new Error("Objects nest too deeply (an object's source is itself an object)");
+    const runNested = (referenceId: string, values: Record<string, any>) =>
+      executeReference({
+        ...opts,
+        referenceId,
+        inputValues: values,
+        draft: undefined,
+        inputLocations: undefined,
+        bodyTemplate: undefined,
+        dbResultShape: undefined,
+        objectDepth: depth + 1,
+      });
+    if (reqConfig.operation === "reference" || reqConfig.source_reference_id) {
+      const sourceId = String(reqConfig.source_reference_id ?? "");
+      if (!sourceId) throw new Error("This object reference has no source reference. Generate the object's references again.");
+      const nested = await runNested(sourceId, inputValues ?? {});
+      return { status: nested.status, data: nested.data, ...(nested.error_message ? { error_message: nested.error_message } : {}), log: { ...logContext, url: `object://${reqConfig.object_id}/reference/${sourceId}` } };
+    }
+    const values: Record<string, any> = {};
+    for (const input of inputs) {
+      if (input?.name && input.default_value !== undefined && input.default_value !== null && input.default_value !== "") values[input.name] = input.default_value;
+    }
+    for (const [key, value] of Object.entries(inputValues ?? {})) {
+      if (value !== undefined && value !== null && value !== "") values[key] = value;
+    }
+    const result = await runObject({
+      db: supabase,
+      tenantId: integrationTenantId,
+      objectId: String(reqConfig.object_id),
+      inputs: values,
+      runReference: runNested,
+    });
+    if (result.errors.length) {
+      throw new Error(result.errors.map((e) => `Object source "${e.alias}": ${e.message}`).join("; "));
+    }
+    return {
+      status: 200,
+      data: objectReferenceData(result),
+      log: { ...logContext, url: `object://${reqConfig.object_id}/query` },
     };
   }
 
@@ -1175,7 +1230,7 @@ async function parseResponseBody(resp: Response, supabase: SupabaseClient, tenan
     if (!resp.ok) return { _raw: bytes.toString("utf8").slice(0, 5000) };
     return await storeBinaryResponse(bytes, resp, supabase, tenantId, url, contentType);
   }
-  const text = (await readCappedBody(resp, MAX_STRUCTURED_RESPONSE_BYTES)).toString("utf8");
+  const text = (await readCappedBody(resp, referenceResponseMaxBytes())).toString("utf8");
   if (!text) return resp.ok ? { success: true } : null;
   try {
     return JSON.parse(text);
@@ -1330,10 +1385,10 @@ async function executeAzureBlobRequest(opts: {
   const respContentType = resp.headers.get("content-type") ?? "";
   let data: any;
   if (respContentType.includes("json")) {
-    const text = (await readCappedBody(resp, MAX_STRUCTURED_RESPONSE_BYTES)).toString("utf8");
+    const text = (await readCappedBody(resp, referenceResponseMaxBytes())).toString("utf8");
     try { data = JSON.parse(text); } catch { data = { _raw: text.slice(0, 5000) }; }
   } else if (respContentType.includes("xml") || resp.status >= 400) {
-    const text = (await readCappedBody(resp, MAX_STRUCTURED_RESPONSE_BYTES)).toString("utf8");
+    const text = (await readCappedBody(resp, referenceResponseMaxBytes())).toString("utf8");
     data = { _raw: text };
     const codeMatch = text.match(/<Code>([^<]+)<\/Code>/);
     const msgMatch = text.match(/<Message>([^<]+)<\/Message>/);
@@ -1344,7 +1399,7 @@ async function executeAzureBlobRequest(opts: {
     const { createServiceClient } = await import("@/lib/cron-auth");
     data = await storeBinaryResponse(bytes, resp, createServiceClient() as any, tenantId, url.split("?")[0], respContentType || "application/octet-stream");
   } else {
-    const text = (await readCappedBody(resp, MAX_STRUCTURED_RESPONSE_BYTES)).toString("utf8");
+    const text = (await readCappedBody(resp, referenceResponseMaxBytes())).toString("utf8");
     data = text ? { _raw: text.slice(0, 5000) } : { success: true };
   }
   if (resp.ok && method === "PUT") {

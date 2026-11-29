@@ -5,6 +5,7 @@ import { COST_SOURCES, PERIOD_PRESETS } from '@/lib/agents/cost-breakdown'
 import { discoverModels } from '@/lib/agents/model-discovery'
 import { agentProviderKind } from '@/lib/agents/provider'
 import { decryptSensitiveFields } from '@/lib/secret-fields'
+import { agentTrialView } from '../agent-trial'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
@@ -207,6 +208,13 @@ export const reads = {
       const summary = summarizeUsage((data ?? []) as any[])
       return { ...summary, tokensLast24h: summary.tokens_last_24h }
     },
+  }),
+
+  /** The workspace's agent trial credit: remaining, warning, spend per day, which provider agents without one use. */
+  'agents.trial': defineRead({
+    args: NO_ARGS,
+    perm: 'agents.view',
+    run: async (ctx) => agentTrialView(ctx),
   }),
 
   /** Workspace agent usage + cost settings (Agents → Costs & budgets). */

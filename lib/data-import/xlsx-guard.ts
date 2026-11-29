@@ -2,7 +2,7 @@
  * Server-side size check of an .xlsx before ExcelJS loads it (data-table
  * import). Server only (node:zlib).
  *
- * The upload cap (DATA_IMPORT_LIMITS.maxBytes, 10 MB) is on the COMPRESSED
+ * The upload cap (DATA_IMPORT_LIMITS.maxBytes, 25 MB by default) is on the COMPRESSED
  * file. ExcelJS inflates every part and builds a cell model of the whole
  * workbook in memory, and the row limit was only checked after that: an
  * 8.5 MB workbook of 150,000 rows x 20 columns (138 MB of sheet XML) took
@@ -15,17 +15,18 @@
  */
 import { crc32, createInflateRaw } from 'node:zlib'
 import { DATA_IMPORT_LIMITS, ImportFileError } from './parse'
+import { limitValue } from '@/lib/limits/state'
 
 export interface XlsxGuardLimits { maxSheetRows: number; maxCells: number; maxInflatedBytes: number }
 
 export const XLSX_GUARD_LIMITS: Readonly<XlsxGuardLimits> = {
   /** Rows of one sheet (blank rows included; the importer's own check allows twice maxRows). */
-  maxSheetRows: DATA_IMPORT_LIMITS.maxRows * 2,
-  /** Cells of the whole workbook (ExcelJS keeps an object per cell). */
-  // 100,000 data rows of 100 columns, plus the header row and a little room.
-  maxCells: 10_100_000,
-  /** Inflated bytes of all parts together. */
-  maxInflatedBytes: 512 * 1024 * 1024,
+  get maxSheetRows() { return DATA_IMPORT_LIMITS.maxRows * 2 },
+  /** Cells of the whole workbook (ExcelJS keeps an object per cell): instance limit imports.xlsx_max_cells. */
+  // Default: 100,000 data rows of 100 columns, plus the header row and a little room.
+  get maxCells() { return limitValue('imports.xlsx_max_cells') },
+  /** Inflated bytes of all parts together: instance limit imports.xlsx_max_inflated_bytes. */
+  get maxInflatedBytes() { return limitValue('imports.xlsx_max_inflated_bytes') },
 }
 
 interface ZipEntry { name: string; method: number; compressedSize: number; uncompressedSize: number; localOffset: number; cdStart: number; cdLength: number }

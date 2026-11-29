@@ -24,6 +24,7 @@ import { getStorageProvider } from '@/lib/providers/storage'
 import { fileRefFields } from '@/lib/storage/persist'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { dbError } from './_shared'
+import { limitValue } from '@/lib/limits/state'
 
 export interface UploadInput {
   /** Original file name (only its extension is kept). */
@@ -48,7 +49,10 @@ export const ICON_MAX_BYTES = 512 * 1024
  * storage bucket (50 MB). Server actions accept 50 MB bodies
  * (next.config.ts), so leave room for the multipart envelope.
  */
-export const DATA_FILE_MAX_BYTES = 45 * 1024 * 1024
+/** Instance limit uploads.data_table_file_max_bytes (default 45 MB). */
+export function dataFileMaxBytes(): number {
+  return limitValue('uploads.data_table_file_max_bytes')
+}
 
 export type LogoVariant = 'logo' | 'logo-light' | 'logo-dark' | 'favicon' | 'form-sign-in'
 
@@ -116,14 +120,17 @@ export async function uploadReferenceIcon(ctx: ServiceContext, file: UploadInput
 /** File cell value for a data-table row (grid or row drawer). Returns the cell's JSON. */
 export async function uploadDataTableFile(ctx: ServiceContext, tableId: string, file: UploadInput): Promise<StoredFile> {
   requirePerm(ctx, 'data.manage_rows')
-  checkFile(file, DATA_FILE_MAX_BYTES)
+  checkFile(file, dataFileMaxBytes())
   const { data: table, error } = await ctx.supabase.from('custom_tables').select('id').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!table) throw ServiceError.notFound('Table not found')
   return store(TASK_FILES, `data-tables/${tableId}/${crypto.randomUUID()}.${fileExtension(file.name, 'bin')}`, file)
 }
 
-export const KNOWLEDGE_FILE_MAX_BYTES = 20 * 1024 * 1024
+/** Instance limit uploads.knowledge_file_max_bytes (default 20 MB). */
+export function knowledgeFileMaxBytes(): number {
+  return limitValue('uploads.knowledge_file_max_bytes')
+}
 const KNOWLEDGE_EXTENSIONS = new Set(['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'md', 'markdown', 'csv', 'json', 'html', 'htm', 'xml'])
 
 /**
@@ -134,7 +141,7 @@ const KNOWLEDGE_EXTENSIONS = new Set(['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'md'
  */
 export async function uploadAgentKnowledgeFile(ctx: ServiceContext, file: UploadInput): Promise<StoredFile & { mime_type: string }> {
   requirePerm(ctx, 'agents.edit')
-  checkFile(file, KNOWLEDGE_FILE_MAX_BYTES)
+  checkFile(file, knowledgeFileMaxBytes())
   const ext = fileExtension(file.name, '')
   if (!KNOWLEDGE_EXTENSIONS.has(ext)) throw ServiceError.validation('Knowledge files must be PDF, Word, Excel, PowerPoint, text, Markdown, CSV, JSON, HTML or XML')
   const stored = await store(TASK_FILES, `agent-knowledge/${ctx.tenantId}/${crypto.randomUUID()}.${ext}`, file)

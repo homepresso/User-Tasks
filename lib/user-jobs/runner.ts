@@ -10,6 +10,8 @@ import { copyJobObject, deleteJobObjects, jobFileKey, putJobObject, readJobObjec
 import { deleteImportUpload } from '@/lib/services/import-uploads'
 import { toJobView } from './view'
 import type { UserJobView } from './types'
+import { limitValue } from '@/lib/limits/state'
+import { withLimitTenant } from '@/lib/limits/scope'
 
 /**
  * Background job runner (public.user_jobs, migration 20261114000000).
@@ -48,21 +50,19 @@ const HEARTBEAT_MS = 30_000
 const PROGRESS_WRITE_MS = 1_000
 /** Inline JSON results above this are stored as a file. */
 export const MAX_INLINE_RESULT_BYTES = 256 * 1024
-export const MAX_RESULT_FILE_BYTES = 200 * 1024 * 1024
-
-function envInt(name: string, fallback: number, min: number, max: number): number {
-  const value = Number(process.env[name])
-  return Number.isFinite(value) && value >= min ? Math.min(Math.floor(value), max) : fallback
+/** Largest result file (limit jobs.user_job_max_result_file_bytes, default 200 MB). */
+export function maxResultFileBytes(): number {
+  return limitValue('jobs.user_job_max_result_file_bytes')
 }
 
-/** Time one invocation spends on a job before it hands back (env USER_JOB_BUDGET_MS, default 50 s). */
+/** Time one invocation spends on a job before it hands back (limit jobs.user_job_budget_ms: USER_JOB_BUDGET_MS, default 50 s). */
 export function jobBudgetMs(): number {
-  return envInt('USER_JOB_BUDGET_MS', 50_000, 2_000, 800_000)
+  return limitValue('jobs.user_job_budget_ms')
 }
 
-/** How long finished jobs and their files are kept (env USER_JOB_RESULT_TTL_HOURS, default 168 = 7 days). */
+/** How long finished jobs and their files are kept (limit jobs.user_job_result_ttl_hours: USER_JOB_RESULT_TTL_HOURS, default 168 = 7 days). */
 export function resultTtlHours(): number {
-  return envInt('USER_JOB_RESULT_TTL_HOURS', 168, 1, 24 * 90)
+  return limitValue('jobs.user_job_result_ttl_hours')
 }
 
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
@@ -143,12 +143,14 @@ export async function enqueueUserJob(ctx: ServiceContext, kindName: string, rawP
   await kind.authorize(ctx, params)
 
   if (options.input && !kind.input) throw ServiceError.validation(`${kind.kind} jobs take no file input`)
-  if (options.input && options.input.byteLength > (kind.input?.maxBytes ?? 0)) {
-    throw ServiceError.validation(`The file is too large (limit ${Math.round((kind.input?.maxBytes ?? 0) / 1048576)} MB)`)
+  // The kind's input cap may follow the workspace's limits (lib/limits/scope).
+  const maxInput = withLimitTenant(ctx.tenantId, () => kind.input?.maxBytes ?? 0)
+  if (options.input && options.input.byteLength > maxInput) {
+    throw ServiceError.validation(`The file is too large (limit ${Math.round(maxInput / 1048576)} MB)`)
   }
   if (options.inputFrom && (!kind.input || options.input)) throw ServiceError.validation(`${kind.kind} jobs take no uploaded file here`)
-  if (options.inputFrom && options.inputFrom.size > (kind.input?.maxBytes ?? 0)) {
-    throw ServiceError.validation(`The file is too large (limit ${Math.round((kind.input?.maxBytes ?? 0) / 1048576)} MB)`)
+  if (options.inputFrom && options.inputFrom.size > maxInput) {
+    throw ServiceError.validation(`The file is too large (limit ${Math.round(maxInput / 1048576)} MB)`)
   }
   const hasInput = Boolean(options.input || options.inputFrom)
 
@@ -251,7 +253,7 @@ export async function processUserJobs(options: RunnerDeps & { budgetMs?: number;
   const now = options.now ?? Date.now
   const deadline = now() + (options.budgetMs ?? jobBudgetMs())
   const summary: ProcessSummary = { claimed: 0, succeeded: 0, failed: 0, requeued: 0, cancelled: 0 }
-  const workers = Array.from({ length: Math.max(1, Math.min(options.concurrency ?? 2, 8)) }, async () => {
+  const workers = Array.from({ length: Math.max(1, Math.min(options.concurrency ?? limitValue('jobs.user_job_concurrency'), 8)) }, async () => {
     while (deadline - now() > 2_000) {
       const holder = newHolder()
       const [job] = await claim(supabase, holder, { limit: 1 })
@@ -362,7 +364,8 @@ async function storeResult(job: UserJobRow, output: JobOutput): Promise<StoredJo
   if (output.counts) result.counts = output.counts
   if (output.file) {
     const bytes = toBytes(output.file.body)
-    if (bytes.byteLength > MAX_RESULT_FILE_BYTES) throw ServiceError.validation(`The result is too large (limit ${MAX_RESULT_FILE_BYTES / 1048576} MB)`)
+    const maxFile = maxResultFileBytes()
+    if (bytes.byteLength > maxFile) throw ServiceError.validation(`The result is too large (limit ${Math.round(maxFile / 1048576)} MB)`)
     const filename = safeFileName(output.file.name)
     const ref = await putJobObject(jobFileKey(job.tenant_id, job.id, filename), bytes, output.file.contentType)
     result.file = { ref, filename, content_type: output.file.contentType, size: bytes.byteLength }

@@ -59,8 +59,8 @@ export const ASSIGNEE_MODE_LABELS: Record<AssigneeMode, string> = {
 }
 
 export const ASSIGNEE_MODE_HELP: Record<AssigneeMode, string> = {
-  claim: 'One task. Everyone on the list sees it as Queued with Claim; the first to claim it becomes the assignee.',
-  everyone: 'One shared task. Each person responds; the completion rule below decides when it is done.',
+  claim: 'The first to claim it becomes the assignee.',
+  everyone: 'Each person responds; the completion rule decides.',
 }
 
 export const SPECIAL_TARGET_LABELS = {
@@ -240,8 +240,8 @@ export function assigneePreview(estimate: number, dynamic: number): string {
   if (estimate === 0 && dynamic === 0) return 'Nobody yet: the task would wait unassigned'
   const people = `${estimate.toLocaleString('en-US')} ${estimate === 1 ? 'person' : 'people'}`
   if (dynamic === 0) return estimate === 1 ? 'Goes to 1 person' : `Goes to about ${people}`
-  const runtime = `${dynamic === 1 ? 'one entry' : `${dynamic} entries`} resolved when the task is created`
-  return estimate === 0 ? `Goes to the people from ${runtime}` : `Goes to about ${people}, plus ${runtime}`
+  if (estimate === 0) return dynamic === 1 ? 'Assignee worked out when the task is created' : 'Assignees worked out when the task is created'
+  return `Goes to about ${people}, plus ${dynamic === 1 ? '1 entry' : `${dynamic} entries`} worked out at run time`
 }
 
 /* ── Showing several assignees ─────────────────────────────────────────── */

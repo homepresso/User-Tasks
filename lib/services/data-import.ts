@@ -35,6 +35,8 @@ import { enqueueDataTableEvents, type DataTableEvent } from '@/lib/data-table-wo
 import { initiatorFromContext } from '@/lib/workflow-initiator'
 import { reserveRowNumbers } from '@/lib/data-table-row-numbers'
 import { assertXlsxWithinLimits } from '@/lib/data-import/xlsx-guard'
+import { limitValue } from '@/lib/limits/state'
+import { withLimitTenant } from '@/lib/limits/scope'
 import { parseXlsxStreaming } from '@/lib/data-import/xlsx-stream'
 import { checkFileSize, DATA_IMPORT_LIMITS, formatFromName, ImportFileError, parseTextFile, type ImportDelimiter, type ImportEncoding, type ParsedImportFile } from '@/lib/data-import/parse'
 import {
@@ -144,7 +146,7 @@ export function unpackUpload(bytes: Uint8Array): Uint8Array {
       return new Uint8Array(gunzipSync(bytes, { maxOutputLength: DATA_IMPORT_LIMITS.maxBytes + 1 }))
     } catch (error) {
       if (error instanceof RangeError || /maxOutputLength|buffer/i.test(String((error as Error)?.message))) {
-        throw ServiceError.validation(`The file is larger than ${DATA_IMPORT_LIMITS.maxBytes / 1024 / 1024} MB`)
+        throw ServiceError.validation(`The file is larger than ${Math.round(DATA_IMPORT_LIMITS.maxBytes / 1024 / 1024)} MB`)
       }
       throw ServiceError.validation('The compressed upload could not be read')
     }
@@ -152,11 +154,12 @@ export function unpackUpload(bytes: Uint8Array): Uint8Array {
   return bytes
 }
 
-export function decodeBase64(value: string): Uint8Array {
+export function decodeBase64(value: string, tenantId?: string | null): Uint8Array {
   const clean = String(value ?? '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '')
   if (!clean) throw ServiceError.validation('The file is empty')
-  if (clean.length > Math.ceil((DATA_IMPORT_LIMITS.maxBytes * 4) / 3) + 8) {
-    throw ServiceError.validation(`The file is larger than ${DATA_IMPORT_LIMITS.maxBytes / 1024 / 1024} MB`)
+  const maxBytes = limitValue('imports.max_file_bytes', { tenantId })
+  if (clean.length > Math.ceil((maxBytes * 4) / 3) + 8) {
+    throw ServiceError.validation(`The file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB`)
   }
   return new Uint8Array(Buffer.from(clean, 'base64'))
 }
@@ -238,7 +241,12 @@ interface ImportPlan {
 }
 
 /** Everything up to (not including) the writes: permission, file, mapping, validation. */
+/** The import plan; limits are the workspace's (withLimitTenant). */
 export async function planImport(ctx: ServiceContext, tableId: string, bytes: Uint8Array, options: DataImportOptions, alreadyCreated: string[] = []): Promise<ImportPlan> {
+  return withLimitTenant(ctx.tenantId, () => planImportScoped(ctx, tableId, bytes, options, alreadyCreated))
+}
+
+async function planImportScoped(ctx: ServiceContext, tableId: string, bytes: Uint8Array, options: DataImportOptions, alreadyCreated: string[]): Promise<ImportPlan> {
   requirePerm(ctx, 'data.manage_rows')
   const newRequested = options.new_columns ?? []
   if (newRequested.length) requirePerm(ctx, 'data.edit_schema')
@@ -415,7 +423,12 @@ export type ImportStep = { done: true; report: ImportReport } | { done: false; s
  * resume from when `hooks.timeLeft()` runs low (background jobs); without
  * hooks it runs to the end.
  */
+/** One step of an import; limits are the workspace's (withLimitTenant). */
 export async function runImport(ctx: ServiceContext, tableId: string, bytes: Uint8Array, options: DataImportOptions, resume?: ImportState | null, hooks: ImportHooks = {}): Promise<ImportStep> {
+  return withLimitTenant(ctx.tenantId, () => runImportScoped(ctx, tableId, bytes, options, resume, hooks))
+}
+
+async function runImportScoped(ctx: ServiceContext, tableId: string, bytes: Uint8Array, options: DataImportOptions, resume: ImportState | null | undefined, hooks: ImportHooks): Promise<ImportStep> {
   const state: ImportState = { ...emptyState(), ...(resume ?? {}) }
   const plan = await planImport(ctx, tableId, bytes, options, state.columns_created)
   const { validation, mode, table } = plan
@@ -530,7 +543,7 @@ export async function runImport(ctx: ServiceContext, tableId: string, bytes: Uin
 
 /** One-shot import (API / MCP inline calls): refuses large writes, which run as a background job instead. */
 export async function importRowsNow(ctx: ServiceContext, tableId: string, bytes: Uint8Array, options: DataImportOptions): Promise<ImportReport> {
-  const step = await runImport(ctx, tableId, bytes, options, null, { maxRows: DATA_IMPORT_LIMITS.syncRows })
+  const step = await runImport(ctx, tableId, bytes, options, null, { maxRows: limitValue('imports.sync_rows', { tenantId: ctx.tenantId }) })
   if (!step.done) throw new Error('Import did not finish')
   return step.report
 }

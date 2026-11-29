@@ -31,15 +31,32 @@ export function standaloneExternals(standaloneDir, { bundleAlways = [] } = {}) {
     const rel = path.relative(repoModules, file)
     return !rel.startsWith('..') && existsSync(path.join(standaloneModules, rel))
   }
+  // Marks this plugin's own esbuild resolve() calls, which run the plugin again.
+  const SELF = Symbol('standalone-externals')
   return {
     name: 'standalone-externals',
     setup(b) {
-      b.onResolve({ filter: /^[^./]/ }, (args) => {
+      b.onResolve({ filter: /^[^./]/ }, async (args) => {
+        if (args.pluginData?.[SELF]) return undefined
         if (args.path.startsWith('@/') || args.path.startsWith('@user-tasks/')) return undefined
         if (args.path.startsWith('node:')) return { path: args.path, external: true }
         if (bundleAlways.some((p) => args.path === p || args.path.startsWith(`${p}/`))) return undefined
         const file = resolveFromRepo(args.path)
-        if (!file) return { path: args.path, external: true }
+        if (!file) {
+          // Not loadable with require(): absent, or ESM-only with no "require"
+          // export condition (xml-naming, which fast-xml-parser 5.12's ESM
+          // build imports). An `import` statement becomes require() in this
+          // CommonJS bundle, which then fails at runtime ('No "exports" main
+          // defined') even where the standalone node_modules holds the
+          // package: bundle it whenever esbuild resolves it (with the
+          // importer's own conditions). A dynamic import() stays import() and
+          // may stay external when the standalone copy has the file. Only a
+          // package that resolves nowhere (an optional driver left out of the
+          // image) stays external.
+          const resolved = await b.resolve(args.path, { kind: args.kind, importer: args.importer, resolveDir: args.resolveDir, pluginData: { [SELF]: true } })
+          if (resolved.errors.length) return { path: args.path, external: true }
+          return args.kind === 'dynamic-import' && inStandalone(resolved.path) ? { path: args.path, external: true } : undefined
+        }
         // Built-ins resolve to their bare name.
         if (!path.isAbsolute(file)) return { path: args.path, external: true }
         return inStandalone(file) ? { path: args.path, external: true } : undefined

@@ -28,7 +28,7 @@ import {
 } from '@/lib/grid/grouping'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { dbError } from './_shared'
-import { GRID_LIMITS, gridTimeoutError, isGridTimeout, withGridGuard } from './data-table-guard'
+import { gridTimeoutMsFor, gridTimeoutError, isGridTimeout, withGridGuard } from './data-table-guard'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- jsonb rows */
 
@@ -58,8 +58,9 @@ const GRID_RPCS = new Set(['data_table_rows_page', 'data_table_row_groups'])
 async function callRpc(db: any, fn: string, args: Record<string, unknown>, workspace?: string | null): Promise<{ data: any; error: any }> {
   if (typeof db?.rpc !== 'function') return MISSING_RPC
   if (!GRID_RPCS.has(fn)) return db.rpc(fn, args)
-  return withGridGuard(workspace || (args.p_tenant_id as string | null) || `table:${String(args.p_table_id)}`, async () => {
-    let res = await db.rpc(fn, { ...args, p_timeout_ms: GRID_LIMITS.timeoutMs })
+  const key = workspace || (args.p_tenant_id as string | null) || `table:${String(args.p_table_id)}`
+  return withGridGuard(key, async () => {
+    let res = await db.rpc(fn, { ...args, p_timeout_ms: gridTimeoutMsFor(key) })
     // Before migration 20270131140000 the function has no p_timeout_ms.
     if (res.error && isMissingObject(res.error)) res = await db.rpc(fn, args)
     if (res.error && isGridTimeout(res.error)) throw gridTimeoutError()

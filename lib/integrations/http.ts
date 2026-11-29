@@ -1,5 +1,6 @@
 import { assertSafeEgressUrl, EgressBlockedError, egressFetch } from '@/lib/egress-guard'
 import { isRemoteTransport } from './transports'
+import { limitValue } from '@/lib/limits/state'
 
 /**
  * Outbound HTTP for integrations and connectors (references, token mints,
@@ -27,8 +28,12 @@ import { isRemoteTransport } from './transports'
 
 export const DEFAULT_TIMEOUT_MS = 30_000
 export const DEFAULT_MAX_ATTEMPTS = 3
-/** Structured (JSON / text / XML) response cap. */
+/** Structured (JSON / text / XML) response cap of the connectors (AWS, Azure, GCP, GitHub, e-signature). */
 export const MAX_STRUCTURED_RESPONSE_BYTES = 20 * 1024 * 1024
+/** Structured response cap of integration references (instance limit integrations.http_max_response_bytes, default 20 MB). */
+export function referenceResponseMaxBytes(): number {
+  return limitValue('integrations.http_max_response_bytes')
+}
 /** Binary (file download) response cap — matches the workflow file limit. */
 export const MAX_BINARY_RESPONSE_BYTES = 50 * 1024 * 1024
 

@@ -547,6 +547,25 @@ What travels is the same configuration [config as code](/docs/config-as-code) ex
 
 ::image packages-library-complete | Settings → Packages: an installed package with its setup checklist and installed assets | The package library: version, source, signer, status and what the package installed.
 
+### Finding packages
+
+The three tabs of the Packages page — **Installed**, **History** and **Authored here** — and the **Browse gallery** picker work the same way: a search box, filters, a sort, a count of what matches and **Clear filters**. The tabs page through the list with a page-size choice (25, 50 or 100); the gallery shows more in steps.
+
+| List | Search | Filters | Sort |
+|---|---|---|---|
+| **Installed** | Name, description, version, source and the names of the items inside | Status (installed, incomplete setup, update available, disabled), source, category, tags | Name, installed, updated, version, status |
+| **History** | Package name or slug, summary, error, version | Package, action, status, user, dates | Newest or oldest first (also the **When** header) |
+| **Authored here** | Name, slug, description, author, latest version, tags | Tags (click a tag on a row to filter by it) | Name, updated, created, latest version (packages never built come last) |
+| **Browse gallery** | Title, summary, tags, systems and author | Category, Official / Community, native only | Featured, name, newest |
+
+The Installed and Authored here search, filters, sort and page are kept in the address (\`?q=&tag=&sort=&dir=&page=&size=\`), so a filtered list can be bookmarked or shared; each tab keeps its own while you switch between them. History remembers its page size per user, and **Export CSV** downloads the list as filtered and ordered. The gallery shows 24 entries at a time with **Show more**, and starts again from the top when the search, a filter or the sort changes.
+
+**Authored here** is a table: the name with its latest version, slug, contents and tags, **Unpublished changes** when the items differ from the last build, when it was last updated and the version installed in this workspace. **Edit** and **Build version** are on the row (in the row menu on a phone); **Details** opens the items and the built versions to download.
+
+On a phone the lists keep the name, status and actions; the source, signature, dates and other columns move under the name.
+
+The Installed library lists the 1,000 most recently installed packages of a workspace; with more than that the page says how many there are in all, and \`usertasks packages installs\` or \`GET /api/v1/package-installs?limit=&offset=\` page through every one.
+
 ## Authoring a package
 
 1. **Settings → Packages → New package**, then search for what the package **starts from** — a workflow or any other artifact. The picker searches every asset type on the server (so it stays fast with thousands of assets): filter by type, tag, last update or owner, pick several (↑↓ and Enter, Ctrl/⌘+Enter to add), and choose whether their dependencies come along. Assets already in the package are marked *In package* or *Dependency*.

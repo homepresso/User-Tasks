@@ -13,6 +13,9 @@ import { checkExpectations, normalizeExpectations, parseRubricVerdict, rubricPro
 import { loadAgentForRun } from './prepare'
 import { runAgent } from './run'
 import { chatBodyParams, resolveAgentEndpoint } from './provider'
+import { addUsage, MeterRefusedError, type ModelCallMeter } from '@/lib/agent-executor'
+import { trialEndpoint, trialPrice, trialSettings } from './trial'
+import { createTrialMeter } from './trial-meter'
 
 export interface EvalRunnerParams {
   db: SupabaseClient
@@ -24,22 +27,45 @@ export interface EvalRunnerParams {
   fetchImpl?: typeof fetch
 }
 
-async function gradeRubric(params: EvalRunnerParams, loaded: Awaited<ReturnType<typeof loadAgentForRun>>, rubric: string, input: string, response: string): Promise<EvalCheck> {
+/** The judge's endpoint, model and (agent trial) meter: the same model the agent runs on. */
+function judgeConnection(params: EvalRunnerParams, loaded: Awaited<ReturnType<typeof loadAgentForRun>>): { url: string; headers: Record<string, string>; kind: ReturnType<typeof resolveAgentEndpoint>['kind']; model: string; meter: ModelCallMeter | null } {
+  if (loaded.trial) {
+    const settings = trialSettings()
+    const price = trialPrice(settings.model)
+    if (!settings.enabled || !price) throw new MeterRefusedError('The agent trial is not available on this server')
+    return { ...trialEndpoint(), kind: 'anthropic', model: settings.model, meter: createTrialMeter({ db: params.db, tenantId: params.tenantId, agentId: params.agentId, settings, price }) }
+  }
   const endpoint = resolveAgentEndpoint(loaded.integration)
-  const model = String(loaded.agent.model ?? '').trim()
+  return { url: endpoint.url, headers: endpoint.headers, kind: endpoint.kind, model: String(loaded.agent.model ?? '').trim(), meter: null }
+}
+
+async function gradeRubric(params: EvalRunnerParams, loaded: Awaited<ReturnType<typeof loadAgentForRun>>, rubric: string, input: string, response: string): Promise<EvalCheck> {
+  let reservation: unknown
+  let meter: ModelCallMeter | null = null
+  let settled = false
   try {
-    const res = await (params.fetchImpl ?? modelFetch)(endpoint.url, {
+    const conn = judgeConnection(params, loaded)
+    meter = conn.meter
+    const body = { model: conn.model, messages: [{ role: 'user', content: rubricPrompt(rubric, input, response) }], ...chatBodyParams(conn.kind, conn.model, { maxTokens: 300, temperature: 0 }) }
+    if (meter) reservation = await meter.reserve(body)
+    const res = await (params.fetchImpl ?? modelFetch)(conn.url, {
       method: 'POST',
-      headers: endpoint.headers,
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: rubricPrompt(rubric, input, response) }], ...chatBodyParams(endpoint.kind, model, { maxTokens: 300, temperature: 0 }) }),
+      headers: conn.headers,
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     })
-    if (!res.ok) return { check: `rubric: ${rubric}`, passed: false, detail: `judge call failed (${res.status})` }
+    if (!res.ok) {
+      if (meter) { settled = true; await meter.settle(reservation, { ok: false, usage: null }) }
+      return { check: `rubric: ${rubric}`, passed: false, detail: `judge call failed (${res.status})` }
+    }
     const json: any = await res.json()
+    if (meter) { settled = true; await meter.settle(reservation, { ok: true, usage: addUsage({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, json?.usage) ?? null }) }
     const verdict = parseRubricVerdict(String(json?.choices?.[0]?.message?.content ?? ''))
     if (!verdict) return { check: `rubric: ${rubric}`, passed: false, detail: 'the judge did not return a verdict' }
     return { check: `rubric: ${rubric}`, passed: verdict.pass, detail: verdict.reason }
   } catch (error) {
+    // Charge the reservation of a call whose outcome is unknown (never free).
+    if (meter && reservation !== undefined && !settled) await meter.settle(reservation, { ok: true, usage: null }).catch(() => undefined)
     return { check: `rubric: ${rubric}`, passed: false, detail: `judge call failed: ${(error as Error)?.message ?? 'error'}` }
   }
 }

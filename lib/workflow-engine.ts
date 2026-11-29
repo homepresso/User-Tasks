@@ -121,6 +121,7 @@ import { setVariableAssignments, usesSetVariableAssignments } from "./workflow-s
 import { mergeAgentContexts } from "./agents/shared-context";
 import { matchesAgentErrorConfig, normalizeAgentErrorConfig } from "./agents/error-trigger";
 import { runInstanceStep } from "./services/instance-admin/workflow-step";
+import { limitValue } from "./limits/state";
 import {
   applyReplayedStep,
   EFFECT_RECORDED_TYPES,
@@ -724,27 +725,23 @@ function loadTableColumns(
 // ─── Persisted-size caps ───
 // Node outputs stay complete in memory (downstream nodes read them); only the
 // copies written to workflow_runs / workflow_logs are capped.
-function envLimit(name: string, fallback: number): number {
-  const value = Number(process.env[name]);
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
-}
-
+// Values: instance limits (lib/limits; env WORKFLOW_* and defaults as before).
 export const ENGINE_LIMITS = {
   /** Max serialized size of one node's output in workflow_runs.node_results. */
   get nodeResultMaxBytes() {
-    return envLimit("WORKFLOW_NODE_RESULT_MAX_BYTES", 32 * 1024);
+    return limitValue("workflows.node_result_max_bytes");
   },
   /** Max execution_trace entries per run (head + marker + tail kept). */
   get traceMaxEntries() {
-    return envLimit("WORKFLOW_TRACE_MAX_ENTRIES", 5_000);
+    return limitValue("workflows.trace_max_entries");
   },
   /** Max workflow_logs rows per run (head + marker + tail kept). */
   get logMaxEntries() {
-    return envLimit("WORKFLOW_LOG_MAX_ENTRIES", 5_000);
+    return limitValue("workflows.log_max_entries");
   },
   /** Max serialized size of a waiting run's variables (workflow_runs.pause_variables). */
   get pauseVariablesMaxBytes() {
-    return envLimit("WORKFLOW_PAUSE_VARIABLES_MAX_BYTES", 16 * 1024 * 1024);
+    return limitValue("workflows.pause_variables_max_bytes");
   },
   /** Delays up to this long wait inline; longer ones pause the run. */
   inlineDelayMaxMs: TIMEOUTS.STANDARD,
@@ -755,7 +752,7 @@ export const ENGINE_LIMITS = {
    * every other job on it down) or held its slot for hours.
    */
   get maxStepsPerRun() {
-    return envLimit("WORKFLOW_MAX_STEPS_PER_RUN", 200_000);
+    return limitValue("workflows.max_steps_per_run");
   },
   /**
    * Max wall-clock time of one run segment (env WORKFLOW_MAX_RUN_MS, default
@@ -763,11 +760,11 @@ export const ENGINE_LIMITS = {
    * otherwise hold a worker slot (its lease renewed) for days.
    */
   get maxRunMs() {
-    return envLimit("WORKFLOW_MAX_RUN_MS", 6 * 60 * 60 * 1000);
+    return limitValue("workflows.max_run_ms");
   },
   /** Max nesting of Call Sub-workflow (a workflow calling itself started runs without end). */
   get maxSubworkflowDepth() {
-    return envLimit("WORKFLOW_MAX_SUBWORKFLOW_DEPTH", 10);
+    return limitValue("workflows.max_subworkflow_depth");
   },
 };
 
@@ -803,19 +800,19 @@ const SUBWORKFLOW_DEPTH_KEY = "_subworkflow_depth";
 /** A run that took more steps than ENGINE_LIMITS.maxStepsPerRun: fails the run (never continued past by onError=continue). */
 export class StepLimitError extends Error {
   constructor(limit: number, message?: string) {
-    super(message ?? `Step limit reached: this run took more than ${limit.toLocaleString("en-US")} steps (a loop or Go To cycle that never ends?). Raise WORKFLOW_MAX_STEPS_PER_RUN if the workflow really needs more.`);
+    super(message ?? `Step limit reached: this run took more than ${limit.toLocaleString("en-US")} steps (a loop or Go To cycle that never ends?). An instance admin can raise the limit (Settings → Limits: workflows.max_steps_per_run) if the workflow really needs more.`);
     this.name = "StepLimitError";
   }
 }
 
 function assertStepBudget(ctx: ExecutionContext) {
-  const limit = ENGINE_LIMITS.maxStepsPerRun;
+  const limit = limitValue("workflows.max_steps_per_run", { tenantId: ctx.tenantId });
   if ((ctx.metrics?.nodeVisits ?? 0) > limit) throw new StepLimitError(limit);
   // Wall-clock budget of one run segment (a wait that pauses the run starts a new segment).
-  const maxMs = ENGINE_LIMITS.maxRunMs;
+  const maxMs = limitValue("workflows.max_run_ms", { tenantId: ctx.tenantId });
   const startedAt = ctx.metrics?.startedAt;
   if (startedAt && Date.now() - startedAt > maxMs) {
-    throw new StepLimitError(maxMs, `Time limit reached: this run has been running for more than ${Math.round(maxMs / 60_000)} minutes without pausing. Raise WORKFLOW_MAX_RUN_MS if the workflow really needs longer.`);
+    throw new StepLimitError(maxMs, `Time limit reached: this run has been running for more than ${Math.round(maxMs / 60_000)} minutes without pausing. An instance admin can raise the limit (Settings → Limits: workflows.max_run_ms) if the workflow really needs longer.`);
   }
 }
 
@@ -6617,7 +6614,8 @@ async function runNodeAction(
       const n = Math.max(0, Math.floor(Number(resolveExpression(config.count, ctx)) || 0));
       // Each iteration is at least one step: refuse up front rather than
       // allocate the index list of a count no run could finish.
-      if (n > ENGINE_LIMITS.maxStepsPerRun) throw new StepLimitError(ENGINE_LIMITS.maxStepsPerRun);
+      const maxSteps = limitValue("workflows.max_steps_per_run", { tenantId: ctx.tenantId });
+      if (n > maxSteps) throw new StepLimitError(maxSteps);
       const indexVar = config.index_var ?? "i";
       ctx.variables[`${indexVar}_total`] = n;
       return {
@@ -7422,7 +7420,7 @@ async function runNodeAction(
       const file = await resolveFileInput(resolveExpression(config.file, ctx), {
         tenantId: String(tenantId),
         label: "Add task attachment: file",
-        maxBytes: maxAttachmentBytes(),
+        maxBytes: maxAttachmentBytes(String(tenantId)),
       });
       const fileName = String(resolveExpression(config.file_name, ctx) ?? "").trim() || file.name;
       const attachment = await addTaskAttachmentFromWorkflow(supabase as never, {
@@ -8313,7 +8311,7 @@ async function runNodeAction(
         const values = separated
           ? parts.flatMap((part: string) => fileValues(resolveExpression(part, ctx)))
           : fileValues(resolveExpression(attachmentSpec, ctx));
-        emailFiles = await loadStepFiles(values, { tenantId, maxFiles: 20, maxTotalBytes: 25 * 1024 * 1024 });
+        emailFiles = await loadStepFiles(values, { tenantId, maxFiles: limitValue("workflows.email_attachment_max_files"), maxTotalBytes: limitValue("workflows.email_attachment_max_bytes") });
       }
 
       const result = await sendEmail({

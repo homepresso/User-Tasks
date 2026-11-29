@@ -122,6 +122,11 @@ export const objectUpdateBody = z.object({
   sources: z.array(objectSourceSchema).min(1).optional().describe('Full replacement source list (rebuilds the generated reference outputs)'),
 })
 
+export const objectTestBody = z.object({
+  inputs: z.record(z.string(), z.any()).default({}).describe('limit (default 50, at most 500), offset, filter_column + filter_value (equality on a primary field), and each reference source\'s inputs as { "<alias>": { "<input>": value } } or "<alias>.<input>"'),
+  sources: z.array(objectSourceSchema).min(1).optional().describe('Test these sources instead of the stored ones (nothing is saved)'),
+})
+
 export const connectorCategorySchema = z.enum(['cloud', 'communication', 'ai', 'payments', 'productivity', 'database'])
 
 export const connectorCreateBody = z.object({
@@ -301,6 +306,23 @@ export const deleteObjectEndpoint = defineEndpoint({
   cli: { resource: 'objects', verb: 'delete', positional: ['id'] },
 })
 
+export const testObjectEndpoint = defineEndpoint({
+  method: 'POST', path: '/objects/{id}/test', operationId: 'testObject', tags: objectTags,
+  summary: 'Run a composite object with sample inputs: joined rows, per-source row counts and timing, errors and warnings', permission: 'integrations.test',
+  params: idParams, body: objectTestBody,
+  response: z.looseObject({
+    ok: z.boolean(),
+    rows: z.array(looseObject),
+    count: z.number().int(),
+    truncated: z.boolean(),
+    warnings: z.array(z.string()),
+    errors: z.array(z.looseObject({ alias: z.string(), message: z.string() })),
+    sources: z.array(looseObject),
+    timing: z.looseObject({ total_ms: z.number() }),
+  }),
+  cli: { resource: 'objects', verb: 'test', positional: ['id'] },
+})
+
 export const connectorCatalogEndpoint = defineEndpoint({
   method: 'GET', path: '/connectors/catalog', operationId: 'getConnectorCatalog', tags: connectorTags,
   summary: 'List the built-in connector templates', permission: 'integrations.view',
@@ -384,7 +406,7 @@ export const integrationEndpoints = [
   updateIntegrationEndpoint, deleteIntegrationEndpoint, testIntegrationEndpoint,
   listIntegrationReferencesEndpoint, createReferenceEndpoint, getReferenceEndpoint, updateReferenceEndpoint,
   deleteReferenceEndpoint, bulkDeleteReferencesEndpoint, executeReferenceEndpoint,
-  listObjectsEndpoint, createObjectEndpoint, getObjectEndpoint, updateObjectEndpoint, deleteObjectEndpoint,
+  listObjectsEndpoint, createObjectEndpoint, getObjectEndpoint, updateObjectEndpoint, deleteObjectEndpoint, testObjectEndpoint,
   connectorCatalogEndpoint, listConnectorsEndpoint, createConnectorEndpoint, getConnectorEndpoint,
   updateConnectorEndpoint, deleteConnectorEndpoint, testConnectorEndpoint, enableConnectorEndpoint,
   disableConnectorEndpoint, regenerateConnectorReferencesEndpoint,

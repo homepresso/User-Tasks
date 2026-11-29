@@ -85,6 +85,7 @@ export const OPEN_ROUTES: Readonly<Record<string, string>> = {
   '/onboarding': 'First-run workspace setup; its writes need settings.edit',
   '/settings': 'Settings home: personal profile and preferences; workspace tabs gate on settings.view / settings.edit',
   '/settings/infrastructure': 'Instance admin only — enforced server-side (viewerCanSeeInfrastructure), not a workspace permission',
+  '/settings/limits': 'Instance limits: instance admin only — enforced server-side (viewerCanSeeInfrastructure); every action re-checks (app/actions/limits.ts)',
   '/settings/setup': 'Setup wizard: instance admin only — enforced server-side (viewerCanSeeInfrastructure); every action re-checks',
   '/settings/workspace-dns': 'Instance admin only — enforced server-side (viewerCanSeeInfrastructure)',
   '/settings/query': 'Query settings: self-hosted needs settings.view (settings.edit to change); the cloud edition is instance admin only, 404 otherwise — enforced server-side (lib/services/query-settings, queryPageAccess)',

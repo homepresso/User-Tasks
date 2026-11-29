@@ -1,13 +1,27 @@
 /**
- * Composite objects: joins over data tables and/or references, each with a
- * generated callable reference under the tenant's internal `__objects__`
- * integration. Shared by /api/v1/objects and the MCP objects_* tools (the
- * integrations view still edits objects client-side and reports changes via
- * notifyIntegrationObjectChange). An update accepts what getObject returns
- * (snake_case source rows; ids, timestamps and references are ignored).
+ * Composite objects: joins over data tables and/or references, each with its
+ * own callable reference ("Object: <name>") under the tenant's internal
+ * `__objects__` integration, which runs the object (lib/objects/run).
+ * Shared by the integrations view (app/actions/integration-objects),
+ * /api/v1/objects, the MCP objects_* tools and the CLI. An update accepts
+ * what getObject returns (snake_case source rows; ids, timestamps and
+ * references are ignored). The source model and its validation live in
+ * lib/objects/model, so the builder shows the same messages.
  */
 
-import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { executeReference as runReference } from '@/lib/reference-executor'
+import { EgressBlockedError } from '@/lib/egress-guard'
+import {
+  isObjectQueryReference,
+  isObjectReference,
+  objectSourceIssues,
+  objectSourceRows,
+  orderObjectSources,
+  type ObjectSource,
+} from '@/lib/objects/model'
+import { runObject } from '@/lib/objects/run'
+import { loadObjectReferenceShape } from '@/lib/objects/shape'
+import { requireAny, requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, syncChange, type Page } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- object/source rows are untyped tables */
@@ -17,86 +31,58 @@ export const OBJECTS_INTEGRATION_NAME = '__objects__'
 export interface ObjectSourceInput {
   sourceType?: 'table' | 'reference'
   source_type?: 'table' | 'reference'
-  tableId?: string
-  table_id?: string
-  referenceId?: string
-  reference_id?: string
+  tableId?: string | null
+  table_id?: string | null
+  referenceId?: string | null
+  reference_id?: string | null
   alias: string
   isPrimary?: boolean
   is_primary?: boolean
-  joinType?: string
-  join_type?: string
-  joinOnLocal?: string
-  join_on_local?: string
-  joinOnForeign?: string
-  join_on_foreign?: string
-  joinToAlias?: string
-  join_to_alias?: string
+  joinType?: string | null
+  join_type?: string | null
+  joinOnLocal?: string | null
+  join_on_local?: string | null
+  joinOnForeign?: string | null
+  join_on_foreign?: string | null
+  joinToAlias?: string | null
+  join_to_alias?: string | null
 }
 
-interface NormalizedSource {
-  sourceType: string
-  tableId: string | null
-  referenceId: string | null
-  alias: string
-  isPrimary: boolean
-  joinType: string | null
-  joinOnLocal: string | null
-  joinOnForeign: string | null
-  joinToAlias: string | null
+/** Validate (lib/objects/model) and order the sources: primary first. Rejects with every problem in `details`. */
+function validateSources(raw: unknown): ObjectSource[] {
+  const issues = objectSourceIssues(raw)
+  if (issues.length) throw ServiceError.validation(issues[0].message, { issues })
+  return orderObjectSources(raw as unknown[])
 }
 
-/** Accept the MCP camelCase shape and the REST snake_case shape. */
-function normalizeSource(source: any): NormalizedSource {
-  return {
-    sourceType: source?.sourceType ?? source?.source_type,
-    tableId: source?.tableId ?? source?.table_id ?? null,
-    referenceId: source?.referenceId ?? source?.reference_id ?? null,
-    alias: source?.alias,
-    isPrimary: Boolean(source?.isPrimary ?? source?.is_primary),
-    joinType: source?.joinType ?? source?.join_type ?? null,
-    joinOnLocal: source?.joinOnLocal ?? source?.join_on_local ?? null,
-    joinOnForeign: source?.joinOnForeign ?? source?.join_on_foreign ?? null,
-    joinToAlias: source?.joinToAlias ?? source?.join_to_alias ?? null,
-  }
-}
-
-function validateSources(raw: unknown): NormalizedSource[] {
-  if (!Array.isArray(raw) || raw.length === 0) throw ServiceError.validation('At least one source is required')
-  for (const [index, source] of raw.entries()) {
-    if (!source || typeof source !== 'object') throw ServiceError.validation(`Source ${index + 1} must be an object`)
-  }
-  const sources = raw.map(normalizeSource)
-  if (sources.filter((source) => source.isPrimary).length !== 1) throw ServiceError.validation('Exactly one primary source is required')
-
-  const aliases = new Set<string>()
-  for (const [index, source] of sources.entries()) {
-    if (!['table', 'reference'].includes(source.sourceType)) throw ServiceError.validation(`Source ${index + 1} must have sourceType "table" or "reference"`)
-    if (!source.alias || typeof source.alias !== 'string') throw ServiceError.validation(`Source ${index + 1} must include an alias`)
-    if (source.sourceType === 'table' && !source.tableId) throw ServiceError.validation(`Table source ${source.alias} must include tableId`)
-    if (source.sourceType === 'reference' && !source.referenceId) throw ServiceError.validation(`Reference source ${source.alias} must include referenceId`)
-    if (!source.isPrimary && (!source.joinOnLocal || !source.joinOnForeign || !source.joinToAlias)) {
-      throw ServiceError.validation(`Joined source ${source.alias} must include joinOnLocal, joinOnForeign, and joinToAlias`)
-    }
-    if (aliases.has(source.alias)) throw ServiceError.validation(`Duplicate source alias: ${source.alias}`)
-    aliases.add(source.alias)
-  }
-  return sources
-}
-
-/** Every table/reference a source points at must belong to the tenant. */
-async function assertSourcesOwned(ctx: ServiceContext, sources: NormalizedSource[]) {
-  const check = async (table: string, ids: string[], label: string) => {
-    if (ids.length === 0) return
-    const unique = [...new Set(ids)]
-    const { data, error } = await ctx.supabase.from(table).select('id').eq('tenant_id', ctx.tenantId).in('id', unique)
+/**
+ * Every table/reference a source points at must belong to the tenant, and a
+ * reference source may not be an object's reference (objects don't nest).
+ */
+async function assertSourcesOwned(ctx: ServiceContext, sources: ObjectSource[]) {
+  const tableIds = [...new Set(sources.filter((s) => s.sourceType === 'table').map((s) => s.tableId!))]
+  const referenceIds = [...new Set(sources.filter((s) => s.sourceType === 'reference').map((s) => s.referenceId!))]
+  if (tableIds.length) {
+    const { data, error } = await ctx.supabase.from('custom_tables').select('id').eq('tenant_id', ctx.tenantId).in('id', tableIds)
     if (error) throw dbError(error)
     const found = new Set((data ?? []).map((row: any) => row.id))
-    const missing = unique.filter((id) => !found.has(id))
-    if (missing.length) throw ServiceError.validation(`${label} not found: ${missing.join(', ')}`)
+    const missing = tableIds.filter((id) => !found.has(id))
+    if (missing.length) throw ServiceError.validation(`Data table not found: ${missing.join(', ')}`)
   }
-  await check('custom_tables', sources.filter((s) => s.sourceType === 'table').map((s) => s.tableId!), 'Data table')
-  await check('integration_references', sources.filter((s) => s.sourceType === 'reference').map((s) => s.referenceId!), 'Reference')
+  if (referenceIds.length) {
+    const { data, error } = await ctx.supabase.from('integration_references').select('id, name, request_config').eq('tenant_id', ctx.tenantId).in('id', referenceIds)
+    if (error) throw dbError(error)
+    const found = new Map((data ?? []).map((row: any) => [row.id, row]))
+    const missing = referenceIds.filter((id) => !found.has(id))
+    if (missing.length) throw ServiceError.validation(`Reference not found: ${missing.join(', ')}`)
+    const nested = referenceIds.map((id) => found.get(id)).find((row: any) => isObjectReference(row))
+    if (nested) throw ServiceError.validation(`"${(nested as any).name}" belongs to an object: use its sources directly (objects cannot be nested)`)
+  }
+}
+
+/** Inputs / outputs / request_config of the object's own reference, for these sources. */
+function referenceShape(ctx: ServiceContext, objectId: string, sources: ObjectSource[]) {
+  return loadObjectReferenceShape(ctx.supabase, ctx.tenantId, objectId, sources)
 }
 
 async function getObjectsIntegrationId(ctx: ServiceContext): Promise<string> {
@@ -158,71 +144,54 @@ export async function getObject(ctx: ServiceContext, objectId: string) {
   return { ...objectRow, sources: sources ?? [], references: references ?? [] }
 }
 
-/** Outputs of the generated reference: the primary table's columns (none for a reference primary). */
-async function objectOutputs(ctx: ServiceContext, sources: NormalizedSource[]) {
-  const primary = sources.find((source) => source.isPrimary)!
-  const primaryTable = primary.sourceType === 'table'
-    ? (await ctx.supabase.from('custom_tables').select('columns').eq('id', primary.tableId).eq('tenant_id', ctx.tenantId).maybeSingle()).data
-    : null
-  return Array.isArray((primaryTable as any)?.columns)
-    ? ((primaryTable as any).columns as any[]).map((column: any) => ({
-        id: crypto.randomUUID(),
-        name: column.name ?? column.key,
-        path: `${primary.alias}.${column.key}`,
-        type: column.type ?? 'string',
-      }))
-    : []
+/** The object's own reference ("Object: <name>"), if it still exists. */
+async function findQueryReference(ctx: ServiceContext, objectId: string) {
+  const { data, error } = await ctx.supabase.from('integration_references')
+    .select('id, name, request_config').eq('tenant_id', ctx.tenantId).filter('request_config->>object_id', 'eq', objectId)
+  if (error) throw dbError(error)
+  const all = (data ?? []) as any[]
+  return { all, query: all.find((ref) => isObjectQueryReference(ref, objectId)) ?? null }
 }
 
-function sourceRows(objectId: string, sources: NormalizedSource[]) {
-  return sources.map((source, index) => ({
-    object_id: objectId,
-    source_type: source.sourceType,
-    table_id: source.sourceType === 'table' ? source.tableId : null,
-    reference_id: source.sourceType === 'reference' ? source.referenceId : null,
-    alias: source.alias,
-    is_primary: source.isPrimary,
-    join_type: source.isPrimary ? null : (source.joinType ?? 'left'),
-    join_on_local: source.isPrimary ? null : source.joinOnLocal,
-    join_on_foreign: source.isPrimary ? null : source.joinOnForeign,
-    join_to_alias: source.isPrimary ? null : source.joinToAlias,
-    sort_order: index,
-  }))
+/** Create or refresh the object's own reference (keeping its id, so workflows that call it keep working). */
+async function writeQueryReference(ctx: ServiceContext, objectId: string, name: string, description: string | null, sources: ObjectSource[]) {
+  const shape = await referenceShape(ctx, objectId, sources)
+  const fields = { name: `Object: ${name}`, description: description ?? `Composite object ${name}`, ...shape }
+  const { query } = await findQueryReference(ctx, objectId)
+  if (query) {
+    const { data, error } = await ctx.supabase.from('integration_references').update(fields)
+      .eq('id', query.id).eq('tenant_id', ctx.tenantId).select('id, name').single()
+    if (error) throw dbError(error)
+    return data as { id: string; name: string }
+  }
+  const integrationId = await getObjectsIntegrationId(ctx)
+  const { data, error } = await ctx.supabase.from('integration_references')
+    .insert({ tenant_id: ctx.tenantId, integration_id: integrationId, ...fields }).select('id, name').single()
+  if (error) throw dbError(error)
+  return data as { id: string; name: string }
 }
 
 export async function createObject(ctx: ServiceContext, input: { name: string; description?: string | null; sources: unknown }) {
   requirePerm(ctx, 'integrations.edit')
   const name = String(input.name ?? '').trim()
-  if (!name) throw ServiceError.validation('Object name is required')
+  if (!name) throw ServiceError.validation('Give the object a name')
+  const description = typeof input.description === 'string' && input.description.trim() ? input.description.trim() : null
   const sources = validateSources(input.sources)
   await assertSourcesOwned(ctx, sources)
 
   const { data: objectRow, error: objectError } = await ctx.supabase.from('integration_objects').insert({
     tenant_id: ctx.tenantId,
     name,
-    description: input.description ?? null,
+    description,
     config: {},
   }).select('id, name').single()
   if (objectError || !objectRow?.id) throw dbError(objectError, 'Failed to create object')
 
   try {
-    const rows = sourceRows(objectRow.id, sources)
+    const rows = objectSourceRows(objectRow.id, sources)
     const { error: sourceError } = await ctx.supabase.from('integration_object_sources').insert(rows)
     if (sourceError) throw dbError(sourceError)
-
-    const integrationId = await getObjectsIntegrationId(ctx)
-    const outputs = await objectOutputs(ctx, sources)
-
-    const { data: reference, error: referenceError } = await ctx.supabase.from('integration_references').insert({
-      tenant_id: ctx.tenantId,
-      integration_id: integrationId,
-      name: `Object: ${name}`,
-      description: input.description ?? `Composite object ${name}`,
-      request_config: { _executor: 'object', method: 'GET', operation: 'list', object_id: objectRow.id },
-      inputs: [],
-      outputs,
-    }).select('id, name').single()
-    if (referenceError) throw dbError(referenceError)
+    const reference = await writeQueryReference(ctx, objectRow.id, name, description, sources)
 
     await audit(ctx, {
       objectType: 'integration', objectId: objectRow.id, action: 'create',
@@ -232,6 +201,7 @@ export async function createObject(ctx: ServiceContext, input: { name: string; d
     if (reference?.id) void syncChange(ctx, 'reference', reference)
     return { object: objectRow as { id: string; name: string }, sources: rows, generated_reference: reference }
   } catch (error) {
+    await ctx.supabase.from('integration_references').delete().eq('tenant_id', ctx.tenantId).filter('request_config->>object_id', 'eq', objectRow.id)
     await ctx.supabase.from('integration_object_sources').delete().eq('object_id', objectRow.id)
     await ctx.supabase.from('integration_objects').delete().eq('id', objectRow.id).eq('tenant_id', ctx.tenantId)
     throw error
@@ -240,61 +210,78 @@ export async function createObject(ctx: ServiceContext, input: { name: string; d
 
 /**
  * Update name / description and (optionally) replace the sources. The
- * generated reference follows: renamed, and its outputs rebuilt when the
- * sources change. Sending getObject's output back unedited changes nothing.
+ * object's own reference follows (renamed; inputs and outputs rebuilt when
+ * the sources change; recreated if it was deleted), and references
+ * "Generate references" made are renamed with the object. Sending
+ * getObject's output back unedited changes nothing.
  */
 export async function updateObject(ctx: ServiceContext, objectId: string, input: { name?: string; description?: string | null; sources?: unknown }) {
   requirePerm(ctx, 'integrations.edit')
   const existing = await loadOwned(ctx, objectId)
   const objectUpdate: Record<string, unknown> = {}
   if (input.name !== undefined) {
-    const name = String(input.name).trim()
+    const name = String(input.name ?? '').trim()
     if (!name) throw ServiceError.validation('Object name cannot be empty')
     if (name !== existing.name) objectUpdate.name = name
   }
-  if (input.description !== undefined && (input.description ?? null) !== (existing.description ?? null)) objectUpdate.description = input.description ?? null
+  if (input.description !== undefined) {
+    const description = typeof input.description === 'string' && input.description.trim() ? input.description.trim() : null
+    if (description !== (existing.description ?? null)) objectUpdate.description = description
+  }
 
-  let sources: NormalizedSource[] | null = null
+  const { data: currentRows, error: currentError } = await ctx.supabase.from('integration_object_sources').select('*').eq('object_id', objectId).order('sort_order')
+  if (currentError) throw dbError(currentError)
+  const current = orderObjectSources((currentRows ?? []) as unknown[])
+  let sources: ObjectSource[] | null = null
   if (input.sources !== undefined) {
     const incoming = validateSources(input.sources)
-    const { data: current, error } = await ctx.supabase.from('integration_object_sources').select('*').eq('object_id', objectId).order('sort_order')
-    if (error) throw dbError(error)
-    const comparable = (rows: any[]) => JSON.stringify(sourceRows(objectId, rows.map(normalizeSource)))
-    if (comparable(current ?? []) !== comparable(incoming)) {
+    const comparable = (list: ObjectSource[]) => JSON.stringify(objectSourceRows(objectId, list))
+    if (comparable(current) !== comparable(incoming)) {
       await assertSourcesOwned(ctx, incoming)
       sources = incoming
     }
   }
+  const { all: references } = await findQueryReference(ctx, objectId)
   if (!Object.keys(objectUpdate).length && !sources) return { ...(await getObject(ctx, objectId)), changed: false }
 
   if (Object.keys(objectUpdate).length) {
-    const { error } = await ctx.supabase.from('integration_objects').update(objectUpdate).eq('id', objectId).eq('tenant_id', ctx.tenantId)
+    const { error } = await ctx.supabase.from('integration_objects').update({ ...objectUpdate, updated_at: new Date().toISOString() }).eq('id', objectId).eq('tenant_id', ctx.tenantId)
     if (error) throw dbError(error)
   }
   if (sources) {
     const { error: deleteError } = await ctx.supabase.from('integration_object_sources').delete().eq('object_id', objectId)
     if (deleteError) throw dbError(deleteError)
-    const { error: insertError } = await ctx.supabase.from('integration_object_sources').insert(sourceRows(objectId, sources))
-    if (insertError) throw dbError(insertError)
+    const { error: insertError } = await ctx.supabase.from('integration_object_sources').insert(objectSourceRows(objectId, sources))
+    if (insertError) {
+      // Put the previous sources back: an object never ends up without any.
+      await ctx.supabase.from('integration_object_sources').insert(objectSourceRows(objectId, current))
+      throw dbError(insertError)
+    }
   }
 
   const name = String(objectUpdate.name ?? existing.name)
-  const referenceUpdate: Record<string, unknown> = {}
-  if (objectUpdate.name !== undefined) referenceUpdate.name = `Object: ${name}`
-  if (objectUpdate.description !== undefined) referenceUpdate.description = objectUpdate.description ?? `Composite object ${name}`
-  if (sources) referenceUpdate.outputs = await objectOutputs(ctx, sources)
-  if (Object.keys(referenceUpdate).length) {
-    const { error } = await ctx.supabase.from('integration_references').update(referenceUpdate)
-      .eq('tenant_id', ctx.tenantId).filter('request_config->>object_id', 'eq', objectId)
-    if (error) throw dbError(error)
+  const description = (objectUpdate.description !== undefined ? objectUpdate.description : existing.description ?? null) as string | null
+  const reference = await writeQueryReference(ctx, objectId, name, description, sources ?? current)
+  // "<old name>: List All" → "<new name>: List All".
+  if (objectUpdate.name !== undefined) {
+    const prefix = `${existing.name}: `
+    for (const ref of references) {
+      if (ref.id === reference.id || !String(ref.name ?? '').startsWith(prefix)) continue
+      const renamed = `${name}: ${String(ref.name).slice(prefix.length)}`
+      const { error } = await ctx.supabase.from('integration_references').update({ name: renamed }).eq('id', ref.id).eq('tenant_id', ctx.tenantId)
+      if (error) throw dbError(error)
+      void syncChange(ctx, 'reference', { id: ref.id, name: renamed })
+    }
   }
 
+  const fields = [...Object.keys(objectUpdate), ...(sources ? ['sources'] : [])]
   await audit(ctx, {
     objectType: 'integration', objectId, action: 'update',
     summary: `Updated object "${name}"`,
-    metadata: { kind: 'object', fields: [...Object.keys(objectUpdate), ...(sources ? ['sources'] : [])] },
+    metadata: { kind: 'object', fields, ...(sources ? { source_count: sources.length } : {}) },
   })
   void syncChange(ctx, 'object', { id: objectId, name })
+  void syncChange(ctx, 'reference', reference)
   return { ...(await getObject(ctx, objectId)), changed: true }
 }
 
@@ -303,10 +290,8 @@ export async function deleteObject(ctx: ServiceContext, objectId: string) {
   requirePerm(ctx, 'integrations.delete')
   const existing = await loadOwned(ctx, objectId)
 
-  const { data: references, error: refsError } = await ctx.supabase.from('integration_references')
-    .select('id, name').eq('tenant_id', ctx.tenantId).filter('request_config->>object_id', 'eq', objectId)
-  if (refsError) throw dbError(refsError)
-  const refIds = (references ?? []).map((ref: any) => ref.id)
+  const { all: references } = await findQueryReference(ctx, objectId)
+  const refIds = references.map((ref: any) => ref.id)
   if (refIds.length) {
     const { error } = await ctx.supabase.from('integration_references').delete().eq('tenant_id', ctx.tenantId).in('id', refIds)
     if (error) throw dbError(error)
@@ -322,15 +307,22 @@ export async function deleteObject(ctx: ServiceContext, objectId: string) {
     summary: `Deleted object "${existing.name}"`, metadata: { kind: 'object', deleted_reference_count: refIds.length },
   })
   void syncChange(ctx, 'object', existing, 'delete')
-  for (const ref of references ?? []) void syncChange(ctx, 'reference', ref as any, 'delete')
+  for (const ref of references) void syncChange(ctx, 'reference', ref as any, 'delete')
   return { deleted: true as const, id: objectId, deleted_reference_count: refIds.length }
+}
+
+/** Same reference again on a second "Generate references": by operation, table and linked reference. */
+function generatedKey(config: any): string {
+  return [config?.operation ?? '', config?.table_id ?? '', config?.source_reference_id ?? '', config?.source_alias ?? ''].join('|')
 }
 
 /**
  * Generate callable references for an object (integrations view, "Generate
  * references"): full CRUD over the primary table when every source is a data
- * table, otherwise a passthrough per linked reference plus a list per table.
- * The sources are read from the database, not taken from the caller.
+ * table, otherwise a passthrough per linked reference (it runs that
+ * reference) plus a list per table. The sources are read from the database,
+ * not taken from the caller. Running it again refreshes the references it
+ * made before (same ids) instead of adding copies.
  */
 export async function generateObjectReferences(ctx: ServiceContext, objectId: string) {
   requirePerm(ctx, 'integrations.manage_references')
@@ -344,7 +336,7 @@ export async function generateObjectReferences(ctx: ServiceContext, objectId: st
 
   const tenantId = ctx.tenantId
   const integrationId = await getObjectsIntegrationId(ctx)
-  const baseConfig = { object_id: objectId }
+  const baseConfig = { _executor: 'object', object_id: objectId }
   const tableColumns = async (tableId: string) => {
     const { data } = await ctx.supabase.from('custom_tables').select('name, columns').eq('id', tableId).eq('tenant_id', tenantId).maybeSingle()
     return data as { name?: string; columns?: any[] } | null
@@ -352,30 +344,31 @@ export async function generateObjectReferences(ctx: ServiceContext, objectId: st
   const refs: any[] = []
 
   if (srcs.every((s) => s.source_type === 'table')) {
-    // Full CRUD — all sources are data tables (object executor, not SQL/HTTP).
+    // Full CRUD over the primary table (object executor, not SQL/HTTP).
     const primaryTable = primarySrc.table_id ? await tableColumns(primarySrc.table_id) : null
-    const cols = ((primaryTable?.columns ?? []) as any[]).filter((c) => c.key !== 'id' && c.key !== 'date_created')
-    const colOutputs = cols.map((c) => ({ id: crypto.randomUUID(), name: c.name ?? c.key, path: c.key, type: c.type ?? 'string' }))
-    const objExec = { _executor: 'object', ...baseConfig }
+    if (!primaryTable) throw ServiceError.validation('The primary data table no longer exists')
+    const cols = ((primaryTable.columns ?? []) as any[]).filter((c) => c && (c.key || c.name) && c.key !== 'id' && c.key !== 'date_created')
+    const colKey = (c: any) => String(c.key ?? c.name)
+    const colOutputs = [{ id: crypto.randomUUID(), name: 'id', path: 'id', type: 'string' }, ...cols.map((c) => ({ id: crypto.randomUUID(), name: c.name ?? colKey(c), path: colKey(c), type: c.type ?? 'string' }))]
     const idInput = () => ({ id: crypto.randomUUID(), name: 'id', type: 'string', required: true, location: 'path' })
-    const bodyInputs = () => cols.map((c) => ({ id: crypto.randomUUID(), name: c.name ?? c.key, type: c.type ?? 'string', required: false, location: 'body' }))
-    const base = { tenant_id: tenantId, integration_id: integrationId }
+    const bodyInputs = () => cols.map((c) => ({ id: crypto.randomUUID(), name: c.name ?? colKey(c), type: c.type ?? 'string', required: false, location: 'body' }))
+    const table = { table_id: primarySrc.table_id }
     refs.push(
-      { ...base, name: `${object.name}: List All`, description: `Query all rows from ${object.name}`,
-        request_config: { ...objExec, method: 'GET', operation: 'list', table_id: primarySrc.table_id },
+      { name: `${object.name}: List All`, description: `Query all rows from ${object.name}`,
+        request_config: { ...baseConfig, ...table, method: 'GET', operation: 'list' },
         inputs: [{ id: crypto.randomUUID(), name: 'limit', type: 'number', required: false, default_value: '50', location: 'query' }, { id: crypto.randomUUID(), name: 'offset', type: 'number', required: false, default_value: '0', location: 'query' }],
-        outputs: colOutputs },
-      { ...base, name: `${object.name}: Get by ID`, description: 'Get a single row by ID',
-        request_config: { ...objExec, method: 'GET', operation: 'get', table_id: primarySrc.table_id },
+        outputs: [{ id: crypto.randomUUID(), name: 'rows', path: '', type: 'array' }, ...colOutputs.map((o) => ({ ...o, path: `[].${o.path}` }))] },
+      { name: `${object.name}: Get by ID`, description: 'Get a single row by ID',
+        request_config: { ...baseConfig, ...table, method: 'GET', operation: 'get' },
         inputs: [idInput()], outputs: colOutputs },
-      { ...base, name: `${object.name}: Insert`, description: 'Insert a new row',
-        request_config: { ...objExec, method: 'POST', operation: 'insert', table_id: primarySrc.table_id },
+      { name: `${object.name}: Insert`, description: 'Insert a new row',
+        request_config: { ...baseConfig, ...table, method: 'POST', operation: 'insert' },
         inputs: bodyInputs(), outputs: [{ id: crypto.randomUUID(), name: 'id', path: 'id', type: 'string' }] },
-      { ...base, name: `${object.name}: Update`, description: 'Update a row by ID',
-        request_config: { ...objExec, method: 'PUT', operation: 'update', table_id: primarySrc.table_id },
+      { name: `${object.name}: Update`, description: 'Update a row by ID',
+        request_config: { ...baseConfig, ...table, method: 'PUT', operation: 'update' },
         inputs: [idInput(), ...bodyInputs()], outputs: [{ id: crypto.randomUUID(), name: 'updated', path: 'updated', type: 'boolean' }] },
-      { ...base, name: `${object.name}: Delete`, description: 'Delete a row by ID',
-        request_config: { ...objExec, method: 'DELETE', operation: 'delete', table_id: primarySrc.table_id },
+      { name: `${object.name}: Delete`, description: 'Delete a row by ID',
+        request_config: { ...baseConfig, ...table, method: 'DELETE', operation: 'delete' },
         inputs: [idInput()], outputs: [{ id: crypto.randomUUID(), name: 'deleted', path: 'deleted', type: 'boolean' }] },
     )
   } else {
@@ -390,10 +383,9 @@ export async function generateObjectReferences(ctx: ServiceContext, objectId: st
       const src = refSources.find((s) => s.reference_id === linkedRef.id)
       const refMethod = linkedRef.request_config?.method ?? 'GET'
       refs.push({
-        tenant_id: tenantId, integration_id: integrationId,
         name: `${object.name}: ${linkedRef.name}`,
-        description: `${refMethod} via ${object.name} object (from ${src?.alias ?? 'ref'})`,
-        request_config: { ...baseConfig, method: refMethod, source_reference_id: linkedRef.id, ...(linkedRef.request_config ?? {}) },
+        description: `${refMethod} via ${object.name} object (runs ${linkedRef.name}, source ${src?.alias ?? 'ref'})`,
+        request_config: { ...baseConfig, method: refMethod, operation: 'reference', source_reference_id: linkedRef.id },
         inputs: linkedRef.inputs ?? [],
         outputs: linkedRef.outputs ?? [],
       })
@@ -401,26 +393,94 @@ export async function generateObjectReferences(ctx: ServiceContext, objectId: st
     // …and a list for each table source.
     for (const tblSrc of srcs.filter((s) => s.source_type === 'table' && s.table_id)) {
       const tbl = await tableColumns(tblSrc.table_id)
-      const cols = ((tbl?.columns ?? []) as any[]).filter((c) => c.key !== 'id' && c.key !== 'date_created')
+      if (!tbl) continue
+      const cols = ((tbl.columns ?? []) as any[]).filter((c) => c && (c.key || c.name) && c.key !== 'id' && c.key !== 'date_created')
       refs.push({
-        tenant_id: tenantId, integration_id: integrationId,
-        name: `${object.name}: List ${tbl?.name ?? tblSrc.alias}`,
-        description: `Query rows from ${tbl?.name ?? 'table'} (${tblSrc.alias})`,
-        request_config: { _executor: 'object', ...baseConfig, method: 'GET', operation: 'list', source_alias: tblSrc.alias, table_id: tblSrc.table_id },
-        inputs: [{ id: crypto.randomUUID(), name: 'limit', type: 'number', required: false, default_value: '50', location: 'query' }],
-        outputs: cols.map((c) => ({ id: crypto.randomUUID(), name: c.name ?? c.key, path: `${tblSrc.alias}.${c.key}`, type: c.type ?? 'string' })),
+        name: `${object.name}: List ${tbl.name ?? tblSrc.alias}`,
+        description: `Query rows from ${tbl.name ?? 'table'} (${tblSrc.alias})`,
+        request_config: { ...baseConfig, method: 'GET', operation: 'list', source_alias: tblSrc.alias, table_id: tblSrc.table_id },
+        inputs: [{ id: crypto.randomUUID(), name: 'limit', type: 'number', required: false, default_value: '50', location: 'query' }, { id: crypto.randomUUID(), name: 'offset', type: 'number', required: false, default_value: '0', location: 'query' }],
+        outputs: [{ id: crypto.randomUUID(), name: 'rows', path: '', type: 'array' }, ...cols.map((c) => ({ id: crypto.randomUUID(), name: c.name ?? c.key, path: `[].${c.key ?? c.name}`, type: c.type ?? 'string' }))],
       })
     }
   }
 
-  if (refs.length === 0) return { created: 0, references: [] as Array<{ id: string; name: string }> }
-  const { data: created, error } = await ctx.supabase.from('integration_references').insert(refs).select('id, name')
-  if (error) throw dbError(error, 'Failed to create the references')
-  for (const ref of (created ?? []) as Array<{ id: string; name: string }>) void syncChange(ctx, 'reference', ref)
+  if (refs.length === 0) return { created: 0, updated: 0, references: [] as Array<{ id: string; name: string }> }
+
+  const { all: existingRefs } = await findQueryReference(ctx, objectId)
+  const existingByKey = new Map<string, any>()
+  for (const ref of existingRefs) if (!isObjectQueryReference(ref, objectId)) existingByKey.set(generatedKey(ref.request_config), ref)
+  const toInsert: any[] = []
+  const written: Array<{ id: string; name: string }> = []
+  let updated = 0
+  for (const ref of refs) {
+    const match = existingByKey.get(generatedKey(ref.request_config))
+    if (match) {
+      const { error } = await ctx.supabase.from('integration_references').update(ref).eq('id', match.id).eq('tenant_id', tenantId)
+      if (error) throw dbError(error, 'Failed to update the references')
+      written.push({ id: match.id, name: ref.name })
+      updated++
+    } else {
+      toInsert.push({ tenant_id: tenantId, integration_id: integrationId, ...ref })
+    }
+  }
+  if (toInsert.length) {
+    const { data: created, error } = await ctx.supabase.from('integration_references').insert(toInsert).select('id, name')
+    if (error) throw dbError(error, 'Failed to create the references')
+    written.push(...((created ?? []) as Array<{ id: string; name: string }>))
+  }
+  for (const ref of written) void syncChange(ctx, 'reference', ref)
   await audit(ctx, {
     objectType: 'integration', objectId, action: 'update',
     summary: `Generated ${refs.length} reference${refs.length === 1 ? '' : 's'} for object "${object.name}"`,
-    metadata: { kind: 'object', generated_reference_count: refs.length },
+    metadata: { kind: 'object', generated_reference_count: toInsert.length, refreshed_reference_count: updated },
   })
-  return { created: refs.length, references: (created ?? []) as Array<{ id: string; name: string }> }
+  return { created: toInsert.length, updated, references: written }
 }
+
+/**
+ * Test an object: run it (primary + joins, lib/objects/run) with sample
+ * inputs and return the rows with each source's row count, timing and
+ * errors. With `sources`, the unsaved list (the builder's draft) is run
+ * instead of the stored one. Reads only; reference sources make real calls
+ * (recorded in the call log) — the same rule as testing a reference.
+ */
+export async function testObject(
+  ctx: ServiceContext,
+  objectId: string | null,
+  input: { sources?: unknown; inputs?: Record<string, unknown> } = {},
+) {
+  requireAny(ctx, ['integrations.test', 'integrations.edit'])
+  let sources: ObjectSource[] | undefined
+  if (objectId) await loadOwned(ctx, objectId)
+  if (input.sources !== undefined) {
+    sources = validateSources(input.sources)
+    await assertSourcesOwned(ctx, sources)
+  } else if (!objectId) {
+    throw ServiceError.validation('Test a saved object (object id) or send its sources')
+  }
+  try {
+    const result = await runObject({
+      db: ctx.supabase,
+      tenantId: ctx.tenantId,
+      ...(sources ? { sources } : { objectId: objectId! }),
+      inputs: input.inputs ?? {},
+      runReference: (referenceId, values) => runReference({
+        supabase: ctx.supabase,
+        referenceId,
+        inputValues: values,
+        timeout: 30000,
+        caller: { traceId: '', callerType: ctx.source === 'ui' || ctx.source === 'job' ? 'manual_test' : ctx.source === 'mcp' ? 'mcp' : 'api', callerId: ctx.actorId },
+        expectedTenantId: ctx.tenantId,
+        // A test never writes: a write reference as a source is refused.
+        readOnly: true,
+      }),
+    })
+    return { ok: result.errors.length === 0, ...result }
+  } catch (error: any) {
+    if (error instanceof EgressBlockedError) throw ServiceError.validation(error.message)
+    if (error instanceof ServiceError) throw error
+    throw new ServiceError('internal', `Test failed: ${error?.message ?? 'unknown error'}`, { status: 502 })
+  }
+}
+

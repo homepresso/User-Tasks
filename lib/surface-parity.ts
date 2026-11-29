@@ -111,6 +111,7 @@ export const SURFACE_PARITY: SurfaceResource[] = [
       op('create', 'POST /objects', 'objects_create', 'objects create'),
       op('update', 'PATCH /objects/{id}', 'objects_update', 'objects update'),
       op('delete', 'DELETE /objects/{id}', 'objects_delete', 'objects delete'),
+      op('test', 'POST /objects/{id}/test', 'objects_test', 'objects test'),
     ],
   },
   {

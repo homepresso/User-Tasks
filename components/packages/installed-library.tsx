@@ -13,21 +13,21 @@
  */
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, Trash2 } from 'lucide-react'
+import { ChevronDown, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state'
 import { SearchInput } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
 import { Pagination } from '@/components/ui/list-controls'
 import { TagFilterMenu } from '@/components/ui/list-tags'
 import { Table, TBody, TH, THead } from '@/components/ui/table'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useJobs } from '@/components/jobs/jobs-provider'
+import { ListSortControl } from './list-sort-control'
 import {
-  clearLibraryFilters, DEFAULT_LIBRARY_FILTERS, hasLibraryFilters, LIBRARY_MAX, LIBRARY_PAGE_SIZES, LIBRARY_SORTS, LIBRARY_STATUSES, libraryFacets,
+  clearLibraryFilters, DEFAULT_LIBRARY_FILTERS, hasLibraryFilters, LIBRARY_PAGE_SIZES, LIBRARY_SORTS, LIBRARY_STATUSES, libraryFacets,
   nextLibraryFilters, parseLibraryFilters, queryLibrary, serializeLibraryFilters, type LibraryFilters, type LibraryRow,
 } from '@/lib/packages/library'
 
@@ -72,9 +72,11 @@ function CheckMenu<T extends string>({ label, options, selected, onChange, testI
   )
 }
 
-export function InstalledLibrary<R extends LibraryRow & { name: string }>({ installs, capped, canInstall, columns, renderRow, onChanged, onNotice }: {
+export function InstalledLibrary<R extends LibraryRow & { name: string }>({ installs, capped, total, canInstall, columns, renderRow, onChanged, onNotice }: {
   installs: R[]
   capped: boolean
+  /** Every install of the workspace (more than `installs` when capped). */
+  total?: number
   canInstall: boolean
   /** Header cells after the selection column. */
   columns: ReactNode
@@ -110,7 +112,6 @@ export function InstalledLibrary<R extends LibraryRow & { name: string }>({ inst
   const pageIds = result.rows.map((r) => r.id)
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
   const toggle = (id: string, on: boolean) => setSelected((cur) => { const next = new Set(cur); if (on) next.add(id); else next.delete(id); return next })
-  const sortDef = LIBRARY_SORTS.find((s) => s.value === filters.sort)!
 
   const bulkUninstall = async () => {
     setBulkBusy(true)
@@ -142,26 +143,19 @@ export function InstalledLibrary<R extends LibraryRow & { name: string }>({ inst
   return (
     <div className="space-y-3" data-testid="installed-library">
       <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Installed packages">
-        <SearchInput value={filters.q} onValueChange={(q) => update({ q })} placeholder="Search name, version, source, items…" aria-label="Search installed packages" wrapperClassName="w-full max-w-[16rem]" data-testid="library-search" />
+        <SearchInput value={filters.q} onValueChange={(q) => update({ q })} placeholder="Search name, version, source, items…" aria-label="Search installed packages" wrapperClassName="w-full md:max-w-[16rem]" data-testid="library-search" />
         <CheckMenu label="Status" testId="library-status" selected={filters.status} onChange={(status) => update({ status })}
           options={LIBRARY_STATUSES.map((s) => ({ value: s.value, label: s.label, description: s.description, count: facets.status[s.value] }))} />
         <CheckMenu label="Source" testId="library-source" selected={filters.source} onChange={(source) => update({ source })} options={facets.sources} />
         <CheckMenu label="Category" testId="library-category" selected={filters.category} onChange={(category) => update({ category })} options={facets.categories} />
         <TagFilterMenu tags={facets.tags} selected={filters.tags} onChange={(tags) => update({ tags })} />
-        <div className="ml-auto flex items-center gap-1.5">
-          <Select aria-label="Sort by" wrapperClassName="w-36" size="sm" value={filters.sort} onChange={(e) => update({ sort: e.target.value as LibraryFilters['sort'] })}
-            options={LIBRARY_SORTS.map((s) => ({ value: s.value, label: `Sort: ${s.label}` }))} data-testid="library-sort" />
-          <Button variant="secondary" size="sm" onClick={() => update({ dir: filters.dir === 'asc' ? 'desc' : 'asc' })} data-testid="library-dir"
-            aria-label={`${sortDef.label}: ${filters.dir === 'asc' ? 'ascending' : 'descending'} (switch)`}
-            leadingIcon={filters.dir === 'asc' ? <ArrowUpNarrowWide /> : <ArrowDownWideNarrow />}>
-            {filters.dir === 'asc' ? 'Asc' : 'Desc'}
-          </Button>
-        </div>
+        <ListSortControl sorts={LIBRARY_SORTS} sort={filters.sort} dir={filters.dir} testId="library"
+          onSort={(sort) => update({ sort })} onDir={(dir) => update({ dir })} />
       </div>
       {(filtered || capped) && (
         <p className="num text-xs text-fg-muted" aria-live="polite" data-testid="library-count">
           {filtered ? `${result.total} of ${installs.length} packages` : ''}
-          {capped ? `${filtered ? ' · ' : ''}Showing the ${LIBRARY_MAX} most recently installed packages` : ''}
+          {capped ? `${filtered ? ' · ' : ''}Listing the ${installs.length.toLocaleString()} most recently installed${total && total > installs.length ? ` of ${total.toLocaleString()}` : ''} packages; search, filters and sort apply to these. The rest: usertasks packages installs, or GET /api/v1/package-installs` : ''}
           {filtered && <button type="button" className="ml-2 text-primary-text underline underline-offset-2" onClick={() => update(clearLibraryFilters(filters))}>Clear filters</button>}
         </p>
       )}

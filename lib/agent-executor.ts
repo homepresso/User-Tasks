@@ -90,6 +90,8 @@ export interface AgentUsage {
   cached_tokens?: number
   /** Prompt tokens written to the prompt cache (Anthropic; part of prompt_tokens). */
   cache_write_tokens?: number
+  /** Of cache_write_tokens, those written with the 1-hour TTL (Anthropic; billed at 2× input). */
+  cache_write_1h_tokens?: number
   reasoning_tokens?: number
 }
 
@@ -186,6 +188,26 @@ export interface AgentResult {
   shared_facts?: { facts: Record<string, any>; writers: Record<string, FactWriter> }
 }
 
+/**
+ * Metering of model calls paid for by the platform (the agent trial,
+ * lib/agents/trial.ts): `reserve` runs before every model call and throws a
+ * MeterRefusedError to stop the run (credit spent, rate limit); `settle`
+ * runs after it with the call's outcome — never skipped, so a reservation is
+ * always charged or released.
+ */
+export interface ModelCallMeter {
+  reserve(body: Record<string, unknown>): Promise<unknown>
+  settle(reservation: unknown, outcome: { ok: boolean; usage: AgentUsage | null }): Promise<void>
+}
+
+/** A meter's refusal: the run fails with this message (shown as is). */
+export class MeterRefusedError extends Error {
+  constructor(message: string, readonly kind: 'budget' | 'rate_limited' = 'budget') {
+    super(message)
+    this.name = 'MeterRefusedError'
+  }
+}
+
 /** A declared output variable an agent should emit as structured JSON. */
 export type AgentOutputVariable = OutputVariableSpec
 
@@ -234,6 +256,8 @@ export interface ExecuteAgentOptions {
    * request for the rest of the run; the result is the same either way.
    */
   stream?: boolean
+  /** Platform-paid model calls (the agent trial): reserve before / settle after every call. */
+  meter?: ModelCallMeter
   /** Test seams. */
   fetchImpl?: typeof fetch
   sleep?: (ms: number) => Promise<void>
@@ -327,6 +351,7 @@ export function addUsage(total: AgentUsage, usage: any): AgentUsage | undefined 
   // OpenAI-style cached_tokens; Anthropic Messages (input_tokens excludes cache reads / writes) when sent raw.
   const cached = Number(usage.prompt_tokens_details?.cached_tokens ?? usage.cache_read_input_tokens ?? 0) || 0
   const written = Number(usage.prompt_tokens_details?.cache_write_tokens ?? usage.cache_creation_input_tokens ?? 0) || 0
+  const written1h = Math.min(written, Number(usage.prompt_tokens_details?.cache_write_1h_tokens ?? usage.cache_creation?.ephemeral_1h_input_tokens ?? 0) || 0)
   if (usage.prompt_tokens === undefined && usage.input_tokens !== undefined && (usage.cache_read_input_tokens !== undefined || usage.cache_creation_input_tokens !== undefined)) {
     step.prompt_tokens += cached + written
     if (!Number(usage.total_tokens)) step.total_tokens = step.prompt_tokens + step.completion_tokens
@@ -334,12 +359,14 @@ export function addUsage(total: AgentUsage, usage: any): AgentUsage | undefined 
   const reasoning = Number(usage.completion_tokens_details?.reasoning_tokens ?? 0) || 0
   if (cached) step.cached_tokens = cached
   if (written) step.cache_write_tokens = written
+  if (written1h) step.cache_write_1h_tokens = written1h
   if (reasoning) step.reasoning_tokens = reasoning
   total.prompt_tokens += step.prompt_tokens
   total.completion_tokens += step.completion_tokens
   total.total_tokens += step.total_tokens
   if (cached) total.cached_tokens = (total.cached_tokens ?? 0) + cached
   if (written) total.cache_write_tokens = (total.cache_write_tokens ?? 0) + written
+  if (written1h) total.cache_write_1h_tokens = (total.cache_write_1h_tokens ?? 0) + written1h
   if (reasoning) total.reasoning_tokens = (total.reasoning_tokens ?? 0) + reasoning
   return step
 }
@@ -728,6 +755,18 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
     }
     if (openaiTools?.length) body.tools = openaiTools
 
+    // Platform-paid calls: reserve credit first (a refusal ends the run with its message).
+    let reservation: unknown
+    if (options.meter) {
+      try {
+        reservation = await options.meter.reserve(body)
+      } catch (error) {
+        if (error instanceof MeterRefusedError) return failed(error.message, error.kind)
+        console.warn('[agents] could not reserve trial credit:', (error as Error)?.message)
+        return failed('The agent trial is unavailable right now — try again in a minute, or add your own model provider in Integrations.', 'provider_unavailable')
+      }
+    }
+
     const callStart = Date.now()
     if (streamState && streamState.includeUsage && !streamUsageOption(provider)) streamState.includeUsage = false
     const iteration = iterationCount
@@ -745,7 +784,12 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
         },
       } : {}),
     })
+    const settle = async (usage: AgentUsage | null) => {
+      if (!options.meter) return
+      try { await options.meter.settle(reservation, { ok: call.ok, usage }) } catch (error) { console.error('[agents] could not settle trial credit:', (error as Error)?.message) }
+    }
     if (!call.ok) {
+      await settle(null)
       steps.push({ type: 'llm', iteration: iterationCount, started_at: new Date(callStart).toISOString(), duration_ms: Date.now() - callStart, attempts: call.attempts, error: call.error, ...(call.kind !== 'cancelled' ? { error_kind: call.kind } : {}) })
       if (call.kind === 'cancelled') return failed(call.error, call.kind)
       // The run's error: the friendly message, then the technical detail (the run log / trace keeps both).
@@ -758,6 +802,7 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
 
     const apiResponse = call.json
     const stepUsage = addUsage(totalUsage, apiResponse.usage)
+    await settle(stepUsage ?? null)
     const choice = apiResponse.choices?.[0]
     const assistantMsg = choice?.message
     steps.push({

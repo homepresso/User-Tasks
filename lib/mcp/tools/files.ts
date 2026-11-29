@@ -4,19 +4,22 @@ import { mcpErr, mcpOk } from '../server'
 import { z } from 'zod'
 import { fromMcpContext } from '@/lib/services/context'
 import { messageOf } from './_util'
+import { limitValue } from '@/lib/limits/state'
 
 /*
  * Attachments uploads for agents: a file goes into a context (an open task,
  * a reusable form's submission, a workflow's start form), then its id is the
  * field's value in tasks_complete / forms_submit / workflows_start (the
  * server rebuilds the value from its records). Small files in the call
- * (base64, at most MCP_UPLOAD_MAX_BYTES); larger ones through a direct
+ * (base64, at most mcpUploadMaxBytes()); larger ones through a direct
  * upload (signed URL, then files_upload_complete). lib/services/form-files
  * checks permissions per context, sizes, types by content and blocked types.
  */
 
-/** Largest file files_upload takes inline (base64 in the tool call). */
-export const MCP_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
+/** Largest file files_upload takes inline (base64 in the tool call): instance limit api.mcp_upload_max_bytes, default 5 MB. */
+export function mcpUploadMaxBytes(): number {
+  return limitValue('api.mcp_upload_max_bytes')
+}
 
 async function run(fn: () => Promise<unknown>) {
   try {
@@ -37,12 +40,12 @@ const context = {
 export function registerFileTools(server: McpToolServer, ctx: McpContext) {
   const svc = () => fromMcpContext(ctx)
 
-  server.tool('files_upload', `Upload a small file (base64, at most ${MCP_UPLOAD_MAX_BYTES / 1024 / 1024} MB) for an Attachments field: pass exactly one of task_id, form_id or workflow_id. The server checks the size, the type by its content and blocked types. Returns the file object; put its id in the field's value list for tasks_complete / forms_submit / workflows_start (same user). Unused uploads are deleted after 24 hours.`, {
+  server.tool('files_upload', `Upload a small file (base64, at most ${Math.round(mcpUploadMaxBytes() / 1024 / 1024)} MB) for an Attachments field: pass exactly one of task_id, form_id or workflow_id. The server checks the size, the type by its content and blocked types. Returns the file object; put its id in the field's value list for tasks_complete / forms_submit / workflows_start (same user). Unused uploads are deleted after 24 hours.`, {
     ...context,
     content_base64: z.string().describe('The file, base64-encoded'),
   }, async (args) => run(async () => {
     const approx = Math.floor(args.content_base64.replace(/\s+/g, '').length * 3 / 4)
-    if (approx > MCP_UPLOAD_MAX_BYTES) throw new Error(`The file is larger than ${MCP_UPLOAD_MAX_BYTES / 1024 / 1024} MB: use files_upload_init (a direct upload) instead`)
+    if (approx > mcpUploadMaxBytes()) throw new Error(`The file is larger than ${Math.round(mcpUploadMaxBytes() / 1024 / 1024)} MB: use files_upload_init (a direct upload) instead`)
     const { apiUploadFile } = await import('@/lib/services/form-files')
     return apiUploadFile(svc(), { task_id: args.task_id, form_id: args.form_id, workflow_id: args.workflow_id, field_key: args.field_key, name: args.name, content_base64: args.content_base64 })
   }))

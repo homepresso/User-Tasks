@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { fromSession, isServiceError } from '@/lib/services/context'
 import { SSE_HEADERS } from '@/lib/log-export/sse'
-import { authorizeSubscriptions, loadAudience, MAX_SUBSCRIPTIONS, sharedAudience } from '@/lib/realtime/authorize'
+import { authorizeSubscriptions, loadAudience, sharedAudience } from '@/lib/realtime/authorize'
 import { getRealtimeHub } from '@/lib/realtime/hub'
 import { createRealtimeStream } from '@/lib/realtime/stream'
+import { limitValue } from '@/lib/limits/state'
 
 /**
  * Realtime change notifications for the SSE realtime provider
@@ -25,8 +26,6 @@ export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 const STREAM_END_MARGIN_MS = 10_000
-/** Open streams per user on this instance (each tab holds one). */
-const MAX_STREAMS_PER_USER = 12
 const openStreams = new Map<string, number>()
 
 const NO_STORE = { 'Cache-Control': 'no-store' }
@@ -38,7 +37,8 @@ function fail(status: number, error: string) {
 export async function GET(request: NextRequest) {
   const keys = request.nextUrl.searchParams.getAll('s')
   if (keys.length === 0) return fail(400, 'No subscriptions')
-  if (keys.length > MAX_SUBSCRIPTIONS) return fail(400, `At most ${MAX_SUBSCRIPTIONS} subscriptions`)
+  const maxSubscriptions = limitValue('realtime.max_subscriptions')
+  if (keys.length > maxSubscriptions) return fail(400, `At most ${maxSubscriptions} subscriptions`)
 
   const resume = request.headers.get('last-event-id')?.trim() || request.nextUrl.searchParams.get('after')?.trim() || ''
   if (resume && !/^\d{1,16}$/.test(resume)) return fail(400, 'Last-Event-ID must be a timestamp')
@@ -54,7 +54,8 @@ export async function GET(request: NextRequest) {
   if (!userId) return fail(401, 'Not authenticated')
   const db = ctx.db ?? ctx.supabase
 
-  if ((openStreams.get(userId) ?? 0) >= MAX_STREAMS_PER_USER) return fail(429, 'Too many realtime connections')
+  // Open streams per user on this instance (each tab holds one): instance limit realtime.max_streams_per_user.
+  if ((openStreams.get(userId) ?? 0) >= limitValue('realtime.max_streams_per_user')) return fail(429, 'Too many realtime connections')
   // Counted before the awaits below: counted after them, a burst of requests
   // all passed the check while the first ones were still authorising.
   openStreams.set(userId, (openStreams.get(userId) ?? 0) + 1)

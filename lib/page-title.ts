@@ -134,6 +134,7 @@ export const ROUTES: readonly RouteEntry[] = [
   { pattern: '/settings/document-ocr', label: 'Document OCR' },
   { pattern: '/settings/assistants', label: 'Agent' },
   { pattern: '/settings/infrastructure', label: 'Infrastructure' },
+  { pattern: '/settings/limits', label: 'Limits' },
   { pattern: '/settings/licence', label: 'Licence' },
   { pattern: '/settings/gallery-review', label: 'Gallery review' },
   { pattern: '/settings/requests', label: 'Requests' },

@@ -22,6 +22,7 @@ import {
 import { executeReportPreview } from '@/lib/mcp/tools/reports'
 import { listTenantReportSources } from '@/lib/report-source-registry'
 import { hasSystemIdColumn, needsRowNumber, reserveRowNumbers } from '@/lib/data-table-row-numbers'
+import { limitValue } from '@/lib/limits/state'
 
 type RouteContext = { params: Promise<{ segments?: string[] }> }
 
@@ -387,7 +388,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const filter = search.get('$filter')
   const orderBy = search.get('$orderby')
   const select = search.get('$select')
-  const top = Math.min(Math.max(Number(search.get('$top') ?? '100'), 1), 500)
+  const top = Math.min(Math.max(Number(search.get('$top') ?? '100'), 1), limitValue('reports.odata_max_top'))
   const skip = Math.max(Number(search.get('$skip') ?? '0'), 0)
   const includeCount = search.get('$count') === 'true'
 

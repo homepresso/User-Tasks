@@ -28,6 +28,7 @@ import { referenceRisk, riskRequiresApproval } from '@/lib/connectors/reference-
 import { normalizeExpectations } from '@/lib/agents/evals'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, queueDeletion, resolvePage, serviceRoleClient, syncChange, type PageInput } from './_shared'
+import { agentTrialView } from './agent-trial'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- agent rows are untyped here */
 
@@ -422,11 +423,13 @@ export async function workspaceAgentUsage(ctx: ServiceContext, days = 30, query:
   const db = await serviceRoleClient(ctx)
   const { workspaceCostView } = await import('@/lib/agents/usage')
   const wantsBreakdown = Object.entries(query).some(([k, v]) => k !== 'days' && v !== undefined && v !== null && v !== '')
-  const [view, breakdown] = await Promise.all([
+  const [view, breakdown, trial] = await Promise.all([
     workspaceCostView({ ...ctx, db, supabase: db }, days),
     wantsBreakdown ? workspaceCostBreakdown(ctx, { days, ...query }) : Promise.resolve(null),
+    agentTrialView(ctx, days).catch(() => null),
   ])
-  return breakdown ? { ...view, breakdown } : view
+  const withTrial = trial?.enabled ? { ...view, trial } : view
+  return breakdown ? { ...withTrial, breakdown } : withTrial
 }
 
 /**

@@ -138,6 +138,9 @@ export const packageHistoryCsvJob = defineJobKind({
     actor: z.string().max(320).nullish(),
     since: z.string().max(40).nullish(),
     until: z.string().max(40).nullish(),
+    // The History tab's search and time order, so the file matches the list.
+    q: z.string().max(200).nullish(),
+    order: z.enum(['asc', 'desc']).nullish(),
   }),
   title: () => 'Package history (CSV)',
   authorize: (ctx) => requirePerm(ctx, 'packages.view'),

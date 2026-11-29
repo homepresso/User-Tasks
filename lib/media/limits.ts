@@ -4,33 +4,28 @@
  */
 
 import { MediaLimitError } from './types'
+import { limitValue } from '@/lib/limits/state'
 
-function envNumber(name: string, fallback: number, min: number, max: number): number {
-  const raw = typeof process !== 'undefined' ? process.env?.[name] : undefined
-  const n = raw === undefined || raw === '' ? NaN : Number(raw)
-  if (!Number.isFinite(n)) return fallback
-  return Math.min(max, Math.max(min, n))
-}
 
 const MB = 1024 * 1024
 
 export const MEDIA_LIMITS = {
   /** Largest media input (MEDIA_MAX_MB, default 100). */
-  get maxInputBytes() { return envNumber('MEDIA_MAX_MB', 100, 1, 2048) * MB },
+  get maxInputBytes() { return limitValue('media.max_mb') * MB },
   /** Longest audio / video accepted (MEDIA_MAX_DURATION_SECONDS, default 2 h). */
-  get maxDurationSeconds() { return envNumber('MEDIA_MAX_DURATION_SECONDS', 7200, 10, 86_400) },
+  get maxDurationSeconds() { return limitValue('media.max_duration_seconds') },
   /** In 'auto' run mode, longer media runs in the background (MEDIA_INLINE_MAX_SECONDS, default 300). */
-  get inlineMaxSeconds() { return envNumber('MEDIA_INLINE_MAX_SECONDS', 300, 0, 86_400) },
+  get inlineMaxSeconds() { return limitValue('media.inline_max_seconds') },
   /** Budget of an inline step (MEDIA_TIMEOUT_SECONDS, default 120). */
-  get inlineTimeoutMs() { return envNumber('MEDIA_TIMEOUT_SECONDS', 120, 5, 900) * 1000 },
+  get inlineTimeoutMs() { return limitValue('media.timeout_seconds') * 1000 },
   /** Budget of a background job, all polls included (MEDIA_JOB_TIMEOUT_SECONDS, default 1 h). */
-  get jobTimeoutMs() { return envNumber('MEDIA_JOB_TIMEOUT_SECONDS', 3600, 60, 86_400) * 1000 },
+  get jobTimeoutMs() { return limitValue('media.job_timeout_seconds') * 1000 },
   /** Largest decoded image (MEDIA_MAX_IMAGE_MEGAPIXELS, default 40). */
-  get maxImagePixels() { return envNumber('MEDIA_MAX_IMAGE_MEGAPIXELS', 40, 1, 400) * 1_000_000 },
+  get maxImagePixels() { return limitValue('media.max_image_megapixels') * 1_000_000 },
   /** Longest video Redact Video accepts (MEDIA_VIDEO_REDACT_MAX_SECONDS, default 600). */
-  get maxRedactVideoSeconds() { return envNumber('MEDIA_VIDEO_REDACT_MAX_SECONDS', 600, 5, 14_400) },
+  get maxRedactVideoSeconds() { return limitValue('media.redact_video_max_seconds') },
   /** One FFmpeg command (MEDIA_FFMPEG_TIMEOUT_SECONDS, default 600). */
-  get ffmpegTimeoutMs() { return envNumber('MEDIA_FFMPEG_TIMEOUT_SECONDS', 600, 5, 7200) * 1000 },
+  get ffmpegTimeoutMs() { return limitValue('media.ffmpeg_timeout_seconds') * 1000 },
   /** Frames one step analyses at most (video analysis / redaction). */
   maxFrames: 600,
   /** Frames Media Utilities extracts at most. */

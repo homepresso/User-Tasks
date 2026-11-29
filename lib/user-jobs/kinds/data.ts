@@ -31,7 +31,7 @@ export const dataImportParams = z.object({
     type: columnType.optional(),
     options: z.array(z.string().max(500)).max(500).optional(),
     required: z.boolean().optional(),
-  })).max(DATA_IMPORT_LIMITS.maxColumns).nullish(),
+  })).refine((v) => v.length <= DATA_IMPORT_LIMITS.maxColumns, { message: 'Too many new columns' }).nullish(),
   mode: z.enum(['insert', 'upsert', 'replace']).default('insert'),
   key_column: z.string().max(200).nullish(),
   confirm_replace: z.string().max(200).nullish(),
@@ -67,7 +67,7 @@ export const dataImportJob = defineJobKind({
   kind: 'data.import',
   effect: 'change',
   // Gzip or not, the unpacked file is checked against DATA_IMPORT_LIMITS.maxBytes.
-  input: { maxBytes: DATA_IMPORT_LIMITS.maxBytes + 1024 * 1024 },
+  input: { get maxBytes() { return DATA_IMPORT_LIMITS.maxBytes + 1024 * 1024 } },
   params: dataImportParams,
   title: (p) => `Import ${p.file_name} into ${p.table_name}`,
   authorize: authorizeImport,

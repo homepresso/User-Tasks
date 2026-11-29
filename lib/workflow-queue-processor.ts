@@ -7,11 +7,11 @@ import { runUnderLease } from "@/lib/workflow-lease-context"
 import { runQueuedResume } from "@/lib/workflow-resume-queue"
 import { QUEUED_INITIATOR_KEY, resolveQueuedInitiator } from "@/lib/workflow-initiator"
 import { ENGINE_CALL_KEY, ENGINE_CALL_TRIGGER_TYPE, runEngineCall } from "@/lib/processing/dispatch"
+import { limitValue } from '@/lib/limits/state'
 
 /** Jobs run at the same time by one processor invocation (env WORKFLOW_CONCURRENCY). */
 export function workflowConcurrency(): number {
-  const value = Number(process.env.WORKFLOW_CONCURRENCY)
-  return Number.isFinite(value) && value >= 1 ? Math.min(Math.floor(value), 50) : 5
+  return limitValue("workflows.queue_concurrency")
 }
 
 /**
@@ -21,14 +21,12 @@ export function workflowConcurrency(): number {
  * recovered by the next claim anywhere (migration 20270124090000).
  */
 export function leaseSeconds(): number {
-  const value = Number(process.env.WORKFLOW_LEASE_SECONDS)
-  return Number.isFinite(value) && value > 0 ? Math.min(Math.max(Math.floor(value), 15), 3600) : 120
+  return limitValue("workflows.lease_seconds")
 }
 
 /** Time after which the processor starts no new job (env WORKFLOW_PROCESSOR_BUDGET_MS). */
 export function processorBudgetMs(): number {
-  const value = Number(process.env.WORKFLOW_PROCESSOR_BUDGET_MS)
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 50_000
+  return limitValue("workflows.processor_budget_ms")
 }
 
 export type Job = {

@@ -183,6 +183,7 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
   objects_create: 'integrations.edit',
   objects_update: 'integrations.edit',
   objects_delete: 'integrations.delete',
+  objects_test: 'integrations.test',
   // reports
   reports_create: 'reports.create',
   reports_update: 'reports.edit_own',

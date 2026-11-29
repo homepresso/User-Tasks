@@ -1,3 +1,4 @@
+import { limitValue } from '@/lib/limits/state'
 // Data-table rows for exports and packages. Config manifests carry schemas
 // only by default; a `table_rows` section (opt-in) or a package's data block
 // carries rows as { id, data } (the source row id is identity, never reused
@@ -21,10 +22,13 @@ export interface PortableRow {
   data: Record<string, unknown>
 }
 
-export const MAX_ROWS_PER_TABLE = 10_000
+/** Rows of one table a package carries (instance limit imports.package_table_rows, default 10,000). */
+export function maxRowsPerTable(): number {
+  return limitValue('imports.package_table_rows')
+}
 
 /** Rows of one table, oldest first, as { id, data }. */
-export async function exportTableRows(supabase: any, tenantId: string, tableId: string, limit = MAX_ROWS_PER_TABLE): Promise<PortableRow[]> {
+export async function exportTableRows(supabase: any, tenantId: string, tableId: string, limit = maxRowsPerTable()): Promise<PortableRow[]> {
   const rows: PortableRow[] = []
   const pageSize = 1000
   for (let offset = 0; offset < limit; offset += pageSize) {
@@ -68,7 +72,8 @@ export async function writeTableRows(args: {
   const { supabase, tenantId, tableId, rows, mode } = args
   const result: RowWriteResult = { inserted: 0, updated: 0, deleted: 0, skipped: mode === 'skip', mappings: {} }
   if (mode === 'skip') return result
-  if (rows.length > MAX_ROWS_PER_TABLE) throw new Error(`At most ${MAX_ROWS_PER_TABLE} rows per table`)
+  const maxRows = maxRowsPerTable()
+  if (rows.length > maxRows) throw new Error(`At most ${maxRows} rows per table`)
 
   let live = new Set<string>()
   if (mode === 'replace') {

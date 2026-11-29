@@ -25,22 +25,28 @@
 
 import { getCacheStore } from '@/lib/providers/cache'
 import { ServiceError } from './context'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- database errors */
 
-function envInt(name: string, fallback: number, min = 0): number {
-  const n = Number(process.env[name])
-  return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback
+/** Instance limits data_tables.grid_* (lib/limits: Settings → Limits, or the DATA_GRID_* environment variables). */
+export const GRID_LIMITS = {
+  get timeoutMs() { return limitValue('data_tables.grid_query_timeout_ms') },
+  get perInstance() { return limitValue('data_tables.grid_max_concurrent') },
+  get perWorkspace() { return limitValue('data_tables.grid_max_concurrent_per_workspace') },
+  get queueMs() { return limitValue('data_tables.grid_queue_ms') },
+  get totalTtlMs() { return limitValue('data_tables.grid_total_cache_ms') },
+  get totalMinRows() { return limitValue('data_tables.grid_total_cache_min_rows') },
+  get slotWaitMs() { return limitValue('data_tables.grid_slot_wait_ms') },
 }
 
-export const GRID_LIMITS = {
-  get timeoutMs() { return Math.min(60_000, envInt('DATA_GRID_QUERY_TIMEOUT_MS', 8_000, 1_000)) },
-  get perInstance() { return envInt('DATA_GRID_MAX_CONCURRENT', 4, 1) },
-  get perWorkspace() { return envInt('DATA_GRID_MAX_CONCURRENT_PER_WORKSPACE', 2, 1) },
-  get queueMs() { return envInt('DATA_GRID_QUEUE_MS', 2_000, 0) },
-  get totalTtlMs() { return envInt('DATA_GRID_TOTAL_CACHE_MS', 45_000, 0) },
-  get totalMinRows() { return envInt('DATA_GRID_TOTAL_CACHE_MIN_ROWS', 10_000, 0) },
-  get slotWaitMs() { return envInt('DATA_GRID_SLOT_WAIT_MS', 1_000, 50) },
+/** The grid query time cap of a workspace (its override, else the instance value). */
+export function gridTimeoutMsFor(workspace?: string | null): number {
+  return limitValue('data_tables.grid_query_timeout_ms', { tenantId: workspace })
+}
+
+function perWorkspaceFor(workspace: string): number {
+  return limitValue('data_tables.grid_max_concurrent_per_workspace', { tenantId: workspace })
 }
 
 export const GRID_TIMEOUT_MESSAGE = 'This table is large; narrow the filter or try again.'
@@ -72,8 +78,8 @@ export function gridGuardStateForTests() {
 
 async function acquireWorkspaceSlot(workspace: string, token: string): Promise<string | null> {
   const store = await getCacheStore()
-  const ttl = GRID_LIMITS.timeoutMs + 5_000 // a crashed holder's slot expires on its own
-  for (let i = 0; i < GRID_LIMITS.perWorkspace; i++) {
+  const ttl = gridTimeoutMsFor(workspace) + 5_000 // a crashed holder's slot expires on its own
+  for (let i = 0, n = perWorkspaceFor(workspace); i < n; i++) {
     const key = `grid:slot:${workspace}:${i}`
     if (await store.setIfAbsent(key, token, ttl)) return key
   }
@@ -123,7 +129,7 @@ export async function withGridGuard<T>(workspace: string, run: () => Promise<T>)
         if (slotKey !== null) break
         running--; holdsInstance = false // let another workspace use the instance slot while we wait
       }
-      if (Date.now() + wait > deadline) throw gridBusyError(Math.max(1, Math.ceil(GRID_LIMITS.timeoutMs / 4000)))
+      if (Date.now() + wait > deadline) throw gridBusyError(Math.max(1, Math.ceil(gridTimeoutMsFor(workspace) / 4000)))
       await sleep(wait)
     }
     return await run()

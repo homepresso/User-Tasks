@@ -15,10 +15,9 @@
  */
 
 import { TagList } from '@/components/ui/tag-chip'
-import { TagFilterMenu, useTagFilter } from '@/components/ui/list-tags'
 import { ObjectTagsDialog } from '@/components/ui/object-tags-dialog'
 import { Tag as TagIcon } from 'lucide-react'
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useSubmitGuard } from '@/hooks/use-submit-guard'
 import Link from 'next/link'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -36,7 +35,7 @@ import { InlineNotice } from '@/components/ui/inline-notice'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { PageHeader } from '@/components/ui/page-header'
 import { Tabs } from '@/components/ui/tabs'
-import { Input, SearchInput } from '@/components/ui/input'
+import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -62,7 +61,8 @@ import { PackageHistory, type HistoryFilters } from './package-history'
 import { cleanValues, missingCount, Modal, RequirementsForm, type RequirementValues, type RequirementView } from './requirements-form'
 import { UninstallDialog } from './uninstall-dialog'
 import { InstalledLibrary } from './installed-library'
-import { InstallItemsList, PackageItemsSection, usePackageItems } from './package-items'
+import { InstallItemsList, PackageItemsSection, UnpublishedBadge, usePackageItems } from './package-items'
+import { AuthoredLibrary } from './authored-library'
 import { Checkbox } from '@/components/ui/checkbox'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { bumpSemver } from '@/lib/packages/semver'
@@ -76,16 +76,31 @@ type Tab = 'library' | 'history' | 'authored'
 interface WizardState { open: boolean; upgrade?: { name: string; package_uid: string }; file?: WizardFile | null; target?: { tenantId: string; name: string } | null; source?: 'file' | 'library' }
 
 const LIBRARY_COLUMNS = 6
+// On a phone (max-md) the table keeps the name, status and actions; source, signature and date are in Details.
 const LIBRARY_HEADER = (
   <>
     <TH col="title">Package</TH>
-    <TH col="text">Source</TH>
-    <TH col="status">Signature</TH>
-    <TH col="date">Installed</TH>
+    <TH col="text" className="max-md:hidden">Source</TH>
+    <TH col="status" className="max-md:hidden">Signature</TH>
+    <TH col="date" className="max-md:hidden">Installed</TH>
     <TH col="status">Status</TH>
     <TH col="actions"><span className="sr-only">Actions</span></TH>
   </>
 )
+
+const AUTHORED_COLUMNS = 4
+// On a phone the table keeps the name and the actions (Edit and Build version move into the row menu).
+const AUTHORED_HEADER = (
+  <>
+    <TH col="title">Package</TH>
+    <TH col="date" className="max-md:hidden">Updated</TH>
+    <TH col="status" className="max-md:hidden">Installed here</TH>
+    <TH col="actions"><span className="sr-only">Actions</span></TH>
+  </>
+)
+
+/** Query keys each tab owns (its search, filters, sort and paging). */
+const TAB_PARAM_KEYS = ['q', 'status', 'source', 'category', 'tag', 'sort', 'dir', 'page', 'size']
 
 /** A 32px dashed line in the toolbar: drop a .utpkg on it, or click to choose one. Opens the import wizard. */
 function DropZone({ onFile, disabled }: { onFile: (file: File) => void; disabled?: boolean }) {
@@ -115,6 +130,21 @@ export function PackagesSettings() {
   const canInstall = can('packages.install')
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<Tab>('library')
+  // Each tab keeps its own list state in the URL; switching tabs puts the other tab's back (or none).
+  const tabQueries = useRef<Partial<Record<Tab, string>>>({})
+  const switchTab = (next: Tab) => {
+    if (next === tab) return
+    const params = new URLSearchParams(window.location.search)
+    const own = new URLSearchParams()
+    for (const key of TAB_PARAM_KEYS) { const value = params.get(key); if (value !== null) own.set(key, value); params.delete(key) }
+    tabQueries.current[tab] = own.toString()
+    for (const [key, value] of new URLSearchParams(tabQueries.current[next] ?? '')) params.set(key, value)
+    params.delete('gallery')
+    if (next === 'library') params.delete('tab'); else params.set('tab', next)
+    const query = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
+    setTab(next)
+  }
   const [historyFilters, setHistoryFilters] = useState<HistoryFilters>({})
   const [wizard, setWizard] = useState<WizardState>({ open: false })
   const [editor, setEditor] = useState<{ open: boolean; pkg: Pkg | null }>({ open: false, pkg: null })
@@ -139,14 +169,9 @@ export function PackagesSettings() {
 
   const installs = useQuery({ queryKey: ['package-installs'], queryFn: async () => { const r = await listInstallLibraryAction(); if (!r.ok) throw new Error(r.error); return r.data }, enabled: canView })
   const authored = useQuery({ queryKey: ['packages'], queryFn: async () => { const r = await listPackagesAction(); if (!r.ok) throw new Error(r.error); return r.data }, enabled: canView })
-  const authoredTags = useTagFilter(authored.data, (p: Pkg) => p.tags)
-  const [authoredSearch, setAuthoredSearch] = useState('')
   const [tagsTarget, setTagsTarget] = useState<null | { id: string; name: string; tags: string[] }>(null)
-  useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get('q')
-    /* eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL after hydration */
-    if (q) setAuthoredSearch(q)
-  }, [])
+  // Authored here → Installed here: the version of each authored package installed in this workspace.
+  const installedVersions = useMemo(() => new Map((installs.data?.installs ?? []).map((i) => [String(i.package_uid), String(i.version)])), [installs.data])
   const targets = useQuery({ queryKey: ['package-install-targets'], queryFn: async () => { const r = await listInstallTargetsAction(); return r.ok ? r.data : [] }, enabled: canView && canManage })
 
   if (!canView) return <p className="text-sm text-fg-muted">Not authorized.</p>
@@ -159,12 +184,10 @@ export function PackagesSettings() {
     if (!/\.utpkg$/i.test(file.name) && file.type !== 'application/zip') { setNotice({ tone: 'error', message: `“${file.name}” is not a .utpkg package file.` }); return }
     setWizard({ open: true, file: { name: file.name, base64: await fileToBase64(file) }, source: 'file' })
   }
-  const showHistory = (packageUid?: string) => { setHistoryFilters(packageUid ? { package: packageUid } : {}); setTab('history') }
+  const showHistory = (packageUid?: string) => { setHistoryFilters(packageUid ? { package: packageUid } : {}); switchTab('history') }
   const list = installs.data?.installs ?? []
   const authoredList = authored.data ?? []
-  const authoredQ = authoredSearch.trim().toLowerCase()
-  const authoredShown = authoredList.filter((p) => authoredTags.matches(p) && (!authoredQ || p.name.toLowerCase().includes(authoredQ) || (p.description ?? '').toLowerCase().includes(authoredQ) || (p.tags ?? []).some((t) => t.toLowerCase().includes(authoredQ))))
-  const newPackage = () => { setTab('authored'); setEditor({ open: true, pkg: null }) }
+  const newPackage = () => { switchTab('authored'); setEditor({ open: true, pkg: null }) }
 
   return (
     <div className="max-w-6xl">
@@ -176,8 +199,8 @@ export function PackagesSettings() {
           {canInstall && <Button variant="secondary" leadingIcon={<LayoutGrid />} onClick={() => { setGalleryTab('packages'); setGalleryOpen(true) }} data-testid="browse-gallery" data-tour="browse-gallery">Browse gallery</Button>}
           {canInstall && <Button leadingIcon={<Upload />} onClick={() => setWizard({ open: true, source: 'file' })} data-testid="install-package">Import package</Button>}
         </>}
-        tabs={<Tabs aria-label="Packages" value={tab} onValueChange={(next) => { if (next === 'history') showHistory(); else setTab(next) }}
-          items={[{ value: 'library', label: 'Installed', count: list.length }, { value: 'history', label: 'History' }, { value: 'authored', label: 'Authored here', count: authoredList.length }]} />}
+        tabs={<Tabs aria-label="Packages" value={tab} onValueChange={(next) => { if (next === 'history') showHistory(); else switchTab(next) }}
+          items={[{ value: 'library', label: 'Installed', count: installs.data?.total ?? list.length }, { value: 'history', label: 'History' }, { value: 'authored', label: 'Authored here', count: authoredList.length }]} />}
       />
       {canInstall && <GalleryPicker open={galleryOpen} initialTab={galleryTab} onOpenChange={setGalleryOpen} installedUids={new Set(list.map((install: any) => String(install.package_uid)))} onPick={(file) => setWizard({ open: true, file, source: 'file' })} />}
 
@@ -199,7 +222,7 @@ export function PackagesSettings() {
                   action={canInstall ? { label: 'Browse gallery', onClick: () => { setGalleryTab('packages'); setGalleryOpen(true) } } : undefined} />
               </Card>
             ) : (
-              <InstalledLibrary installs={list} capped={Boolean(installs.data?.capped)} canInstall={canInstall} columns={LIBRARY_HEADER} onChanged={refresh} onNotice={setNotice}
+              <InstalledLibrary installs={list} capped={Boolean(installs.data?.capped)} total={installs.data?.total} canInstall={canInstall} columns={LIBRARY_HEADER} onChanged={refresh} onNotice={setNotice}
                 renderRow={(install, selection) => (
                   <InstallRow install={install} canInstall={canInstall} onChanged={refresh} onNotice={setNotice} selection={selection}
                     onHistory={() => showHistory(install.package_uid)}
@@ -222,21 +245,13 @@ export function PackagesSettings() {
                 action={canManage ? { label: 'New package', onClick: () => setEditor({ open: true, pkg: null }) } : undefined} />
             </Card>
           ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <SearchInput value={authoredSearch} onValueChange={setAuthoredSearch} placeholder="Search packages…" aria-label="Search authored packages" wrapperClassName="w-full max-w-xs" />
-                <TagFilterMenu tags={authoredTags.allTags} selected={authoredTags.selected} onChange={authoredTags.setSelected} />
-                {(authoredQ || authoredTags.active) && <span className="num text-xs text-fg-muted">{authoredShown.length} of {authoredList.length}</span>}
-              </div>
-              {authoredShown.length === 0 && (
-                <EmptyState size="sm" variant="no-results" title="No packages match" action={{ label: 'Clear filters', onClick: () => { setAuthoredSearch(''); authoredTags.clear() } }} />
-              )}
-              {authoredShown.map((pkg) => (
-                <AuthoredCard key={pkg.id} pkg={pkg} canManage={canManage} canInstall={canInstall} targets={targets.data ?? []} onEdit={() => setEditor({ open: true, pkg })} onChanged={refresh} onNotice={setNotice}
+            <AuthoredLibrary packages={authoredList} columns={AUTHORED_HEADER}
+              renderRow={(pkg, row) => (
+                <AuthoredRow pkg={pkg} canManage={canManage} canInstall={canInstall} targets={targets.data ?? []} installedVersion={installedVersions.get(String(pkg.package_uid)) ?? null}
+                  onEdit={() => setEditor({ open: true, pkg })} onChanged={refresh} onNotice={setNotice}
                   onInstallElsewhere={(file, target) => setWizard({ open: true, file, target, source: 'library' })}
-                  onTags={() => setTagsTarget({ id: pkg.id, name: pkg.name, tags: pkg.tags ?? [] })} onTagClick={authoredTags.toggle} />
-              ))}
-            </div>
+                  onTags={() => setTagsTarget({ id: pkg.id, name: pkg.name, tags: pkg.tags ?? [] })} onTagClick={row.onTagClick} />
+              )} />
           )
         )}
       </div>
@@ -291,14 +306,15 @@ function InstallRow({ install, canInstall, onChanged, onNotice, onUpgrade, onHis
             </div>
           )}
           {install.previous_version && <p className="pl-7 text-xs text-fg-muted">Upgraded from {install.previous_version}</p>}
+          <p className="truncate pl-7 text-xs text-fg-muted md:hidden">{sourceLabel(install)} · {install.signed ? 'signed' : 'unsigned'} · {formatRelative(install.installed_at)}</p>
         </TD>
-        <TD className="max-w-0"><span className="block truncate font-mono text-xs text-fg-muted" title={sourceLabel(install)}>{sourceLabel(install)}</span></TD>
-        <TD>
+        <TD className="max-w-0 max-md:hidden"><span className="block truncate font-mono text-xs text-fg-muted" title={sourceLabel(install)}>{sourceLabel(install)}</span></TD>
+        <TD className="max-md:hidden">
           {install.signed
             ? <Tooltip content={fingerprint ? <span className="font-mono">{fingerprint}</span> : 'Signed'}><span><Badge tone="success">Signed</Badge></span></Tooltip>
             : <span className="text-xs text-fg-muted">Unsigned</span>}
         </TD>
-        <TD className="num whitespace-nowrap text-fg-muted">
+        <TD className="num whitespace-nowrap text-fg-muted max-md:hidden">
           <Tooltip content={formatAbsolute(install.installed_at)}><span>{formatRelative(install.installed_at)}</span></Tooltip>
         </TD>
         <TD><InstallStatus status={install.status} count={install.incomplete_count} /></TD>
@@ -399,11 +415,21 @@ function CompleteSetupDialog({ open, onOpenChange, install, onDone }: { open: bo
   )
 }
 
-function AuthoredCard({ pkg, canManage, canInstall, targets, onEdit, onChanged, onNotice, onInstallElsewhere, onTags, onTagClick }: {
-  pkg: Pkg; canManage: boolean; canInstall: boolean; targets: Array<{ id: string; name: string }>; onEdit: () => void; onChanged: () => void; onNotice: (n: Notice) => void
+/**
+ * One package authored here: a table row (name, latest version, slug and
+ * contents, tags, unpublished changes; updated; the version installed in
+ * this workspace; Edit, Build version and the row menu) and, expanded, the
+ * description, the items (add / remove, Build new version) and the built
+ * versions to download. The items read runs for the rows on the page (the
+ * Unpublished badge and Build version need it); the versions only once the
+ * row is expanded or Install in another workspace is opened.
+ */
+function AuthoredRow({ pkg, canManage, canInstall, targets, installedVersion, onEdit, onChanged, onNotice, onInstallElsewhere, onTags, onTagClick }: {
+  pkg: Pkg; canManage: boolean; canInstall: boolean; targets: Array<{ id: string; name: string }>; installedVersion: string | null; onEdit: () => void; onChanged: () => void; onNotice: (n: Notice) => void
   onTags: () => void; onTagClick: (tag: string) => void
   onInstallElsewhere: (file: WizardFile, target: { tenantId: string; name: string }) => void
 }) {
+  const [expanded, setExpanded] = useState(false)
   const [elsewhereOpen, setElsewhereOpen] = useState(false)
   const [targetId, setTargetId] = useState('')
   const [targetVersion, setTargetVersion] = useState('latest')
@@ -417,7 +443,7 @@ function AuthoredCard({ pkg, canManage, canInstall, targets, onEdit, onChanged, 
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const detail = useQuery({ queryKey: ['package', pkg.id], queryFn: async () => { const r = await getPackageAction(pkg.id); if (!r.ok) throw new Error(r.error); return r.data } })
+  const detail = useQuery({ queryKey: ['package', pkg.id], queryFn: async () => { const r = await getPackageAction(pkg.id); if (!r.ok) throw new Error(r.error); return r.data }, enabled: expanded || elsewhereOpen })
   const items = usePackageItems(pkg.id)
   const selfInstall = items.data?.install ?? null
   const willUpdateInstall = Boolean(selfInstall && canInstall && updateInstall)
@@ -477,95 +503,124 @@ function AuthoredCard({ pkg, canManage, canInstall, targets, onEdit, onChanged, 
   }
   const versions = (detail.data?.versions ?? []) as any[]
   const contents = [plural(pkg.roots.length, 'root'), pkg.items.length ? `${pkg.items.length} added` : '', pkg.excluded.length ? `${pkg.excluded.length} left out` : ''].filter(Boolean).join(', ')
+  const canBuild = canManage && !items.data?.changes.unpublished
   return (
-    <Card padding="none">
-      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
-        <div className="min-w-0">
-          <p className="flex items-center gap-2 text-sm font-semibold text-fg">{pkg.name} {pkg.latest_version && <Tag mono>v{pkg.latest_version}</Tag>}</p>
-          {pkg.description && <p className="mt-1 text-sm text-fg-muted">{pkg.description}</p>}
-          <p className="mt-1 text-xs text-fg-muted"><span className="font-mono">{pkg.slug}</span> · {contents}</p>
-          {(pkg.tags?.length ?? 0) > 0 && <span className="mt-1.5 block" data-tags-cell=""><TagList tags={pkg.tags} max={4} size="xs" onTagClick={onTagClick} /></span>}
-        </div>
-        {canManage && (
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" leadingIcon={<Pencil />} onClick={onEdit}>Edit</Button>
-            {!items.data?.changes.unpublished && <Button size="sm" leadingIcon={<Hammer />} onClick={() => setBuildOpen(true)} data-testid="build-version">Build version</Button>}
+    <Fragment>
+      <TR data-testid="authored-row" className={cn(expanded && 'border-b-0')}>
+        <TD className="max-w-0 py-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <IconButton size="sm" label={expanded ? `Hide details of ${pkg.name}` : `Show details of ${pkg.name}`} icon={expanded ? <ChevronDown /> : <ChevronRight />} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} className="-ml-1.5" />
+            <span className="truncate font-medium text-fg" title={pkg.name}>{pkg.name}</span>
+            {pkg.latest_version && <Tag mono>v{pkg.latest_version}</Tag>}
+            {items.data && <span className="shrink-0"><UnpublishedBadge changes={items.data.changes} /></span>}
+          </div>
+          <p className="truncate pl-7 text-xs text-fg-muted" title={pkg.description ?? undefined}><span className="font-mono">{pkg.slug}</span> · {contents}{pkg.description ? <> · {pkg.description}</> : null}</p>
+          <p className="truncate pl-7 text-xs text-fg-muted md:hidden">Updated {formatRelative(pkg.updated_at)}{installedVersion ? ` · installed here v${installedVersion}` : ''}</p>
+          {(pkg.tags?.length ?? 0) > 0 && <span className="mt-1 block pl-7" data-tags-cell=""><TagList tags={pkg.tags} max={4} size="xs" onTagClick={onTagClick} /></span>}
+        </TD>
+        <TD className="num whitespace-nowrap text-fg-muted max-md:hidden">
+          <Tooltip content={formatAbsolute(pkg.updated_at)}><span>{formatRelative(pkg.updated_at)}</span></Tooltip>
+        </TD>
+        <TD className="whitespace-nowrap max-md:hidden">
+          {installedVersion ? <Tag mono>v{installedVersion}</Tag> : <span className="text-xs text-fg-muted">—</span>}
+        </TD>
+        <TD className="w-px whitespace-nowrap text-right">
+          <div className="inline-flex items-center gap-1">
+            {canManage && <Button size="sm" variant="secondary" leadingIcon={<Pencil />} onClick={onEdit} className="max-md:hidden">Edit</Button>}
+            {canBuild && <Button size="sm" leadingIcon={<Hammer />} onClick={() => setBuildOpen(true)} data-testid="build-version" className="max-md:hidden">Build version</Button>}
             <DropdownMenu>
               <DropdownMenuTrigger asChild><IconButton size="sm" label={`More actions for ${pkg.name}`} icon={<MoreHorizontal />} /></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem icon={<TagIcon />} onSelect={onTags}>Tags…</DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {targets.length > 0 && pkg.latest_version && (
-                  <DropdownMenuItem icon={<Send />} onSelect={() => { setTargetId(targets[0].id); setElsewhereOpen(true) }} data-testid="install-elsewhere">Install in another workspace</DropdownMenuItem>
-                )}
-                {targets.length > 0 && pkg.latest_version && <DropdownMenuSeparator />}
-                <DropdownMenuItem danger icon={<Trash2 />} onSelect={() => setDeleteOpen(true)}>Delete package</DropdownMenuItem>
+                <DropdownMenuItem icon={<Info />} onSelect={() => setExpanded((v) => !v)}>{expanded ? 'Hide details' : 'Details'}</DropdownMenuItem>
+                {canManage && <DropdownMenuItem icon={<Pencil />} onSelect={onEdit} className="md:hidden">Edit</DropdownMenuItem>}
+                {canBuild && <DropdownMenuItem icon={<Hammer />} onSelect={() => setBuildOpen(true)} className="md:hidden">Build version</DropdownMenuItem>}
+                {canManage && <>
+                  <DropdownMenuItem icon={<TagIcon />} onSelect={onTags}>Tags…</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {targets.length > 0 && pkg.latest_version && (
+                    <DropdownMenuItem icon={<Send />} onSelect={() => { setTargetId(targets[0].id); setElsewhereOpen(true) }} data-testid="install-elsewhere">Install in another workspace</DropdownMenuItem>
+                  )}
+                  {targets.length > 0 && pkg.latest_version && <DropdownMenuSeparator />}
+                  <DropdownMenuItem danger icon={<Trash2 />} onSelect={() => setDeleteOpen(true)}>Delete package</DropdownMenuItem>
+                </>}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-        )}
-      </div>
-      <PackageItemsSection packageId={pkg.id} data={items.data} isLoading={items.isLoading} canManage={canManage}
-        onChanged={() => { void items.refetch(); onChanged() }} onNotice={onNotice} onBuild={() => setBuildOpen(true)} />
-      {versions.length > 0 && (
-        <ul className="divide-y divide-border-subtle border-t border-border-subtle">
-          {versions.slice(0, 5).map((v) => (
-            <li key={v.id} className="flex h-[var(--theme-density-row-height)] items-center gap-3 px-4 text-ui">
-              <span className="w-16 font-mono text-xs text-fg">{v.version}</span>
-              <span className="num min-w-0 flex-1 truncate text-xs text-fg-muted">
-                {plural(v.asset_count, 'asset')} · {formatBytes(v.size_bytes)} · {v.signed ? 'signed' : 'unsigned'} · <Tooltip content={formatAbsolute(v.created_at)}><span>{formatRelative(v.created_at)}</span></Tooltip>
-              </span>
-              <Button size="sm" variant="ghost" leadingIcon={<Download />} onClick={() => void download(v.version)}>.utpkg</Button>
-            </li>
-          ))}
-        </ul>
+          <ConfirmDialog open={deleteOpen} onOpenChange={setDeleteOpen} destructive busy={deleting}
+            title={`Delete “${pkg.name}”?`} description="Its built versions are deleted too. Installs in other workspaces are not affected."
+            confirmLabel="Delete package" onConfirm={remove} />
+          <Modal open={elsewhereOpen} onOpenChange={setElsewhereOpen} size="sm" title={`Install ${pkg.name} in another workspace`}
+            description="Takes a built version of this package and opens the import wizard for a workspace you belong to (and can install packages in)."
+            footer={<>
+              <Button variant="secondary" onClick={() => setElsewhereOpen(false)}>Cancel</Button>
+              <Button leadingIcon={<Send />} disabled={!targetId} loading={busy} onClick={() => void continueElsewhere()}>Continue</Button>
+            </>}>
+            <div className="space-y-4">
+              <Field label="Workspace">
+                <Select value={targetId} onChange={(e) => setTargetId(e.target.value)} options={targets.map((t) => ({ value: t.id, label: t.name }))} />
+              </Field>
+              <Field label="Version">
+                <Select value={targetVersion} onChange={(e) => setTargetVersion(e.target.value)}
+                  options={[{ value: 'latest', label: `Latest (${pkg.latest_version})` }, ...versions.map((v) => ({ value: String(v.version), label: String(v.version) }))]} />
+              </Field>
+            </div>
+          </Modal>
+          <Modal open={buildOpen} onOpenChange={setBuildOpen} size="sm" title={`Build ${pkg.name}`}
+            description="Exports the current state of every item (secrets removed), signs it with this instance’s key and prepares the .utpkg in the background — we’ll let you know when it’s ready to download."
+            footer={<>
+              <Button variant="secondary" onClick={() => setBuildOpen(false)} disabled={busy}>Cancel</Button>
+              <Button leadingIcon={<Hammer />} onClick={() => void build()} loading={busy} data-testid="build-submit">Build &amp; download</Button>
+            </>}>
+            {error && <InlineNotice tone="error" message={error} className="mb-3" />}
+            <div className="space-y-4">
+              {pkg.latest_version && (
+                <Field label="New version" description={`After ${pkg.latest_version}: ${bumpSemver(pkg.latest_version, bump)} — patch for fixes, minor for added items.`}>
+                  <SegmentedControl aria-label="Version bump" value={bump} onValueChange={(v) => setBump(v as 'patch' | 'minor')} options={[{ value: 'patch', text: `Patch · ${bumpSemver(pkg.latest_version, 'patch')}` }, { value: 'minor', text: `Minor · ${bumpSemver(pkg.latest_version, 'minor')}` }]} />
+                </Field>
+              )}
+              <Field label={pkg.latest_version ? 'Exact version' : 'Version'} optional description={pkg.latest_version ? 'Overrides the choice above.' : undefined}>
+                <Input placeholder={pkg.latest_version ? bumpSemver(pkg.latest_version, bump) : '1.0.0'} value={version} onChange={(e) => setVersion(e.target.value)} className="font-mono" />
+              </Field>
+              {selfInstall && (
+                canInstall
+                  ? <Checkbox checked={updateInstall} onChange={(e) => setUpdateInstall(e.target.checked)} data-testid="build-update-install" label={`Update the install in this workspace (v${selfInstall.version})`}
+                      description="The package is installed here: the install moves to the new version, so uninstall removes the items you added and keeps the ones you removed. Nothing in the items changes." />
+                  : <p className="text-xs text-fg-muted">The package is installed here (v{selfInstall.version}); updating that install needs the Install packages permission.</p>
+              )}
+              <Field label="Release notes" optional>
+                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+              </Field>
+            </div>
+          </Modal>
+        </TD>
+      </TR>
+      {expanded && (
+        <tr className="border-b border-border-subtle">
+          <TableDetailCell colSpan={AUTHORED_COLUMNS} className="px-[var(--theme-density-cell-x)] pb-4 pt-1">
+            <div className="overflow-hidden rounded-md border border-border-subtle bg-panel" data-testid="authored-details">
+              {pkg.description && <p className="px-4 pt-3 text-sm text-fg-muted">{pkg.description}</p>}
+              <div className={cn(pkg.description && 'mt-3')}>
+                <PackageItemsSection packageId={pkg.id} data={items.data} isLoading={items.isLoading} canManage={canManage}
+                  onChanged={() => { void items.refetch(); onChanged() }} onNotice={onNotice} onBuild={() => setBuildOpen(true)} />
+              </div>
+              {detail.isLoading && <p className="border-t border-border-subtle px-4 py-2 text-xs text-fg-muted" role="status">Loading versions…</p>}
+              {versions.length > 0 && (
+                <ul className="divide-y divide-border-subtle border-t border-border-subtle" aria-label={`Versions of ${pkg.name}`}>
+                  {versions.slice(0, 5).map((v) => (
+                    <li key={v.id} className="flex h-[var(--theme-density-row-height)] items-center gap-3 px-4 text-ui">
+                      <span className="w-16 font-mono text-xs text-fg">{v.version}</span>
+                      <span className="num min-w-0 flex-1 truncate text-xs text-fg-muted">
+                        {plural(v.asset_count, 'asset')} · {formatBytes(v.size_bytes)} · {v.signed ? 'signed' : 'unsigned'} · <Tooltip content={formatAbsolute(v.created_at)}><span>{formatRelative(v.created_at)}</span></Tooltip>
+                      </span>
+                      <Button size="sm" variant="ghost" leadingIcon={<Download />} onClick={() => void download(v.version)}>.utpkg</Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </TableDetailCell>
+        </tr>
       )}
-      <ConfirmDialog open={deleteOpen} onOpenChange={setDeleteOpen} destructive busy={deleting}
-        title={`Delete “${pkg.name}”?`} description="Its built versions are deleted too. Installs in other workspaces are not affected."
-        confirmLabel="Delete package" onConfirm={remove} />
-      <Modal open={elsewhereOpen} onOpenChange={setElsewhereOpen} size="sm" title={`Install ${pkg.name} in another workspace`}
-        description="Takes a built version of this package and opens the import wizard for a workspace you belong to (and can install packages in)."
-        footer={<>
-          <Button variant="secondary" onClick={() => setElsewhereOpen(false)}>Cancel</Button>
-          <Button leadingIcon={<Send />} disabled={!targetId} loading={busy} onClick={() => void continueElsewhere()}>Continue</Button>
-        </>}>
-        <div className="space-y-4">
-          <Field label="Workspace">
-            <Select value={targetId} onChange={(e) => setTargetId(e.target.value)} options={targets.map((t) => ({ value: t.id, label: t.name }))} />
-          </Field>
-          <Field label="Version">
-            <Select value={targetVersion} onChange={(e) => setTargetVersion(e.target.value)}
-              options={[{ value: 'latest', label: `Latest (${pkg.latest_version})` }, ...versions.map((v) => ({ value: String(v.version), label: String(v.version) }))]} />
-          </Field>
-        </div>
-      </Modal>
-      <Modal open={buildOpen} onOpenChange={setBuildOpen} size="sm" title={`Build ${pkg.name}`}
-        description="Exports the current state of every item (secrets removed), signs it with this instance’s key and prepares the .utpkg in the background — we’ll let you know when it’s ready to download."
-        footer={<>
-          <Button variant="secondary" onClick={() => setBuildOpen(false)} disabled={busy}>Cancel</Button>
-          <Button leadingIcon={<Hammer />} onClick={() => void build()} loading={busy} data-testid="build-submit">Build &amp; download</Button>
-        </>}>
-        {error && <InlineNotice tone="error" message={error} className="mb-3" />}
-        <div className="space-y-4">
-          {pkg.latest_version && (
-            <Field label="New version" description={`After ${pkg.latest_version}: ${bumpSemver(pkg.latest_version, bump)} — patch for fixes, minor for added items.`}>
-              <SegmentedControl aria-label="Version bump" value={bump} onValueChange={(v) => setBump(v as 'patch' | 'minor')} options={[{ value: 'patch', text: `Patch · ${bumpSemver(pkg.latest_version, 'patch')}` }, { value: 'minor', text: `Minor · ${bumpSemver(pkg.latest_version, 'minor')}` }]} />
-            </Field>
-          )}
-          <Field label={pkg.latest_version ? 'Exact version' : 'Version'} optional description={pkg.latest_version ? 'Overrides the choice above.' : undefined}>
-            <Input placeholder={pkg.latest_version ? bumpSemver(pkg.latest_version, bump) : '1.0.0'} value={version} onChange={(e) => setVersion(e.target.value)} className="font-mono" />
-          </Field>
-          {selfInstall && (
-            canInstall
-              ? <Checkbox checked={updateInstall} onChange={(e) => setUpdateInstall(e.target.checked)} data-testid="build-update-install" label={`Update the install in this workspace (v${selfInstall.version})`}
-                  description="The package is installed here: the install moves to the new version, so uninstall removes the items you added and keeps the ones you removed. Nothing in the items changes." />
-              : <p className="text-xs text-fg-muted">The package is installed here (v{selfInstall.version}); updating that install needs the Install packages permission.</p>
-          )}
-          <Field label="Release notes" optional>
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </Field>
-        </div>
-      </Modal>
-    </Card>
+    </Fragment>
   )
 }

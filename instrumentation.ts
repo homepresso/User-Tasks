@@ -29,6 +29,8 @@ export async function register() {
   // Where queued work runs: the processing add-on's provider, when installed and licensed.
   const { registerProcessingProviderResolver } = await import('./lib/processing/provider-registry')
   registerProcessingProviderResolver()
+  // Instance limits (lib/limits): register the background refresher synchronous limit reads use, and load them once.
+  void import('./lib/limits/server').then((m) => m.primeLimits()).catch(() => undefined)
   // Self-hosted, brand-new install: print the setup code (never blocks
   // startup; cloud never checks). Inline, after the runtime check above, so
   // the edge build drops it.

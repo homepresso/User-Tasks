@@ -22,6 +22,7 @@ import {
 } from './id-maps'
 import { resolveSecretPlaceholders } from './scrub'
 import { manifestTags } from '@/lib/tags/normalize'
+import { loadObjectReferenceShape } from '@/lib/objects/shape'
 import { isMissingTagsColumn } from '@/lib/services/tags-column'
 
 /**
@@ -495,20 +496,8 @@ export async function importManifest(params: ImportManifestParams) {
           sort_order: source.sort_order ?? index,
         }))
 
-        const computeObjectOutputs = async (remappedSources: any[]) => {
-          const primarySource = remappedSources.find((source: any) => source.is_primary)
-          const primaryTable = primarySource?.table_id
-            ? (await (supabase as any).from('custom_tables').select('columns').eq('id', primarySource.table_id).eq('tenant_id', tenantId).maybeSingle()).data
-            : null
-          return Array.isArray((primaryTable as any)?.columns)
-            ? ((primaryTable as any).columns as any[]).map((column: any) => ({
-                id: crypto.randomUUID(),
-                name: column.name ?? column.key,
-                path: `${primarySource.alias}.${column.key}`,
-                type: column.type ?? 'string',
-              }))
-            : []
-        }
+        // The object's own reference, built as the app builds it (lib/objects/shape).
+        const objectReference = (objectId: string, remappedSources: any[]) => loadObjectReferenceShape(supabase, tenantId, objectId, remappedSources)
 
         // Composite objects have no direct id-map entry: they resolve through
         // their generated reference. When that reference is already mapped to
@@ -541,13 +530,11 @@ export async function importManifest(params: ImportManifestParams) {
             // Refresh the generated reference the same way the create path
             // builds it, KEEPING its id (and its integration) so everything
             // pointing at it keeps resolving.
-            const outputs = await computeObjectOutputs(remappedSources)
+            const shape = await objectReference(existingObject.id, remappedSources)
             const { error: referenceUpdateError } = await (supabase as any).from('integration_references').update({
               name: objectDef.generated_reference_name ?? `Object: ${objectDef.name}`,
               description: objectDef.description ?? `Composite object ${objectDef.name}`,
-              request_config: { _executor: 'object', method: 'GET', operation: 'list', object_id: existingObject.id },
-              inputs: [],
-              outputs,
+              ...shape,
             }).eq('id', existingGenerated.id).eq('tenant_id', tenantId)
             if (referenceUpdateError) throw new Error(referenceUpdateError.message)
 
@@ -571,8 +558,6 @@ export async function importManifest(params: ImportManifestParams) {
 
         const { data: sourceRows, error: sourceError } = await (supabase as any).from('integration_object_sources').insert(remappedSources).select('*')
         if (sourceError) throw new Error(sourceError.message)
-
-        const outputs = await computeObjectOutputs(remappedSources)
 
         const { data: objectsIntegration } = await (supabase as any).from('integrations')
           .select('id')
@@ -603,9 +588,7 @@ export async function importManifest(params: ImportManifestParams) {
           integration_id: objectsIntegrationId,
           name: generatedReferenceName,
           description: objectDef.description ?? `Composite object ${objectDef.name}`,
-          request_config: { _executor: 'object', method: 'GET', operation: 'list', object_id: objectRow.id },
-          inputs: [],
-          outputs,
+          ...(await objectReference(objectRow.id, remappedSources)),
         }).select('*').single()
         if (generatedReferenceError || !generatedReference) {
           throw new Error(generatedReferenceError?.message ?? 'Failed to create generated object reference')

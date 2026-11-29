@@ -10,7 +10,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Client } from 'pg'
-import { dbCapabilities } from './helpers/db-capabilities'
+import { dbCapabilities, setRoleSql } from './helpers/db-capabilities'
 import { runDoctor, type RpcClient } from '@/lib/admin/doctor'
 import { resolveInstanceConfig } from '@/lib/config'
 import { SCHEDULER_LOCK_KEY } from '@/lib/scheduler/leader'
@@ -22,13 +22,18 @@ describe.skipIf(!DB_URL)('instance_doctor_snapshot (local DB)', () => {
   const db = new Client({ connectionString: DB_URL })
   const saved = { ...process.env }
 
-  /** PostgREST's view of an RPC, as the service role (named arguments, errors as { message, code }). */
+  /**
+   * PostgREST's view of an RPC, as the service role (named arguments, errors as { message, code }).
+   * Without BYPASSRLS on service_role (managed PostgreSQL) the app runs service-role requests as
+   * the schema owner (pg-query), so this does too: as a bare service_role the SECURITY INVOKER
+   * report_rollup_status() would see no tenants and disagree with the direct path.
+   */
   const serviceRpc: RpcClient = {
     async rpc(fn, args = {}) {
       const names = Object.keys(args)
       await db.query('SAVEPOINT rpc')
       try {
-        await db.query('SET LOCAL ROLE service_role')
+        await db.query(setRoleSql('service_role', CAPS))
         const { rows } = await db.query(
           `SELECT to_jsonb(public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')})) AS r`,
           names.map((n) => args[n]),

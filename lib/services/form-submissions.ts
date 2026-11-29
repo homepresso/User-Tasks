@@ -56,6 +56,7 @@ import { buildSubmissionMeta, submissionMetaFromRow, submissionReference, urlPar
 import { holdsNestedSignatures, mapNestedSignatures } from '@/lib/forms/signature-cells'
 import { customOutputSiblingKeys } from '@/lib/forms/custom-controls/output'
 import { chunked, keysetAll } from '@/lib/jobs/keyset-pages'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables are not in the generated Database types */
 
@@ -801,7 +802,6 @@ async function userProfiles(db: AnySupabaseClient, ids: Array<string | null>): P
   return out
 }
 
-const CSV_MAX_ROWS = 50_000
 
 function csvCell(value: unknown): string {
   let s = value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
@@ -817,7 +817,9 @@ export async function formSubmissionsCsv(ctx: ServiceContext, filters: Submissio
   const form = await loadForm(db, ctx.tenantId, filters.form_id)
   const fields = valueFields(normalizeFormDefinition(form).fields)
   const rows: any[] = []
-  for (let offset = 0; offset < CSV_MAX_ROWS; offset += 1000) {
+  // Instance limit reports.submissions_csv_max_rows (default 50,000).
+  const maxRows = limitValue('reports.submissions_csv_max_rows')
+  for (let offset = 0; offset < maxRows; offset += 1000) {
     const { data, error } = await scopedQuery(ctx, db, SUBMISSION_COLUMNS, filters, false).range(offset, offset + 999)
     if (error) throw dbError(error)
     rows.push(...(data ?? []))

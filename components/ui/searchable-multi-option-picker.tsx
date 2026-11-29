@@ -25,6 +25,12 @@ interface SearchableMultiOptionPickerProps {
   onChange: (values: string[]) => void
   disabled?: boolean
   recentStorageKey?: string
+  /** Extra chips shown with the selected options (entries the options cannot list, e.g. variables). */
+  extraChips?: ReactNode
+  /** How many entries `extraChips` holds (counted in the "n selected" summary). */
+  extraCount?: number
+  /** Accessible name of the toggle button (default: the placeholder). */
+  ariaLabel?: string
 }
 
 type SearchableMultiOptionSection = {
@@ -82,6 +88,9 @@ export function SearchableMultiOptionPicker({
   onChange,
   disabled = false,
   recentStorageKey,
+  extraChips,
+  extraCount = 0,
+  ariaLabel,
 }: SearchableMultiOptionPickerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(false)
@@ -235,6 +244,9 @@ export function SearchableMultiOptionPicker({
         type="button"
         disabled={disabled}
         onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label={ariaLabel}
         className="flex w-full items-center gap-2 rounded border px-2 py-1.5 text-left text-xs"
         style={{
           borderColor: 'var(--theme-surface-border)',
@@ -244,14 +256,14 @@ export function SearchableMultiOptionPicker({
         }}
       >
         <span className="min-w-0 flex-1 truncate">
-          {selectedOptions.length > 0
-            ? `${selectedOptions.length} selected`
+          {selectedOptions.length + extraCount > 0
+            ? `${selectedOptions.length + extraCount} selected`
             : placeholder}
         </span>
         <ChevronDown size={13} className="text-fg-muted" />
       </button>
 
-      {selectedOptions.length > 0 ? (
+      {selectedOptions.length > 0 || extraCount > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1">
           {selectedOptions.slice(0, 12).map((option) => (
             <span
@@ -265,6 +277,7 @@ export function SearchableMultiOptionPicker({
                   event.stopPropagation()
                   onChange(values.filter((candidate) => candidate !== option.value))
                 }}
+                aria-label={`Remove ${option.label}`}
                 className="rounded-full"
               >
                 <X size={10} />
@@ -278,6 +291,7 @@ export function SearchableMultiOptionPicker({
               +{selectedOptions.length - 12} more
             </span>
           ) : null}
+          {extraChips}
         </div>
       ) : null}
 

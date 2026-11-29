@@ -77,6 +77,7 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | create | `POST /objects` | `objects_create` | `objects create` |  |
 | update | `PATCH /objects/{id}` | `objects_update` | `objects update` |  |
 | delete | `DELETE /objects/{id}` | `objects_delete` | `objects delete` |  |
+| test | `POST /objects/{id}/test` | `objects_test` | `objects test` |  |
 
 ## Connectors
 

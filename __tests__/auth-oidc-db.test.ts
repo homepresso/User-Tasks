@@ -86,6 +86,13 @@ describe.skipIf(!DB_URL)('OIDC sign-in (mock IdP, local stack)', () => {
     const auth = await import('@/lib/providers/auth')
     provider = auth.resolveAuthProvider('builtin')
     flow = await import('@/lib/providers/auth/sso/flow')
+    // The first loginOptions() loads lazily what the later ones reuse: the
+    // directory-sync module, the pg-query runtime with its schema cache (plain
+    // PostgreSQL) and the instance settings. In the full suite on a shared
+    // database that took over the 5 s test timeout in every Plain PostgreSQL
+    // CI job (v0.4.3) while taking ~150 ms alone, so it happens here, under
+    // the hook timeout; the test still checks the options it returns.
+    await provider.loginOptions()
   }, 60_000)
 
   afterAll(async () => {
@@ -118,11 +125,13 @@ describe.skipIf(!DB_URL)('OIDC sign-in (mock IdP, local stack)', () => {
     clearOidcCache()
   })
 
+  // Its directory-login check still queries the database each time: headroom
+  // for a busy shared database in the full suite.
   it('offers the IdP on the login page by name only', async () => {
     const options = await provider.loginOptions()
     expect(options).toEqual({ provider: 'builtin', password: true, sso: [{ id: 'mock', name: 'Mock IdP', kind: 'oidc' }] })
     expect(JSON.stringify(options)).not.toContain('test-secret')
-  })
+  }, 30_000)
 
   it('JIT-provisions a new user into the default organisation with the mapped role', async () => {
     const email = `new.admin@${DOMAIN}`

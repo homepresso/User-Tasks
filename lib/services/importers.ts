@@ -24,14 +24,14 @@ import { importComplexityLevel, importCoverage, importReadiness, importReportMar
 import { acceptsFile, getImporter, listImporters, type RegisteredImporter } from '@/lib/importers/registry'
 import { hasPerm, requireAny, ServiceError, type ServiceContext } from './context'
 import { audit } from './_shared'
+import { limitValue } from '@/lib/limits/state'
 
 const MB = 1024 * 1024
 export const IMPORT_LIMITS = {
   maxFiles: 50,
   /** Total upload (IMPORT_MAX_MB, default 20 MB, at most 100). */
   get maxTotalBytes() {
-    const mb = Number(process.env.IMPORT_MAX_MB)
-    return (Number.isFinite(mb) && mb > 0 ? Math.min(mb, 100) : 20) * MB
+    return limitValue('imports.importer_max_mb') * MB
   },
 }
 

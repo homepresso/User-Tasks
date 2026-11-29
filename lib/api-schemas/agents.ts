@@ -113,7 +113,10 @@ export const getWorkspaceAgentUsageEndpoint = defineEndpoint({
     source: z.enum(COST_SOURCES).optional().describe('Only calls from this source'),
     user: z.string().max(64).optional().describe('Only this person\'s in-product Agent calls (user id; needs assistants.manage)'),
   }),
-  response: z.looseObject({ ...usageSummary, agents: z.array(looseObject), budgets: looseObject, prices: looseObject, breakdown: looseObject.optional().describe('Present when a breakdown parameter is given') }),
+  response: z.looseObject({
+    ...usageSummary, agents: z.array(looseObject), budgets: looseObject, prices: looseObject, breakdown: looseObject.optional().describe('Present when a breakdown parameter is given'),
+    trial: looseObject.optional().describe('Present when this server offers the agent trial: the workspace\'s trial credit in USD (budget_usd, spent_usd, remaining_usd, warning at 80%, exhausted), whether agents without a provider run on it (in_use), the workspace\'s own default provider and spend per day'),
+  }),
   cli: { resource: 'agents', verb: 'workspace-usage' },
 })
 

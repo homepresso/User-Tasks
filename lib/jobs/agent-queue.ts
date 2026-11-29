@@ -4,6 +4,7 @@ import { AGENT_CAPS, AgentRunError, loadAgentForRun } from '@/lib/agents/prepare
 import { reportAgentNotConfigured, resumeLinkedWorkflow, runAgent, type RunAgentOutcome } from '@/lib/agents/run'
 import { readWorkflowDataSummary, type WorkflowDataSummary } from '@/lib/agents/workflow-data'
 import type { AgentPausedContext, AgentWorkflowLink } from '@/lib/agents/approval'
+import { limitValue } from '@/lib/limits/state'
 
 // Jobs stuck in 'processing' longer than this are presumed dead (worker killed
 // mid-run) and reset for retry. Longer than the longest run allowed
@@ -15,8 +16,7 @@ const MAX_ATTEMPTS = 3
 
 /** Queued agent runs one worker batch runs at the same time (AGENT_QUEUE_CONCURRENCY, 1–10, default 3). */
 export function agentQueueConcurrency(): number {
-  const n = Number(process.env.AGENT_QUEUE_CONCURRENCY)
-  return Number.isFinite(n) && n >= 1 ? Math.min(10, Math.floor(n)) : 3
+  return limitValue('agents.queue_concurrency')
 }
 
 /**

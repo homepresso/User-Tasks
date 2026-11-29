@@ -3,7 +3,7 @@ import { mcpErr, mcpOk } from '../server'
 import { z } from 'zod'
 import { fromMcpContext } from '@/lib/services/context'
 import { messageOf } from './_util'
-import { MCP_UPLOAD_MAX_BYTES } from './files'
+import { mcpUploadMaxBytes } from './files'
 
 /*
  * Task attachments for agents (lib/services/task-attachments.ts): list,
@@ -35,12 +35,12 @@ export function registerTaskAttachmentTools(server: McpToolServer, ctx: McpConte
     task_id: z.string().describe('The task'),
   }, async (args) => run(async () => (await load()).listTaskAttachments(svc(), args.task_id)))
 
-  server.tool('tasks_attachments_add', `Attach a small file (base64, at most ${MCP_UPLOAD_MAX_BYTES / 1024 / 1024} MB) to an open task you can work on, with a name, type and description. The server checks the size, the type by content and blocked types. Returns { mode: "uploaded", attachment }.`, {
+  server.tool('tasks_attachments_add', `Attach a small file (base64, at most ${Math.round(mcpUploadMaxBytes() / 1024 / 1024)} MB) to an open task you can work on, with a name, type and description. The server checks the size, the type by content and blocked types. Returns { mode: "uploaded", attachment }.`, {
     ...meta,
     content_base64: z.string().describe('The file, base64-encoded'),
   }, async (args) => run(async () => {
     const approx = Math.floor(args.content_base64.replace(/\s+/g, '').length * 3 / 4)
-    if (approx > MCP_UPLOAD_MAX_BYTES) throw new Error(`The file is larger than ${MCP_UPLOAD_MAX_BYTES / 1024 / 1024} MB: use tasks_attachments_add_init (a direct upload) instead`)
+    if (approx > mcpUploadMaxBytes()) throw new Error(`The file is larger than ${Math.round(mcpUploadMaxBytes() / 1024 / 1024)} MB: use tasks_attachments_add_init (a direct upload) instead`)
     return (await load()).apiAddTaskAttachment(svc(), args.task_id, { ...args })
   }))
 

@@ -183,12 +183,34 @@ Local development: `APP_BASE_DOMAIN=localhost`, then open
 Sign in on that address itself: browsers don't share cookies between
 `localhost` and its subdomains.
 
+Agent trial (optional, off by default when self-hosted): to let workspaces
+without their own AI provider run agents on a model you pay for, set
+`AGENT_TRIAL_ANTHROPIC_API_KEY` (an Anthropic API key) and
+`AGENT_TRIAL_ENABLED=true`. Each workspace gets a lifetime credit of
+`AGENT_TRIAL_BUDGET_USD` (default 10, USD) on `AGENT_TRIAL_MODEL` (default
+`claude-sonnet-5-5`), metered per call from the reported tokens at the prices
+in `AGENT_TRIAL_PRICES` (default: input $2.00, output $10.00, cache reads
+$0.10, 5-minute cache writes $2.50, 1-hour cache writes $4.00 per 1M tokens).
+Limits: `AGENT_TRIAL_MAX_TOKENS` (8192 output tokens per call),
+`AGENT_TRIAL_CALLS_PER_MINUTE` (20) and `AGENT_TRIAL_CALLS_PER_DAY` (600) per
+workspace. Needs migration `20270205130000_agent_trial.sql`. The key is only
+read from the environment and only used by agent runs; it is never stored,
+logged or returned. The cloud edition turns the trial on whenever the key is
+set (`AGENT_TRIAL_ENABLED=false` turns it off). See /docs/agent-trial.
+
 Queue tuning (optional): `WORKFLOW_CONCURRENCY` (jobs one processor
 invocation runs at once, default 5), `WORKFLOW_PROCESSOR_BUDGET_MS` (how long
 it keeps starting jobs, default 50 000) and `QUEUE_RETENTION_DAYS` (finished
 queue rows kept by the daily cleanup, default 7). Enqueuing code kicks the
 processor right away (at most one kick in flight per server instance); the
 per-minute scheduler tick is the safety net.
+
+Limits (optional): upload sizes, spreadsheet rows and cells, data table time
+caps, workflow, agent and API limits — and the queue settings above — can be
+changed without a redeploy in Settings → Limits or with `usertasks-admin
+limits`, per instance or per workspace; environment variables still set the
+starting values, and `LIMITS_PINNED` locks them. See Self-hosting → Limits
+on the docs site (`/docs/self-hosting/limits`), which lists every limit.
 
 ## 3. Scheduled jobs (pg_cron + Vault)
 

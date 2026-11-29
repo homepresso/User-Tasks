@@ -1,3 +1,4 @@
+import { limitValue } from '@/lib/limits/state'
 /**
  * Responses whose body may not exceed a byte cap. Workflow steps that fetch
  * a URL the workflow names (HTTP Request, Download / Read File, CSV / Excel
@@ -12,8 +13,7 @@
 
 /** Default cap for workflow downloads (env WORKFLOW_DOWNLOAD_MAX_BYTES, default 100 MB). */
 export function workflowDownloadMaxBytes(): number {
-  const value = Number(process.env.WORKFLOW_DOWNLOAD_MAX_BYTES)
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 100 * 1024 * 1024
+  return limitValue('workflows.download_max_bytes')
 }
 
 export class ResponseBodyTooLargeError extends Error {

@@ -69,6 +69,7 @@ import { timelineTool } from './tools/timeline'
 import { taskForModel, taskTools, type TaskContext, type TaskEvent } from './tools/task'
 import { ADMIN_WRITE_TOOLS } from './admin-policy'
 import { ADMIN_AREAS, ASSISTANT_CAPABILITIES, formAssistantSetting, type AdminArea, type AssistantCapability, type AssistantEvent, type ChatRequest, type DesignerContext } from './types'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows */
 
@@ -93,8 +94,15 @@ export const CAPABILITY_LIMITS: Record<AssistantCapability, TurnLimits> = {
 
 const ADMIN_WRITE_SET = new Set<string>(ADMIN_WRITE_TOOLS)
 
-/** Burst limits per process / cache store (on top of the workspace's daily / monthly limits). */
-export const BURST = { perActorPerMinute: 20, perTenantPerMinute: 120 }
+/**
+ * Burst limits per process / cache store (on top of the workspace's daily /
+ * monthly limits): instance limits agents.assistant_messages_per_*_per_minute
+ * (defaults 20 and 120; per workspace).
+ */
+export const BURST = {
+  perActorPerMinute: (tenantId?: string | null) => limitValue('agents.assistant_messages_per_actor_per_minute', { tenantId }),
+  perTenantPerMinute: (tenantId?: string | null) => limitValue('agents.assistant_messages_per_workspace_per_minute', { tenantId }),
+}
 
 export interface PreparedTurn {
   /** The turn's main tool group (recorded on the usage row): task, else form, else designer. */
@@ -238,9 +246,9 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
 
   // Limits: bursts first (cheap), then the workspace's daily / monthly limits.
   if (!deps.skipBurst) {
-    const actor = await rateLimit(`assistant:actor:${ctx.tenantId}:${ctx.actorId}`, { max: BURST.perActorPerMinute, windowMs: 60_000 })
+    const actor = await rateLimit(`assistant:actor:${ctx.tenantId}:${ctx.actorId}`, { max: BURST.perActorPerMinute(ctx.tenantId), windowMs: 60_000 })
     if (!actor.ok) throw new AssistantRequestError('Too many Agent messages — wait a moment and try again.', 429, 'rate_limited', actor.retryAfterMs)
-    const tenant = await rateLimit(`assistant:tenant:${ctx.tenantId}`, { max: BURST.perTenantPerMinute, windowMs: 60_000 })
+    const tenant = await rateLimit(`assistant:tenant:${ctx.tenantId}`, { max: BURST.perTenantPerMinute(ctx.tenantId), windowMs: 60_000 })
     if (!tenant.ok) throw new AssistantRequestError('The workspace\'s Agent is busy — try again shortly.', 429, 'rate_limited', tenant.retryAfterMs)
   }
   try {

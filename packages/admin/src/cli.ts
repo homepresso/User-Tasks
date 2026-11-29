@@ -21,6 +21,7 @@ import { loadCliKeyring } from './kms'
 import { runKms } from './kms-cli'
 import { ROLLUPS_ACTIONS, rpcRollupCall, runRollupsCommand, sqlRollupCall, type RollupsAction } from './rollups-cli'
 import { housekeepingSummary, resolveHousekeepingOption, runHousekeepingCommand, type HousekeepingAction } from './housekeeping-cli'
+import { LIMITS_ACTIONS, runLimitsCommand, type LimitsAction } from './limits-cli'
 import { housekeepingFindings, rpcHousekeeping, sqlHousekeeping } from '@/lib/admin/housekeeping'
 import type { InstanceConfig } from '@/lib/config'
 import { hasSwitchLog, listRecords } from '@/lib/admin/switch/log'
@@ -66,6 +67,10 @@ Usage:
       enabled true|false · interval_minutes 15|30|60|…|1440 · cron_history_hours 1–2160 (or 12h, 1d)
       http_response_minutes 5–10080 (or 30m, 1h)
   usertasks-admin housekeeping run [--dry-run] [--json]
+  usertasks-admin limits list [--category <c>] [--tenant <workspace id>] [--changed] [--json]   (instance limits)
+  usertasks-admin limits get <key> [--tenant <workspace id>] [--json]
+  usertasks-admin limits set <key> <value> [--tenant <workspace id>] [--reason <text>]
+  usertasks-admin limits reset <key> [--tenant <workspace id>] [--reason <text>]
   usertasks-admin rollups status [--json]                  (report rollups: coverage, backfill, queued rebuilds)
   usertasks-admin rollups backfill [--tenant <workspace id>] [--max-seconds <n>]   (resumable)
   usertasks-admin rollups rebuild --tenant <workspace id> [--from <YYYY-MM-DD> --to <YYYY-MM-DD>]
@@ -172,6 +177,9 @@ const OPTIONS = {
   until: { type: 'string' },
   features: { type: 'string' },
   limits: { type: 'string' },
+  reason: { type: 'string' },
+  category: { type: 'string' },
+  changed: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
 
@@ -190,6 +198,7 @@ export type Command =
   | { kind: 'instance-admins'; action: 'list' | 'add' | 'remove'; emails: string[] }
   | { kind: 'ui-switching'; action: 'status' | 'on' | 'off' }
   | { kind: 'housekeeping'; action: HousekeepingAction; args: string[] }
+  | { kind: 'limits'; action: LimitsAction; args: string[] }
   | { kind: 'rollups'; action: RollupsAction }
   | { kind: 'egress'; action: EgressAction; args: string[] }
   | { kind: 'embed'; action: EmbedAction; args: string[] }
@@ -278,6 +287,14 @@ export function parseCommand(argv: string[], env: NodeJS.ProcessEnv = process.en
       } else if (rest.length) throw new UsageError(`Unexpected argument: ${rest[0]}`)
       if (values['dry-run'] && action !== 'run') throw new UsageError('--dry-run applies to housekeeping run only')
       return { command: { kind: 'housekeeping', action, args: rest }, values }
+    }
+    case 'limits': {
+      const action = (sub ?? 'list') as LimitsAction
+      if (!(LIMITS_ACTIONS as readonly string[]).includes(action)) throw new UsageError(`Unknown command: limits ${sub}`)
+      if (action === 'list' && rest.length) throw new UsageError(`Unexpected argument: ${rest[0]}`)
+      if ((action === 'get' || action === 'reset') && rest.length !== 1) throw new UsageError(`limits ${action} needs <key>`)
+      if (action === 'set' && rest.length !== 2) throw new UsageError('limits set needs <key> <value>')
+      return { command: { kind: 'limits', action, args: rest }, values }
     }
     case 'bootstrap':
       if (sub) throw new UsageError(`Unexpected argument: ${sub}`)
@@ -571,6 +588,13 @@ export async function run(argv: string[], io: CliIO = defaultIO): Promise<number
       const api = await supabaseApi(io)
       if (!api) return needDb('reach the app database')
       return runRollupsCommand(command.action, rpcRollupCall(api.rpc), opts, io)
+    }
+
+    case 'limits': {
+      const code = await withStore(url, io, (db) => runLimitsCommand(command.action, command.args, db, {
+        json: values.json, tenant: values.tenant, category: values.category, changed: values.changed === true, reason: values.reason, actor: values.actor || defaultActor(),
+      }, io))
+      return code ?? needDb('read and write instance settings')
     }
 
     case 'housekeeping':

@@ -11,6 +11,7 @@ import {
 import type { TaskFieldDef } from '@/lib/task-field-schema'
 import { formApiHeaders, formApiUrl, useFormLookupSource, type AnonymousFormSource } from './lookup-field'
 import { cn } from '@/lib/utils'
+import { clientLimitValue } from '@/lib/limits/state'
 
 /**
  * Where an Attachments field uploads to: an open task, a reusable form's
@@ -144,7 +145,8 @@ export function AttachmentsField({ field, value, onChange, id, describedBy, inva
   const cameraRef = useRef<HTMLInputElement>(null)
   const hintId = useId()
   const config = field.attachments
-  const limits = attachmentLimits(config, { required: field.required })
+  // The workspace's largest attachment when the server sent it (instance limit uploads.form_attachment_max_mb); else the server checks.
+  const limits = attachmentLimits(config, { required: field.required, instanceMaxMb: clientLimitValue('uploads.form_attachment_max_mb') ?? undefined })
   const accept = acceptAttribute(config)
   const canUpload = !disabled && Boolean(source) && source!.kind !== 'preview'
   const showCamera = Boolean(config?.camera) && allowsImages(config)

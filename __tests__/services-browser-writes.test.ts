@@ -129,7 +129,12 @@ describe('object reference generation', () => {
     const generated = db.tables.integration_references!.filter((r: any) => r.request_config?.object_id === 'obj-a')
     expect(generated.map((r: any) => r.request_config.operation)).toEqual(['list', 'get', 'insert', 'update', 'delete'])
     expect(generated.every((r: any) => r.tenant_id === 'tenant-a' && r.integration_id === integration!.id)).toBe(true)
-    expect(generated[0].outputs).toEqual([expect.objectContaining({ name: 'Total', path: 'total', type: 'number' })])
+    // List All returns the row array: the whole response, plus per-column descriptors.
+    expect(generated[0].outputs).toEqual([
+      expect.objectContaining({ name: 'rows', path: '', type: 'array' }),
+      expect.objectContaining({ name: 'id', path: '[].id' }),
+      expect.objectContaining({ name: 'Total', path: '[].total', type: 'number' }),
+    ])
   })
 
   it('generates passthrough + list references for mixed objects', async () => {

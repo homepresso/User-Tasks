@@ -27,6 +27,7 @@ import type { CommandSpec } from '@/packages/cli/src/spec'
 import { NODE_DOCS } from './node-docs'
 import { CLI_EXIT_CODES, CLI_GLOBAL_OPTIONS, CLI_HANDWRITTEN_COMMANDS } from './cli-commands'
 import { parseMarkdown, slugify, type DocBlock } from './markdown'
+import { formatLimitValue, LIMIT_CATEGORIES, LIMIT_CATEGORY_LABELS, LIMITS, limitEnvName } from '@/lib/limits/registry'
 
 const code = (value: string) => `\`${value.replace(/`/g, "'")}\``
 
@@ -573,6 +574,29 @@ export function parityBlocks(): DocBlock[] {
 
 /* ── Directive registry ── */
 
+/** Instance limits (lib/limits/registry): one table per category — key, default, range, environment variable, per workspace. */
+export function instanceLimitBlocks(): DocBlock[] {
+  const blocks: DocBlock[] = []
+  for (const category of LIMIT_CATEGORIES) {
+    const defs = LIMITS.filter((def) => def.category === category)
+    if (!defs.length) continue
+    blocks.push({ kind: 'heading', level: 3, text: LIMIT_CATEGORY_LABELS[category], id: `limits-${slugify(category)}` })
+    blocks.push({
+      kind: 'table',
+      head: ['Limit', 'Default', 'Range', 'Environment variable', 'Per workspace', 'What it limits'],
+      rows: defs.map((def) => [
+        `${code(def.key)} ${def.label}`,
+        formatLimitValue(def, def.default),
+        def.fixed ? 'fixed' : `${def.min.toLocaleString('en-US')} – ${def.max.toLocaleString('en-US')} ${def.unit}`,
+        code(limitEnvName(def)),
+        def.workspace && !def.fixed ? 'yes' : '',
+        `${def.description}${def.fixed ? ` Fixed: ${def.fixed}` : ` Ceiling: ${def.ceiling}`}${def.platform ? ` ${def.platform.note}` : ''}`,
+      ]),
+    })
+  }
+  return blocks
+}
+
 export const GENERATED_DIRECTIVES: Record<string, (args: string[]) => DocBlock[]> = {
   nodes: () => nodeReferenceBlocks(),
   functions: () => functionReferenceBlocks(),
@@ -586,6 +610,7 @@ export const GENERATED_DIRECTIVES: Record<string, (args: string[]) => DocBlock[]
   'report-sources': () => reportSourceBlocks(),
   'agent-tools': () => agentToolBlocks(),
   'env-vars': () => envVarReferenceBlocks(),
+  'instance-limits': () => instanceLimitBlocks(),
   parity: () => parityBlocks(),
   include: ([file]) => includeRepoMarkdown(file),
 }

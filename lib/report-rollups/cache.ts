@@ -21,6 +21,7 @@
 
 import { createHash } from 'node:crypto'
 import { getCacheStore } from '@/lib/providers/cache'
+import { limitValue } from '@/lib/limits/state'
 
 export const DEFAULT_TTL_MS = 20_000
 const MAX_VALUE_BYTES = 512 * 1024
@@ -39,10 +40,7 @@ export function setRollupCacheStoreForTests(get: (() => Promise<MinimalStore>) |
 }
 
 export function rollupCacheTtlMs(env: Record<string, string | undefined> = process.env): number {
-  const raw = env.REPORT_ROLLUP_CACHE_TTL_MS
-  if (raw === undefined || raw === '') return DEFAULT_TTL_MS
-  const n = Number(raw)
-  return Number.isFinite(n) && n >= 0 ? Math.min(n, 300_000) : DEFAULT_TTL_MS
+  return limitValue('reports.rollup_cache_ttl_ms', { env })
 }
 
 const hash = (value: unknown) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex').slice(0, 32)

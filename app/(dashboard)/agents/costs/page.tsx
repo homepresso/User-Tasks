@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { WorkspaceCosts, type WorkspaceCostData } from '@/components/agents/agent-costs'
 import { breakdownArgs, CostBreakdownView, type BreakdownData, type BreakdownState } from '@/components/agents/cost-breakdown'
 import { AGENTS_DESCRIPTION, AgentsTabs } from '@/components/agents/agent-list'
+import { AgentTrialPanel } from '@/components/agents/agent-trial'
 import { applyAgentPriceUpdates, fetchAgentPriceUpdates, saveAgentCostSettings } from '@/app/actions/agents'
 
 /** Agents → Costs & budgets (agents.view; editing needs settings.edit; costs per person need assistants.manage). */
@@ -31,6 +32,7 @@ export default function AgentCostsPage() {
   return (
     <div>
       <PageHeader title="Agents" description={AGENTS_DESCRIPTION} tabs={<AgentsTabs value="costs" />} />
+      <AgentTrialPanel />
       {data && (
         // Remounts with the saved prices after "Fetch latest pricing" saves some.
         <WorkspaceCosts key={JSON.stringify((data as unknown as WorkspaceCostData).prices.workspace)} data={data as unknown as WorkspaceCostData}

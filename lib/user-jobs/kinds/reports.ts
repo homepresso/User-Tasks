@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { requirePerm, ServiceError } from '@/lib/services/context'
 import { audit } from '@/lib/services/_shared'
 import { defineJobKind } from '../define'
+import { limitValue } from '@/lib/limits/state'
 
 /*
  * Report table → Excel (components/reports/report-export.tsx). The browser
@@ -10,8 +11,14 @@ import { defineJobKind } from '../define'
  * runs in the job. reports.view, as before.
  */
 
-export const MAX_REPORT_ROWS = 100_000
-export const MAX_REPORT_COLUMNS = 200
+/** Rows per export (instance limit reports.export_max_rows, default 100,000; per workspace). */
+export function maxReportRows(tenantId?: string | null): number {
+  return limitValue('reports.export_max_rows', { tenantId })
+}
+/** Columns per export (instance limit reports.export_max_columns, default 200). */
+export function maxReportColumns(): number {
+  return limitValue('reports.export_max_columns')
+}
 
 type Cell = string | number | boolean | null
 
@@ -52,8 +59,10 @@ export const reportExportJob = defineJobKind({
     }
     const columns = Array.isArray(body.columns) ? body.columns.map((c) => String(c ?? '')) : null
     const rows = Array.isArray(body.rows) ? body.rows : null
-    if (!columns || columns.length === 0 || columns.length > MAX_REPORT_COLUMNS || !rows || rows.length > MAX_REPORT_ROWS) {
-      throw ServiceError.validation(`columns (1-${MAX_REPORT_COLUMNS}) and rows (up to ${MAX_REPORT_ROWS}) are required`)
+    const maxColumns = maxReportColumns()
+    const maxRows = maxReportRows(ctx.tenantId)
+    if (!columns || columns.length === 0 || columns.length > maxColumns || !rows || rows.length > maxRows) {
+      throw ServiceError.validation(`columns (1-${maxColumns}) and rows (up to ${maxRows}) are required`)
     }
     await progress(20, `Building the workbook (${rows.length.toLocaleString('en')} rows)`)
     const bytes = await buildReportWorkbook(columns, rows)

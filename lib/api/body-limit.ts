@@ -1,3 +1,4 @@
+import { limitValue } from '@/lib/limits/state'
 /**
  * Request body size cap for JSON APIs (/api/v1 through lib/api/route.ts, and
  * /api/mcp).
@@ -12,10 +13,9 @@
 
 export const DEFAULT_API_MAX_BODY_BYTES = 5 * 1024 * 1024
 
-/** The configured cap: API_MAX_BODY_BYTES when a positive integer, else 5 MiB. Read per call (runtime env). */
+/** The configured cap (instance limit api.max_body_bytes: Settings → Limits, else API_MAX_BODY_BYTES, else 5 MiB). Read per call. */
 export function apiMaxBodyBytes(env: Record<string, string | undefined> = process.env): number {
-  const raw = Number(env.API_MAX_BODY_BYTES)
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_API_MAX_BODY_BYTES
+  return limitValue('api.max_body_bytes', { env })
 }
 
 /**
@@ -28,8 +28,7 @@ export function apiMaxBodyBytes(env: Record<string, string | undefined> = proces
 export const DEFAULT_API_MAX_PACKAGE_BODY_BYTES = 50 * 1024 * 1024
 
 export function apiMaxPackageBodyBytes(env: Record<string, string | undefined> = process.env): number {
-  const raw = Number(env.API_MAX_PACKAGE_BODY_BYTES)
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_API_MAX_PACKAGE_BODY_BYTES
+  return limitValue('api.max_package_body_bytes', { env })
 }
 
 /** "5 MB" / "512 KB" / "100 bytes" for error messages. */

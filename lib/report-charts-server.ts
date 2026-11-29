@@ -14,10 +14,11 @@
 import { executeReportPreview } from '@/lib/mcp/tools/reports'
 import { normalizeReportConfig } from '@/lib/report-config'
 import {
-  REPORT_CHART_ROW_CAP, aggregateReportChart, chartFields, validTimeZone, windowStart,
+  aggregateReportChart, chartFields, validTimeZone, windowStart,
   type ReportChartResult, type ReportChartSpec,
 } from '@/lib/report-charts'
 import { getReportValue, type ReportConfig, type ReportFilter } from '@/lib/report-sources'
+import { limitValue } from '@/lib/limits/state'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- supabase clients are untyped here */
 
@@ -55,7 +56,7 @@ export async function executeReportCharts(
   if (!charts.length) return []
   const tz = validTimeZone(options.timezone) ?? 'UTC'
   const now = options.now ?? new Date()
-  const cap = Math.max(1, options.rowCap ?? REPORT_CHART_ROW_CAP)
+  const cap = Math.max(1, options.rowCap ?? limitValue('reports.chart_row_cap'))
 
   // Charts with the same extra filters read the same rows.
   const groups = new Map<string, { extra: ReportFilter[]; charts: ReportChartSpec[] }>()

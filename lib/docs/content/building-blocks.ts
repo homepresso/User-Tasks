@@ -295,7 +295,7 @@ API keys can be limited to specific tables (\`table_ids\`).
 
 ## Business objects
 
-An **object** combines a primary source (a data table or a reference) with joined sources into one business entity — for example a Vendor that joins your Vendors table with live risk data from an API. Objects generate a reference that workflows, agents and reports use like any other (\`usertasks objects …\`).
+An **object** combines a primary source (a data table or a reference) with joined sources into one business entity — for example a Vendor that joins your Vendors table with live risk data from an API. Each object has its own reference that workflows, agents, forms and reports use like any other; build, test and edit objects under **Integrations → Objects** (see [Objects](/docs/integrations/objects), \`usertasks objects …\`).
 `,
   },
   {
@@ -415,6 +415,8 @@ Reports have owners and sharing (\`reports.share\`). Read them in the app, with 
 Agents are optional. An agent is a model, instructions and a set of **granted tools**, with typed outputs so workflows get structured results back. Tools act with the permissions of the person the agent works for, inside the scopes you grant, and every run is traced step by step.
 
 ## Models
+
+On the UserTasks cloud, agents with no provider chosen start on the [agent trial](/docs/agent-trial) (Claude Sonnet 5.5, $10.00 of credit per workspace) until you add your own provider.
 
 Connect a provider as an AI [connector](/docs/integrations/connectors) — **OpenAI**, **Claude (Anthropic)**, **Azure OpenAI**, **Google Gemini**, **xAI Grok**, **Mistral AI**, **DeepSeek**, **Groq**, **Together AI**, **Baseten**, **Perplexity AI**, **Ollama (Local)**, **Self-hosted model (OpenAI-compatible)** for vLLM, LM Studio, LocalAI, llama.cpp server, Hugging Face TGI or LiteLLM (see [Use your own model server](/docs/integrations/connectors#use-your-own-model-server)) — or an integration whose base URL is any OpenAI-compatible Chat Completions server (vLLM, LM Studio, Amazon Bedrock's \`bedrock-runtime.<region>.amazonaws.com/openai/v1\`, a proxy). Agents call each provider's OpenAI-compatible endpoint with the right path and auth (Azure takes an \`api-key\` header; a local server needs no key). Pick the model (the provider's models are suggested), temperature — or the provider's default, which newer Claude and OpenAI reasoning models require — token and iteration limits (1–50). Model base URLs pass the same egress checks as integrations: private, loopback (\`localhost\`) and internal addresses are refused, and cloud metadata addresses always are. To use Ollama, vLLM or a gateway on your own network, a self-hosted instance lists it in \`EGRESS_PRIVATE_ALLOW\` (or sets \`ALLOW_PRIVATE_EGRESS=true\`) and restarts. A refused address fails the run at once with a message that says which setting to change. For Ollama and self-hosted servers, the **Model** field suggests the models the server lists. An agent with tools needs a model and server that support tool calling: the run error names the missing capability. See [Environment variables](/docs/self-hosting/environment).
 
@@ -537,6 +539,56 @@ Limits and tips:
 - Until the \`20270114000000_workflow_run_facts\` migration is applied, facts are shared between steps (through \`agent_context\`) but not live between agents running at the same time.
 
 Rate limits apply per workspace. Permissions: \`agents.view\`, \`agents.create\`, \`agents.edit\` (also tests and restore), \`agents.test\` (run, run tests), \`agents.delete\`. Agents, runs and the queue are written only by the server; members read agents, and runs as above.
+`,
+  },
+  {
+    slug: 'agent-trial',
+    title: 'Agent trial',
+    description: 'Run agents before you connect a model provider: a UserTasks-provided Claude Sonnet model with a $10.00 credit per workspace.',
+    body: `
+Beta workspaces on the UserTasks cloud can run [agents](/docs/agents) straight away, without connecting a model provider first. Agents that have no provider chosen use the **UserTasks trial model** — Claude Sonnet 5.5, provided and paid for by UserTasks — until the workspace's trial credit is used. Then you connect your own provider and carry on.
+
+## What you get
+
+- **$10.00 USD of credit per workspace**, once (it does not renew). There is nothing to sign up for: every cloud workspace has it.
+- **Claude Sonnet 5.5** for every agent that has no provider chosen (the agent's **Provider** reads *UserTasks trial model (Claude Sonnet 5.5)*). The agent's model field is ignored while it runs on the trial; it applies once the workspace has its own provider.
+- The agent designer shows **Using the UserTasks trial model (Claude Sonnet 5.5) · $X.XX of $10.00 left**, and **Agents → Costs & budgets** has an **Agent trial** panel with the credit left, the amount spent, the number of model calls and spend per day.
+
+## How the credit is charged
+
+Each model call is charged from the token counts the provider reports for it, at the trial prices (USD per 1M tokens):
+
+| Tokens | Price |
+|---|---|
+| Input | $2.00 |
+| Output | $10.00 |
+| Cache reads | $0.10 |
+| Cache writes (5-minute) | $2.50 |
+| Cache writes (1-hour) | $4.00 |
+
+For example, a call that sends 3,000 input tokens and gets 500 output tokens back costs 3,000 × $2.00 / 1M + 500 × $10.00 / 1M = $0.011. Trial runs appear in the runs list and cost reports like any other run, priced at these rates (your workspace's own price overrides don't apply to them).
+
+Before each call UserTasks sets aside the most it can cost and charges the real amount when it returns, so runs in parallel can't spend past the credit. At **80% used** the designer and the Costs page warn you. When the credit is used, new model calls stop with:
+
+> Your agent trial has used its $10 budget. Add your own model provider in Integrations to keep using agents.
+
+## Limits
+
+To keep the trial fair: at most 20 model calls a minute and 600 a day per workspace, and at most 8,192 output tokens per call (an agent's **Max tokens** above that is lowered on the trial). Approvals, data grants and every other agent control work exactly as with your own provider.
+
+## Bring your own provider
+
+Add an AI connector in **Integrations** — Claude (Anthropic), OpenAI, Azure OpenAI, Google Gemini, Mistral, or [any other](/docs/agents#models) — with your own API key. From then on:
+
+- agents with **no provider chosen** use your workspace's provider (the first one you added) instead of the trial;
+- agents where you **pick a provider** use that one;
+- the trial credit you have left stays, unused. Remove your providers and agents without one go back to the trial while credit remains.
+
+Your own provider bills you directly at its prices; the [costs page](/docs/agents#limits-budgets-and-cost) tracks it in USD.
+
+## Self-hosted servers
+
+The trial is off on self-hosted servers. An operator can offer one with their own Anthropic key: set \`AGENT_TRIAL_ANTHROPIC_API_KEY\` and \`AGENT_TRIAL_ENABLED=true\`, and optionally \`AGENT_TRIAL_MODEL\`, \`AGENT_TRIAL_BUDGET_USD\` (default 10), \`AGENT_TRIAL_MAX_TOKENS\`, \`AGENT_TRIAL_CALLS_PER_MINUTE\`, \`AGENT_TRIAL_CALLS_PER_DAY\` and \`AGENT_TRIAL_PRICES\` (see [Environment variables](/docs/self-hosting/environment)). The key stays in the server environment: it is never stored in the database, shown, returned by the API, exported, synced or available to workspace admins, extensions or MCP clients, and only agent runs use it. Apply migration \`20270205130000_agent_trial.sql\` first. To keep one workspace off the trial, set \`agent_trial_disabled: true\` in its \`tenants.settings\`.
 `,
   },
 ]

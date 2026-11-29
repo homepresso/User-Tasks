@@ -125,6 +125,7 @@ export function InfrastructureView({ view, aiPrices = [], egress, processing }: 
         <Link href="/settings/infrastructure?refresh=1" className="inline-flex items-center gap-1 underline"><RefreshCw size={12} /> Re-run checks</Link>
         <Link href="/docs/self-hosting/infrastructure" className="inline-flex items-center gap-1 underline"><BookOpen size={12} /> Providers</Link>
         <Link href="/settings/setup" className="inline-flex items-center gap-1 underline">Setup wizard</Link>
+        <Link href="/settings/limits" className="inline-flex items-center gap-1 underline">Limits</Link>
       </div>
 
       <div className="grid gap-3">

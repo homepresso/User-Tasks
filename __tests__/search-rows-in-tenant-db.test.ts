@@ -11,8 +11,12 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client } from 'pg'
+import { dbCapabilities, setRoleSql } from './helpers/db-capabilities'
 
 const DB_URL = process.env.EVENT_STREAM_DB_URL
+// Managed PostgreSQL may not give service_role BYPASSRLS: the app then runs
+// service-role requests as the schema owner (pg-query), and so does this test.
+const CAPS = await dbCapabilities()
 const A = '5e1a0000-0000-4000-8000-00000000000a'
 const B = '5e1a0000-0000-4000-8000-00000000000b'
 const TABLE_A = '5e1a0000-0000-4000-8000-0000000000a1'
@@ -38,7 +42,7 @@ describe.skipIf(!DB_URL)('search_custom_table_rows_in_tenant (local DB)', () => 
   async function as<T = any>(role: string, sql: string, params: unknown[] = []): Promise<{ rows: T[]; code?: string }> {
     await client.query('SAVEPOINT s')
     try {
-      await client.query(`SET LOCAL ROLE ${role}`)
+      await client.query(setRoleSql(role, CAPS))
       const { rows } = await client.query(sql, params)
       await client.query('RELEASE SAVEPOINT s')
       return { rows: rows as T[] }

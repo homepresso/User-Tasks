@@ -8,7 +8,8 @@ import {
 } from '@/lib/workflow-node-handlers'
 
 const read = (f: string) => readFileSync(path.join(process.cwd(), f), 'utf8')
-const panel = read('components/automations/node-config-panel.tsx')
+// The User Task step's settings live in their own file (user-task-config.tsx).
+const panel = read('components/automations/node-config-panel.tsx') + read('components/automations/user-task-config.tsx')
 const engine = read('lib/workflow-engine.ts')
 const handlers = read('lib/workflow-node-handlers.ts')
 

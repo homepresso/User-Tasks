@@ -115,9 +115,10 @@ export type ProviderOverrides = z.infer<typeof ProviderOverridesSchema>
  * the database can't hold the credentials needed to reach it.
  * `instance.<option>` holds instance-wide options that belong to no provider
  * (`instance.admin_emails`, migration 20261107000000); `housekeeping.<option>`
- * the system-table purge (lib/config/housekeeping.ts, migration 20261109500000).
+ * the system-table purge (lib/config/housekeeping.ts, migration 20261109500000);
+ * `limits.<category>.<name>` an instance limit (lib/limits, migration 20270205110000).
  */
-export const INSTANCE_SETTING_KEY = /^(?:providers\.(?:db|auth|storage|realtime|scheduler|email|secrets|cache|kms)|(?:db|auth|storage|realtime|scheduler|email|secrets|cache|kms|instance|housekeeping)\.[a-z][a-z0-9_]{0,62})$/
+export const INSTANCE_SETTING_KEY = /^(?:providers\.(?:db|auth|storage|realtime|scheduler|email|secrets|cache|kms)|(?:db|auth|storage|realtime|scheduler|email|secrets|cache|kms|instance|housekeeping)\.[a-z][a-z0-9_]{0,62}|limits\.[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,62})$/
 
 export const InstanceSettingKeySchema = z.string().regex(INSTANCE_SETTING_KEY, 'Unknown instance setting key')
 

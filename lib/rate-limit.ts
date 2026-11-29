@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { memoryHit, memoryReset } from '@/lib/providers/cache/memory'
 import type { RateLimitResult } from '@/lib/providers/cache/types'
+import { limitValue } from '@/lib/limits/state'
 
 /**
  * Fixed-window rate limiter.
@@ -83,13 +84,14 @@ const TENANT_MESSAGE = 'This workspace has hit its agent execution rate limit â€
 /**
  * Enforce both a per-actor and a per-tenant ceiling for agent executions
  * (this process only). Returns null when allowed, or a { message,
- * retryAfterMs } when throttled. Defaults: 20/min per actor, 60/min per tenant.
+ * retryAfterMs } when throttled. Defaults: 20/min per actor, 60/min per tenant
+ * (instance limits agents.exec_per_actor_per_minute / agents.exec_per_workspace_per_minute).
  */
 export function checkAgentExecutionRateLimit(tenantId: string, actorKey: string, opts?: AgentLimitOptions): Throttled {
   const windowMs = opts?.windowMs ?? 60_000
-  const actor = checkRateLimit(`agent-exec:actor:${tenantId}:${actorKey}`, { max: opts?.perActorMax ?? 20, windowMs })
+  const actor = checkRateLimit(`agent-exec:actor:${tenantId}:${actorKey}`, { max: opts?.perActorMax ?? limitValue('agents.exec_per_actor_per_minute', { tenantId }), windowMs })
   if (!actor.ok) return { message: ACTOR_MESSAGE, retryAfterMs: actor.retryAfterMs }
-  const tenant = checkRateLimit(`agent-exec:tenant:${tenantId}`, { max: opts?.perTenantMax ?? 60, windowMs })
+  const tenant = checkRateLimit(`agent-exec:tenant:${tenantId}`, { max: opts?.perTenantMax ?? limitValue('agents.exec_per_workspace_per_minute', { tenantId }), windowMs })
   if (!tenant.ok) return { message: TENANT_MESSAGE, retryAfterMs: tenant.retryAfterMs }
   return null
 }
@@ -97,9 +99,9 @@ export function checkAgentExecutionRateLimit(tenantId: string, actorKey: string,
 /** checkAgentExecutionRateLimit in the configured cache store (shared across replicas). */
 export async function agentExecutionRateLimit(tenantId: string, actorKey: string, opts?: AgentLimitOptions): Promise<Throttled> {
   const windowMs = opts?.windowMs ?? 60_000
-  const actor = await rateLimit(`agent-exec:actor:${tenantId}:${actorKey}`, { max: opts?.perActorMax ?? 20, windowMs })
+  const actor = await rateLimit(`agent-exec:actor:${tenantId}:${actorKey}`, { max: opts?.perActorMax ?? limitValue('agents.exec_per_actor_per_minute', { tenantId }), windowMs })
   if (!actor.ok) return { message: ACTOR_MESSAGE, retryAfterMs: actor.retryAfterMs }
-  const tenant = await rateLimit(`agent-exec:tenant:${tenantId}`, { max: opts?.perTenantMax ?? 60, windowMs })
+  const tenant = await rateLimit(`agent-exec:tenant:${tenantId}`, { max: opts?.perTenantMax ?? limitValue('agents.exec_per_workspace_per_minute', { tenantId }), windowMs })
   if (!tenant.ok) return { message: TENANT_MESSAGE, retryAfterMs: tenant.retryAfterMs }
   return null
 }

@@ -5,7 +5,7 @@
  * viaRuns). Runs only when EVENT_STREAM_DB_URL is set, e.g.
  *   EVENT_STREAM_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres npx vitest run __tests__/followed-run-tasks-db.test.ts
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Client, Pool } from 'pg'
 import { createPgQuery } from '@user-tasks/pg-query'
 import { createClient } from './helpers/db-test-client'
@@ -37,10 +37,19 @@ const T_OPT = id(0x503)
 const T_DONE_RUN = id(0x504)
 const opts = { auth: { persistSession: false, autoRefreshToken: false } }
 
+// listFollowedTasks reads the tasks of a followed run with the service role
+// (serviceRoleClient → lib/cron-auth createServiceClient). The supabase db
+// variants set no NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY, so,
+// as in the other service-level DB tests, it gets this suite's service-role
+// client (the stack's PostgREST, or pg-query with DB_PROVIDER=postgres).
+let serviceClient: unknown
+vi.mock('@/lib/cron-auth', async (orig) => ({ ...(await orig() as object), createServiceClient: () => serviceClient }))
+
 describe.skipIf(!DB_URL)('followed run tasks (local stack)', () => {
   const db = new Client({ connectionString: DB_URL })
   const pool = new Pool({ connectionString: DB_URL, max: 2 })
   const admin = createClient(API_URL, SERVICE_KEY, opts)
+  serviceClient = admin
   const pgq = createPgQuery({ pool, maxRows: 1000 })
   const q = async (sql: string, params: unknown[] = []) => (await db.query(sql, params)).rows
   const session = (actorId: string): ServiceContext => {

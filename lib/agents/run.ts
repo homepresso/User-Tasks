@@ -122,7 +122,8 @@ export async function runAgent(params: RunAgentParams): Promise<RunAgentOutcome>
     }
   }
 
-  const provider = prepared.provider
+  // A trial run is recorded (and priced) as the trial; the endpoint kind stays 'anthropic'.
+  const provider = prepared.recordProvider
   const agentVersion = Number(loaded.agent.version) || null
   if (params.record === false) return { result, runId: params.resume?.runId ?? null, outputConfig: prepared.outputConfig, model: prepared.config.model, provider }
 

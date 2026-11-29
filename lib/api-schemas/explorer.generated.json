@@ -4340,6 +4340,33 @@
      }
     ],
     "permission": "integrations.delete"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/objects/{id}/test",
+    "label": "Run a composite object with sample inputs: joined rows, per-source row counts and timing, errors and warnings",
+    "description": "Run a composite object with sample inputs: joined rows, per-source row counts and timing, errors and warnings Requires integrations.test.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "inputs",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "limit (default 50, at most 500), offset, filter_column + filter_value (equality on a primary field), and each reference source's inputs as { \"<alias>\": { \"<input>\": value } } or \"<alias>.<input>\""
+     },
+     {
+      "name": "sources",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Test these sources instead of the stored ones (nothing is saved)"
+     }
+    ],
+    "permission": "integrations.test"
    }
   ]
  },
@@ -13803,6 +13830,148 @@
  {
   "label": "Instance admin (cloud)",
   "endpoints": [
+   {
+    "method": "GET",
+    "path": "/api/v1/instance/limits",
+    "label": "Every instance limit with its effective value, source, default and safe range (instance admin)",
+    "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+    "params": [
+     {
+      "name": "workspace_id",
+      "type": "query",
+      "description": "Show values as they apply to this workspace (its overrides)"
+     },
+     {
+      "name": "category",
+      "type": "query",
+      "placeholder": "uploads",
+      "description": "Only this category",
+      "options": [
+       "uploads",
+       "imports",
+       "data_tables",
+       "reports",
+       "workflows",
+       "agents",
+       "api",
+       "documents",
+       "media",
+       "jobs",
+       "integrations",
+       "packages",
+       "realtime",
+       "platform"
+      ]
+     },
+     {
+      "name": "q",
+      "type": "query",
+      "description": "Search keys, labels, descriptions and environment variable names"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/instance/limits/history",
+    "label": "Limit changes: who, when, old and new value, reason (instance admin)",
+    "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+    "params": [
+     {
+      "name": "key",
+      "type": "query",
+      "description": "Only this limit"
+     },
+     {
+      "name": "workspace_id",
+      "type": "query",
+      "description": "Only this workspace's overrides"
+     },
+     {
+      "name": "limit",
+      "type": "query",
+      "placeholder": "1",
+      "description": "Entries (1-200, default 50)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/instance/limits/{key}",
+    "label": "One instance limit (instance admin)",
+    "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+    "params": [
+     {
+      "name": "key",
+      "type": "path",
+      "required": true,
+      "description": "Limit key, e.g. uploads.form_attachment_max_mb"
+     },
+     {
+      "name": "workspace_id",
+      "type": "query",
+      "description": "As it applies to this workspace"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/instance/limits/{key}",
+    "label": "Change an instance limit, or override it for one workspace (instance admin)",
+    "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+    "params": [
+     {
+      "name": "key",
+      "type": "path",
+      "required": true,
+      "description": "Limit key, e.g. uploads.form_attachment_max_mb"
+     },
+     {
+      "name": "value",
+      "type": "body",
+      "required": true,
+      "description": "The new value, in the limit's unit"
+     },
+     {
+      "name": "workspace_id",
+      "type": "body",
+      "description": "Override for this workspace only (limits that allow it)"
+     },
+     {
+      "name": "reason",
+      "type": "body",
+      "description": "Why (recorded in the instance admin audit trail)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/instance/limits/{key}",
+    "label": "Reset an instance limit to its environment value or default, or remove a workspace override (instance admin)",
+    "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Every operational limit (upload sizes, import rows and cells, grid time caps, workflow, agent and API limits …) with its effective value, where it comes from (pinned environment value, workspace override, instance setting, environment variable or default), its default and safe range. Changes are validated against the range, take effect without a redeploy (within about 30 seconds on every server), and are recorded in the instance admin audit trail with the old and new value; a workspace override also in that workspace's audit log. Limits pinned with LIMITS_PINNED, and fixed limits, cannot be changed here. Docs: /docs/self-hosting/limits.",
+    "params": [
+     {
+      "name": "key",
+      "type": "path",
+      "required": true,
+      "description": "Limit key, e.g. uploads.form_attachment_max_mb"
+     },
+     {
+      "name": "workspace_id",
+      "type": "query",
+      "description": "Remove this workspace's override instead of the instance value"
+     },
+     {
+      "name": "reason",
+      "type": "query",
+      "description": "Why (recorded in the instance admin audit trail)"
+     }
+    ],
+    "permission": null
+   },
    {
     "method": "GET",
     "path": "/api/v1/instance/overview",

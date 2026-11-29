@@ -15,6 +15,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgentResult, AgentStep } from '@/lib/agent-executor'
 import { currencyCode, type NormalizedAgentOutputConfig } from '@/lib/agent-knowledge'
+import { TRIAL_PROVIDER, trialPrice } from './trial'
 import { DEFAULT_MODEL_PRICES, formatCost, normalizePriceList, priceUsage, resolvePrice, type CostResult, type ModelPrice, type ResolvedPrice } from './pricing'
 
 export const INSTANCE_PRICES_SETTING = 'instance.ai_model_prices'
@@ -96,6 +97,11 @@ export function priceRunResult(result: Pick<AgentResult, 'usage' | 'steps'>, pro
 
 export async function priceRun(db: SupabaseClient, tenantId: string, result: Pick<AgentResult, 'usage' | 'steps'>, provider: string | null | undefined, model: string): Promise<RunCost> {
   if (!provider) return { status: 'unknown', amount: null, currency: null, steps: result.steps ?? [], snapshot: null }
+  // The agent trial: its own price table only (a workspace's price overrides never apply).
+  if (provider === TRIAL_PROVIDER) {
+    const price = trialPrice(model)
+    return priceRunResult(result, provider, model, { workspace: [], instance: [], defaults: price ? [price] : [] })
+  }
   try {
     return priceRunResult(result, provider, model, await priceLayers(db, tenantId))
   } catch {
