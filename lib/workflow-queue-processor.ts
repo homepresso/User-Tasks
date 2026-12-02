@@ -8,6 +8,7 @@ import { runQueuedResume } from "@/lib/workflow-resume-queue"
 import { QUEUED_INITIATOR_KEY, resolveQueuedInitiator } from "@/lib/workflow-initiator"
 import { ENGINE_CALL_KEY, ENGINE_CALL_TRIGGER_TYPE, runEngineCall } from "@/lib/processing/dispatch"
 import { limitValue } from '@/lib/limits/state'
+import { queueJobFinished, queueJobStarted } from '@/lib/processing/process-stats'
 
 /** Jobs run at the same time by one processor invocation (env WORKFLOW_CONCURRENCY). */
 export function workflowConcurrency(): number {
@@ -445,11 +446,12 @@ export async function processWorkflowQueueBatch(options?: {
       const lease: JobLease = { workerId }
       leases.set(job.id, lease)
       // Under the lease: the engine stops at the next step once it is lost.
+      queueJobStarted()
       const task: Promise<void> = runUnderLease(lease, () => runJob(supabase, job, lease, claimState)).then((r) => {
         results.push(r)
         leases.delete(job.id)
         running.delete(task)
-      })
+      }).finally(queueJobFinished)
       running.add(task)
     }
 

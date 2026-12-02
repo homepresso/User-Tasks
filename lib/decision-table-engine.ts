@@ -110,6 +110,55 @@ function normalizeForComparison(left: any, right: any, type: DecisionFieldType) 
   }
 }
 
+/** The operators evaluateDecisionCondition knows (anything else never matches). */
+export const DECISION_OPERATORS = [
+  'equals', 'not_equals', 'contains', 'not_contains', 'starts_with', 'ends_with',
+  'greater_than', 'greater_than_or_equal', 'less_than', 'less_than_or_equal', 'is_empty', 'is_not_empty',
+] as const
+export type DecisionOperator = (typeof DECISION_OPERATORS)[number]
+
+/** The workflow-condition / data-filter vocabularies and symbols, as decision-table operators. */
+export const DECISION_OPERATOR_ALIASES: Readonly<Record<string, DecisionOperator>> = {
+  eq: 'equals', '=': 'equals', '==': 'equals', '===': 'equals', equal: 'equals', is: 'equals',
+  neq: 'not_equals', ne: 'not_equals', '!=': 'not_equals', '<>': 'not_equals', not_equal: 'not_equals',
+  gt: 'greater_than', '>': 'greater_than', gte: 'greater_than_or_equal', ge: 'greater_than_or_equal', '>=': 'greater_than_or_equal',
+  lt: 'less_than', '<': 'less_than', lte: 'less_than_or_equal', le: 'less_than_or_equal', '<=': 'less_than_or_equal',
+  not_contains: 'not_contains', does_not_contain: 'not_contains', starts: 'starts_with', ends: 'ends_with',
+  is_set: 'is_not_empty', not_empty: 'is_not_empty', is_not_set: 'is_empty', empty: 'is_empty',
+}
+
+/** A raw operator as the engine's (an alias mapped); null = unknown (it would never match). */
+export function resolveDecisionOperator(raw: unknown): DecisionOperator | null {
+  if ((DECISION_OPERATORS as readonly string[]).includes(raw as string)) return raw as DecisionOperator
+  const key = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  return Object.prototype.hasOwnProperty.call(DECISION_OPERATOR_ALIASES, key) ? DECISION_OPERATOR_ALIASES[key] : null
+}
+
+/**
+ * Rules that could never match are refused (review F7): an operator the
+ * engine doesn't know (aliases such as lte, <=, gt, eq are stored as the
+ * real name), a condition on an input the table doesn't declare, or a
+ * comparison with an undeclared input.
+ */
+export function decisionRuleProblems(rules: unknown[], inputs: unknown[]): string[] {
+  const keys = new Set((Array.isArray(inputs) ? inputs : []).map((f) => String((f as { key?: unknown } | null)?.key ?? '')).filter(Boolean))
+  const out: string[] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rules as sent
+  rules.forEach((rule: any, i: number) => {
+    const name = `rule ${rule?.label ? `"${rule.label}"` : i + 1}`
+    for (const c of Array.isArray(rule?.conditions) ? rule.conditions : []) {
+      const op = resolveDecisionOperator(c?.operator ?? 'equals')
+      if (!op) out.push(`${name}: unknown operator "${String(c?.operator)}" — one of ${DECISION_OPERATORS.join(', ')}`)
+      const key = String(c?.inputKey ?? '').trim()
+      if (!key) out.push(`${name}: a condition has no inputKey`)
+      else if (!keys.has(key)) out.push(`${name}: inputKey "${key}" is not an input of this table (inputs: ${[...keys].join(', ') || 'none'})`)
+      const other = typeof c?.valueInputKey === 'string' ? c.valueInputKey.trim() : ''
+      if (other && !keys.has(other)) out.push(`${name}: valueInputKey "${other}" is not an input of this table`)
+    }
+  })
+  return out
+}
+
 export function evaluateDecisionCondition(
   condition: DecisionTableCondition,
   field: DecisionTableField | undefined,

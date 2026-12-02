@@ -53,6 +53,7 @@ export const googleGeminiConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'generate_content',
+      risk: 'read',
       name: 'Generate Content',
       description: 'Generate text from a prompt. The reply text is candidates[0].content.parts[*].text.',
       method: 'POST',
@@ -71,6 +72,7 @@ export const googleGeminiConnector: ConnectorDefinition = {
     },
     {
       key: 'generate_content_with_image',
+      risk: 'read',
       name: 'Generate Content (with Image)',
       description: 'Generate text from a prompt with an inline image (vision; up to about 20 MB per request)',
       method: 'POST',
@@ -88,6 +90,7 @@ export const googleGeminiConnector: ConnectorDefinition = {
     },
     {
       key: 'embed_content',
+      risk: 'read',
       name: 'Embed Content',
       description: 'Generate a vector embedding for text',
       method: 'POST',
@@ -104,6 +107,7 @@ export const googleGeminiConnector: ConnectorDefinition = {
     },
     {
       key: 'count_tokens',
+      risk: 'read',
       name: 'Count Tokens',
       description: 'Count the number of tokens in a prompt',
       method: 'POST',
@@ -118,6 +122,7 @@ export const googleGeminiConnector: ConnectorDefinition = {
     },
     {
       key: 'list_models',
+      risk: 'read',
       name: 'List Models',
       description: 'List available Gemini models. Page with page_token = the previous nextPageToken.',
       method: 'GET',

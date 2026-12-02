@@ -27,6 +27,7 @@ import {
   type ChildRelation, type GroupFlat, type GroupNode, type GroupRowFilter,
 } from '@/lib/grid/grouping'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { deniedObjectIds, requireObjectAccess } from './object-access'
 import { dbError } from './_shared'
 import { gridTimeoutMsFor, gridTimeoutError, isGridTimeout, withGridGuard } from './data-table-guard'
 
@@ -351,6 +352,7 @@ function requireScope(ctx: ServiceContext, tableId: string) {
 async function requireTable(ctx: ServiceContext, tableId: string) {
   requireScope(ctx, tableId)
   if (!UUID_RE.test(tableId)) throw ServiceError.notFound('Table not found')
+  await requireObjectAccess(ctx, 'data_table', tableId)
   const { data, error } = await (ctx.supabase as any).from('custom_tables').select('id').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Table not found')
@@ -369,7 +371,9 @@ export async function rowChildren(ctx: ServiceContext, tableId: string, rowId: s
   await requireTable(ctx, tableId)
   const db = ctx.supabase as any
   const { relations } = await loadChildRelations(db, tableId, ctx.tenantId)
-  const allowed = relations.filter((r) => { try { requireScope(ctx, r.table_id); return true } catch { return false } })
+  // Child tables the caller may read: the credential's allowlist and the child tables' object grants.
+  const deniedTables = await deniedObjectIds(ctx, 'data_table')
+  const allowed = relations.filter((r) => { try { requireScope(ctx, r.table_id); return !deniedTables.has(String(r.table_id)) } catch { return false } })
   const relation = input.relation ? allowed.find((r) => r.id === input.relation) : allowed.length === 1 ? allowed[0] : undefined
   if (input.relation && !relation) throw ServiceError.notFound('Child relation not found')
   if (!relation) {

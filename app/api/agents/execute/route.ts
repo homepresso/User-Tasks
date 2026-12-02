@@ -8,6 +8,8 @@ import { loadAndRunAgent } from '@/lib/agents/run'
 import { newTraceId } from '@/lib/trace'
 import { coalescedAgentEvents } from '@/lib/agents/stream'
 import { forViewer } from '@/lib/agents/errors'
+import { isServiceError, type ServiceContext } from '@/lib/services/context'
+import { requireObjectAccess } from '@/lib/services/object-access'
 
 // Vercel's default function timeout (10-15s) is far shorter than an agent run
 // can take. 60 is the Hobby-plan ceiling; raise to 300 once on a Pro+ plan.
@@ -57,6 +59,14 @@ export async function POST(request: NextRequest) {
     : []
 
   const db = createServiceClient()
+  // Object grants (lib/services/object-access): a restricted agent runs only for those with an Execute grant.
+  const grantCtx: ServiceContext = { db, supabase: db, tenantId, actorId: user.id, permissions: perms, authKind: 'session', source: 'ui' }
+  try {
+    await requireObjectAccess(grantCtx, 'agent', agentId, 'execute')
+  } catch (error) {
+    if (isServiceError(error)) return NextResponse.json({ error: error.message }, { status: error.status })
+    throw error
+  }
   const encoder = new TextEncoder()
   const abort = new AbortController()
   request.signal?.addEventListener('abort', () => abort.abort())

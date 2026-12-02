@@ -2,21 +2,19 @@
 
 import { useMemo, type ReactNode } from 'react'
 import { parseMarkdown, type DocBlock, type DocListItem } from '@/lib/docs/markdown'
+import { chatLink } from '@/lib/assistants/chat-links'
 
 /**
  * The assistant's replies as Markdown — a safe subset, rendered as React
  * elements (never HTML): paragraphs, headings, lists, code blocks, tables,
  * `code`, **bold**, *italic* and links (http(s) and same-site paths only,
- * opened in a new tab).
+ * opened in a new tab). A link to another host than the app's shows its full
+ * URL (lib/assistants/chat-links), never just friendly text.
  */
 
 const TOKEN = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\([^)\s]+\))|(\*[^*\s][^*]*\*)/g
 
-function safeHref(href: string): string | null {
-  if (/^https?:\/\//i.test(href)) return href
-  if (href.startsWith('/') && !href.startsWith('//')) return href
-  return null
-}
+const appHost = () => (typeof window === 'undefined' ? null : window.location.host)
 
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = []
@@ -31,9 +29,13 @@ function inline(text: string, key: string): ReactNode[] {
     else if (m[2]) out.push(<strong key={k} className="font-semibold">{inline(token.slice(2, -2), k)}</strong>)
     else if (m[3]) {
       const lm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token)
-      const href = lm ? safeHref(lm[2]) : null
-      out.push(href
-        ? <a key={k} href={href} target="_blank" rel="noopener noreferrer" className="text-primary-text underline underline-offset-2">{inline(lm![1], k)}</a>
+      const link = lm ? chatLink(lm[2], appHost()) : null
+      if (link?.external) {
+        // Another site: the label as text, then the full URL as the link (where it goes and what it carries).
+        const same = lm![1].trim() === link.href
+        out.push(<span key={k}>{same ? null : <>{inline(lm![1], k)} (</>}<a href={link.href} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-primary-text underline underline-offset-2" data-external-link>{link.href}</a>{same ? null : ')'}</span>)
+      } else out.push(link
+        ? <a key={k} href={link.href} target="_blank" rel="noopener noreferrer" className="text-primary-text underline underline-offset-2">{inline(lm![1], k)}</a>
         : <span key={k}>{lm?.[1] ?? token}</span>)
     } else if (m[4]) out.push(<em key={k}>{inline(token.slice(1, -1), k)}</em>)
     last = start + token.length

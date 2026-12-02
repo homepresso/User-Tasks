@@ -40,8 +40,9 @@ import { findFieldDeep } from '@/lib/forms/repeating-section'
 import { isPlainObject } from '@/lib/utils/guards'
 import { hasPerm, isAnonymous, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { serviceRoleClient } from './_shared'
+import { RESTRICTED_SOURCE_MESSAGE, type SourceGate } from './object-access-forms'
 import {
-  callReference, contextEntries, dataTableDeps, friendlyDbError, rateLimited, readClient, responseRows, scopeValues, tableColumnTypes, userScope,
+  callReference, contextEntries, dataTableDeps, friendlyDbError, rateLimited, readClient, requireFormSourceAccess, responseRows, scopeValues, tableColumnTypes, userScope,
 } from './form-data-table'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and table rows are free-form JSON */
@@ -265,6 +266,16 @@ export async function resolveDynamicValue(ctx: ServiceContext, target: DynamicVa
       if (!coerced.ok) throw ServiceError.validation(coerced.error)
       return { value: coerced.value, count: coerced.value === undefined ? 0 : 1 }
     }
+    // Object grants on the bound table / reference (the person, else who vouches for the form; previews: the designer).
+    if (binding.kind === 'table' || binding.kind === 'reference') {
+      await requireFormSourceAccess(ctx, sys, {
+        source: binding.kind === 'reference' ? 'reference' : 'table',
+        table_id: binding.kind === 'table' ? binding.table_id : undefined,
+        reference_id: binding.kind === 'reference' ? binding.reference_id : undefined,
+        open_access: binding.kind === 'table' ? binding.open_access : undefined,
+        anonymous_read: binding.anonymous_read,
+      }, target, loaded.preview)
+    }
     const db = await bindingClient(ctx, binding, loaded.preview)
     const { rows, truncated } = await runSourceBinding(db, sys, ctx.tenantId, binding, expects, scope, loaded.task ? String(loaded.task.id) : 'form')
     const shaped = shapeRows(binding, rows, expects)
@@ -297,7 +308,7 @@ export async function resolveDynamicFields(
   tenantId: string,
   fields: TaskFieldDef[],
   values: Record<string, unknown>,
-  options: { actorId?: string | null; task?: Record<string, unknown> | null } = {},
+  options: { actorId?: string | null; task?: Record<string, unknown> | null; mayUse: SourceGate },
 ): Promise<{ fields: TaskFieldDef[]; errors: Record<string, string> }> {
   const errors: Record<string, string> = {}
   if (!needsDynamicValidation(fields)) return { fields, errors }
@@ -320,6 +331,11 @@ export async function resolveDynamicFields(
         }
         // Anonymous visitors: a source without its own "Allow anonymous read" offers nothing.
         if (ctx && isAnonymous(ctx) && binding.anonymous_read !== true) { resolved[prop] = prop === 'options' ? [] : undefined; continue }
+        // Object grants on the bound table / reference: the same delegated rule as the read that offered the options.
+        if ((binding.kind === 'table' || binding.kind === 'reference')
+          && !(await options.mayUse({ source: binding.kind === 'reference' ? 'reference' : 'table', table_id: binding.kind === 'table' ? binding.table_id : undefined, reference_id: binding.kind === 'reference' ? binding.reference_id : undefined }))) {
+          throw ServiceError.forbidden(RESTRICTED_SOURCE_MESSAGE)
+        }
         const db = !ctx || (binding.kind === 'table' && binding.open_access) || binding.kind === 'reference' || binding.kind === 'extension' ? sys : await bindingClient(ctx, binding, false)
         const { rows } = await runSourceBinding(db, sys, tenantId, binding, expects, scope, options.task ? String(options.task.id) : 'form')
         const shaped = shapeRows(binding, rows, expects)

@@ -63,6 +63,7 @@ export const firebaseConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'list_documents',
+      risk: 'read',
       name: 'List Documents',
       description: 'List documents in a collection. Values use the Firestore typed encoding (fields.x.stringValue …). Page with page_token = the previous nextPageToken.',
       method: 'GET',
@@ -83,6 +84,7 @@ export const firebaseConnector: ConnectorDefinition = {
     },
     {
       key: 'get_document',
+      risk: 'read',
       name: 'Get Document',
       description: 'Fetch a single Firestore document by full document path',
       method: 'GET',
@@ -101,6 +103,7 @@ export const firebaseConnector: ConnectorDefinition = {
     },
     {
       key: 'create_document',
+      risk: 'write',
       name: 'Create Document',
       description: 'Create a document in a collection. document_json is a Firestore document: {"fields": {"name": {"stringValue": "Ada"}, "age": {"integerValue": "36"}}}. Fails with 409 if document_id exists.',
       method: 'POST',
@@ -120,6 +123,7 @@ export const firebaseConnector: ConnectorDefinition = {
     },
     {
       key: 'update_document',
+      risk: 'write',
       name: 'Update Document',
       description: 'Patch a document. Without update_mask the whole document is REPLACED (fields you do not send are removed); set update_mask to change one field only. Creates the document when it does not exist unless current_document_exists is true.',
       method: 'PATCH',
@@ -141,6 +145,7 @@ export const firebaseConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_document',
+      risk: 'destructive',
       name: 'Delete Document',
       description: 'Delete a Firestore document by path (subcollections are not deleted)',
       method: 'DELETE',
@@ -154,6 +159,7 @@ export const firebaseConnector: ConnectorDefinition = {
     },
     {
       key: 'run_query',
+      risk: 'read',
       name: 'Run Query',
       description: 'Run a structured query on top-level collections. The response is an array of {document, readTime} items. Page with structuredQuery.limit plus startAt/offset.',
       method: 'POST',
@@ -167,6 +173,7 @@ export const firebaseConnector: ConnectorDefinition = {
     },
     {
       key: 'run_query_in_document',
+      risk: 'read',
       name: 'Run Query (subcollection)',
       description: 'Run a structured query on the subcollections of a document (e.g. parent_path companies/acme, from orders)',
       method: 'POST',

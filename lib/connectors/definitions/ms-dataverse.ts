@@ -60,6 +60,7 @@ export const msDataverseConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'query_table',
+      risk: 'read',
       name: 'Query Table',
       description: 'Query rows from a Dataverse table using OData. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -83,6 +84,7 @@ export const msDataverseConnector: ConnectorDefinition = {
     },
     {
       key: 'get_row',
+      risk: 'read',
       name: 'Get Row',
       description: 'Retrieve a single row by ID (or alternate key, e.g. accountnumber=\'A100\')',
       method: 'GET',
@@ -100,6 +102,7 @@ export const msDataverseConnector: ConnectorDefinition = {
     },
     {
       key: 'create_row',
+      risk: 'write',
       name: 'Create Row',
       description: 'Create a new row in a Dataverse table (returns the created row)',
       method: 'POST',
@@ -117,6 +120,7 @@ export const msDataverseConnector: ConnectorDefinition = {
     },
     {
       key: 'update_row',
+      risk: 'write',
       name: 'Update Row',
       description: 'Update an existing row (fails with 404 if the row does not exist; never creates one)',
       method: 'PATCH',
@@ -134,6 +138,7 @@ export const msDataverseConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_row',
+      risk: 'destructive',
       name: 'Delete Row',
       description: 'Delete a row from a Dataverse table',
       method: 'DELETE',
@@ -148,6 +153,7 @@ export const msDataverseConnector: ConnectorDefinition = {
     },
     {
       key: 'batch_request',
+      risk: 'destructive',
       name: 'Batch Request',
       description: 'Execute multiple operations in one $batch request (multipart/mixed body with CRLF line endings)',
       method: 'POST',

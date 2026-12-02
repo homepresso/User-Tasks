@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'crypto'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
-import { requirePermission } from '@/lib/permissions-server'
+import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
 import { getCurrentTenantId, getOwnedIntegration } from '@/lib/integrations/auth'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
 import { generateOAuthToken, hashOAuthToken } from '@/lib/oauth/tokens'
@@ -38,7 +38,7 @@ export async function startConnectorOAuth(integrationId: string): Promise<string
   const tenantId = await getCurrentTenantId(supabase, user.id)
   if (!tenantId) throw new Error('No tenant')
 
-  const integration = await getOwnedIntegration(supabase, tenantId, integrationId)
+  const integration = await getOwnedIntegration(supabase, tenantId, integrationId, '*', { userId: user.id, permissions: await getUserPermissions(), capability: 'edit' })
   const config = decryptSensitiveFields((integration as any).config ?? {}) as Record<string, any>
   const authCfg = (config.auth_config ?? {}) as Record<string, any>
 

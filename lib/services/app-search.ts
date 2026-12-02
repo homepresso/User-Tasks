@@ -20,6 +20,7 @@ import { escapeLikePattern } from '@/lib/utils'
 import { getDb, hasPerm, ServiceError, type ServiceContext } from './context'
 import { dbError } from './_shared'
 import { getAppAccess } from './apps'
+import { canAccessObject, deniedObjectIds, type EnforcedObjectType } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped joins */
 
@@ -142,6 +143,13 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
     return { items: items.slice(0, limit), next: items.length > limit ? offset + limit : null }
   }
   const denied = (permission: string): PickerResult => ({ items: [], next: null, denied: permission })
+  // Security trimming (object grants): restricted objects the caller holds no grant on are left out
+  // in the query itself, so paging stays exact.
+  // (Never return a query builder from an async function: awaiting it would run the query.)
+  const GRANT_TYPE: Partial<Record<PickerKind, EnforcedObjectType>> = { table: 'data_table', report: 'report', agent: 'agent', reference: 'integration' }
+  const grantType = GRANT_TYPE[args.kind]
+  const hidden = grantType ? await deniedObjectIds(ctx, grantType, 'view') : new Set<string>()
+  const withoutDenied = (query: any, column = 'id') => hidden.size ? query.not(column, 'in', `(${[...hidden].join(',')})`) : query
   if (ids && !uuidIds?.length && args.kind !== 'page' && args.kind !== 'column' && args.kind !== 'view') return { items: [], next: null }
 
   switch (args.kind) {
@@ -161,7 +169,7 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
     }
     case 'table': {
       if (!hasPerm(ctx, 'data.view')) return denied('data.view')
-      const { data, error } = await page(db.from('custom_tables').select('id, name, columns, row_count:custom_table_rows(count)').eq('tenant_id', t).order('name'))
+      const { data, error } = await page(withoutDenied(db.from('custom_tables').select('id, name, columns, row_count:custom_table_rows(count)').eq('tenant_id', t).order('name')))
       if (error) throw dbError(error)
       return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? 'Data table'), hint: pickerHint('table', r) })))
     }
@@ -169,6 +177,7 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
     case 'view': {
       if (!hasPerm(ctx, 'data.view')) return denied('data.view')
       if (!args.table || !UUID_RE.test(args.table)) return { items: [], next: null }
+      if (!(await canAccessObject(ctx, 'data_table', args.table, 'view'))) return { items: [], next: null }
       const { data, error } = await db.from('custom_tables').select('id, columns, views').eq('tenant_id', t).eq('id', args.table).maybeSingle()
       if (error) throw dbError(error)
       const list = args.kind === 'column'
@@ -180,7 +189,7 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
       if (!hasPerm(ctx, 'reports.view')) return denied('reports.view')
       let query = db.from('reports').select('id, name, category, is_shared, created_by').eq('tenant_id', t).order('name')
       if (ctx.actorId && UUID_RE.test(ctx.actorId)) query = query.or(`is_shared.eq.true,created_by.eq.${ctx.actorId}`)
-      const { data, error } = await page(query)
+      const { data, error } = await page(withoutDenied(query))
       if (error) throw dbError(error)
       return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? 'Report'), hint: pickerHint('report', r) })))
     }
@@ -219,13 +228,13 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
     }
     case 'agent': {
       if (!hasPerm(ctx, 'agents.view')) return denied('agents.view')
-      const { data, error } = await page(db.from('agents').select('id, name, model, is_active').eq('tenant_id', t).order('name'))
+      const { data, error } = await page(withoutDenied(db.from('agents').select('id, name, model, is_active').eq('tenant_id', t).order('name')))
       if (error) throw dbError(error)
       return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? 'Agent'), hint: pickerHint('agent', r) })))
     }
     case 'reference': {
       if (!hasPerm(ctx, 'integrations.view')) return denied('integrations.view')
-      const { data, error } = await page(db.from('integration_references').select('id, name, integration:integrations(name)').eq('tenant_id', t).order('name'))
+      const { data, error } = await page(withoutDenied(db.from('integration_references').select('id, name, integration:integrations(name)').eq('tenant_id', t).order('name'), 'integration_id'))
       if (error) throw dbError(error)
       return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? 'API reference'), hint: pickerHint('reference', r) })))
     }

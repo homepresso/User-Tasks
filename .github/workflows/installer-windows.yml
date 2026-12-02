@@ -1,0 +1,120 @@
+name: Windows installer
+
+# The Windows one-line installer (deploy/install/install.ps1) and the `usertasks`
+# command (usertasks.ps1) on a real Windows runner: both scripts must parse and
+# work in Windows PowerShell 5.1 (the default on every Windows machine) and in
+# PowerShell 7, and stay pure ASCII (5.1 reads a BOM-less UTF-8 script as ANSI).
+# The Pester tests (deploy/install/test/*.Tests.ps1) run the scripts' functions:
+# env files, version compare, ports and Windows-reserved port ranges, the lock,
+# the upgrade hand-off, bin\usertasks.cmd under cmd.exe, uninstall -Purge.
+# GitHub's Windows runners cannot run Linux containers, so no Docker Compose
+# here: the full flow is deploy/install/test/win-e2e.ps1 on a Windows machine
+# with Docker Desktop (deploy/install/README.md).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/install/**'
+      - '.github/workflows/installer-windows.yml'
+  pull_request:
+    paths:
+      - 'deploy/install/**'
+      - '.github/workflows/installer-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  powershell:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pure ASCII (Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI)
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($f in @(Get-ChildItem deploy/install/*.ps1, deploy/install/*.cmd, deploy/install/test/*.ps1)) {
+            $bytes = [IO.File]::ReadAllBytes($f.FullName)
+            for ($i = 0; $i -lt $bytes.Length; $i++) { if ($bytes[$i] -gt 127) { Write-Host "::error file=$($f.FullName)::non-ASCII byte at offset $i"; $bad++; break } }
+          }
+          if ($bad) { exit 1 }
+
+      - name: Parse (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          $failed = $false
+          foreach ($f in @(Get-ChildItem deploy/install/*.ps1, deploy/install/test/*.ps1)) {
+            $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e)
+            if ($e) { $e | ForEach-Object { Write-Host "::error file=$($f.FullName)::$_" }; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Parse (PowerShell 7)
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          $failed = $false
+          foreach ($f in @(Get-ChildItem deploy/install/*.ps1, deploy/install/test/*.ps1)) {
+            $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e)
+            if ($e) { $e | ForEach-Object { Write-Host "::error file=$($f.FullName)::$_" }; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+      - name: The wrapper's help runs in both shells (no Docker needed)
+        shell: pwsh
+        run: |
+          foreach ($exe in 'powershell.exe', 'pwsh.exe') {
+            $out = & $exe -NoProfile -ExecutionPolicy Bypass -File deploy/install/usertasks.ps1 help
+            if ($LASTEXITCODE -ne 0 -or -not ($out -match 'usertasks upgrade')) { Write-Host "::error::usertasks.ps1 help failed under $exe"; exit 1 }
+          }
+
+      - name: Pester 5 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.5.0' })) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
+            Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.5.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'deploy/install/test'
+          $c.Run.Exit = $true
+          $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = 'pester-ps51.xml'
+          Invoke-Pester -Configuration $c
+
+      - name: Pester 5 (PowerShell 7)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.5.0' })) {
+            Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.5.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'deploy/install/test'
+          $c.Run.Exit = $true
+          $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = 'pester-pwsh.xml'
+          Invoke-Pester -Configuration $c
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pester-results
+          path: pester-*.xml
+          if-no-files-found: ignore

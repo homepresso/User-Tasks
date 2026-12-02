@@ -8,10 +8,19 @@
  * With an acting person, reads need data.view and writes data.manage_rows;
  * without one the agent's grants apply. Updates and deletes are capped per
  * call.
+ *
+ * Object grants on the table (lib/services/object-access) apply on top: a
+ * restricted table is used only when the person whose access counts holds a
+ * grant (View to read, Edit to change rows) or Manage roles. That person is
+ * the acting person when the run has one; otherwise the agent acts as itself
+ * and its creator (agents.created_by, who configured its table access)
+ * vouches. Nobody vouching → a restricted table is "not found".
  */
 import { agentTableAllows, type AgentTableOperation } from '@/lib/agent-knowledge'
 import { AgentToolError, requireActingPermission, type AgentToolRuntime, type ToolResult } from './runtime'
 import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
+import { userMayAccess } from '@/lib/services/object-access'
+import { cellWarningsOutput, prepareNewRows } from '@/lib/data-table-new-rows'
 
 const COLUMN = /^[A-Za-z0-9_ -]{1,64}$/
 export const MAX_UPDATE_ROWS = 100
@@ -31,12 +40,33 @@ async function resolveTable(runtime: AgentToolRuntime, tableName: unknown, op: A
   const name = String(tableName ?? '').trim()
   if (!name) throw new AgentToolError('table_name is required')
   const db = runtime.db() as any
-  const { data: table } = await db.from('custom_tables').select('id, name').eq('name', name).eq('tenant_id', runtime.tenantId).maybeSingle()
+  const { data: table } = await db.from('custom_tables').select('id, name, columns').eq('name', name).eq('tenant_id', runtime.tenantId).maybeSingle()
   if (!table) throw new AgentToolError(`Table "${name}" not found`, 404)
   if (!agentTableAllows(runtime.outputConfig.data_access, table.id, op)) {
     throw new AgentToolError(`This agent may not ${OPERATION_LABEL[op]} table "${table.name}" — grant it on the agent's Tools tab`, 403)
   }
-  return table as { id: string; name: string }
+  await requireAgentTableGrant(runtime, table, op)
+  return table as { id: string; name: string; columns?: unknown }
+}
+
+/** Object grants on the table, for the acting person or (no person) the agent's creator. See the header. */
+export async function agentMayUseTable(runtime: AgentToolRuntime, tableId: string, op: AgentTableOperation): Promise<boolean> {
+  const db = runtime.db() as any
+  const capability = op === 'read' ? 'view' : 'edit'
+  if (runtime.actingUserId) {
+    const perms = await runtime.permissions()
+    return (await userMayAccess(db, runtime.tenantId, runtime.actingUserId, 'data_table', tableId, capability, perms ? { permissions: new Set(perms) } : undefined)).ok
+  }
+  const { data: agent } = await db.from('agents').select('created_by').eq('id', runtime.agentId).eq('tenant_id', runtime.tenantId).maybeSingle()
+  return (await userMayAccess(db, runtime.tenantId, agent?.created_by ?? null, 'data_table', tableId, capability)).ok
+}
+
+async function requireAgentTableGrant(runtime: AgentToolRuntime, table: { id: string; name: string }, op: AgentTableOperation) {
+  if (await agentMayUseTable(runtime, table.id, op)) return
+  if (op !== 'read' && (await agentMayUseTable(runtime, table.id, 'read'))) {
+    throw new AgentToolError(`Table "${table.name}" is restricted: ${runtime.actingUserId ? 'you have' : "this agent's owner has"} no Edit grant on it`, 403)
+  }
+  throw new AgentToolError(`Table "${table.name}" not found`, 404)
 }
 
 function column(value: unknown, label: string): string {
@@ -68,9 +98,11 @@ export async function runDataTool(runtime: AgentToolRuntime, name: string, args:
     await requireActingPermission(runtime, ['data.manage_rows'], { requireUser: false, what: 'Adding rows' })
     const data = args.data && typeof args.data === 'object' && !Array.isArray(args.data) ? args.data : null
     if (!data) throw new AgentToolError('data must be a JSON object of column values')
-    const { data: row, error } = await db.from('custom_table_rows').insert({ table_id: table.id, tenant_id: runtime.tenantId, data }).select('id').maybeSingle()
+    // Typed by column, ID and Date Created filled in — as the data table service and workflow steps write rows.
+    const prepared = await prepareNewRows(db, { id: table.id, columns: table.columns }, runtime.tenantId, [data])
+    const { data: row, error } = await db.from('custom_table_rows').insert({ table_id: table.id, tenant_id: runtime.tenantId, data: prepared.rows[0] }).select('id').maybeSingle()
     if (error) throw new AgentToolError(error.message, 500)
-    return { success: true, table: table.name, row_id: row?.id ?? null }
+    return { success: true, table: table.name, row_id: row?.id ?? null, ...(prepared.warnings.length ? { cell_warnings: cellWarningsOutput(prepared.warnings, false) } : {}) }
   }
 
   if (name === 'insert_data_rows') {
@@ -79,9 +111,10 @@ export async function runDataTool(runtime: AgentToolRuntime, name: string, args:
     if (!rows || !rows.length) throw new AgentToolError('rows must be a non-empty array of JSON objects of column values')
     if (rows.length > MAX_INSERT_ROWS) throw new AgentToolError(`At most ${MAX_INSERT_ROWS} rows per call`)
     if (rows.some((r: unknown) => !r || typeof r !== 'object' || Array.isArray(r))) throw new AgentToolError('Each row must be a JSON object of column values')
-    const { data: inserted, error } = await db.from('custom_table_rows').insert(rows.map((data: Record<string, unknown>) => ({ table_id: table.id, tenant_id: runtime.tenantId, data }))).select('id')
+    const prepared = await prepareNewRows(db, { id: table.id, columns: table.columns }, runtime.tenantId, rows)
+    const { data: inserted, error } = await db.from('custom_table_rows').insert(prepared.rows.map((data) => ({ table_id: table.id, tenant_id: runtime.tenantId, data }))).select('id')
     if (error) throw new AgentToolError(error.message, 500)
-    return { success: true, table: table.name, inserted: inserted?.length ?? rows.length, row_ids: (inserted ?? []).map((r: any) => r.id) }
+    return { success: true, table: table.name, inserted: inserted?.length ?? rows.length, row_ids: (inserted ?? []).map((r: any) => r.id), ...(prepared.warnings.length ? { cell_warnings: cellWarningsOutput(prepared.warnings, true) } : {}) }
   }
 
   if (name === 'update_data_rows') {

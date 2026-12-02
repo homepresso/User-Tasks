@@ -41,6 +41,10 @@ import { INSTANCE_ACTIONS, INSTANCE_DATASETS, INSTANCE_DATASET_COLUMNS, SUPPORT_
 import { ServiceError, type ServiceContext } from '@/lib/services/context'
 import { auditActorLabel, auditActionLabel } from '@/lib/audit-labels'
 import { ruleActionAllowed } from '@/lib/apps/governance'
+import { initiatorVariables } from '@/lib/workflow-initiator'
+
+// Sub-workflow runs carry their chain's root, signed with the internal key (lib/workflow-initiator rootViaOfRun).
+process.env.WORKFLOW_SIGNING_SECRET ??= 'instance-admin-test-signing-secret-0123456789'
 
 const ADMIN = '11111111-1111-4111-8111-111111111111'
 const OWNER = '22222222-2222-4222-8222-222222222222'
@@ -280,6 +284,34 @@ describe('the workflow step', () => {
     // …but a scheduled READ runs when owner and publisher are instance admins.
     const read = await step({ config: { mode: 'read', dataset: 'overview' } })
     expect(read.mode).toBe('read')
+  })
+
+  it('refuses a sub-workflow of an Agent-started run, accepts one of a person\'s run (security review finding 6)', async () => {
+    const subRun = (rootVia: 'agent' | 'form') => ({
+      id: 'run-1', tenant_id: HOME, workflow_id: 'wf-1', started_by: ADMIN, started_via: 'subworkflow', version_id: 'v-1',
+      variables: initiatorVariables({ userId: ADMIN, via: 'subworkflow', rootVia }, ADMIN, { tenantId: HOME, runId: 'run-1' }),
+    })
+    fake.tables.workflow_runs.push(subRun('agent'))
+    await expect(step()).rejects.toMatchObject({ status: 403 })
+    fake.tables.workflow_runs[fake.tables.workflow_runs.length - 1] = subRun('form')
+    const r = await step()
+    expect(r.mode === 'action' && r.result.outcome).toBe('ok')
+    // A root value overwritten by a step (no matching signature) is unknown: refused.
+    const forged = subRun('form')
+    fake.tables.workflow_runs[fake.tables.workflow_runs.length - 1] = { ...forged, variables: { ...forged.variables, workflow_root_started_via: 'ui' } }
+    await expect(step()).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('refuses a run a data-table event started from an Agent-started run; a person\'s row edit still acts', async () => {
+    const tableRun = (rootVia?: 'agent') => ({
+      id: 'run-1', tenant_id: HOME, workflow_id: 'wf-1', started_by: ADMIN, started_via: 'data_table', version_id: 'v-1',
+      variables: initiatorVariables({ userId: ADMIN, via: 'data_table', ...(rootVia ? { rootVia } : {}) }, ADMIN, { tenantId: HOME, runId: 'run-1' }),
+    })
+    fake.tables.workflow_runs.push(tableRun('agent'))
+    await expect(step()).rejects.toMatchObject({ status: 403 })
+    fake.tables.workflow_runs[fake.tables.workflow_runs.length - 1] = tableRun()
+    const r = await step()
+    expect(r.mode === 'action' && r.result.outcome).toBe('ok')
   })
 
   it('refuses scheduled reads of a workflow published by a non-admin, and webhook / anonymous starts', async () => {

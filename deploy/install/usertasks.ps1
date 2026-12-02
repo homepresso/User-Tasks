@@ -27,7 +27,46 @@ $script:VerifyImage = 'node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e68
 $script:PgClientImage = 'postgres:17-alpine'
 $script:AssumeYes = $false
 
-# ── output and prompts ──────────────────────────────────────────────────────
+# Windows PowerShell 5.1 turns anything a native program writes to stderr into a
+# TERMINATING error when $ErrorActionPreference is 'Stop' and the call redirects
+# its output (*> $null, 2>&1, 2>$null) - even normal output such as "No such
+# image" from a probe or "Wrote /work/.env.profile". PowerShell 7 does not.
+# Every `& docker ...` call goes through this function (a function wins over the
+# program of the same name): docker runs with 'Continue', and success or failure
+# is decided by $LASTEXITCODE as before.
+$script:DockerExe = (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+function docker {
+  if (-not $script:DockerExe) { $script:DockerExe = (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+  if (-not $script:DockerExe) { throw 'docker was not found on PATH: install Docker Desktop and open a new PowerShell window' }
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    if ($MyInvocation.ExpectingInput) { $input | & $script:DockerExe @args } else { & $script:DockerExe @args }
+  } finally { $ErrorActionPreference = $eap }
+}
+# tar: Windows' own bsdtar (System32\tar.exe), not a GNU tar that Git for Windows or
+# MSYS put first on PATH (GNU tar reads C:\... as host:path and tries a remote shell).
+# Every `& tar ...` call goes through this function, run with 'Continue' like docker.
+function Get-TarExe {
+  if ($env:OS -eq 'Windows_NT' -and $env:SystemRoot) {
+    $sys = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path -LiteralPath $sys) { return $sys }
+  }
+  $t = Get-Command tar -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($t) { return $t.Source }
+  return 'tar.exe'
+}
+function tar {
+  $exe = Get-TarExe
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try { & $exe @args } finally { $ErrorActionPreference = $eap }
+}
+# Downloads from GitHub and usertasks.com need TLS 1.2, which Windows PowerShell 5.1
+# (.NET Framework) does not always offer by default.
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+
+# -- output and prompts ------------------------------------------------------
 
 function Say([string]$m) { Write-Host $m }
 function Step([string]$m) { Write-Host "==> $m" -ForegroundColor Cyan }
@@ -54,7 +93,7 @@ function Confirm-Step([string]$prompt, [bool]$default) {
   return ($a -match '^[Yy]')
 }
 
-# ── helpers ─────────────────────────────────────────────────────────────────
+# -- helpers -----------------------------------------------------------------
 
 function Get-RandomHex([int]$bytes) {
   $b = New-Object byte[] $bytes
@@ -71,7 +110,48 @@ function New-SetupCode {
 function Test-PortBusy([int]$port) {
   try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $port); $c.Close(); return $true } catch { return $false }
 }
-function Get-FreePort([int]$port) { while (Test-PortBusy $port) { $port++ }; return $port }
+# Hyper-V, WSL 2 and WinNAT reserve port ranges that nothing listens on, so a
+# connect test says "free" but Docker cannot bind them ("An attempt was made to
+# access a socket in a way forbidden by its access permissions").
+# ConvertFrom-ExcludedPortRange: the ranges in `netsh int ipv4 show excludedportrange` output.
+function ConvertFrom-ExcludedPortRange([string[]]$lines) {
+  $ranges = @()
+  foreach ($l in $lines) {
+    if ("$l" -match '^\s*(\d+)\s+(\d+)(\s+\*)?\s*$') { $ranges += , @([int]$Matches[1], [int]$Matches[2]) }
+  }
+  return , $ranges
+}
+# Get-ExcludedPortRange: the reserved TCP ranges on this machine; $null when unknown (not Windows, or netsh failed).
+function Get-ExcludedPortRange {
+  if ($env:OS -ne 'Windows_NT') { return $null }
+  if ($null -ne $script:ExcludedPorts) { return , $script:ExcludedPorts }
+  if ($script:ExcludedPortsUnknown) { return $null }
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $out = & netsh int ipv4 show excludedportrange protocol=tcp 2>$null
+    if ($LASTEXITCODE -ne 0) { $script:ExcludedPortsUnknown = $true; return $null }
+  } catch { $script:ExcludedPortsUnknown = $true; return $null } finally { $ErrorActionPreference = $eap }
+  $script:ExcludedPorts = ConvertFrom-ExcludedPortRange @($out)
+  return , $script:ExcludedPorts
+}
+# Find-ExcludedPortRange <port> [ranges]: 'start-end' of the reserved range holding the port, or ''.
+function Find-ExcludedPortRange([int]$port, $ranges = $null) {
+  if ($null -eq $ranges) { $ranges = Get-ExcludedPortRange }
+  if ($null -eq $ranges) { return '' }
+  foreach ($r in $ranges) { if ($port -ge $r[0] -and $port -le $r[1]) { return "$($r[0])-$($r[1])" } }
+  return ''
+}
+# Get-PortProblem <port> [ranges]: why UserTasks cannot use the port ('' when it can).
+function Get-PortProblem([int]$port, $ranges = $null) {
+  if ($port -lt 1 -or $port -gt 65535) { return 'is not a port number (1-65535)' }
+  if (Test-PortBusy $port) { return 'is in use' }
+  $r = Find-ExcludedPortRange $port $ranges
+  if ($r) { return "is reserved by Windows (Hyper-V/WinNAT excluded range $r; see: netsh int ipv4 show excludedportrange protocol=tcp)" }
+  return ''
+}
+function Test-PortUnusable([int]$port) { return ((Test-PortBusy $port) -or [bool](Find-ExcludedPortRange $port)) }
+function Get-FreePort([int]$port) { while (Test-PortUnusable $port) { $port++ }; return $port }
 function Get-Stamp { (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') }
 function Test-HttpOk([string]$url) {
   try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 $url; return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300) } catch { return $false }
@@ -85,7 +165,7 @@ function Compare-Version([string]$a, [string]$b) {
 }
 function Test-Version([string]$v) { return ($v -match '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') }
 
-# ── env files (KEY=value; never executed) ───────────────────────────────────
+# -- env files (KEY=value; never executed) -----------------------------------
 
 function Get-EnvValue([string]$key, [string]$file) {
   if (-not (Test-Path $file)) { return '' }
@@ -112,7 +192,7 @@ function Protect-File([string]$file) {
   try { & icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W)" *> $null } catch { }
 }
 
-# ── state ───────────────────────────────────────────────────────────────────
+# -- state -------------------------------------------------------------------
 
 function Initialize-State([string]$dir) {
   $script:Dir = $dir
@@ -153,14 +233,72 @@ function Save-State {
   [IO.File]::WriteAllText("$($script:StateFile).tmp", (($lines -join "`n") + "`n"))
   Move-Item -Force "$($script:StateFile).tmp" $script:StateFile
 }
+# The lock: a .lock folder (made atomically) with an owner file: "pid=", "started=" (UTC,
+# round-trip format) and "token=". A command that is killed (window closed, power cut)
+# cannot remove it; `exit` and Ctrl+C still run the finally blocks that do.
+$script:LockMaxHours = 2
+function Read-LockOwner([string]$l) {
+  $o = @{ Pid = 0; Started = $null; Token = '' }
+  $f = Join-Path $l 'owner'
+  if (Test-Path -LiteralPath $f) {
+    foreach ($line in [IO.File]::ReadAllLines($f)) {
+      if ($line -match '^pid=(\d+)$') { $o.Pid = [int]$Matches[1] }
+      elseif ($line -match '^started=(.+)$') { try { $o.Started = [datetime]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { } }
+      elseif ($line -match '^token=(.+)$') { $o.Token = $Matches[1] }
+    }
+  }
+  # A lock from an older wrapper (no owner file): its folder's age.
+  if (-not $o.Started -and (Test-Path -LiteralPath $l)) { $o.Started = (Get-Item -LiteralPath $l).CreationTimeUtc }
+  return $o
+}
+# Get-StaleLockReason <owner> <now (UTC)> <process>: why the lock is stale, or '' when it is not.
+# <process>: $null when the owner's pid is not running, else @{ StartTime = <UTC or $null>; Name = '...' }.
+function Get-StaleLockReason($owner, [datetime]$now, $process) {
+  $age = $null; if ($owner.Started) { $age = ($now - $owner.Started).TotalHours }
+  if ($owner.Pid -gt 0) {
+    if ($null -eq $process) { return "the command that took it (process $($owner.Pid)) is no longer running" }
+    # The pid was reused by a process started after the lock was taken.
+    if ($process.StartTime -and $owner.Started -and $process.StartTime -gt $owner.Started.AddSeconds(5)) { return "process $($owner.Pid) is no longer the command that took it" }
+    if ($null -ne $age -and $age -ge $script:LockMaxHours -and $process.Name -notmatch '^(powershell|pwsh)$') { return "it is $([math]::Floor($age)) hours old and process $($owner.Pid) is not PowerShell" }
+    return ''
+  }
+  if ($null -ne $age -and $age -ge $script:LockMaxHours) { return "it is $([math]::Floor($age)) hours old" }
+  return ''
+}
+function Get-LockProcess([int]$id) {
+  if ($id -le 0) { return $null }
+  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+  if (-not $p) { return $null }
+  $st = $null; try { $st = $p.StartTime.ToUniversalTime() } catch { }
+  return @{ StartTime = $st; Name = $p.ProcessName }
+}
 function Enter-Lock {
   $l = Join-Path $script:Dir '.lock'
-  try { New-Item -ItemType Directory -Path $l -ErrorAction Stop | Out-Null } catch { Fail "another usertasks command is running (remove $l if not)" }
-  $script:LockDir = $l
+  $script:LockDir = ''
+  for ($try = 0; $try -lt 2; $try++) {
+    try { New-Item -ItemType Directory -Path $l -ErrorAction Stop | Out-Null; $made = $true } catch { $made = $false }
+    if ($made) {
+      $token = Get-RandomHex 8
+      [IO.File]::WriteAllText((Join-Path $l 'owner'), "pid=$PID`nstarted=$((Get-Date).ToUniversalTime().ToString('o'))`ntoken=$token`n")
+      $script:LockDir = $l; $script:LockToken = $token
+      return
+    }
+    $o = Read-LockOwner $l
+    # `usertasks upgrade` handing over to the new release's wrapper: the lock is already ours.
+    if ($env:USERTASKS_LOCK_TOKEN -and $o.Token -eq $env:USERTASKS_LOCK_TOKEN) { return }
+    $why = Get-StaleLockReason $o ((Get-Date).ToUniversalTime()) (Get-LockProcess $o.Pid)
+    if (-not $why -or $try -gt 0) { break }
+    Warn "removing a stale lock ($l): $why"
+    Remove-Item -Recurse -Force -LiteralPath $l -ErrorAction SilentlyContinue
+  }
+  $o = Read-LockOwner $l
+  $since = ''; if ($o.Started) { $since = " since $($o.Started.ToString('yyyy-MM-dd HH:mm')) UTC" }
+  $who = ''; if ($o.Pid -gt 0) { $who = " (process $($o.Pid)$since)" } elseif ($since) { $who = " ($($since.Trim()))" }
+  Fail "another usertasks command is running$who. If none is (it was closed or the machine restarted), remove the folder $l and run this again."
 }
-function Exit-Lock { if ($script:LockDir) { Remove-Item -Force -Recurse $script:LockDir -ErrorAction SilentlyContinue } }
+function Exit-Lock { if ($script:LockDir) { Remove-Item -Force -Recurse $script:LockDir -ErrorAction SilentlyContinue; $script:LockDir = '' } }
 
-# ── docker compose ──────────────────────────────────────────────────────────
+# -- docker compose ----------------------------------------------------------
 
 function Invoke-ComposeFor([string]$rel, [string]$image, [string[]]$composeArgs) {
   $a = @('compose', '-p', $script:Project)
@@ -228,9 +366,12 @@ function Build-FromSource([string]$version) {
   return $img
 }
 
-# ── releases ────────────────────────────────────────────────────────────────
+# -- releases ----------------------------------------------------------------
 
 function Test-Signature([string]$data, [string]$sig, [string]$key) {
+  # openssl and node report a failed check on stderr: under 'Stop', Windows PowerShell 5.1
+  # would turn that into an error instead of $false (the docker function does this for docker).
+  $ErrorActionPreference = 'Continue'
   foreach ($o in @('openssl', "$env:ProgramFiles\Git\usr\bin\openssl.exe", "$env:ProgramFiles\Git\mingw64\bin\openssl.exe")) {
     $cmd = Get-Command $o -ErrorAction SilentlyContinue
     if ($cmd -and ((& $cmd.Source version 2>$null) -match '^OpenSSL ([3-9]|[1-9][0-9])\.')) {
@@ -245,7 +386,23 @@ function Test-Signature([string]$data, [string]$sig, [string]$key) {
     [IO.File]::WriteAllText((Join-Path $vd 'verify.js'), $js)
     Copy-Item $data (Join-Path $vd 'd'); Copy-Item $sig (Join-Path $vd 's'); Copy-Item $key (Join-Path $vd 'k')
     if (Get-Command node -ErrorAction SilentlyContinue) { & node (Join-Path $vd 'verify.js') (Join-Path $vd 'd') (Join-Path $vd 's') (Join-Path $vd 'k') }
-    else { & docker run --rm --network none -v "${vd}:/v:ro" $script:VerifyImage node /v/verify.js /v/d /v/s /v/k }
+    else {
+      # No OpenSSL 3 or Node on this machine (a fresh Windows PC): check with a throwaway Node container.
+      # A private Docker config without a credential store: pulling the public image needs no login,
+      # and the desktop credential helper fails outside a desktop sign-in (SSH, remote management).
+      $cfg = Join-Path $vd 'docker-config'; New-Item -ItemType Directory -Path $cfg | Out-Null
+      [IO.File]::WriteAllText((Join-Path $cfg 'config.json'), '{}')
+      # Keep talking to the same engine: the active context lives in the user's Docker config.
+      $dockerHost = $env:DOCKER_HOST
+      if (-not $dockerHost) { $dockerHost = (& docker context inspect --format '{{.Endpoints.docker.Host}}' 2>$null | Select-Object -First 1) }
+      $prevCfg = $env:DOCKER_CONFIG; $prevHost = $env:DOCKER_HOST
+      $env:DOCKER_CONFIG = $cfg; if ($dockerHost) { $env:DOCKER_HOST = "$dockerHost".Trim() }
+      $a = @('run', '--rm', '--network', 'none', '-v', "${vd}:/v:ro", $script:VerifyImage, 'node', '/v/verify.js', '/v/d', '/v/s', '/v/k')
+      try { $out = & docker @a 2>&1 }
+      finally { $env:DOCKER_CONFIG = $prevCfg; $env:DOCKER_HOST = $prevHost }
+      # node exits 0 (valid) or 1 (not signed by this key); anything else means Docker could not run the check.
+      if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1) { throw "could not check the release signature: no OpenSSL 3 or Node.js on this machine, and Docker could not run the checker: $((ConvertTo-PlainText $out).Trim()). Install OpenSSL 3 or Node.js 18+, or make sure Docker can pull public images, then run the installer again." }
+    }
     return ($LASTEXITCODE -eq 0)
   } finally { Remove-Item -Recurse -Force $vd -ErrorAction SilentlyContinue }
 }
@@ -306,7 +463,7 @@ function Ensure-Image([string]$image, [bool]$allowBuild, [string]$version) {
   Fail "could not pull $image (re-run with -Build to build it locally)"
 }
 
-# ── editions: licence-gated images (-Edition enterprise) ────────────────────
+# -- editions: licence-gated images (-Edition enterprise) --------------------
 # enterprise: one image with every paid extension, each unlocked by its own
 # licence (a licence alone picks it); sharepoint: the older SharePoint edition,
 # which usertasks.com now serves the Enterprise image under.
@@ -439,10 +596,10 @@ function Install-EditionLicence([string]$file) {
   if ($LASTEXITCODE -eq 0) { Ok 'licence installed in UserTasks (Settings -> Licence)' } else { Warn 'could not install the licence automatically: add it in Settings -> Licence' }
 }
 
-# ── offline bundles (the same format as the sh wrapper) ─────────────────────
+# -- offline bundles (the same format as the sh wrapper) ---------------------
 
-# ── split bundles (parts; the same format as the sh wrapper) ────────────
-# A bundle over GitHub's 2 GiB release-asset limit comes in parts: <name>.tar.part-001 …,
+# -- split bundles (parts; the same format as the sh wrapper) ------------
+# A bundle over GitHub's 2 GiB release-asset limit comes in parts: <name>.tar.part-001 ...,
 # <name>.tar.parts.json (size + sha256 of the whole and of each part, in order) and
 # <name>.tar.parts.json.sig (its ed25519 signature by the release key). The signature,
 # then every part, then the joined file are checked before anything is unpacked.
@@ -662,7 +819,7 @@ function Invoke-BundleDownload([string[]]$rest) {
   Say 'Upgrades: usertasks upgrade -Bundle <newer bundle>'
 }
 
-# ── service choices (the install profile) ───────────────────────────────────
+# -- service choices (the install profile) -----------------------------------
 
 function Test-ProfileCli([string]$image) {
   $h = (& docker run --rm --network none --entrypoint node $image admin.cjs --help 2>$null) -join "`n"
@@ -777,8 +934,23 @@ function Get-ExternalAreas {
 function Invoke-ProfileCli([string]$image, [string[]]$cliArgs) {
   $a = @('run', '--rm', '-v', "$($script:Dir):/work", '--entrypoint', 'node', $image, 'admin.cjs', 'install', 'profile') + $cliArgs
   $out = & docker @a 2>&1
-  $script:ProfileOut = ($out | ForEach-Object { "$_" }) -join "`n"
-  return ($LASTEXITCODE -eq 0)
+  $rc = $LASTEXITCODE
+  $script:ProfileOut = ConvertTo-PlainText $out
+  return ($rc -eq 0)
+}
+# ConvertTo-PlainText: output captured with 2>&1 as plain lines. Windows PowerShell 5.1
+# wraps each stderr line in an ErrorRecord (shown as "docker : ... + CategoryInfo ..."
+# when printed as is); keep only its text.
+function ConvertTo-PlainText($items) {
+  $lines = foreach ($o in @($items)) {
+    if ($null -eq $o) { continue }
+    if ($o -is [Management.Automation.ErrorRecord]) {
+      $t = ''; if ($o.Exception) { $t = $o.Exception.Message }
+      if (-not $t) { $t = $o.ToString() }
+      $t
+    } else { "$o" }
+  }
+  return (@($lines) -join "`n")
 }
 # Your own PostgreSQL or file storage moves services off the standard stack:
 # the Infrastructure add-on (a paid extension) needs its licence first. The
@@ -816,7 +988,7 @@ function Apply-Profile([string]$image) {
   foreach ($k in $updates.Keys) { Set-EnvValue $k $updates[$k] $script:EnvFile }
 }
 
-# ── .env ────────────────────────────────────────────────────────────────────
+# -- .env --------------------------------------------------------------------
 
 function Write-EnvFile([string]$rel, [string]$port, [string]$url) {
   if (Test-Path $script:EnvFile) { Ok '.env exists: keeping its secrets'; Add-MissingEnv $rel; return }
@@ -849,15 +1021,38 @@ function Add-MissingEnv([string]$rel) {
   }
 }
 
-# ── PATH ────────────────────────────────────────────────────────────────────
+# -- PATH --------------------------------------------------------------------
 
 function Install-Wrapper([string]$rel) {
   $bin = Join-Path $script:Dir 'bin'
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
   foreach ($f in 'usertasks.ps1', 'usertasks') { if (Test-Path (Join-Path $rel $f)) { Copy-Item -Force (Join-Path $rel $f) (Join-Path $bin "$f.new"); Move-Item -Force (Join-Path $bin "$f.new") (Join-Path $bin $f) } }
-  $cmd = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0usertasks.ps1`" %*`r`n"
+  $cmd = Get-WrapperCmd ($PSVersionTable.PSEdition -eq 'Core')
   [IO.File]::WriteAllText((Join-Path $bin 'usertasks.cmd'), $cmd)
   [IO.File]::WriteAllText((Join-Path $bin 'usertasks-server.cmd'), $cmd)
+}
+# Get-WrapperCmd <pwsh>: bin\usertasks.cmd. Windows PowerShell 5.1 runs it, or PowerShell 7
+# (pwsh) when the install ran under pwsh and pwsh is still on PATH. %* passes the arguments
+# as typed; the script path is quoted. "exit /b %errorlevel%" on its own line hands on
+# PowerShell's exit code (tested: "<command> & exit /b" on one line always exits 0, and
+# "& call exit /b ..." fails once the file is gone). cmd reads the file again after
+# PowerShell returns, so uninstall -Purge removes bin\ only after cmd has exited
+# (Remove-InstallFolder).
+# cmd reads a running batch file line by line, by offset: an upgrade run from the older
+# two-line usertasks.cmd rewrites it while it waits, and cmd then reads on from the end of
+# that file's second line. "exit /b %errorlevel%" sits at exactly that offset (after a
+# padding line), so the older file's reader stops there with PowerShell's exit code
+# ("goto :eof" there exits 0: tested); a new run jumps over it to :run.
+$script:LegacyWrapperCmd = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0usertasks.ps1`" %*`r`n"
+function Get-WrapperCmd([bool]$pwsh) {
+  $run = '-NoProfile -ExecutionPolicy Bypass -File "%~dp0usertasks.ps1" %*'
+  $head = "@echo off`r`ngoto run`r`n"
+  $pad = $script:LegacyWrapperCmd.Length - $head.Length - 'rem '.Length - 2
+  $l = @('@echo off', 'goto run', ('rem ' + ('-' * $pad)), 'exit /b %errorlevel%', ':run')
+  if ($pwsh) { $l += 'where pwsh.exe >nul 2>nul || goto ps51'; $l += "pwsh.exe $run"; $l += 'exit /b %errorlevel%'; $l += ':ps51' }
+  $l += "powershell.exe $run"
+  $l += 'exit /b %errorlevel%'
+  return (($l -join "`r`n") + "`r`n")
 }
 function Add-ToPath {
   $bin = Join-Path $script:Dir 'bin'
@@ -871,7 +1066,7 @@ function Add-ToPath {
   if ($other) { Say "  (another 'usertasks' is on your PATH, probably the UserTasks CLI: this install's command is also usertasks-server)" }
 }
 
-# ── commands ────────────────────────────────────────────────────────────────
+# -- commands ----------------------------------------------------------------
 
 function Invoke-Install([string[]]$rest) {
   $dir = ''; $v = ''; $port = ''; $url = ''; $build = $false; $edition = ''; $licence = ''; $bundle = ''
@@ -895,7 +1090,10 @@ function Invoke-Install([string[]]$rest) {
     $existing = Test-Path $script:StateFile
     if ($existing) {
       Initialize-State $dir
-      if ($script:Version -ne $v) { Say "UserTasks $($script:Version) is installed in $dir. To move to $v run: usertasks upgrade -To $v" }
+      if ($script:Version -ne $v) {
+        if ((Compare-Version $v $script:Version) -gt 0) { Say "UserTasks $($script:Version) is installed in $dir. To move to $v run: usertasks upgrade -To $v (or the installer with -Upgrade)" }
+        else { Say "UserTasks $($script:Version) is installed in $dir, newer than ${v}: keeping it (to go back on purpose: usertasks upgrade -To $v -AllowDowngrade)" }
+      }
       Say 'Existing install found: re-checking it (secrets and data are kept).'
       if ($edition -and $edition -ne $script:Edition -and -not $bundle) { if (-not $implicit) { Say "To switch this install to $(Get-EditionName $edition), keeping its data: usertasks upgrade -Edition $edition" }; $edition = '' }
     } else {
@@ -932,10 +1130,12 @@ function Invoke-Install([string[]]$rest) {
     }
     if (-not (Test-Path $script:EnvFile)) {
       if (-not $port) { $port = '3000' }
-      if (Test-PortBusy ([int]$port)) {
+      $why = Get-PortProblem ([int]$port)
+      while ($why) {
         $free = Get-FreePort ([int]$port)
-        if (-not (Test-Interactive)) { Fail "port $port is in use: re-run with -Port <free port> (for example $free)" }
-        $port = Ask "Port $port is in use. Port for UserTasks" "$free"
+        if (-not (Test-Interactive)) { Fail "port $port $($why): re-run with -Port <free port> (for example $free)" }
+        $port = Ask "Port $port $why. Port for UserTasks" "$free"
+        $why = Get-PortProblem ([int]$port)
       }
       if (-not $url) { $url = "http://localhost:$port" }
       $script:Port = $port; $script:AppUrl = $url
@@ -995,7 +1195,7 @@ function Invoke-BackupTo([string]$dir) {
   $dir = (Resolve-Path $dir).Path
   Step "Backing up to $dir"
   if (Test-BundledDb) {
-    if ((Invoke-Compose @('exec', '-T', 'postgres', 'sh', '-c', 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/usertasks-backup.dump')) -ne 0) { Fail 'database dump failed (is the postgres container running? usertasks start)' }
+    if ((Invoke-Compose @('exec', '-T', 'postgres', 'sh', '-c', 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc -f /tmp/usertasks-backup.dump')) -ne 0) { Fail 'database dump failed (is the postgres container running? usertasks start)' }
     Invoke-Compose @('cp', 'postgres:/tmp/usertasks-backup.dump', (Join-Path $dir 'database.dump')) | Out-Null
     Invoke-Compose @('exec', '-T', 'postgres', 'rm', '-f', '/tmp/usertasks-backup.dump') | Out-Null
   } elseif (Get-DbUrl) {
@@ -1019,6 +1219,13 @@ function Invoke-Backup([string[]]$rest) {
   Enter-Lock; try { Invoke-BackupTo $out } finally { Exit-Lock }
   Say "Backup complete: $($script:BackupDir)"; Say "Restore it with: usertasks restore $($script:BackupDir)"
 }
+# Fail-Restore: a failed restore starts UserTasks again (it was stopped for the restore)
+# and names the backup taken just before it.
+function Fail-Restore([string]$m) {
+  Warn "$($m): starting UserTasks again"
+  if (-not (Start-Stack $script:Image 300)) { Warn 'UserTasks did not become healthy: usertasks logs' }
+  Fail "$m. The database as it was just before: usertasks restore $($script:BackupDir)"
+}
 function Invoke-Restore([string[]]$rest) {
   $b = ''
   foreach ($r in $rest) { if ($r -in '-Yes', '--yes', '-y') { $script:AssumeYes = $true } else { $b = $r } }
@@ -1035,10 +1242,14 @@ function Invoke-Restore([string[]]$rest) {
     Invoke-Compose @('stop', 'app', 'worker') | Out-Null
     if (Test-BundledDb) {
       Invoke-Compose @('cp', (Join-Path $b 'database.dump'), 'postgres:/tmp/usertasks-restore.dump') | Out-Null
-      if ((Invoke-Compose @('exec', '-T', 'postgres', 'sh', '-c', 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "DROP DATABASE IF EXISTS \"$POSTGRES_DB\" WITH (FORCE)" -c "CREATE DATABASE \"$POSTGRES_DB\"" >/dev/null && pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error /tmp/usertasks-restore.dump; rc=$?; rm -f /tmp/usertasks-restore.dump; exit $rc')) -ne 0) { Fail 'database restore failed' }
+      # No double quotes or backslashes in arguments to native programs: Windows PowerShell 5.1
+      # passes them on unescaped and docker.exe splits the argument there ("syntax error at
+      # end of input / LINE 1: DROP"). The database and user names are plain identifiers.
+      $restoreSh = 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres -c ''DROP DATABASE IF EXISTS ''$POSTGRES_DB'' WITH (FORCE)'' -c ''CREATE DATABASE ''$POSTGRES_DB >/dev/null && pg_restore -U $POSTGRES_USER -d $POSTGRES_DB --no-owner --exit-on-error /tmp/usertasks-restore.dump; rc=$?; rm -f /tmp/usertasks-restore.dump; exit $rc'
+      if ((Invoke-Compose @('exec', '-T', 'postgres', 'sh', '-c', $restoreSh)) -ne 0) { Fail-Restore 'database restore failed' }
     } else {
       & docker run --rm --network "$($script:Project)_default" -v "${b}:/backup:ro" $script:PgClientImage pg_restore --clean --if-exists --no-owner -d (Get-DbUrl) /backup/database.dump
-      if ($LASTEXITCODE -ne 0) { Fail 'database restore failed' }
+      if ($LASTEXITCODE -ne 0) { Fail-Restore 'database restore failed' }
     }
     Ok 'database restored'
     $vol = Get-FileVolume
@@ -1097,8 +1308,15 @@ function Invoke-Upgrade([string[]]$rest) {
     }
     $what = "UserTasks $from -> $to"
     if ($switching) { if ($ed) { $what += ", switching to $(Get-EditionName $ed)" } else { $what += ', switching to the public image (paid extensions removed; their data is kept)' } }
-    Say "Upgrade $what (project $($script:Project)). Release notes: $($script:ReleaseBase)/tag/v$to"
-    if (-not (Confirm-Step 'Continue?' $true)) { Fail 'not upgraded' }
+    if (-not $env:USERTASKS_UPGRADE_HANDOFF) {
+      Say "Upgrade $what (project $($script:Project)). Release notes: $($script:ReleaseBase)/tag/v$to"
+      if (-not (Confirm-Step 'Continue?' $true)) { Fail 'not upgraded' }
+    }
+    # The new release's wrapper does the rest (its fixes apply to this upgrade): download and
+    # verify the release first (nothing changes yet), then hand over before the licence check,
+    # the backup and the migrations.
+    if ($bundleDir) { Get-Release $to (Join-Path $bundleDir 'release') } else { Get-Release $to }
+    Invoke-UpgradeHandoff $to $rest
     $done = New-Object System.Collections.Generic.List[string]
     # Editions: the licence check comes first, so a refusal changes nothing.
     $licFile = ''
@@ -1169,6 +1387,26 @@ function Invoke-Upgrade([string[]]$rest) {
     exit 1
   } finally { Exit-Lock }
 }
+# Invoke-UpgradeHandoff <version> <upgrade args>: run the rest of `usertasks upgrade` with the
+# downloaded and verified release's usertasks.ps1 instead of this (older) one, in the same
+# PowerShell, then exit with its exit code. The lock passes over with a token; the marker
+# USERTASKS_UPGRADE_HANDOFF stops the new wrapper from handing over again. Skipped when the
+# new wrapper is this one, or too old to take the lock over (a downgrade).
+function Invoke-UpgradeHandoff([string]$to, [string[]]$rest) {
+  if ($env:USERTASKS_UPGRADE_HANDOFF) { return }
+  $new = Join-Path $script:Dir "releases\$to\usertasks.ps1"
+  if (-not $PSCommandPath -or -not (Test-Path -LiteralPath $new)) { return }
+  if ((Get-FileHash -LiteralPath $new).Hash -eq (Get-FileHash -LiteralPath $PSCommandPath).Hash) { return }
+  if (-not (Select-String -Quiet -SimpleMatch -Pattern 'USERTASKS_UPGRADE_HANDOFF' -LiteralPath $new)) { return }
+  Step "Continuing with the usertasks command of release $to"
+  $shell = (Get-Process -Id $PID).Path
+  $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $new, 'upgrade') + @($rest) + @('-To', $to)
+  $env:USERTASKS_UPGRADE_HANDOFF = $to
+  $env:USERTASKS_DIR = $script:Dir
+  $env:USERTASKS_LOCK_TOKEN = $script:LockToken
+  & $shell @a
+  exit $LASTEXITCODE
+}
 function Invoke-Config([string[]]$rest) {
   if ($rest.Count -gt 0 -and $rest[0] -in 'export', 'apply', 'diff', 'new') { Invoke-Cli (@('config') + $rest) }
   $force = $false
@@ -1212,12 +1450,50 @@ function Invoke-Uninstall([string[]]$rest) {
     $user = [Environment]::GetEnvironmentVariable('Path', 'User')
     if ($user) { [Environment]::SetEnvironmentVariable('Path', (($user -split ';' | Where-Object { $_ -and $_ -ne $bin }) -join ';'), 'User') }
   }
-  if ($purge) { Set-Location $HOME; Remove-Item -Recurse -Force $script:Dir; Say 'UserTasks and its data were removed.' }
+  if ($purge) {
+    if (Remove-InstallFolder $script:Dir) { Say 'UserTasks and its data were removed.' }
+    else { Say "UserTasks and its data were removed; $bin goes once this command has finished." }
+  }
   else {
     Set-EnvValue 'USERTASKS_UNINSTALLED' (Get-Stamp) $script:StateFile
     Say "UserTasks was stopped and removed. Data volumes (project $($script:Project)), $($script:EnvFile) and $($script:Dir)\backups are kept."
     Say "Install again into $($script:Dir) to pick them up, or remove everything with: $bin\usertasks.cmd uninstall -Purge"
   }
+}
+# Remove-InstallFolder: delete the install folder. On Windows bin\ holds the usertasks.cmd
+# that is running this (cmd.exe reads a batch file line by line), so everything else goes
+# now and bin\ (then the folder) goes from a helper in %TEMP% once this process has
+# exited. $true when everything is gone already.
+function Remove-InstallFolder([string]$dir) {
+  Set-Location $HOME
+  if ($env:OS -ne 'Windows_NT') { Remove-Item -Recurse -Force -LiteralPath $dir; return $true }
+  $bin = Join-Path $dir 'bin'
+  Get-ChildItem -Force -LiteralPath $dir | Where-Object { $_.FullName -ne $bin } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+  $helper = Join-Path $env:TEMP "usertasks-purge-$PID.ps1"
+  $code = @(
+    'param([string]$Dir, [int]$WaitPid)',
+    'try { Wait-Process -Id $WaitPid -Timeout 120 -ErrorAction SilentlyContinue } catch { }',
+    'for ($i = 0; $i -lt 60; $i++) {',
+    '  if (-not (Test-Path -LiteralPath $Dir)) { break }',
+    '  try { Remove-Item -Recurse -Force -LiteralPath $Dir -ErrorAction Stop; break } catch { Start-Sleep -Seconds 2 }',
+    '}',
+    'Remove-Item -Force -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue'
+  ) -join "`r`n"
+  [IO.File]::WriteAllText($helper, $code)
+  $shell = (Get-Process -Id $PID).Path
+  # Wait for the cmd.exe running bin\usertasks.cmd (it reads the file again when this
+  # process ends), else for this process.
+  $wait = $PID
+  try {
+    $parent = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId
+    $pp = Get-Process -Id $parent -ErrorAction SilentlyContinue
+    if ($pp -and $pp.ProcessName -eq 'cmd') { $wait = $parent }
+  } catch { }
+  # Start-Process joins -ArgumentList with spaces as is (5.1): quote the paths here.
+  $argLine = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$helper`" -Dir `"$dir`" -WaitPid $wait"
+  try { Start-Process -FilePath $shell -ArgumentList $argLine -WindowStyle Hidden | Out-Null }
+  catch { Warn "could not schedule the removal of $($bin): delete $dir yourself"; return $false }
+  return $false
 }
 function Invoke-Cli([string[]]$rest) {
   $bin = Join-Path $script:Dir 'bin'
@@ -1227,40 +1503,44 @@ function Invoke-Cli([string[]]$rest) {
   exit $LASTEXITCODE
 }
 
-# ── main ────────────────────────────────────────────────────────────────────
+# -- main --------------------------------------------------------------------
+# Dot-sourcing this file (. .\usertasks.ps1, as the Pester tests in deploy/install/test do)
+# defines the functions without running a command; so does USERTASKS_WRAPPER_NO_MAIN=1.
 
-$cmd = 'help'; $rest = @()
-if ($args.Count -gt 0) { $cmd = [string]$args[0]; if ($args.Count -gt 1) { $rest = [string[]]$args[1..($args.Count - 1)] } }
-$serverCommands = 'status', 'logs', 'backup', 'restore', 'upgrade', 'config', 'uninstall', 'setup-code', 'admin', 'start', 'stop', 'restart', 'version', '--version'
-if ($cmd -in 'help', '-h', '--help', '-?') { Get-Content $PSCommandPath | Select-Object -Skip 1 -First 18 | ForEach-Object { $_ -replace '^# ?', '' }; exit 0 }
-if ($cmd -eq 'install') { $script:Dir = ''; Invoke-Install $rest; exit 0 }
-if ($cmd -eq 'bundle-download') {
-  # Works without an install (install.ps1 -BundleDownload passes -Work <folder>).
-  $work = ''; for ($i = 0; $i -lt $rest.Count - 1; $i++) { if ($rest[$i] -in '-Work', '--work') { $work = $rest[$i + 1] } }
-  if ($work) {
-    New-Item -ItemType Directory -Force -Path $work | Out-Null
-    $script:Dir = (Resolve-Path $work).Path; $script:StateFile = Join-Path $script:Dir 'state.env'
-    $script:ReleaseBase = $env:USERTASKS_RELEASE_BASE; if (-not $script:ReleaseBase) { $script:ReleaseBase = $script:DefaultReleaseBase }
-  } else { $script:Dir = Find-Dir; Initialize-State $script:Dir }
-  Invoke-BundleDownload $rest; exit 0
+if ($MyInvocation.InvocationName -ne '.' -and $env:USERTASKS_WRAPPER_NO_MAIN -ne '1') {
+  $cmd = 'help'; $rest = @()
+  if ($args.Count -gt 0) { $cmd = [string]$args[0]; if ($args.Count -gt 1) { $rest = [string[]]$args[1..($args.Count - 1)] } }
+  $serverCommands = 'status', 'logs', 'backup', 'restore', 'upgrade', 'config', 'uninstall', 'setup-code', 'admin', 'start', 'stop', 'restart', 'version', '--version'
+  if ($cmd -in 'help', '-h', '--help', '-?') { Get-Content $PSCommandPath | Select-Object -Skip 1 -First 18 | ForEach-Object { $_ -replace '^# ?', '' }; exit 0 }
+  if ($cmd -eq 'install') { $script:Dir = ''; Invoke-Install $rest; exit 0 }
+  if ($cmd -eq 'bundle-download') {
+    # Works without an install (install.ps1 -BundleDownload passes -Work <folder>).
+    $work = ''; for ($i = 0; $i -lt $rest.Count - 1; $i++) { if ($rest[$i] -in '-Work', '--work') { $work = $rest[$i + 1] } }
+    if ($work) {
+      New-Item -ItemType Directory -Force -Path $work | Out-Null
+      $script:Dir = (Resolve-Path $work).Path; $script:StateFile = Join-Path $script:Dir 'state.env'
+      $script:ReleaseBase = $env:USERTASKS_RELEASE_BASE; if (-not $script:ReleaseBase) { $script:ReleaseBase = $script:DefaultReleaseBase }
+    } else { $script:Dir = Find-Dir; Initialize-State $script:Dir }
+    Invoke-BundleDownload $rest; exit 0
+  }
+  $script:Dir = Find-Dir
+  Initialize-State $script:Dir
+  if ($cmd -eq 'cli') { Invoke-Cli $rest }
+  if ($serverCommands -notcontains $cmd) { Invoke-Cli (@($cmd) + $rest) }
+  switch ($cmd) {
+    'status' { Invoke-Status }
+    'logs' { exit (Invoke-Compose (@('logs') + $rest)) }
+    'backup' { Invoke-Backup $rest }
+    'restore' { Invoke-Restore $rest }
+    'upgrade' { Invoke-Upgrade $rest }
+    'config' { Invoke-Config $rest }
+    'uninstall' { Invoke-Uninstall $rest }
+    'setup-code' { exit (Invoke-Admin (@('setup-code') + $rest)) }
+    'admin' { exit (Invoke-Admin $rest) }
+    'start' { if (-not (Start-Stack $script:Image 600)) { exit 1 } }
+    'stop' { exit (Invoke-Compose @('stop')) }
+    'restart' { Invoke-Compose @('restart') | Out-Null; if (Wait-Healthy 180) { Ok 'healthy' } }
+    { $_ -in 'version', '--version' } { $e = ''; if ($script:Edition) { $e = ", $(Get-EditionName $script:Edition) $($script:EditionVersion)" }; Say "UserTasks $($script:Version) ($($script:Image))$e" }
+  }
+  exit 0
 }
-$script:Dir = Find-Dir
-Initialize-State $script:Dir
-if ($cmd -eq 'cli') { Invoke-Cli $rest }
-if ($serverCommands -notcontains $cmd) { Invoke-Cli (@($cmd) + $rest) }
-switch ($cmd) {
-  'status' { Invoke-Status }
-  'logs' { exit (Invoke-Compose (@('logs') + $rest)) }
-  'backup' { Invoke-Backup $rest }
-  'restore' { Invoke-Restore $rest }
-  'upgrade' { Invoke-Upgrade $rest }
-  'config' { Invoke-Config $rest }
-  'uninstall' { Invoke-Uninstall $rest }
-  'setup-code' { exit (Invoke-Admin (@('setup-code') + $rest)) }
-  'admin' { exit (Invoke-Admin $rest) }
-  'start' { if (-not (Start-Stack $script:Image 600)) { exit 1 } }
-  'stop' { exit (Invoke-Compose @('stop')) }
-  'restart' { Invoke-Compose @('restart') | Out-Null; if (Wait-Healthy 180) { Ok 'healthy' } }
-  { $_ -in 'version', '--version' } { $e = ''; if ($script:Edition) { $e = ", $(Get-EditionName $script:Edition) $($script:EditionVersion)" }; Say "UserTasks $($script:Version) ($($script:Image))$e" }
-}
-exit 0

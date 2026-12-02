@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Loader2, Search, X } from 'lucide-react'
 import {
-  lookupDebounceMs, lookupDependencyKeys, lookupFillValues, lookupMinChars, lookupValues, recheckedSelection, storedItemLabel, storedItemsByValue,
+  hiddenByFiltersText, lookupDebounceMs, lookupDependencyKeys, lookupFillValues, lookupMinChars, lookupValues, recheckedSelection, storedItemLabel, storedItemsByValue,
   type LookupItem,
 } from '@/lib/forms/lookup'
 import type { TaskFieldDef } from '@/lib/task-field-schema'
@@ -49,7 +49,7 @@ export function useFormLookupSource(): FormLookupSource | null {
   return useContext(LookupSourceContext)
 }
 
-interface LookupResponse { items: LookupItem[]; truncated?: boolean; too_short?: boolean; error?: string }
+interface LookupResponse { items: LookupItem[]; truncated?: boolean; too_short?: boolean; error?: string; hidden_by_filters?: { count: number; more?: boolean; filters: string } }
 
 async function fetchSuggestions(source: FormLookupSource, field: TaskFieldDef, query: string, values: Record<string, unknown>, signal: AbortSignal, resolve?: string[]): Promise<LookupResponse> {
   const extra = resolve ? { resolve } : {}
@@ -70,7 +70,7 @@ async function fetchSuggestions(source: FormLookupSource, field: TaskFieldDef, q
     const message = res.status === 429 ? 'Too many lookups — wait a moment' : json?.error ?? 'The lookup is not available right now'
     throw new Error(message)
   }
-  return { items: Array.isArray(json?.items) ? json!.items : [], truncated: json?.truncated, too_short: json?.too_short }
+  return { items: Array.isArray(json?.items) ? json!.items : [], truncated: json?.truncated, too_short: json?.too_short, hidden_by_filters: json?.hidden_by_filters }
 }
 
 /** The stored `<key>_label` for one value (a string for single lookups, a list aligned with the values for multiple). */
@@ -155,6 +155,7 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
   const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error' | 'short'>('idle')
   const [error, setError] = useState<string | null>(null)
   const [truncated, setTruncated] = useState(false)
+  const [hidden, setHidden] = useState<LookupResponse['hidden_by_filters']>(undefined)
   const listId = useId()
   const statusId = `${id}-status`
   const abortRef = useRef<AbortController | null>(null)
@@ -240,6 +241,7 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
         if (controller.signal.aborted) return
         setItems(result.items)
         setTruncated(Boolean(result.truncated))
+        setHidden(result.hidden_by_filters)
         setActive(result.items.length ? 0 : -1)
         setState(result.too_short ? 'short' : 'done')
         setError(null)
@@ -328,7 +330,8 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
     setTyping(true)
     setOpen(true)
     if (!multiple) {
-      if (freeText) onChange(next.trim() ? next : null)
+      // Free text: what is typed is the value and its label (no item) until a suggestion is picked.
+      if (freeText) { const typed = next.trim() ? next : null; onChange(typed); onItem(null); onLabel?.(typed) }
       else if (selected.length) { onChange(null); onItem(null); onLabel?.(null) }
     }
     search(next)
@@ -361,7 +364,7 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
   const status = state === 'loading' ? 'Searching…'
     : state === 'error' ? (error ?? 'The lookup is not available right now')
       : state === 'short' ? `Type at least ${lookupMinChars(config)} character${lookupMinChars(config) === 1 ? '' : 's'}`
-        : state === 'done' && !items.length ? (freeText && text.trim() ? `No matches — press Enter to use "${text.trim()}"` : 'No matches')
+        : state === 'done' && !items.length ? (freeText && text.trim() ? `No matches — press Enter to use "${text.trim()}"` : hidden ? hiddenByFiltersText(hidden) : 'No matches')
           : state === 'done' ? `${items.length}${truncated ? '+' : ''} suggestion${items.length === 1 ? '' : 's'}` : ''
   const noSource = !source
 

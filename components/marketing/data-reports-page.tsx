@@ -87,7 +87,7 @@ export function DataReportsPage() {
               <SectionHeading eyebrow="OData and the API" title="Your BI tools, connected in a minute.">
                 Point Excel or Power BI at the OData feed, or call the REST API from anything else.
               </SectionHeading>
-              <div className="mt-6"><Snippet code={`GET https://acme.usertasks.com/api/odata/$metadata\nAuthorization: Bearer <API key with read access>`} language="http" /></div>
+              <div className="mt-6"><Snippet code={`GET https://yourtenant.usertasks.com/api/odata/$metadata\nAuthorization: Bearer <API key with read access>`} language="http" /></div>
               <p className="mt-3 flex items-center gap-2 text-sm text-(color:--mkt-muted)"><FileSpreadsheet size={15} aria-hidden="true" /> Works with Excel, Power BI and any OData client.</p>
             </div>
           </div>

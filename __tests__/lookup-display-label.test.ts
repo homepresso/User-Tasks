@@ -136,7 +136,7 @@ describe('<key>_label on save, and resolving stored values', () => {
     const bad = await mergeTaskFieldValuesChecked(db as any, TENANT, meta, { customer: u(102), region: 'EU' }, { taskId: TASK })
     expect(bad.errors.customer).toMatch(/choose one of the suggestions/)
     const owned = normalizeTaskFields([...FIELDS, { key: 'customer_label', label: 'Own', type: 'text' }])
-    const res = await resolveLookupSelections(db as any, TENANT, owned, { customer: u(101), region: 'EU' }, { strict: true, taskId: TASK })
+    const res = await resolveLookupSelections(db as any, TENANT, owned, { customer: u(101), region: 'EU' }, { strict: true, taskId: TASK, mayUse: async () => true })
     expect(res.items).toHaveProperty('customer_item')
     expect(res.items).not.toHaveProperty('customer_label')
   })

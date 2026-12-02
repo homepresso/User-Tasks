@@ -3,7 +3,9 @@
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { requirePermission } from '@/lib/permissions-server'
+import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
+import { governancePublishBlock } from '@/lib/services/workflow-governance'
+import { addedObjectBindings, assertObjectsBindable } from '@/lib/services/object-bindings'
 import { writeAudit } from '@/lib/audit-log'
 import { enqueueDeletionJob, kickDeletionProcessor } from '@/lib/deletion-queue'
 import { recordAssetChange } from '@/lib/github-sync/enqueue'
@@ -123,6 +125,32 @@ async function requireWorkflowDesign(workflowId: string): Promise<void> {
 
 const SAVE_WORKFLOW_FIELDS = ['nodes', 'edges', 'name', 'trigger_type', 'trigger_config', 'user_variables', 'swimlanes', 'sections'] as const
 
+/**
+ * Restricted tables / references / integrations / agents a draft write ADDS
+ * (lib/services/object-bindings — the same rule and message as the service's
+ * draft save and publish): the message when the caller holds no grant on
+ * one, else null. Bindings the stored draft already has are not re-checked.
+ */
+async function draftBindingBlock(supabase: Awaited<ReturnType<typeof createClient>>, workflowId: string, nodes: unknown): Promise<string | null> {
+  const { data: stored } = await supabase.from('workflows').select('tenant_id, nodes').eq('id', workflowId).maybeSingle()
+  const before = (stored as { nodes?: unknown } | null)?.nodes ?? []
+  if (!addedObjectBindings(nodes, before).length) return null
+  const session = await fromSession()
+  const tenantId = (stored as { tenant_id?: string } | null)?.tenant_id
+  const ctx = tenantId && tenantId !== session.tenantId ? await fromSession({ tenantId }) : session
+  try {
+    await assertObjectsBindable(ctx, nodes, before)
+    return null
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}
+
+/**
+ * Save the designer's draft (also autosave). A refusal is returned, not
+ * thrown — thrown Server Function errors are redacted in production, and
+ * the designer shows this message.
+ */
 export async function saveWorkflow(workflowId: string, data: { nodes: any; edges: any; name?: string; trigger_type?: string; trigger_config?: any; user_variables?: any; swimlanes?: any; sections?: any }) {
   await requireWorkflowDesign(workflowId)
   const supabase = await createClient()
@@ -133,6 +161,11 @@ export async function saveWorkflow(workflowId: string, data: { nodes: any; edges
     if (data && Object.prototype.hasOwnProperty.call(data, key) && (data as Record<string, unknown>)[key] !== undefined) {
       fields[key] = (data as Record<string, unknown>)[key]
     }
+  }
+  // Binding a restricted object needs a grant on it, as on every other draft save (REST, MCP, the Agent).
+  if (fields.nodes !== undefined) {
+    const blocked = await draftBindingBlock(supabase, workflowId, fields.nodes)
+    if (blocked) return { error: blocked }
   }
   const { data: updated, error } = await supabase.from('workflows').update({
     ...fields,
@@ -205,6 +238,15 @@ export async function publishWorkflow(workflowId: string, notes?: string, onConf
 
   // Extension steps (ext.<id>.*): installed, enabled and licensed, or no publish.
   const workflowNodes = ((workflow as { nodes?: unknown }).nodes ?? []) as Array<{ type?: unknown; label?: unknown }>
+  // Governance steps (roles, retention changes) publish only for someone who holds their permission.
+  const governanceBlock = governancePublishBlock(await getUserPermissions(), workflowNodes)
+  if (governanceBlock) return { error: governanceBlock }
+  // Restricted tables / references / agents the steps use: the publisher vouches, so they must hold the grants.
+  try {
+    await assertObjectsBindable(await fromSession(), workflowNodes)
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
   const workflowTenantId = ((workflow as { tenant_id?: string | null }).tenant_id ?? tenantId) as string | null | undefined
   if (workflowTenantId && workflowNodes.some((n) => typeof n?.type === 'string' && n.type.startsWith('ext.'))) {
     const { workflowExtensionPublishBlock } = await import('@/lib/extensions/workflow-gate')
@@ -292,6 +334,7 @@ export async function publishWorkflow(workflowId: string, notes?: string, onConf
   return { version_number: nextVersion, version_id: version.id }
 }
 
+/** Restore a version into the draft. A refusal is returned (shown by the version history), not thrown. */
 export async function revertToVersion(workflowId: string, versionId: string) {
   await requireWorkflowDesign(workflowId)
   const supabase = await createClient()
@@ -313,6 +356,9 @@ export async function revertToVersion(workflowId: string, versionId: string) {
   const { unpinFormVersions } = await import('@/lib/forms/definition')
   const { unpinAgentVersions } = await import('@/lib/agents/pins')
   const unpinned = unpinFormVersions(unpinAgentVersions(version.nodes), version.trigger_config ?? {})
+  // The restored steps become the draft: restricted objects they add need the restorer's grant (as a draft save).
+  const blocked = await draftBindingBlock(supabase, workflowId, unpinned.nodes)
+  if (blocked) return { error: blocked }
   await supabase.from('workflows').update({
     nodes: unpinned.nodes,
     edges: version.edges,

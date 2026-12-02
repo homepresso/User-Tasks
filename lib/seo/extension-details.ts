@@ -115,7 +115,7 @@ export const EXTENSION_DETAILS: Record<DetailId, ExtensionDetail> = {
       { href: '/docs/self-hosting/switching-providers', label: 'Switching providers (docs)' },
       { href: '/docs/self-hosting/licensing', label: 'Licences for paid extensions (docs)' },
     ],
-    contactSubject: 'Infrastructure add-on: early access',
+    contactSubject: 'Infrastructure add-on: buy',
   },
   processing: {
     id: 'processing',
@@ -163,7 +163,7 @@ export const EXTENSION_DETAILS: Record<DetailId, ExtensionDetail> = {
       { href: '/docs/self-hosting/infrastructure', label: 'Processing tier and reliability (docs)' },
       { href: '/docs/self-hosting/licensing', label: 'Licences for paid extensions (docs)' },
     ],
-    contactSubject: 'Processing add-on: early access',
+    contactSubject: 'Processing add-on: buy',
   },
 }
 

@@ -52,6 +52,9 @@ export function labelWidth(label: string): number {
   return Math.round(label.length * 5.6) + 14
 }
 
+/** Most connections whose flow dashes move (see animateFlows). */
+export const FLOW_ANIMATION_MAX_EDGES = 60
+
 export function EdgeRenderer({ nodes, edges, sizes, onDeleteEdge, selectedEdgeId = null, onSelectEdge, connecting, isActive, zoom = 1, readOnly = false, tones, markerPrefix = "wf-arrow", heat }: EdgeRendererProps) {
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null)
 
@@ -97,6 +100,13 @@ export function EdgeRenderer({ nodes, edges, sizes, onDeleteEdge, selectedEdgeId
 
   const selectedRoute = selectedEdgeId ? routes.find((r) => r.id === selectedEdgeId) ?? null : null
   const anySelected = !!selectedRoute
+
+  // Moving dashes are a style + paint on every frame for every path (SVG
+  // stroke-dashoffset is not composited): on a big workflow (the kitchen
+  // sink: 420 edges) they kept a slow machine busy all the time. Beyond
+  // FLOW_ANIMATION_MAX_EDGES the dashes stay still, except on connections
+  // into the step a run is on now.
+  const animateFlows = routes.length <= FLOW_ANIMATION_MAX_EDGES
 
   return (
     <>
@@ -165,10 +175,10 @@ export function EdgeRenderer({ nodes, edges, sizes, onDeleteEdge, selectedEdgeId
             {tone && (
               <path d={route.path} fill="none" stroke={s.color} strokeWidth={2} opacity={0.35} strokeDasharray="8 6"
                 data-run-flow={tone}
-                style={{ animation: "dashFlow 1.6s linear infinite" }} />
+                style={animateFlows || tone === "warning" ? { animation: "dashFlow 1.6s linear infinite" } : undefined} />
             )}
 
-            {isActive && !tone && !isSelected && !isGoto && (
+            {isActive && animateFlows && !tone && !isSelected && !isGoto && (
               <path
                 d={route.path} fill="none"
                 stroke={s.color}

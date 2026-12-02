@@ -94,6 +94,7 @@ export const sftpConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'list_directory',
+      risk: 'read',
       name: 'List Directory',
       description: 'List files and folders in a remote directory',
       method: 'POST',
@@ -111,6 +112,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'download_file',
+      risk: 'read',
       name: 'Download File',
       description: 'Download a file from the SFTP server',
       method: 'POST',
@@ -130,6 +132,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file',
+      risk: 'write',
       name: 'Upload File',
       description: 'Upload a file to the SFTP server',
       method: 'POST',
@@ -149,6 +152,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_file',
+      risk: 'destructive',
       name: 'Delete File',
       description: 'Delete a file from the SFTP server',
       method: 'POST',
@@ -164,6 +168,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'rename_move',
+      risk: 'write',
       name: 'Rename / Move File',
       description: 'Rename or move a file on the SFTP server',
       method: 'POST',
@@ -181,6 +186,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'create_directory',
+      risk: 'write',
       name: 'Create Directory',
       description: 'Create a new directory on the SFTP server',
       method: 'POST',
@@ -197,6 +203,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'remove_directory',
+      risk: 'destructive',
       name: 'Remove Directory',
       description: 'Remove a directory from the SFTP server',
       method: 'POST',
@@ -212,6 +219,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'file_stat',
+      risk: 'read',
       name: 'Get File Info',
       description: 'Get file metadata (size, permissions, timestamps)',
       method: 'POST',
@@ -231,6 +239,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'chmod',
+      risk: 'destructive',
       name: 'Change Permissions',
       description: 'Change file or directory permissions',
       method: 'POST',
@@ -247,6 +256,7 @@ export const sftpConnector: ConnectorDefinition = {
     },
     {
       key: 'file_exists',
+      risk: 'read',
       name: 'Check File Exists',
       description: 'Check if a file or directory exists at the given path',
       method: 'POST',

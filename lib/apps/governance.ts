@@ -307,6 +307,24 @@ export interface ObjectFacts {
   visibleReports: ReadonlySet<string>
   /** Object names by `<kind>:<id>` (entries with a placeholder label show their target's name). */
   names?: ReadonlyMap<string, string>
+  /**
+   * Object grants (lib/services/object-access): restricted objects the person
+   * has no grant on. `view`: no grant at all (hidden); `use`: no grant for the
+   * action (tables: Edit for "edit rows of"; agents and references — by
+   * their integration — Execute for "chat with" / run). Missing = no grants apply.
+   */
+  grantDenied?: Partial<Record<'data_table' | 'report' | 'agent' | 'reference', { view: ReadonlySet<string>; use: ReadonlySet<string> }>>
+}
+
+/** A restricted object the person has no grant on for this need (object grants). */
+function grantDenial(facts: ObjectFacts, kind: ObjectKind, id: string, need: Need): Denial | null {
+  if (kind === 'form' || kind === 'workflow') return null
+  const g = facts.grantDenied?.[kind]
+  if (!g) return null
+  if (g.view.has(id)) return { allowed: false, missing: 'grant' }
+  // References are only ever run (a card / rule calls them): Execute on their integration.
+  if ((kind === 'reference' || need === 'edit' || need === 'use') && g.use.has(id)) return { allowed: false, missing: 'grant' }
+  return null
 }
 
 export type Denial =
@@ -335,22 +353,29 @@ export function objectAllowed(facts: ObjectFacts, kind: ObjectKind, id: string, 
     case 'data_table': {
       const view = perm('data.view')
       if (!view.allowed) return view
-      return need === 'edit' ? perm('data.manage_rows') : view
+      const role = need === 'edit' ? perm('data.manage_rows') : view
+      return role.allowed ? grantDenial(facts, kind, id, need) ?? role : role
     }
     case 'report': {
       const view = perm('reports.view')
       if (!view.allowed) return view
-      return facts.visibleReports.has(id) ? { allowed: true } : { allowed: false, missing: 'shared' }
+      if (!facts.visibleReports.has(id)) return { allowed: false, missing: 'shared' }
+      return grantDenial(facts, kind, id, need) ?? { allowed: true }
     }
     case 'agent': {
       const view = perm('agents.view')
       if (!view.allowed) return view
-      return need === 'use' ? perm('agents.test') : view
+      const role = need === 'use' ? perm('agents.test') : view
+      return role.allowed ? grantDenial(facts, kind, id, need) ?? role : role
     }
-    case 'reference':
+    case 'reference': {
       // Runs with the workspace's connection: people with integration access, or app viewers when a designer allowed it.
+      // A restricted integration's references run only for people with an Execute grant ("Allow app viewers" doesn't lift it).
+      const granted = grantDenial(facts, kind, id, need)
+      if (granted) return granted
       if (facts.can('integrations.view')) return { allowed: true }
       return opts.viewersAllowed ? { allowed: true } : { allowed: false, missing: 'viewers' }
+    }
   }
 }
 

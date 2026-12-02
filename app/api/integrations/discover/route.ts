@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
   let integration
   try {
     const tenantId = await getCurrentTenantId(supabase, user.id)
-    integration = await getOwnedIntegration(supabase, tenantId, integration_id, 'config')
+    integration = await getOwnedIntegration(supabase, tenantId, integration_id, 'config', { userId: user.id, permissions: perms, capability: 'view' })
   } catch {
     return NextResponse.json({ error: 'Integration not found' }, { status: 404 })
   }

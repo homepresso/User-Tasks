@@ -52,6 +52,7 @@ export const jiraConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'search_issues',
+      risk: 'read',
       name: 'Search Issues (JQL)',
       description: 'Search issues with JQL. When isLast is false, call again with next_page_token = nextPageToken.',
       method: 'GET',
@@ -71,6 +72,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'count_issues',
+      risk: 'read',
       name: 'Count Issues (JQL)',
       description: 'Approximate number of issues matching a JQL query',
       method: 'POST',
@@ -84,6 +86,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'get_issue',
+      risk: 'read',
       name: 'Get Issue',
       description: 'Retrieve a single issue by key or ID',
       method: 'GET',
@@ -102,6 +105,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'create_issue',
+      risk: 'write',
       name: 'Create Issue',
       description: 'Create a new issue in a project (description as plain text / wiki markup). Set priority, assignee or other fields with Update Issue / Assign Issue, or use Create Issue (Fields JSON).',
       method: 'POST',
@@ -119,6 +123,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'create_issue_fields',
+      risk: 'write',
       name: 'Create Issue (Fields JSON)',
       description: 'Create an issue from a complete fields object (any field, incl. priority, assignee, custom fields)',
       method: 'POST',
@@ -132,6 +137,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'update_issue',
+      risk: 'write',
       name: 'Update Issue',
       description: 'Update fields on an existing issue (body: {"fields":{...}} and/or {"update":{...}})',
       method: 'PUT',
@@ -146,6 +152,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'transition_issue',
+      risk: 'write',
       name: 'Transition Issue',
       description: 'Move an issue to a different status (e.g. To Do → In Progress → Done)',
       method: 'POST',
@@ -160,6 +167,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'get_transitions',
+      risk: 'read',
       name: 'Get Transitions',
       description: 'Get available status transitions for an issue',
       method: 'GET',
@@ -172,6 +180,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_issue',
+      risk: 'destructive',
       name: 'Delete Issue',
       description: 'Delete an issue',
       method: 'DELETE',
@@ -184,6 +193,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'add_comment',
+      risk: 'write',
       name: 'Add Comment',
       description: 'Add a comment to an issue (plain text or Jira wiki markup)',
       method: 'POST',
@@ -198,6 +208,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'assign_issue',
+      risk: 'write',
       name: 'Assign Issue',
       description: 'Assign an issue to a user',
       method: 'PUT',
@@ -212,6 +223,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'list_projects',
+      risk: 'read',
       name: 'List Projects',
       description: 'List accessible projects (paged: startAt + maxResults, stop when isLast is true)',
       method: 'GET',
@@ -226,6 +238,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'search_users',
+      risk: 'read',
       name: 'Search Users',
       description: 'Find users by name or email',
       method: 'GET',
@@ -240,6 +253,7 @@ export const jiraConnector: ConnectorDefinition = {
     },
     {
       key: 'add_attachment',
+      risk: 'write',
       name: 'Add Attachment',
       description: 'Attach a file (form attachment or file URL) to an issue',
       method: 'POST',

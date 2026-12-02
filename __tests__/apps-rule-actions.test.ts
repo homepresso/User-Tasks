@@ -21,7 +21,9 @@ const T = '33333333-3333-4333-8333-333333333333'
 const REF = '55555555-5555-4555-8555-555555555555'
 const WF = '22222222-2222-4222-8222-222222222222'
 
-const ctx = (perms: string[]): ServiceContext => ({ supabase: {} as never, tenantId: 'tenant-a', actorId: '77777777-7777-4777-8777-777777777777', permissions: new Set(perms), authKind: 'session', source: 'ui' } as ServiceContext)
+// A table without object grants (lib/services/object-access.ts reads object_permissions: none).
+const noGrants = { from: () => { const q: any = { select: () => q, eq: () => q, in: () => q, then: (r: (v: unknown) => void) => r({ data: [], error: null }) }; return q } }
+const ctx = (perms: string[]): ServiceContext => ({ supabase: noGrants as never, tenantId: 'tenant-a', actorId: '77777777-7777-4777-8777-777777777777', permissions: new Set(perms), authKind: 'session', source: 'ui' } as ServiceContext)
 
 const theRule: AppRule = appRuleSchema.parse({
   id: 'r1', when: { type: 'row_click' }, then: [

@@ -6,6 +6,7 @@ import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
 import { resolveStorageUrl } from '@/lib/storage/refs'
 import { getQueryStatus } from '../query-settings'
 import { serviceRoleClient } from '../_shared'
+import { filterAccessibleObjects } from '../object-access'
 import { loadQuerySettings } from '@/lib/reports/data-source'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
@@ -95,12 +96,17 @@ export const reads = {
         db.from('custom_tables').select('id, name, slug').order('name'),
         db.from('users').select('id, display_name, email').order('display_name'),
       ])
+      // Security trimming: keys and tables with grants the caller isn't named in.
+      const [visibleKeys, visibleTables] = await Promise.all([
+        filterAccessibleObjects(ctx, 'api_key', (apiKeys.data ?? []) as Row<'api_keys'>[]),
+        filterAccessibleObjects(ctx, 'data_table', (tables.data ?? []) as any[]),
+      ])
       return {
-        apiKeys: (apiKeys.data ?? []) as Row<'api_keys'>[],
+        apiKeys: visibleKeys,
         workflowSources: (workflowSources.data ?? []) as any[],
         webhooks: (webhooks.data ?? []) as any[],
         workflows: (workflows.data ?? []) as any[],
-        tables: (tables.data ?? []) as any[],
+        tables: visibleTables,
         users: (users.data ?? []) as any[],
       }
     },
@@ -135,7 +141,7 @@ export const reads = {
         db.from('mcp_servers').select('id, tenant_id, name, description, url, auth_type, is_active, tools_cache, tools_cached_at, created_by, created_at, updated_at').order('created_at', { ascending: false }),
       ])
       return {
-        apiKeys: (apiKeys.data ?? []) as any[],
+        apiKeys: await filterAccessibleObjects(ctx, 'api_key', (apiKeys.data ?? []) as any[]),
         tenantSlug: ((tenant.data as any)?.slug ?? '') as string,
         mcpServers: (mcpServers.data ?? []) as any[],
       }

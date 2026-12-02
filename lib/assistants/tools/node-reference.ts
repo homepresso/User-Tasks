@@ -19,6 +19,8 @@ import { NODE_CATALOG, type NodeType } from '@/lib/workflow-schema'
 import { NODE_DOCS } from '@/lib/docs/node-docs'
 import { validateNode } from '@/lib/workflow-validation'
 import type { AssistantToolDef } from '../engine'
+import { TASK_FIELD_TYPES } from '@/lib/task-field-schema'
+import { formRuleVocabulary } from '@/lib/forms/form-rules'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tool arguments are JSON */
 
@@ -89,17 +91,17 @@ export const SOLUTION_PATTERNS: Record<string, unknown> = {
     field: { key: 'category', label: 'Category', type: 'lookup', required: true, help_text: 'Start typing, then pick a category', lookup: { source: 'table', table_id: '{{ref:categories.id}}', search_columns: ['name'], display_columns: ['name'], value_column: 'name', filters: [{ column: 'active', operator: 'eq', value: 'true' }] } },
   },
   list_field: {
-    about: 'Child rows entered on the application form (several lists per form are fine, each with its own inputs, button and rule): a List field (type list — the rows live in the submission, an array of row objects) shown as a list view, one input field per column, an "Add item" button field, and a form rule on the button\'s click: add_list_row maps each column to its input ({{<input key>}}), checks required inputs / column types / max_rows, appends the row and clears the inputs. remove_list_row { list_field, row: last|first|<n> } and clear_list { list_field } also exist. The workflow gets {{form.<list>}} (loop over it), {{form.<list>_count}} and {{form.<list>_total_<column>}} per sum total. A column of type lookup ({ lookup: { source: table, table_id, display_columns, value_column } } or an API reference) stores the chosen value and <column>_label ({{item.product}}, {{item.product_label}}); its filters may read the same row ({{row.<column>}}). Editing rows already in the list: list.row_buttons [{ id: "edit", label: "Edit" }] + a rule { event: "list_row_button", if event.button eq "edit", then: [{ type: "edit_list_row", list_field, row: "{{event.row_number}}", assign: { <input>: "{{row.<column>}}" } }] } — the next add_list_row then updates that row; cancel_list_edit { list_field, fields } resets the inputs. Row selection: list.selectable "single" | "multiple" (click / checkboxes); rules read {{form.<list>_selected}}, {{form.<list>_selected_row.<column>}}, {{form.<list>_selected_count}}; remove_list_row / edit_list_row / update_list_row take row: "selected" (with empty_text when nothing is selected), remove_list_row and clear_list take confirm_text ("Delete {{count}} rows?"); a button field\'s button.requires_selection: <list> keeps it disabled until a row is selected; a table step with each_selected: <list> runs once per selected row ({{row.<column>}}). Events list_row_select and list_selection_change. Editable table rules (a List or an editable Data table, field: <key>): new_row { field, position?: end|start|after_selected, values? } makes a pending row with the columns\' defaults and the current row ({{form.<field>_current_row.<column>}}, {{form.<field>_current_index}}); set_row_values { field, row: current|selected|<n>|{{event.row_number}}, row_key?, values: { <column>: <template> } }; commit_row { field, row, commit_mode?: stage|save_now (Data table: writes the row at once, {{result.id}}), on_failure: [...] } checks the row (cells show errors); discard_row / revert_row; delete_row { field, row: selected, confirm_text, commit_mode? }; refresh_table { field, keep_pending?: ask }; open_row_form { field, row: current | selected | new | <n>, child?, parent_row? } opens a row as a form in a dialog. list.row_editing inline | popout | both (default both: cells in place plus an Open row icon and Add in form; the pop-out is one column on phones, two on wider screens; phones use it whenever allowed); list.row_form { title: "Expense: {{row.description}}", layout: [{ section: "Cost" }, { column: "amount" }], hide_view_icon? } — read-only Lists (submissions, completed tasks) show View row unless hidden. list.on_submit_pending block (default) | exclude | commit; list.row_commit_controls shows ✓ / ✕. Events row_created, row_values_changed, row_committed, row_commit_failed, cell_change. A column read_only: true is "read-only when editing": rows already in the list keep it (inline cells, Edit-row inputs and set_row_values / update_list_row leave it alone) — set it in new_row values or the column default; list.key_column lets the server keep stored read-only values of rows the form opened with.',
+    about: 'Child rows entered on the application form (several lists per form are fine, each with its own inputs, button and rule): a List field (type list — the rows live in the submission, an array of row objects) shown as a list view, one input field per column, an "Add item" button field, and a form rule on the button\'s click: add_list_row maps each column to its input ({{<input key>}}), checks required inputs / column types / max_rows, appends the row and clears the inputs. require = the inputs of the REQUIRED List columns (mark a column required only when a row is useless without it — its input then shows * and Add refuses with "Fill in Category to add this expense"); never set required on the inputs themselves (they are cleared after each add, so the form could not be submitted). A lookup input/column that should also take typed values sets lookup.allow_free_text: true. remove_list_row { list_field, row: last|first|<n> } and clear_list { list_field } also exist. The workflow gets {{form.<list>}} (loop over it), {{form.<list>_count}} and {{form.<list>_total_<column>}} per sum total. A column of type lookup ({ lookup: { source: table, table_id, display_columns, value_column } } or an API reference) stores the chosen value and <column>_label ({{item.product}}, {{item.product_label}}); its filters may read the same row ({{row.<column>}}). Editing rows already in the list: list.row_buttons [{ id: "edit", label: "Edit" }] + a rule { event: "list_row_button", if event.button eq "edit", then: [{ type: "edit_list_row", list_field, row: "{{event.row_number}}", assign: { <input>: "{{row.<column>}}" } }] } — the next add_list_row then updates that row; cancel_list_edit { list_field, fields } resets the inputs. Row selection: list.selectable "single" | "multiple" (click / checkboxes); rules read {{form.<list>_selected}}, {{form.<list>_selected_row.<column>}}, {{form.<list>_selected_count}}; remove_list_row / edit_list_row / update_list_row take row: "selected" (with empty_text when nothing is selected), remove_list_row and clear_list take confirm_text ("Delete {{count}} rows?"); a button field\'s button.requires_selection: <list> keeps it disabled until a row is selected; a table step with each_selected: <list> runs once per selected row ({{row.<column>}}). Events list_row_select and list_selection_change. Editable table rules (a List or an editable Data table, field: <key>): new_row { field, position?: end|start|after_selected, values? } makes a pending row with the columns\' defaults and the current row ({{form.<field>_current_row.<column>}}, {{form.<field>_current_index}}); set_row_values { field, row: current|selected|<n>|{{event.row_number}}, row_key?, values: { <column>: <template> } }; commit_row { field, row, commit_mode?: stage|save_now (Data table: writes the row at once, {{result.id}}), on_failure: [...] } checks the row (cells show errors); discard_row / revert_row; delete_row { field, row: selected, confirm_text, commit_mode? }; refresh_table { field, keep_pending?: ask }; open_row_form { field, row: current | selected | new | <n>, child?, parent_row? } opens a row as a form in a dialog. list.row_editing inline | popout | both (default both: cells in place plus an Open row icon and Add in form; the pop-out is one column on phones, two on wider screens; phones use it whenever allowed); list.row_form { title: "Expense: {{row.description}}", layout: [{ section: "Cost" }, { column: "amount" }], hide_view_icon? } — read-only Lists (submissions, completed tasks) show View row unless hidden. list.on_submit_pending block (default) | exclude | commit; list.row_commit_controls shows ✓ / ✕. Events row_created, row_values_changed, row_committed, row_commit_failed, cell_change. A column read_only: true is "read-only when editing": rows already in the list keep it (inline cells, Edit-row inputs and set_row_values / update_list_row leave it alone) — set it in new_row values or the column default; list.key_column lets the server keep stored read-only values of rows the form opened with.',
     fields: [
       { key: 'line_items_item', label: 'Item', type: 'text' },
       { key: 'line_items_quantity', label: 'Quantity', type: 'number', min: 1, default: '1' },
-      { key: 'line_items_unit_price', label: 'Unit price', type: 'currency', currency: 'NZD' },
+      { key: 'line_items_unit_price', label: 'Unit price', type: 'currency', currency: 'USD' },
       { key: 'add_item', label: 'Add item', type: 'button', button: { style: 'primary', icon: 'plus', actions: [] } },
       { key: 'line_items', label: 'Line items', type: 'list', required: true, list: { columns: [
         { key: 'item', label: 'Item', type: 'text', required: true },
         { key: 'quantity', label: 'Quantity', type: 'number', required: true, min: 1 },
-        { key: 'unit_price', label: 'Unit price', type: 'currency', currency: 'NZD' },
-        { key: 'total', label: 'Total', type: 'calculated', formula: 'quantity * unit_price', currency: 'NZD' },
+        { key: 'unit_price', label: 'Unit price', type: 'currency', currency: 'USD' },
+        { key: 'total', label: 'Total', type: 'calculated', formula: 'quantity * unit_price', currency: 'USD' },
       ], totals: [{ column: 'total', fn: 'sum' }], max_rows: 50 } },
     ],
     layout: { rules: [{ id: 'r_add_item', name: 'Add item to the list', event: 'button_click', target: 'add_item', then: [
@@ -300,7 +302,7 @@ export function buildReference(args: Record<string, any>, deps: NodeReferenceDep
   const patternNames = (Array.isArray(args.patterns) ? args.patterns : typeof args.patterns === 'string' ? args.patterns.split(',') : []).map((t: unknown) => String(t).trim()).filter(Boolean)
   const patterns: Record<string, unknown> = {}
   for (const p of patternNames.includes('solution') ? [...Object.keys(SOLUTION_PATTERNS).filter((k) => !LEGACY_PATTERNS.has(k)), ...patternNames.filter((k) => LEGACY_PATTERNS.has(k))] : patternNames) if (SOLUTION_PATTERNS[p]) patterns[p] = SOLUTION_PATTERNS[p]
-  if (!types.length && !items.length && Object.keys(patterns).length) return { patterns }
+  if (!types.length && !items.length && Object.keys(patterns).length) return Object.keys(patterns).some((p) => FORM_PATTERNS.has(p)) ? { form_vocabulary: formVocabularyBlock(), patterns } : { patterns }
   if (!types.length && !items.length) return { error: 'Pass `types` (node types, e.g. ["form_submitted", "user_task"]) and / or `items` (form, data_table, decision_table, report, workflow, custom_action) — workflows_catalog lists the node types.' }
   const nodes: Record<string, unknown>[] = []
   const unknown: Array<{ type: string; did_you_mean: string[] }> = []
@@ -315,13 +317,44 @@ export function buildReference(args: Record<string, any>, deps: NodeReferenceDep
     const schema = tool ? deps.itemSchema(tool) : null
     itemRefs[kind] = schema ? { create_tool: tool, description: schema.description, arguments: schema.parameters } : { error: tool ? `You can't create ${kind.replace(/_/g, ' ')}s here` : `Unknown item kind: ${kind} (one of ${Object.keys(ITEM_REFERENCE).join(', ')})` }
   }
-  return {
+  // Patterns first: they are what a solution build needs most (the List's Add button rule…), and a long
+  // reference is cut from the end. Sections that don't fit the budget are left out BY NAME, never silently.
+  // Forms: the valid field types, rule events, actions and operators, from the real enums (never drift from the service).
+  const formVocabulary = items.includes('form') || Object.keys(patterns).some((p) => FORM_PATTERNS.has(p))
+  const out: Record<string, unknown> = {
+    ...(formVocabulary ? { form_vocabulary: formVocabularyBlock() } : {}),
+    ...(Object.keys(patterns).length ? { patterns } : {}),
     ...(nodes.length ? { workflow_shape: WORKFLOW_SHAPE, nodes } : {}),
     ...(unknown.length ? { unknown_types: unknown } : {}),
     ...(items.length ? { items: itemRefs } : {}),
-    ...(Object.keys(patterns).length ? { patterns } : {}),
   }
+  const omitted: string[] = []
+  const size = () => JSON.stringify(out).length
+  for (const kind of Object.keys(itemRefs).reverse()) {
+    if (size() <= REFERENCE_BUDGET) break
+    const ref = itemRefs[kind] as { create_tool?: string; error?: string }
+    if (ref.error) continue
+    itemRefs[kind] = { create_tool: ref.create_tool, omitted: true }
+    omitted.push(`items: ["${kind}"]`)
+  }
+  if (size() > REFERENCE_BUDGET && nodes.length) {
+    omitted.push(`types: [${nodes.map((n) => `"${String(n.type)}"`).join(', ')}]`)
+    out.nodes = nodes.map((n) => ({ type: n.type, omitted: true }))
+  }
+  if (omitted.length) out.omitted = `Left out to fit this answer — call ${NODE_REFERENCE_TOOL} again with only ${omitted.join(' / ')} to get ${omitted.length === 1 ? 'it' : 'them'}.`
+  return out
 }
+
+/** The form vocabulary block of the reference. */
+function formVocabularyBlock() {
+  return { field_types: TASK_FIELD_TYPES, ...formRuleVocabulary(), note: 'Field types, rule events, actions and condition operators outside these lists are refused by forms_create / forms_update.' }
+}
+
+/** Patterns that build forms (their answer carries the form vocabulary). */
+const FORM_PATTERNS: ReadonlySet<string> = new Set(['list_field', 'nested_list', 'repeating_section', 'rule_data_actions', 'cascading_options', 'form_logic', 'conditional_styling', 'text_controls', 'people_picker', 'image_field', 'signature_field', 'admin_form', 'line_items_grid'])
+
+/** The reference answer's size budget (the tool's maxResultChars is 40,000, with room for the wrapper). */
+export const REFERENCE_BUDGET = 38_000
 
 export function nodeReferenceTool(deps: NodeReferenceDeps): AssistantToolDef {
   return {

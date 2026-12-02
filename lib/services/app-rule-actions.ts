@@ -37,6 +37,8 @@ import { conditionTerm, DataTableQueryError, isConditionGroup, type DataTableCol
 import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, rateSubject, requirePerm, ServiceError, type ServiceContext } from './context'
 import { audit } from './_shared'
+import { requireObjectAccess } from './object-access'
+import { requireOwnSourceAccess } from './object-access-forms'
 import type { PreviewOptions } from './apps'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows and responses */
@@ -138,7 +140,7 @@ async function execute(ctx: ServiceContext, loaded: Loaded, action: RuleAction, 
     case 'table_lookup': return lookupRows(ctx, action, values)
     case 'table_create': {
       requirePerm(ctx, 'data.manage_rows')
-      tableAllowed(ctx, action.table_id)
+      await tableAllowed(ctx, action.table_id, true)
       const { getDataTable, upsertRows } = await import('./data-tables')
       await getDataTable(ctx, action.table_id)
       const [created] = await upsertRows(ctx, action.table_id, [{ data: prefixed(values, 'values') }])
@@ -147,7 +149,7 @@ async function execute(ctx: ServiceContext, loaded: Loaded, action: RuleAction, 
     }
     case 'table_update': {
       requirePerm(ctx, 'data.manage_rows')
-      tableAllowed(ctx, action.table_id)
+      await tableAllowed(ctx, action.table_id, true)
       const rowId = values.row_id?.trim() ?? ''
       if (!UUID_RE.test(rowId)) throw ServiceError.validation('Update a row: the row id is missing or not an id')
       const { updateRow } = await import('./data-tables')
@@ -175,9 +177,11 @@ async function execute(ctx: ServiceContext, loaded: Loaded, action: RuleAction, 
   }
 }
 
-function tableAllowed(ctx: ServiceContext, tableId: string): void {
+async function tableAllowed(ctx: ServiceContext, tableId: string, write = false): Promise<void> {
   const allow = ctx.resourceScopes?.table_ids ?? []
   if (allow.length && !allow.includes(tableId)) throw ServiceError.forbidden('Forbidden: this credential is not allowed to access that table')
+  // Object grants: the viewer's own (View to read, Edit to write) — apps never widen table access.
+  await requireObjectAccess(ctx, 'data_table', tableId, write ? 'edit' : 'view')
 }
 
 async function callReference(ctx: ServiceContext, loaded: Loaded, action: Extract<RuleAction, { type: 'call_reference' }>, values: Record<string, string>): Promise<unknown> {
@@ -186,6 +190,8 @@ async function callReference(ctx: ServiceContext, loaded: Loaded, action: Extrac
   const { data: ref, error } = await (db as any).from('integration_references').select('id, inputs, request_config').eq('tenant_id', ctx.tenantId).eq('id', action.reference_id).maybeSingle()
   if (error) throw new ServiceError('internal', 'Could not load the API reference')
   if (!ref) throw ServiceError.notFound('The rule’s API reference no longer exists')
+  // Object grants on the reference's integration: the viewer's own (Execute).
+  await requireOwnSourceAccess(ctx, db, { source: 'reference', reference_id: action.reference_id })
   const { isWriteReference } = await import('@/lib/custom-references/types')
   if (isWriteReference(ref)) throw ServiceError.validation('This API reference writes data — app rules only call read-only references')
   const declared = new Set(((Array.isArray(ref.inputs) ? ref.inputs : []) as any[]).map((i) => String(i?.name ?? i?.key ?? '')).filter(Boolean))
@@ -230,7 +236,7 @@ export function lookupFilter(group: DataTableConditionGroup | null | undefined, 
 
 async function lookupRows(ctx: ServiceContext, action: Extract<RuleAction, { type: 'table_lookup' }>, values: Record<string, string>): Promise<unknown> {
   requirePerm(ctx, 'data.view')
-  tableAllowed(ctx, action.table_id)
+  await tableAllowed(ctx, action.table_id)
   const { getDataTable } = await import('./data-tables')
   await getDataTable(ctx, action.table_id)
   // The viewer's own client: RLS and their table scope apply.

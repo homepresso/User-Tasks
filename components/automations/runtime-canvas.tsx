@@ -1,13 +1,13 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Crosshair, Maximize2, Minimize2, X } from "lucide-react"
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow-schema"
 import { fitTriggerLane } from "@/lib/workflow-trigger-lane"
 import { getSectionNodes, resolveVisibleGraph } from "@/lib/workflow-sections"
 import { nodeBox } from "@/lib/workflow-edge-routing"
 import { unionBounds } from "@/lib/canvas-zoom"
-import { FOCUS_STEP_LABEL, formatRunDuration, joinWaitingLabel, pickFocusStep, RUN_STATUS_LABEL, RUN_STATUS_TOKENS, type EdgeRunTone, type RunNodeResult, type RunOverlay } from "@/lib/workflow-run-overlay"
+import { FOCUS_STEP_LABEL, formatRunDuration, joinWaitingLabel, pickFocusStep, RUN_STATUS_LABEL, RUN_STATUS_TOKENS, sameNodeRunOverlay, stableRecord, type EdgeRunTone, type NodeRunOverlay, type RunNodeResult, type RunOverlay } from "@/lib/workflow-run-overlay"
 import { heatColor, heatSummary, type HeatOverlay } from "@/lib/workflow-heat-overlay"
 import { EdgeRenderer } from "./edge-renderer"
 import { WorkflowNodeCard } from "./workflow-node-card"
@@ -116,6 +116,8 @@ export function RuntimeCanvas({
   const { hiddenNodeIds, resolvedEdges } = useMemo(() => resolveVisibleGraph(effectiveNodes, edges), [effectiveNodes, edges])
 
   // Tones for the routed edges (collapsed sections re-route edges to their header).
+  // Kept as the same object while no tone changed, so the edges don't re-render on every run update.
+  const tonesRef = useRef<Record<string, EdgeRunTone> | null>(null)
   const tones = useMemo(() => {
     const t: Record<string, EdgeRunTone> = { ...overlay.edges }
     for (const e of resolvedEdges) {
@@ -123,8 +125,24 @@ export function RuntimeCanvas({
       const target = overlay.nodes[e.target]
       t[e.id] = target?.status === "failed" ? "danger" : target?.status === "waiting" || target?.status === "running" ? "warning" : "success"
     }
-    return t
+    return (tonesRef.current = stableRecord(tonesRef.current, t))
   }, [overlay, resolvedEdges])
+
+  // Stable per-step callbacks for the memoised cards (latest select / nodeRef through refs).
+  const toggleRef = useRef<(id: string) => void>(() => {})
+  toggleRef.current = (id: string) => select(selectedNodeId === id ? null : id)
+  const onToggleNode = useCallback((id: string) => toggleRef.current(id), [])
+  const nodeRefRef = useRef(nodeRef)
+  nodeRefRef.current = nodeRef
+  const refCallbacks = useRef(new Map<string, (el: HTMLDivElement | null) => void>())
+  const refFor = (id: string) => {
+    let fn = refCallbacks.current.get(id)
+    if (!fn) {
+      fn = (el) => nodeRefRef.current?.(id, el)
+      refCallbacks.current.set(id, fn)
+    }
+    return fn
+  }
 
   const visibleBoxes = () => effectiveNodes.filter((n) => !hiddenNodeIds.has(n.id)).map((n) => ({ ...nodeBox(n, sizes), node: n }))
 
@@ -257,37 +275,20 @@ export function RuntimeCanvas({
             )
           })}
 
-          {effectiveNodes.filter((n) => n.type !== "section_group" && !hiddenNodeIds.has(n.id)).map((node) => {
-            const outline = outlines?.[node.id]
-            return (
-              <WorkflowNodeCard
-                key={node.id}
-                node={node}
-                run={heat ? undefined : overlay.nodes[node.id]}
-                heat={heat?.nodes[node.id]}
-                selected={selectedNodeId === node.id}
-                workflowActive={workflowActive}
-                rootRef={(el) => nodeRef?.(node.id, el)}
-                style={{
-                  position: "absolute",
-                  left: node.position.x,
-                  top: node.position.y,
-                  zIndex: selectedNodeId === node.id || overlay.nodes[node.id]?.current ? 10 : 1,
-                  cursor: "pointer",
-                  outline: outline ? `3px solid ${outline}` : undefined,
-                  // Past the status / heat ring (2px gap + 2–3px ring).
-                  outlineOffset: outline ? 6 : undefined,
-                }}
-                rootProps={{
-                  role: "button",
-                  tabIndex: 0,
-                  "aria-label": `${node.label}: ${heat?.nodes[node.id] ? heatSummary(heat.nodes[node.id], formatRunDuration) : (overlay.nodes[node.id]?.joinWaiting ? joinWaitingLabel(overlay.nodes[node.id]!.joinWaiting!) : RUN_STATUS_LABEL[overlay.nodes[node.id]?.status ?? "not_run"])}. Show step details`,
-                  onClick: (e) => { e.stopPropagation(); select(selectedNodeId === node.id ? null : node.id) },
-                  onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(selectedNodeId === node.id ? null : node.id) } },
-                }}
-              />
-            )
-          })}
+          {effectiveNodes.filter((n) => n.type !== "section_group" && !hiddenNodeIds.has(n.id)).map((node) => (
+            <RuntimeNodeCard
+              key={node.id}
+              node={node}
+              run={heat ? undefined : overlay.nodes[node.id]}
+              heat={heat?.nodes[node.id]}
+              selected={selectedNodeId === node.id}
+              workflowActive={workflowActive}
+              outline={outlines?.[node.id]}
+              ariaLabel={`${node.label}: ${heat?.nodes[node.id] ? heatSummary(heat.nodes[node.id], formatRunDuration) : (overlay.nodes[node.id]?.joinWaiting ? joinWaitingLabel(overlay.nodes[node.id]!.joinWaiting!) : RUN_STATUS_LABEL[overlay.nodes[node.id]?.status ?? "not_run"])}. Show step details`}
+              onToggle={onToggleNode}
+              setRef={refFor(node.id)}
+            />
+          ))}
 
           {nodeAdornments && effectiveNodes.filter((n) => n.type !== "section_group" && !hiddenNodeIds.has(n.id) && nodeAdornments[n.id]).map((node) => (
             <div
@@ -345,6 +346,52 @@ export function RuntimeCanvas({
 }
 
 /** Resolve a log line's step: its node id, else a unique label match. */
+/**
+ * One step card of the runtime canvas, memoised: a run update (a test run
+ * flushes several times a second) re-renders only the cards whose overlay,
+ * selection or outline changed — not all 300+ of a big workflow.
+ */
+const RuntimeNodeCard = memo(function RuntimeNodeCard({ node, run, heat, selected, workflowActive, outline, ariaLabel, onToggle, setRef }: {
+  node: WorkflowNode
+  run: NodeRunOverlay | undefined
+  heat: HeatOverlay["nodes"][string] | undefined
+  selected: boolean
+  workflowActive: boolean
+  outline: string | undefined
+  ariaLabel: string
+  onToggle: (id: string) => void
+  setRef: (el: HTMLDivElement | null) => void
+}) {
+  return (
+    <WorkflowNodeCard
+      node={node}
+      run={run}
+      heat={heat}
+      selected={selected}
+      workflowActive={workflowActive}
+      rootRef={setRef}
+      style={{
+        position: "absolute",
+        left: node.position.x,
+        top: node.position.y,
+        zIndex: selected || run?.current ? 10 : 1,
+        cursor: "pointer",
+        outline: outline ? `3px solid ${outline}` : undefined,
+        // Past the status / heat ring (2px gap + 2–3px ring).
+        outlineOffset: outline ? 6 : undefined,
+      }}
+      rootProps={{
+        role: "button",
+        tabIndex: 0,
+        "aria-label": ariaLabel,
+        onClick: (e) => { e.stopPropagation(); onToggle(node.id) },
+        onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onToggle(node.id) } },
+      }}
+    />
+  )
+}, (a, b) => a.node === b.node && a.selected === b.selected && a.workflowActive === b.workflowActive && a.outline === b.outline
+  && a.ariaLabel === b.ariaLabel && a.heat === b.heat && a.onToggle === b.onToggle && a.setRef === b.setRef && sameNodeRunOverlay(a.run, b.run))
+
 export function logStepId(log: { node_id?: string | null; node_label?: string | null }, nodes: Array<{ id: string; label?: string }>): string | null {
   if (log.node_id && nodes.some((n) => n.id === log.node_id)) return log.node_id
   if (!log.node_label) return null

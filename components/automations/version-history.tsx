@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Tooltip } from '@/components/ui/tooltip'
 import { serverRead } from '@/lib/server-read'
 import { revertToVersion } from '@/app/actions/automations'
+import { toastError } from '@/lib/toast'
 import { formatAbsolute, formatRelative } from '@/lib/format/date'
 import { plural } from '@/lib/format/plural'
 
@@ -57,8 +58,12 @@ export function VersionHistory({ workflowId, open, onClose }: VersionHistoryProp
   async function handleRevert(versionId: string) {
     if (!(await confirm({ title: 'Revert the draft to this version?', description: 'Your current draft will be overwritten.', confirmLabel: 'Revert draft', destructive: true }))) return
     setReverting(versionId)
-    await revertToVersion(workflowId, versionId)
+    const result = await revertToVersion(workflowId, versionId)
     setReverting(null)
+    if (result && 'error' in result) {
+      toastError('Could not revert the draft', result.error)
+      return
+    }
     onClose()
     // Reload so the designer starts from the reverted draft with a fresh undo history.
     window.location.reload()

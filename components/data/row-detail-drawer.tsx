@@ -29,6 +29,8 @@ import { columnKey, normalizeRowData } from '@/lib/data-table-cells'
 import { useLookupOptions } from './use-lookup-options'
 import { RetentionPolicyAssignment } from '@/components/governance/retention-policy-assignment'
 import { getRetentionStatus } from '@/lib/retention-policies'
+import { dateTimeFromInput, dateTimeInputText } from '@/lib/forms/date-input'
+import { ListTextInput } from './list-text-input'
 
 interface RowDetail {
   id: string
@@ -357,6 +359,10 @@ export function RowFieldEditor({
         />
       ) : column.type === 'lookup' ? (
         <LookupFieldEditor column={column} value={value} onChange={onChange} />
+      ) : column.type === 'datetime' ? (
+        <Input type="datetime-local" value={dateTimeInputText(value)} onChange={(e) => onChange(dateTimeFromInput(e.target.value))} placeholder="—" />
+      ) : column.type === 'multiselect' ? (
+        <ListTextInput value={value} onChange={onChange} placeholder="Values, separated by commas" />
       ) : (
         <Input
           type={column.type === 'number' ? 'number' : column.type === 'date' ? 'date' : 'text'}

@@ -35,7 +35,7 @@ export const stabilityAiConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'account_balance', name: 'Account Balance', description: 'Remaining credits on the account', method: 'GET',
+      key: 'account_balance', risk: 'read', name: 'Account Balance', description: 'Remaining credits on the account', method: 'GET',
       pathTemplate: '/v1/user/balance', inputs: [], outputs: [{ name: 'credits', type: 'number' }],
     },
   ],

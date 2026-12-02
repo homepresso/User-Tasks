@@ -39,6 +39,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
   return [
     {
       key: 'send_documents',
+      risk: 'write',
       name: 'Send Documents for Signature',
       description: `Send one or more files (workflow attachments, generated documents, URLs) for signature as a new ${noun}`,
       method: 'POST',
@@ -52,6 +53,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
     },
     {
       key: 'send_template',
+      risk: 'write',
       name: 'Send from Template',
       description: `Send a ${noun} from a ${info.label} template: recipients map to template roles, prefill sets template fields`,
       method: 'POST',
@@ -65,6 +67,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
     },
     {
       key: 'get_status',
+      risk: 'read',
       name: 'Get Envelope Status',
       description: `Status of a ${noun} and of each recipient (normalized: sent, delivered, completed, declined, voided, expired)`,
       method: 'GET',
@@ -74,6 +77,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
     },
     {
       key: 'download_signed',
+      risk: 'read',
       name: 'Download Signed Document',
       description: 'Download the signed (combined) PDF and/or the certificate / audit trail as workflow files',
       method: 'GET',
@@ -87,6 +91,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
     },
     {
       key: 'cancel_envelope',
+      risk: 'destructive',
       name: 'Void / Cancel Envelope',
       description: `Void (cancel) a ${noun} that is still out for signature`,
       method: 'POST',
@@ -96,6 +101,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
     },
     {
       key: 'signing_url',
+      risk: 'write',
       name: 'Get Embedded Signing URL',
       description: 'A signing link for one recipient (send with Embedded signing on), for a "Sign now" link in a task or form',
       method: 'POST',
@@ -110,6 +116,7 @@ export function esignReferenceTemplates(provider: EsignProviderId): ReferenceTem
     },
     {
       key: 'search_templates',
+      risk: 'read',
       name: 'List Templates',
       description: `${info.label} templates (search, paging) with their role names`,
       method: 'GET',

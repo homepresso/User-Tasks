@@ -162,7 +162,7 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
       lte(col: string, val: unknown) { filters.push((r) => (r[col] as any) <= (val as any)); return api },
       gt(col: string, val: unknown) { filters.push((r) => (r[col] as any) > (val as any)); return api },
       gte(col: string, val: unknown) { filters.push((r) => (r[col] as any) >= (val as any)); return api },
-      in(col: string, vals: unknown[]) { filters.push((r) => vals.includes(r[col])); return api },
+      in(col: string, vals: unknown[]) { filters.push((r) => vals.includes(columnValue(r, col))); return api },
       is(col: string, val: unknown) { filters.push((r) => (r[col] ?? null) === val); return api },
       ilike(col: string, pattern: string) {
         const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.')}$`, 'i')

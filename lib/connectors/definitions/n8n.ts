@@ -39,6 +39,7 @@ export const n8nConnector: ConnectorDefinition = {
     // ─── Workflows ───
     {
       key: 'list_workflows',
+      risk: 'read',
       name: 'List Workflows',
       description: 'List all workflows with their status',
       method: 'GET',
@@ -52,6 +53,7 @@ export const n8nConnector: ConnectorDefinition = {
     },
     {
       key: 'get_workflow',
+      risk: 'read',
       name: 'Get Workflow',
       description: 'Get a workflow by ID with full node/connection details',
       method: 'GET',
@@ -63,6 +65,7 @@ export const n8nConnector: ConnectorDefinition = {
     },
     {
       key: 'activate_workflow',
+      risk: 'write',
       name: 'Activate Workflow',
       description: 'Activate (publish) a workflow so it responds to triggers',
       method: 'POST',
@@ -74,6 +77,7 @@ export const n8nConnector: ConnectorDefinition = {
     },
     {
       key: 'deactivate_workflow',
+      risk: 'write',
       name: 'Deactivate Workflow',
       description: 'Deactivate a workflow',
       method: 'POST',
@@ -86,6 +90,7 @@ export const n8nConnector: ConnectorDefinition = {
     // ─── Executions ───
     {
       key: 'get_execution',
+      risk: 'read',
       name: 'Get Execution',
       description: 'Get details and result of a workflow execution',
       method: 'GET',
@@ -98,6 +103,7 @@ export const n8nConnector: ConnectorDefinition = {
     },
     {
       key: 'list_executions',
+      risk: 'read',
       name: 'List Executions',
       description: 'List workflow executions with filtering',
       method: 'GET',
@@ -112,6 +118,7 @@ export const n8nConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_execution',
+      risk: 'destructive',
       name: 'Delete Execution',
       description: 'Delete an execution record',
       method: 'DELETE',
@@ -123,6 +130,7 @@ export const n8nConnector: ConnectorDefinition = {
     },
     {
       key: 'retry_execution',
+      risk: 'write',
       name: 'Retry Execution',
       description: 'Retry a failed execution',
       method: 'POST',
@@ -138,6 +146,7 @@ export const n8nConnector: ConnectorDefinition = {
     // ─── Credentials ───
     {
       key: 'list_credentials',
+      risk: 'read',
       name: 'List Credentials',
       description: 'List stored credentials in n8n (metadata only, no secrets)',
       method: 'GET',

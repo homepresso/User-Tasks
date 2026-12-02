@@ -144,9 +144,12 @@ describe('build_plan for whole solutions', () => {
     expect(problems('requests_report')).toMatch(/chart/)
     expect(problems('start_form')).toMatch(/the List "line_items" has no column "sku"/)
     expect(problems('start_form')).toMatch(/"\{\{nope\}\}" is not a field of this form/)
-    // A List nothing fills in: flagged before the card.
+    // The Add button without its rule: wired (the List entry pattern), as forms_create does for agents — no problem left.
     const noRule = normalizePlan(purchaseRequestPlan().items.map((it: any) => (it.key === 'start_form' ? { ...it, args: { ...it.args, layout: { rules: [] } } } : it)))
-    expect(itemProblems(noRule.find((i) => i.key === 'start_form')!, noRule).join(' | ')).toMatch(/nothing adds rows to this List/)
+    expect(itemProblems(noRule.find((i) => i.key === 'start_form')!, noRule)).toEqual([])
+    // A List nothing fills in (no button either): flagged before the card.
+    const noButton = normalizePlan(purchaseRequestPlan().items.map((it: any) => (it.key === 'start_form' ? { ...it, args: { ...it.args, fields: it.args.fields.filter((f: any) => f.type !== 'button'), layout: { rules: [] } } } : it)))
+    expect(itemProblems(noButton.find((i) => i.key === 'start_form')!, noButton).join(' | ')).toMatch(/nothing adds rows to this List/)
   })
 
   it('a bad item comes back to the model before any card (schema check through the real tool catalog)', async () => {
@@ -280,7 +283,7 @@ describe('end to end: the purchase-request solution (mocked model)', () => {
     expect(card.preview.rows.find((row: string[]) => row[3] === 'Manage categories')[2]).toBe('Form · admin form')
     expect(card.lines.join(' ')).toMatch(/Packaged as: Purchase requests 1\.0\.0/)
     expect(card.lines.join(' ')).toMatch(/redirect allowed/)
-    expect(calls.filter((c) => !c.tool.startsWith('packages_'))).toEqual([]) // nothing built before Build all
+    expect(calls.filter((c) => !c.tool.startsWith('packages_') && c.tool !== 'workflows_validate')).toEqual([]) // nothing built before Build all (workflows_validate: the check before the card)
 
     const out: any = (await tool(tools, 'build_plan').run(plan, env())).result
     expect(out.status).toBe('completed')

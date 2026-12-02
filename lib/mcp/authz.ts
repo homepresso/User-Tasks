@@ -455,6 +455,7 @@ export const READ_TOOL_PERMISSIONS: Record<string, Permission> = {
   forms_versions: 'forms.view',
   forms_version_get: 'forms.view',
   forms_usages: 'forms.view',
+  data_tables_usages: 'data.view',
   forms_governance_get: 'forms.view',
   forms_anonymous_get: 'forms.view',
   forms_links: 'forms.view',

@@ -18,6 +18,7 @@ import { ATTACHMENT_ACCEPT, formatBytes } from '@/lib/assistants/attachments-cor
 import { choiceStatus, type ChatItem } from '@/lib/assistants/history'
 import { ChatMarkdown } from './chat-markdown'
 import { ChoiceCard } from './choice-card'
+import { BuildReportCard } from './build-report-card'
 import { DictationButton, DictationStatus, isDictationShortcut, useDictation } from './dictation-button'
 import { composeDictation } from '@/lib/assistants/dictation'
 import {
@@ -377,6 +378,7 @@ function Item({ item, busy, dirty, latest = false }: { item: ChatItem; busy: boo
         </div>
       )
     case 'info': return <InfoCardView item={item} />
+    case 'build_report': return <BuildReportCard item={item} />
     case 'choice': return null // rendered by ChoiceCard (needs the list for its status)
     case 'confirm': return <ConfirmCardView item={item} busy={busy} dirty={dirty} />
     case 'changed':
@@ -506,6 +508,20 @@ function ConfirmCardView({ item, busy, dirty }: { item: Extract<ChatItem, { kind
           {card.preview.total > card.preview.rows.length && <p className="mt-1 text-2xs text-fg-muted">…and {card.preview.total - card.preview.rows.length} more ({card.preview.total} in total)</p>}
         </div>
       )}
+      {(card.text_diffs ?? []).map((d, i) => (
+        <div key={i} className="border-t border-border px-3 py-2" data-testid="agent-confirm-diff">
+          <p className="mb-1 text-2xs font-medium">{d.label} <span className="font-normal text-fg-muted">(+{d.added} −{d.removed})</span></p>
+          <pre className="max-h-72 overflow-auto rounded border border-border bg-subtle p-1.5 font-mono text-2xs leading-snug whitespace-pre-wrap break-all">
+            {d.lines.map((l, j) => (
+              <div key={j} className={cn(l.op === 'add' && 'bg-success-wash text-success', l.op === 'del' && 'bg-danger-wash text-danger line-through')}>
+                <span aria-hidden="true" className="select-none">{l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  '}</span>
+                <span className="sr-only">{l.op === 'add' ? 'Added: ' : l.op === 'del' ? 'Removed: ' : ''}</span>{l.text}
+              </div>
+            ))}
+          </pre>
+          {d.omitted ? <p className="mt-1 text-2xs text-fg-muted">…and {d.omitted} more diff lines not shown</p> : null}
+        </div>
+      ))}
       {card.warnings.length > 0 && (
         <ul className="space-y-0.5 border-t border-border px-3 py-2 text-2xs">
           {card.warnings.map((w, i) => <li key={i} className="flex items-start gap-1.5"><AlertTriangle className={cn('mt-px size-3 shrink-0', card.danger ? 'text-danger' : 'text-fg')} aria-hidden="true" />{w}</li>)}

@@ -56,6 +56,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Employees ───
     {
       key: 'get_employee',
+      risk: 'read',
       name: 'Get Employee',
       description: 'Retrieve a single employee record by employee ID or company/employee number',
       method: 'GET',
@@ -72,6 +73,7 @@ export const ukgProConnector: ConnectorDefinition = {
     },
     {
       key: 'employee_changes',
+      risk: 'read',
       name: 'Get Employee Changes',
       description: 'Retrieve employee records that have changed since a given date (delta sync)',
       method: 'GET',
@@ -89,6 +91,7 @@ export const ukgProConnector: ConnectorDefinition = {
     },
     {
       key: 'search_employees',
+      risk: 'read',
       name: 'Search Employees',
       description: 'Search for employees by name, email, department, or other criteria',
       method: 'GET',
@@ -104,6 +107,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Employment Details ───
     {
       key: 'employment_details',
+      risk: 'read',
       name: 'Get Employment Details',
       description: 'Retrieve job, position, department, and supervisor info for an employee',
       method: 'GET',
@@ -122,6 +126,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Compensation ───
     {
       key: 'compensation_details',
+      risk: 'read',
       name: 'Get Compensation Details',
       description: 'Retrieve pay rate, salary, and compensation data for an employee',
       method: 'GET',
@@ -139,6 +144,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Benefits ───
     {
       key: 'benefit_details',
+      risk: 'read',
       name: 'Get Benefit Details',
       description: 'Retrieve benefit elections and plan information for an employee',
       method: 'GET',
@@ -153,6 +159,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Org Structure ───
     {
       key: 'org_levels',
+      risk: 'read',
       name: 'Get Org Levels',
       description: 'Retrieve organizational hierarchy and level codes',
       method: 'GET',
@@ -165,6 +172,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Pay Statements ───
     {
       key: 'pay_statements',
+      risk: 'read',
       name: 'Get Pay Statements',
       description: 'Retrieve pay statement / pay stub data for an employee',
       method: 'GET',
@@ -183,6 +191,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Time Management ───
     {
       key: 'timesheets',
+      risk: 'read',
       name: 'Get Timesheets',
       description: 'Retrieve timesheet data for employees within a date range',
       method: 'GET',
@@ -201,6 +210,7 @@ export const ukgProConnector: ConnectorDefinition = {
     },
     {
       key: 'time_off_requests',
+      risk: 'read',
       name: 'Get Time Off Requests',
       description: 'Retrieve time-off / leave requests for employees',
       method: 'GET',
@@ -219,6 +229,7 @@ export const ukgProConnector: ConnectorDefinition = {
     // ─── Raw Request ───
     {
       key: 'raw_request',
+      risk: 'destructive',
       name: 'Raw API Request',
       description: 'Send a custom request to any UKG Pro REST endpoint (path relative to the service host)',
       method: '{{method}}',

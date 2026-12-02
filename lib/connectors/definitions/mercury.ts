@@ -37,6 +37,7 @@ export const mercuryConnector: ConnectorDefinition = {
     // ─── Accounts ───
     {
       key: 'list_accounts',
+      risk: 'read',
       name: 'List Accounts',
       description: 'Retrieve information about all your bank accounts',
       method: 'GET',
@@ -52,6 +53,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'get_account',
+      risk: 'read',
       name: 'Get Account',
       description: 'Retrieve information about a specific account',
       method: 'GET',
@@ -66,6 +68,7 @@ export const mercuryConnector: ConnectorDefinition = {
     // ─── Cards ───
     {
       key: 'get_account_cards',
+      risk: 'read',
       name: 'Get Account Cards',
       description: 'Retrieve information about the cards associated with an account (numbers/CVVs are never returned)',
       method: 'GET',
@@ -82,6 +85,7 @@ export const mercuryConnector: ConnectorDefinition = {
     // ─── Transactions ───
     {
       key: 'list_transactions',
+      risk: 'read',
       name: 'List Transactions',
       description: 'Retrieve transactions for an account (filter by status, date range, or search)',
       method: 'GET',
@@ -106,6 +110,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'get_transaction',
+      risk: 'read',
       name: 'Get Transaction',
       description: 'Retrieve a specific transaction on an account',
       method: 'GET',
@@ -122,6 +127,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'create_transaction',
+      risk: 'destructive',
       name: 'Send Money (Create Transaction)',
       description: 'Send money to a saved recipient — requires a Custom token with Send Money scope',
       method: 'POST',
@@ -144,6 +150,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'request_send_money',
+      risk: 'write',
       name: 'Request Send Money (with approval)',
       description: 'Create a transaction that requires approval in the Mercury web app (Read & Write token)',
       method: 'POST',
@@ -164,6 +171,7 @@ export const mercuryConnector: ConnectorDefinition = {
     // ─── Statements ───
     {
       key: 'get_statements',
+      risk: 'read',
       name: 'Get Statements',
       description: "Retrieve an account's statement information",
       method: 'GET',
@@ -183,6 +191,7 @@ export const mercuryConnector: ConnectorDefinition = {
     // ─── Recipients ───
     {
       key: 'list_recipients',
+      risk: 'read',
       name: 'List Recipients',
       description: 'Retrieve information about all recipients',
       method: 'GET',
@@ -197,6 +206,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'get_recipient',
+      risk: 'read',
       name: 'Get Recipient',
       description: 'Retrieve information about a specific recipient',
       method: 'GET',
@@ -209,6 +219,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'add_recipient',
+      risk: 'write',
       name: 'Add Recipient (ACH)',
       description: 'Create a new recipient with US electronic (ACH) routing details',
       method: 'POST',
@@ -226,6 +237,7 @@ export const mercuryConnector: ConnectorDefinition = {
     },
     {
       key: 'update_recipient',
+      risk: 'write',
       name: 'Update Recipient',
       description: "Update a recipient's name and/or emails",
       method: 'POST',
@@ -242,6 +254,7 @@ export const mercuryConnector: ConnectorDefinition = {
     // ─── Treasury ───
     {
       key: 'get_treasury',
+      risk: 'read',
       name: 'Get Treasury',
       description: 'Retrieve information about your Mercury Treasury account',
       method: 'GET',

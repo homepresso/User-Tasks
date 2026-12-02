@@ -50,6 +50,7 @@ export const onedriveConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'list_files',
+      risk: 'read',
       name: 'List Files & Folders (by path)',
       description: 'List items in a OneDrive folder given its path. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -65,6 +66,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'list_folder',
+      risk: 'read',
       name: 'List Folder (by ID)',
       description: 'List items in a folder given its item ID (root for the top of the drive). Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -79,6 +81,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'get_item',
+      risk: 'read',
       name: 'Get File Metadata',
       description: 'Get metadata for a file or folder by ID',
       method: 'GET',
@@ -91,6 +94,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'download_file',
+      risk: 'read',
       name: 'Download File',
       description: 'Download file content (stored as a workflow file; text and JSON files are returned inline)',
       method: 'GET',
@@ -103,6 +107,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file',
+      risk: 'write',
       name: 'Upload File',
       description: 'Upload (create or replace) a file at a path, up to 50 MB through this connector (Graph simple upload allows 250 MB)',
       method: 'PUT',
@@ -120,6 +125,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'create_upload_session',
+      risk: 'write',
       name: 'Create Upload Session',
       description: 'Create an upload session for a large file and return its uploadUrl. Uploading the byte ranges to that URL is not supported by this connector; use Upload File for files up to 50 MB.',
       method: 'POST',
@@ -135,6 +141,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_item',
+      risk: 'destructive',
       name: 'Delete File/Folder',
       description: 'Delete a file or folder (moves to recycle bin)',
       method: 'DELETE',
@@ -147,6 +154,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'move_item',
+      risk: 'write',
       name: 'Move',
       description: 'Move a file or folder to another folder (optionally renaming it)',
       method: 'PATCH',
@@ -163,6 +171,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'rename_item',
+      risk: 'write',
       name: 'Rename',
       description: 'Rename a file or folder in place',
       method: 'PATCH',
@@ -178,6 +187,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'copy_item',
+      risk: 'write',
       name: 'Copy File',
       description: 'Copy a file to another folder. Graph copies asynchronously and answers 202 Accepted; the new item appears when the copy finishes.',
       method: 'POST',
@@ -194,6 +204,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'create_folder',
+      risk: 'write',
       name: 'Create Folder',
       description: 'Create a new folder inside a parent folder (by ID; root for the top of the drive)',
       method: 'POST',
@@ -210,6 +221,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'search',
+      risk: 'read',
       name: 'Search Files',
       description: 'Search for files and folders in the user\'s OneDrive. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -224,6 +236,7 @@ export const onedriveConnector: ConnectorDefinition = {
     },
     {
       key: 'share_link',
+      risk: 'destructive',
       name: 'Create Sharing Link',
       description: 'Create a sharing link for a file or folder',
       method: 'POST',

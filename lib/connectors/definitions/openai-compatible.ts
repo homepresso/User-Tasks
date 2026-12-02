@@ -70,7 +70,7 @@ export const openaiCompatibleConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'chat_completion', name: 'Chat Completion', description: 'Generate a chat completion', method: 'POST', pathTemplate: '/chat/completions',
+      key: 'chat_completion', risk: 'read', name: 'Chat Completion', description: 'Generate a chat completion', method: 'POST', pathTemplate: '/chat/completions',
       headers: { 'Content-Type': 'application/json' },
       bodyTemplate: '{"model":"{{model}}","messages":[{"role":"system","content":"{{system_prompt}}"},{"role":"user","content":"{{user_message}}"}],"max_tokens":{{max_tokens}},"temperature":{{temperature}},"stream":false}',
       inputs: [
@@ -83,7 +83,7 @@ export const openaiCompatibleConnector: ConnectorDefinition = {
       outputs: [{ name: 'choices.0.message.content', type: 'string' }, { name: 'usage', type: 'object' }],
     },
     {
-      key: 'list_models', name: 'List Models', description: 'The models the server serves', method: 'GET', pathTemplate: '/models',
+      key: 'list_models', risk: 'read', name: 'List Models', description: 'The models the server serves', method: 'GET', pathTemplate: '/models',
       inputs: [],
       outputs: [{ name: 'data', type: 'array' }],
     },

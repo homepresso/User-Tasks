@@ -44,6 +44,7 @@ import { collectionAt } from '@/lib/response-collections'
 import { normalizeTaskFields, type TaskFieldDef } from '@/lib/task-field-schema'
 import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, hasPerm, isAnonymous, rateSubject, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, RESTRICTED_SOURCE_MESSAGE, taskVouchers, type SourceGate } from './object-access-forms'
 import { serviceRoleClient } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and table rows are free-form JSON */
@@ -211,7 +212,26 @@ export async function readClient(ctx: ServiceContext, config: DataTableFieldConf
   requirePerm(ctx, 'data.view')
   const allow = ctx.resourceScopes?.table_ids ?? []
   if (config.table_id && allow.length && !allow.includes(config.table_id)) throw ServiceError.forbidden('Forbidden: this credential is not allowed to access that table')
+  // The reader's own access: object grants on the table too (lib/services/object-access-forms.ts).
+  await requireOwnSourceAccess(ctx, getDb(ctx), { source: 'table', table_id: config.table_id })
   return getDb(ctx)
+}
+
+/**
+ * Object grants on a source the FORM authorises (open access, anonymous
+ * read, an API reference): the person, else who vouches for the form — the
+ * workflow's publisher for a task's form, the author for a reusable form. A
+ * designer preview needs the designer's own grant. The data.view path is
+ * checked in readClient.
+ */
+export async function requireFormSourceAccess(ctx: ServiceContext, db: AnySupabaseClient, config: Pick<DataTableFieldConfig, 'source' | 'table_id' | 'reference_id' | 'open_access' | 'anonymous_read'>, target: DataTableTarget, preview: boolean): Promise<void> {
+  const src = { source: config.source === 'reference' ? 'reference' : 'table', table_id: config.table_id, reference_id: config.reference_id }
+  if (preview) return requireOwnSourceAccess(ctx, db, src)
+  const delegated = config.source === 'reference' || config.open_access === true || (isAnonymous(ctx) && config.anonymous_read === true)
+  if (!delegated) return
+  const vouchers = () => 'task_id' in target ? taskVouchers(db, ctx.tenantId, { id: target.task_id })
+    : 'form_id' in target ? formAuthors(db, ctx.tenantId, target.form_id) : Promise.resolve([] as string[])
+  return requireDelegatedSourceAccess(ctx, db, src, vouchers)
 }
 
 /* ── Data tables ─────────────────────────────────────────────────────── */
@@ -352,6 +372,7 @@ export async function queryDataTable(ctx: ServiceContext, target: DataTableTarge
   // {{param.x}} / {{var.x}}: re-validated against the saved declarations (a task's parameters from the task).
   if (!resolved.preview) Object.assign(values, contextEntries(config, resolved.layout, { values: submitted, params: input.params, variables: input.variables }, resolved.storedParams, resolved.fields))
   const sys = await serviceRoleClient(ctx)
+  await requireFormSourceAccess(ctx, sys, config, target, resolved.preview)
   const scope: DataTableScope = { values, user: await userScope(sys, ctx.actorId), now: dataTableDeps.now(), task: resolved.task }
   try {
     if (config.source === 'reference') {
@@ -406,7 +427,7 @@ export async function resolveDataTableValues(
   tenantId: string,
   fields: TaskFieldDef[],
   values: Record<string, unknown>,
-  options: { keys?: string[]; strict: boolean; actorId?: string | null } = { strict: true },
+  options: { keys?: string[]; strict: boolean; actorId?: string | null; mayUse?: SourceGate } = { strict: true },
 ): Promise<{ errors: Record<string, string>; values: Record<string, unknown> }> {
   const errors: Record<string, string> = {}
   const out: Record<string, unknown> = {}
@@ -416,6 +437,11 @@ export async function resolveDataTableValues(
     const config = field.data_table!
     if (!Object.prototype.hasOwnProperty.call(values, field.key)) continue
     try {
+      // A submission's confirmation (lib/forms/task-values): object grants on the source, under the
+      // same delegated rule as the read that offered the rows (lib/services/object-access-forms).
+      if (options.mayUse && !(await options.mayUse({ source: config.source === 'reference' ? 'reference' : 'table', table_id: config.table_id, reference_id: config.reference_id }))) {
+        throw ServiceError.forbidden(RESTRICTED_SOURCE_MESSAGE)
+      }
       if (config.mode === 'select') {
         const { rows, errors: problems } = validateSelection(config, values[field.key])
         if (problems.length) { errors[field.key] = `${field.label}: ${problems[0]}`; continue }
@@ -464,6 +490,7 @@ export async function serverLabelRows(
   tableKeys: string[],
   values: Record<string, unknown>,
   actorId: string | null,
+  mayUse: SourceGate,
 ): Promise<{ rows: Record<string, Array<Record<string, unknown>>>; errors: Record<string, string> }> {
   const rows: Record<string, Array<Record<string, unknown>>> = {}
   const errors: Record<string, string> = {}
@@ -475,6 +502,7 @@ export async function serverLabelRows(
     if (!field?.data_table) continue
     const config = field.data_table
     try {
+      if (!(await mayUse({ source: config.source === 'reference' ? 'reference' : 'table', table_id: config.table_id, reference_id: config.reference_id }))) throw ServiceError.forbidden(RESTRICTED_SOURCE_MESSAGE)
       const result = config.source === 'reference'
         ? await runReferenceQuery(sys, tenantId, config, { page: 1 }, scope, 'form')
         : await runTableQuery(!ctx || config.open_access ? sys : await readClient(ctx, config, false), tenantId, config, { page: 1 }, scope)

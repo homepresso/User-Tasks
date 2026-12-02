@@ -11,12 +11,13 @@ export async function GET(request: NextRequest) {
   const refId = request.nextUrl.searchParams.get('id')
   if (!refId) return NextResponse.json({ error: 'id required' }, { status: 400 })
 
-  if (!(await getUserPermissions()).has('integrations.view')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const perms = await getUserPermissions()
+  if (!perms.has('integrations.view')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   // Get user's tenant
   const tenantId = await getCurrentTenantId(supabase, sessionUser.id)
   try {
-    await getOwnedReference(supabase, tenantId, refId, 'id')
+    await getOwnedReference(supabase, tenantId, refId, 'id', { userId: sessionUser.id, permissions: perms, capability: 'view' })
   } catch {
     return NextResponse.json({ error: 'Reference not found' }, { status: 404 })
   }

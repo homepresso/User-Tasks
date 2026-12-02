@@ -20,7 +20,7 @@ The series colours come from your workspace theme: its brand colour, chart colou
 
 ## API, MCP and CLI
 
-- REST: `GET /api/v1/home/stats?period=7d|30d|90d&timezone=Pacific/Auckland`.
+- REST: `GET /api/v1/home/stats?period=7d|30d|90d&timezone=America/New_York`.
 - MCP: `home_stats`.
 - CLI: `usertasks home stats --period 30d`.
 

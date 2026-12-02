@@ -14,6 +14,11 @@
  *    form_submissions RLS policy).
  *  - data tables: lib/services/data-tables.ts (data.view, the table's own checks).
  *  - every query is pinned to ctx.tenantId.
+ *  - object grants (lib/services/object-access): a widget bound to a
+ *    restricted table or report the viewer has no grant on is hidden from
+ *    the presented page (lib/apps/governance.ts grantDenied) and refused
+ *    on read too (builder previews, tabs): tables by the data-tables
+ *    service, reports / agents by requireWidgetObjects.
  *
  * The widget config comes from the stored page (never the browser), except
  * for an app's editors previewing unsaved changes in the builder; either way
@@ -30,6 +35,7 @@ import { isDataWidget, previousRange, resolveBindings, resolveDateRange, rowDate
 import { OPEN_TASK_STATUSES } from '@/lib/home/progress'
 import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError } from './_shared'
+import { canAccessObject } from './object-access'
 import { getAppAccess, getPresentedPage, getViewerAppRole, type PreviewOptions } from './apps'
 import { MORE_TYPES, actionBadges, moreWidgetData, type MoreWidgetData, type WidgetExtra, type WidgetParams } from './app-widgets-more'
 import { myTeams, shapeTasks, TASK_COLUMNS, type HomeTask } from './home'
@@ -121,8 +127,25 @@ export async function getWidgetData(ctx: ServiceContext, input: WidgetDataReques
   return widgetData(wctx, widget.type, config, { params: input.params ?? {}, filters: input.filters ?? {}, role, widgetKey: `${input.app}:${input.page}:${input.widget_id}`, preview: !!input.preview })
 }
 
+/**
+ * Object grants on what a widget config binds (report_id, agent_id): not
+ * found when the viewer may not see a restricted one. Data tables are
+ * checked by the data-tables service every table read goes through;
+ * references where they run (app-card-sources, rule actions).
+ */
+export async function requireWidgetObjects(ctx: ServiceContext, config: unknown): Promise<void> {
+  const c = (config ?? {}) as Record<string, unknown>
+  const report = asId(c.report_id), agent = asId(c.agent_id)
+  const hidden = 'This widget’s data isn’t available to you'
+  const check = async (type: 'report' | 'agent', id: string | null) => {
+    if (id && !(await canAccessObject(ctx, type, id, 'view'))) throw ServiceError.notFound(hidden)
+  }
+  await Promise.all([check('report', report), check('agent', agent)])
+}
+
 /** Data for a resolved widget config (exported for tests). */
 export async function widgetData(ctx: ServiceContext, type: WidgetType, config: WidgetConfig, extra: WidgetExtra = { params: {}, filters: {}, role: 'viewer', widgetKey: '', preview: false }): Promise<WidgetData> {
+  await requireWidgetObjects(ctx, config)
   if (MORE_TYPES.has(type)) return moreWidgetData(ctx, type, config, extra)
   switch (type) {
     case 'task_list': return taskList(ctx, config as WidgetConfig<'task_list'>)

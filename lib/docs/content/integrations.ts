@@ -378,6 +378,8 @@ Each object card has:
 - **More → Generate references**: add callable references for the object (see below). Running it again refreshes them in place instead of adding copies.
 - **More → Delete**: removes the object, its sources, its own reference and the references generated from it. Anything that calls those references stops working.
 
+::image integrations-object-test | Test on the Vendors with invoices object: 9 rows from the Vendors table (8 rows) left-joined with Vendor invoices (8 rows), shown as a table with the vendor name, category, risk, country and IBAN | Test on an object: each source's rows and time, then the joined rows.
+
 Creating, editing and testing need **Edit integrations** (testing also works with **Test integrations**); generating references needs **Manage references**; deleting needs **Delete integrations**. Every create, edit, delete and generate is written to the audit log.
 
 ## Results

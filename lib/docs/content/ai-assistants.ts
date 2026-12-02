@@ -412,9 +412,9 @@ Background work runs as you, with your permissions and the same limits as any ot
 
 ## When something goes wrong
 
-**You always see that something is happening.** As soon as you send a message, the Agent's bubble says *Working on it…*, then what it is doing: *Thinking…*, the step it is on (for example *Reading the form…* or *Drafting your app…*), then the answer as it is written. If nothing new happens for 8 seconds it says *Still working…*, and after 25 seconds *This is taking longer than usual…*. **Stop** ends the request at any time.
+**You always see that something is happening.** As soon as you send a message, the Agent's bubble says *Working on it…*, then what it is doing: *Thinking…*, the step it is on (for example *Reading the form…* or *Drafting your app…*), then the answer as it is written. If nothing new happens for 8 seconds it says *Still working…*, and after 25 seconds *Building…*. **Stop** ends the request at any time.
 
-**Busy providers are retried for you.** When the AI provider is busy or has a hiccup — too many requests (429), overloaded or a server error (500, 502, 503, 504, 529), a timeout or a dropped connection — the Agent waits and tries again on its own, up to 4 attempts within about 45 seconds. You don't see the retries: the bubble keeps saying *Working on it…* or *Thinking…* (and *Still working…* / *This is taking longer than usual…* as time passes), with no mention of the provider, rate limits or attempts. When the provider says how long to wait, the Agent waits exactly that long; if that is longer than it can wait, it stops at once and says when to try again. Only the call to the model is retried: steps the Agent already took in that request (a form it read, a change you confirmed) are never repeated. Problems a retry can't fix — a wrong key, a missing model, a key out of credit, a request that is too long or that the provider's content policy declines — are reported straight away. Failed attempts don't count towards your daily message limit or the workspace's cost. People who manage the Agent (\`assistants.manage\`) can see afterwards that an answer needed retries: a collapsed **Details** under it says, for example, *Answered after 2 automatic retries (rate limited · HTTP 429 · Anthropic)*. Every retry is also in the server logs, and in a workflow agent's run log and trace.
+**Busy providers are retried for you.** When the AI provider is busy or has a hiccup — too many requests (429), overloaded or a server error (500, 502, 503, 504, 529), a timeout or a dropped connection — the Agent waits and tries again on its own, up to 4 attempts within about 45 seconds. You don't see the retries: the bubble keeps saying *Working on it…* or *Thinking…* (and *Still working…* / *Building…* as time passes), with no mention of the provider, rate limits or attempts. When the provider says how long to wait, the Agent waits exactly that long; if that is longer than it can wait, it stops at once and says when to try again. Only the call to the model is retried: steps the Agent already took in that request (a form it read, a change you confirmed) are never repeated. Problems a retry can't fix — a wrong key, a missing model, a key out of credit, a request that is too long or that the provider's content policy declines — are reported straight away. Failed attempts don't count towards your daily message limit or the workspace's cost. People who manage the Agent (\`assistants.manage\`) can see afterwards that an answer needed retries: a collapsed **Details** under it says, for example, *Answered after 2 automatic retries (rate limited · HTTP 429 · Anthropic)*. Every retry is also in the server logs, and in a workflow agent's run log and trace.
 
 **Errors are explained in plain words**, with what to do next:
 
@@ -659,7 +659,11 @@ Give the Agent a documented process (a procedure, a policy, a flowchart or a pho
 5. Adjust the plan in chat (*"Add a cost centre column"*, *"Skip the admin forms"*, *"Have HR approve after the manager"*). The Agent shows an updated plan.
 6. Select **Build all** (**Build it** when the plan has one item).
 
+::image assistant-plan | Home with the Agent panel open: a build plan card for leave requests listing a data table, an application form, a task form and the workflow, the assignee of the approval step, and Cancel and Build all | A build plan from a short process description.
+
 The Agent creates the items in order (tables, then forms, then decision tables, then workflows, then reports, then the package) and wires them together: the workflow starts from the application form, saves the main row, adds one child row per line, calls the decision table and updates the row after each approval. The card shows progress and a link for each item as it is made.
+
+::image assistant-build-report | The Agent panel after Build all: links to the four items it created and a build report with nothing needing attention, three passed tests and the workflow listed as not live yet | The build report after Build all.
 
 - **Every item is checked first.** Before the card is shown, each item is checked against what its create tool accepts and against the platform's own rules: a lookup column must point at a column that exists, a grid on a form must use the table's columns, an admin form's save step must be complete, and report columns and charts must be valid. The Agent fixes anything that fails before you see the plan.
 - **Everything is a draft or unpublished.** The workflow is an inactive draft until you test and publish it — unless you asked for it to run now and the plan card lists the run (see [Publish and run a workflow](#publish-and-run-a-workflow)).
@@ -696,7 +700,11 @@ A package lets you **remove the whole solution in one go**, version it and share
 
 - Making a package needs the **Manage packages** permission. Without it, the plan card says packaging is skipped and the items are still built.
 - Registering it for one-click uninstall needs **Install packages**. Without it, the package is still made, and the Agent says so.
-- If a package of that name already exists (you are rebuilding or adding to a solution), the Agent asks **Add to package …** instead. The new items are added and a new version is built.
+- If a package of that name already exists under **Packages → Authored here** and still has items in the workspace, the Agent asks what to do:
+  - **Add to package …**: the new items are added and a new version is built.
+  - **Replace package …**: the old package and its built versions are deleted, and a new package is made from this build. Installed copies of the old package, here or in other workspaces, are not touched, and neither are the items it held. The plan card shows the package and version being replaced and has a red confirm button. Replacing needs **Manage packages**.
+  - **New package**: pick another name.
+- If every item of that package has been deleted (for example you uninstalled it and removed what was left), the Agent doesn't ask. It reuses the name, and the plan card says *Replaces the old "…" package (its items were deleted).*
 - Items built one at a time over a conversation can be packaged afterwards: ask *"Package what we built."*
 
 ### Share a solution to the gallery

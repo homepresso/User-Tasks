@@ -1,0 +1,496 @@
+{
+  "label": "heavy-final",
+  "updatedAt": "2026-12-02T13:33:22.598Z",
+  "environment": {
+    "machine": "Apple M1 Pro",
+    "cpus": 10,
+    "memory_gb": 32,
+    "os": "darwin 27.0.0 arm64",
+    "node": "v20.19.5",
+    "git_commit": "03bc88515",
+    "git_branch": "perf-heavy",
+    "supabase_cli": "3.5.0",
+    "postgres_server": "17.12",
+    "docker": "28.3.2"
+  },
+  "suites": {
+    "kitchen-sink": {
+      "data": {
+        "sequential×5": {
+          "runs": 5,
+          "parallel": false,
+          "wall_ms": 15546,
+          "per_run_ms": 3109,
+          "steps": 1050,
+          "steps_per_s": 68,
+          "peak": {
+            "rssMb": 367,
+            "heapMb": 174,
+            "externalMb": 49
+          },
+          "event_loop_lag_ms": {
+            "p50": 1.5,
+            "p95": 2.6,
+            "max": 11
+          },
+          "db": {
+            "round_trips": 654,
+            "bytes_sent": 1492662,
+            "rows_written": 1295,
+            "wal_bytes": 7603928,
+            "by_op": {
+              "GET workflows": 10,
+              "GET workflow_versions": 27,
+              "POST workflow_runs": 10,
+              "RPC record_workflow_run": 10,
+              "RPC checkpoint_run_step": 186,
+              "PATCH workflow_runs": 25,
+              "GET decision_tables": 5,
+              "GET custom_tables": 5,
+              "GET object_permissions": 15,
+              "POST custom_table_rows": 10,
+              "POST workflow_step_effects": 45,
+              "GET custom_table_rows": 35,
+              "PATCH custom_table_rows": 5,
+              "DELETE custom_table_rows": 10,
+              "POST workflow_logs": 10,
+              "GET workflow_runs": 42,
+              "GET workflow_logs": 7,
+              "GET tasks": 7,
+              "POST /storage/v1": 50,
+              "GET /storage/v1": 60,
+              "GET retention_policies": 5,
+              "GET custom_workflow_activities": 5,
+              "GET users": 10,
+              "GET roles": 5,
+              "GET user_roles": 25,
+              "GET user_memberships": 10,
+              "POST user_roles": 5,
+              "POST permission_audit_log": 10,
+              "DELETE user_roles": 5
+            },
+            "table_writes": [
+              {
+                "table": "event_stream",
+                "ins": 1215,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "workflow_logs",
+                "ins": 1185,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "report_rollup_nodes",
+                "ins": 0,
+                "upd": 1070,
+                "del": 0
+              },
+              {
+                "table": "workflow_runs",
+                "ins": 10,
+                "upd": 214,
+                "del": 0
+              },
+              {
+                "table": "objects",
+                "ins": 150,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "workflow_step_effects",
+                "ins": 45,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "custom_table_rows",
+                "ins": 10,
+                "upd": 5,
+                "del": 10
+              },
+              {
+                "table": "report_rollup_runs",
+                "ins": 0,
+                "upd": 20,
+                "del": 0
+              },
+              {
+                "table": "permission_audit_log",
+                "ins": 10,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "user_roles",
+                "ins": 5,
+                "upd": 0,
+                "del": 5
+              },
+              {
+                "table": "workflows",
+                "ins": 0,
+                "upd": 10,
+                "del": 0
+              },
+              {
+                "table": "run_followers",
+                "ins": 5,
+                "upd": 0,
+                "del": 0
+              }
+            ]
+          },
+          "run_row": {
+            "row_bytes": 34550,
+            "checkpoint": 0,
+            "trace": 14637,
+            "node_results": 13121,
+            "variables": 6371,
+            "pause_variables": 0,
+            "node_results_text": 38969
+          },
+          "checkpoint_peak_bytes": 4790,
+          "poll": {
+            "count": 7,
+            "ms": {
+              "n": 7,
+              "p50": 30.9,
+              "p95": 69.4,
+              "max": 69.4,
+              "mean": 39.5
+            },
+            "bytes": {
+              "n": 7,
+              "p50": 253588,
+              "p95": 253594,
+              "max": 253594,
+              "mean": 181791.4
+            },
+            "incremental_bytes": {
+              "n": 2,
+              "p50": 2197,
+              "p95": 2401,
+              "max": 2401,
+              "mean": 2299
+            },
+            "incremental_ms": {
+              "n": 2,
+              "p50": 9.4,
+              "p95": 24.7,
+              "max": 24.7,
+              "mean": 17.1
+            }
+          },
+          "statuses": [
+            "completed",
+            "completed",
+            "completed",
+            "completed",
+            "completed"
+          ]
+        },
+        "concurrent×5": {
+          "runs": 5,
+          "parallel": true,
+          "wall_ms": 3003,
+          "per_run_ms": 601,
+          "steps": 1033,
+          "steps_per_s": 344,
+          "peak": {
+            "rssMb": 321,
+            "heapMb": 165,
+            "externalMb": 96
+          },
+          "event_loop_lag_ms": {
+            "p50": 1.3,
+            "p95": 6.4,
+            "max": 22
+          },
+          "db": {
+            "round_trips": 598,
+            "bytes_sent": 1473711,
+            "rows_written": 1268,
+            "wal_bytes": 7690440,
+            "by_op": {
+              "GET workflows": 14,
+              "GET workflow_versions": 20,
+              "POST workflow_runs": 10,
+              "RPC record_workflow_run": 10,
+              "RPC checkpoint_run_step": 181,
+              "PATCH workflow_runs": 24,
+              "GET decision_tables": 5,
+              "GET custom_tables": 5,
+              "GET object_permissions": 15,
+              "POST custom_table_rows": 10,
+              "POST workflow_step_effects": 45,
+              "GET custom_table_rows": 35,
+              "PATCH custom_table_rows": 5,
+              "DELETE custom_table_rows": 10,
+              "POST workflow_logs": 10,
+              "GET workflow_runs": 23,
+              "GET workflow_logs": 1,
+              "GET tasks": 1,
+              "POST /storage/v1": 50,
+              "GET /storage/v1": 60,
+              "GET retention_policies": 5,
+              "GET custom_workflow_activities": 5,
+              "GET users": 9,
+              "GET roles": 5,
+              "GET user_roles": 22,
+              "GET user_memberships": 9,
+              "POST user_roles": 2,
+              "POST permission_audit_log": 4,
+              "DELETE user_roles": 3
+            },
+            "table_writes": [
+              {
+                "table": "event_stream",
+                "ins": 744,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "workflow_logs",
+                "ins": 724,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "report_rollup_nodes",
+                "ins": 0,
+                "upd": 632,
+                "del": 0
+              },
+              {
+                "table": "workflow_runs",
+                "ins": 10,
+                "upd": 115,
+                "del": 0
+              },
+              {
+                "table": "workflow_step_effects",
+                "ins": 45,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "objects",
+                "ins": 30,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "custom_table_rows",
+                "ins": 10,
+                "upd": 5,
+                "del": 10
+              },
+              {
+                "table": "report_rollup_runs",
+                "ins": 0,
+                "upd": 18,
+                "del": 0
+              },
+              {
+                "table": "workflows",
+                "ins": 0,
+                "upd": 10,
+                "del": 0
+              },
+              {
+                "table": "run_followers",
+                "ins": 5,
+                "upd": 0,
+                "del": 0
+              },
+              {
+                "table": "user_roles",
+                "ins": 2,
+                "upd": 0,
+                "del": 2
+              },
+              {
+                "table": "permission_audit_log",
+                "ins": 2,
+                "upd": 0,
+                "del": 0
+              }
+            ]
+          },
+          "run_row": {
+            "row_bytes": 34602,
+            "checkpoint": 0,
+            "trace": 14658,
+            "node_results": 13142,
+            "variables": 6383,
+            "pause_variables": 0,
+            "node_results_text": 38978
+          },
+          "checkpoint_peak_bytes": 2381,
+          "poll": {
+            "count": 1,
+            "ms": {
+              "n": 1,
+              "p50": 62.2,
+              "p95": 62.2,
+              "max": 62.2,
+              "mean": 62.2
+            },
+            "bytes": {
+              "n": 1,
+              "p50": 253588,
+              "p95": 253588,
+              "max": 253588,
+              "mean": 253588
+            },
+            "incremental_bytes": {
+              "n": 0,
+              "p50": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            },
+            "incremental_ms": {
+              "n": 0,
+              "p50": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            }
+          },
+          "statuses": [
+            "completed",
+            "failed",
+            "completed",
+            "failed",
+            "completed"
+          ]
+        },
+        "waiting_poll": {
+          "first": {
+            "ms": 32.64312500000233,
+            "bytes": 525514
+          },
+          "later_ms": {
+            "n": 9,
+            "p50": 20.8,
+            "p95": 21.6,
+            "max": 21.6,
+            "mean": 20.8
+          },
+          "later_bytes": {
+            "n": 9,
+            "p50": 41964,
+            "p95": 41964,
+            "max": 41964,
+            "mean": 41964
+          }
+        }
+      },
+      "tables": [
+        {
+          "title": "Kitchen sink (in-process executeWorkflow, include_human_step=false)",
+          "columns": [
+            "batch",
+            "wall ms",
+            "ms/run",
+            "steps/s",
+            "peak RSS MB",
+            "peak heap MB",
+            "loop lag p95 ms",
+            "loop lag max ms",
+            "DB round trips",
+            "DB KB sent",
+            "WAL KB",
+            "workflow_runs updates",
+            "run row KB",
+            "checkpoint peak KB",
+            "polls",
+            "poll p50 ms",
+            "poll p50 KB",
+            "poll incr p50 KB",
+            "poll incr p50 ms"
+          ],
+          "rows": [
+            [
+              "sequential×5",
+              15546,
+              3109,
+              68,
+              367,
+              174,
+              3,
+              11,
+              654,
+              1458,
+              7426,
+              214,
+              34,
+              5,
+              7,
+              30.9,
+              248,
+              2,
+              9.4
+            ],
+            [
+              "concurrent×5",
+              3003,
+              601,
+              344,
+              321,
+              165,
+              6,
+              22,
+              598,
+              1439,
+              7510,
+              115,
+              34,
+              2,
+              1,
+              62.2,
+              248,
+              null,
+              null
+            ],
+            [
+              "waiting run: 10 polls",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              10,
+              33,
+              513,
+              41,
+              20.8
+            ]
+          ]
+        }
+      ],
+      "notes": [
+        "Installed kitchen sink 03532939-76b1-4a47-b158-9fbc7aff8465 (version d25df5f3-7dac-4dfc-802a-7a81a486bca6); 344 steps, 420 edges, 85 checks.",
+        "concurrent×5: 2/5 not completed — failed: Add user to role failed: duplicate key value violates unique constraint \"user_roles_tenant_id_user_id_role_id_key\"",
+        "Runs are in-process (this Node process plays the Next.js server). Peak RSS/heap are of this process, incl. the harness (~baseline after warm-up).",
+        "Poll = automations.processView via runUiRead every 2 s while a run of the workflow is running (service role, full run scope); \"incr\" = polls after the first. \"waiting run\" row: poll p50 ms/KB columns = the first read; incr = the 9 later reads.",
+        "Event-loop lag = how late a 20 ms timer fired during the batch (what a page request queued behind the run would wait)."
+      ],
+      "ranAt": "2026-12-02T13:33:24.211Z",
+      "durationMs": 33512
+    }
+  }
+}

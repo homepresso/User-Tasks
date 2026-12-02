@@ -29,14 +29,27 @@ import { requiredToolPermission } from '@/lib/mcp/authz'
 import { holdsPermission } from '@/lib/permissions'
 import type { AssistantToolDef } from '../engine'
 import { DESIGNER_READ_TOOLS, DESIGNER_WRITE_TOOLS } from '../types'
-import { draftFromArgs, workflowWarnings } from '../workflow-check'
-import { buildPlanTools, CREATE_TOOL } from './build-plan'
+import { BLOCKING_PREFIX, draftFromArgs, formatIntegrityWarning, workflowWarnings } from '../workflow-check'
+import type { WiringWarning } from '@/lib/workflow-wiring'
+import { buildPlanTools, CREATE_TOOL, formSelfCheck } from './build-plan'
 import { packageItemsTool, packageSolutionTool, shareToGalleryTool, type PackagingAccess, type SolutionPackageDeps } from './solution-package'
 import { compactRead, COMPACT_READ_TOOLS, DETAIL_PARAM, NODE_IDS_PARAM } from './compact-reads'
 import { ITEM_REFERENCE, NODE_REFERENCE_TOOL, nodeReferenceTool, referenceKindOf } from './node-reference'
 import { themeChanges, themeChangesPreview, themeCheckError, themeReferenceTool } from './theme-reference'
 import { hasAnimatedSuccessPage, withDefaultSuccessPage } from '@/lib/forms/success-defaults'
 import { APP_WRITE_TOOLS, appWriteResult, describeAppWrite } from './apps'
+import { hostsOf, linksIn, newLinks, textDiff } from '../card-diff'
+import type { CardTextDiff } from '../types'
+import { removalChecks } from './removal-checks'
+import { buildReport, renderBuildReport, type BuiltItem } from './build-report'
+import { goLiveTools } from './go-live'
+import { agentTestRun, dryRunFormSubmission } from '@/lib/services/workflow-agent-test'
+import type { ServiceContext } from '@/lib/services/context'
+
+/** Writes whose saved result is read back and reported. */
+const REPORTED_WRITES = new Set(['forms_create', 'forms_update', 'workflows_create', 'workflows_update', 'data_tables_create', 'data_tables_update_schema', 'decision_tables_create', 'decision_tables_update', 'agents_create'])
+/** What the model does with a build report. */
+export const REPORT_NOTE = 'Relay report_text to the person as it is (What I built / What needs your attention / Not live yet) — do not write your own summary. Fix what needs attention first when you can; offer the "Not live yet" steps (workflows_publish, forms_access_grant, agents_activate) only when the person wants it live.'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- MCP payloads are JSON */
 
@@ -245,10 +258,22 @@ const quote = (xs: string[], max = 8) => xs.slice(0, max).map((x) => `“${x}”
  * update the current item is read first (as the person) to show the
  * difference in fields / steps / columns / rules.
  */
-async function describeWrite(tool: string, args: Record<string, any>, read: (name: string, a: Record<string, any>) => Promise<any>): Promise<{ title: string; lines: string[]; warnings: string[]; preview?: ReturnType<typeof themeChangesPreview> }> {
+/** A decision-table rule as one card line (conditions → outputs), for rule diffs. */
+function ruleLine(rule: any, index: number): string {
+  const conds = (Array.isArray(rule?.conditions) ? rule.conditions : []).map((c: any) => `${String(c?.inputKey ?? c?.input ?? '?')} ${String(c?.operator ?? 'equals').replace(/_/g, ' ')} ${c?.valueInputKey ? `[${c.valueInputKey}]` : JSON.stringify(c?.value ?? '')}`).join(' AND ')
+  const outs = Object.entries(rule?.outputs ?? {}).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', ')
+  return `${index + 1}. ${rule?.enabled === false ? '(off) ' : ''}${rule?.label ? `${String(rule.label)}: ` : ''}${conds ? `if ${conds}` : 'otherwise'} → ${outs || '(no outputs)'}`
+}
+const pretty = (v: unknown) => (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2))
+export const LIVE_WRITE_PREFIX = 'Live at once:'
+
+async function describeWrite(tool: string, args: Record<string, any>, read: (name: string, a: Record<string, any>) => Promise<any>): Promise<{ title: string; lines: string[]; warnings: string[]; preview?: ReturnType<typeof themeChangesPreview>; text_diffs?: CardTextDiff[]; danger?: boolean }> {
   const { noun } = kindOf(tool)
   const lines: string[] = []
   const warnings: string[] = []
+  const diffs: CardTextDiff[] = []
+  let danger = false
+  const addDiff = (d: CardTextDiff | null) => { if (d) diffs.push(d) }
   let preview: ReturnType<typeof themeChangesPreview> | undefined
   const creating = tool.endsWith('_create')
   let current: any = null
@@ -263,7 +288,7 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
       workflow_activities_update: ['workflow_activities_get', { workflow_activity_id: args.workflow_activity_id }],
       reports_update: ['reports_get', { report_id: args.report_id }],
       agents_update: ['agents_get', { agent_id: args.agent_id }],
-      email_templates_update: ['email_templates_get', { template_id: args.template_id ?? args.email_template_id }],
+      email_templates_update: ['email_templates_get', { email_template_id: args.email_template_id ?? args.template_id }],
       form_controls_update: ['form_controls_get', { form_control_id: args.form_control_id }],
     }
     const g = getter[tool]
@@ -296,6 +321,13 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
         if (nodes.length) lines.push(`${nodes.length} step${nodes.length === 1 ? '' : 's'}: ${quote(names(nodes, nodeName))}`)
       } else if (nodes.length) {
         diff('steps', names(list(current?.nodes), nodeName), names(nodes, nodeName))
+        // Settings of steps that stay: which changed, and how.
+        const before = new Map(list(current?.nodes).map((n: any) => [String(n?.id), n]))
+        const changed = nodes.filter((n: any) => before.has(String(n?.id)) && JSON.stringify(before.get(String(n?.id))?.config ?? {}) !== JSON.stringify(n?.config ?? {}))
+        if (changed.length) {
+          lines.push(`Change the settings of ${quote(names(changed, nodeName))}`)
+          addDiff(textDiff('Step settings', changed.map((n: any) => `${nodeName(n)}:\n${pretty(before.get(String(n?.id))?.config ?? {})}`).join('\n'), changed.map((n: any) => `${nodeName(n)}:\n${pretty(n?.config ?? {})}`).join('\n')))
+        }
       }
       if (!creating && (args.trigger_type || def.trigger_type) && (args.trigger_type ?? def.trigger_type) !== current?.trigger_type) lines.push(`Change the trigger to ${args.trigger_type ?? def.trigger_type}`)
       lines.push(creating ? 'Saved as an inactive draft — nothing runs until you publish and turn it on' : 'Saved to the draft — runs keep using the published version until you publish')
@@ -343,16 +375,39 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
     case 'decision_tables_update': {
       if (args.inputs !== undefined) lines.push(`Inputs: ${quote(names(list(args.inputs), (x) => String(x?.label ?? x?.name ?? x?.key ?? '')))}`)
       if (args.outputs !== undefined) lines.push(`Outputs: ${quote(names(list(args.outputs), (x) => String(x?.label ?? x?.name ?? x?.key ?? '')))}`)
-      if (args.rules !== undefined) lines.push(`${list(args.rules).length} rule${list(args.rules).length === 1 ? '' : 's'}${creating ? '' : ` (was ${list(current?.rules).length})`}`)
-      if (!creating) warnings.push('Decision tables have no draft: workflows that call this table use the change at once')
+      if (args.rules !== undefined) {
+        lines.push(`${list(args.rules).length} rule${list(args.rules).length === 1 ? '' : 's'}${creating ? '' : ` (was ${list(current?.rules).length})`}`)
+        addDiff(textDiff('Rules', creating ? '' : list(current?.rules).map(ruleLine).join('\n'), list(args.rules).map(ruleLine).join('\n')))
+      }
+      if (!creating && args.inputs !== undefined) addDiff(textDiff('Inputs', pretty(current?.inputs ?? []), pretty(json(args.inputs) ?? [])))
+      if (!creating && args.outputs !== undefined) addDiff(textDiff('Outputs', pretty(current?.outputs ?? []), pretty(json(args.outputs) ?? [])))
+      if (!creating) {
+        warnings.push(`${LIVE_WRITE_PREFIX} decision tables have no draft — workflows that call this table use the change on their next decision`)
+        danger = true
+      }
       break
     }
     case 'workflow_activities_create':
-    case 'workflow_activities_update':
-      if (args.source_code !== undefined) lines.push(`${creating ? 'Code' : 'Replace the code'} (${String(args.source_code).split('\n').length} lines)`)
-      if (args.manifest !== undefined) lines.push('Inputs and outputs (manifest)')
+    case 'workflow_activities_update': {
+      if (args.source_code !== undefined) {
+        lines.push(`${creating ? 'Code' : 'Replace the code'} (${String(args.source_code).split('\n').length} lines)`)
+        // The full code change: what will run, line by line.
+        addDiff(textDiff('Code', creating ? '' : String(current?.source_code ?? ''), String(args.source_code)))
+        const hosts = hostsOf(linksIn(String(args.source_code)))
+        if (hosts.length) warnings.push(`The code mentions these hosts: ${quote(hosts, 10)}`)
+      }
+      if (args.manifest !== undefined) {
+        lines.push('Inputs and outputs (manifest)')
+        addDiff(textDiff('Manifest', creating ? '' : pretty(current?.manifest ?? {}), pretty(json(args.manifest) ?? {})))
+      }
       if (creating) lines.push('Created as a draft for review')
+      else if ((args.source_code !== undefined || args.manifest !== undefined) && current?.status === 'active' && current?.enabled !== false) {
+        // Custom actions have no separate draft: the row IS the live code (unless a workflow pins a version).
+        warnings.push(`${LIVE_WRITE_PREFIX} this action is active — every workflow that uses it runs the new code from its next run, with the action's approved hosts, data grants and secrets`)
+        danger = true
+      }
       break
+    }
     case 'form_controls_create': {
       const manifest = json(args.manifest) ?? {}
       lines.push(`Control <${String(manifest.tag ?? '?')}> “${String(manifest.name ?? manifest.tag ?? 'Untitled')}”`)
@@ -382,6 +437,14 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
     case 'agents_update': {
       // Never grant access silently: every grant and powerful tool is listed on the card.
       if (args.system_prompt !== undefined || args.task !== undefined || args.role !== undefined) lines.push(`${creating ? 'Instructions' : 'New instructions'}: “${String(args.system_prompt ?? args.task ?? args.role ?? '').replace(/\s+/g, ' ').slice(0, 140)}${String(args.system_prompt ?? args.task ?? '').length > 140 ? '…' : ''}”`)
+      // The full instructions, not a preview: anything appended past the first lines is visible.
+      for (const [key, label] of [['system_prompt', 'Instructions'], ['role', 'Role'], ['task', 'Task'], ['boundaries', 'Boundaries']] as const) {
+        if (args[key] !== undefined) addDiff(textDiff(label, creating ? '' : String(current?.[key] ?? ''), String(args[key] ?? '')))
+      }
+      if (!creating && current?.is_active === true && ['system_prompt', 'role', 'task', 'boundaries', 'tools', 'output_config', 'model', 'integration_id'].some((k) => args[k] !== undefined)) {
+        warnings.push(`${LIVE_WRITE_PREFIX} this agent is active — direct runs use the change at once (published workflows stay on the agent version they pinned)`)
+        danger = true
+      }
       if (args.model) lines.push(`Model: ${args.model}`)
       if (args.integration_id) lines.push('Uses the chosen AI provider connection')
       const tools = list(args.tools).map((t: any) => String(t?.name ?? t?.id ?? t))
@@ -400,17 +463,30 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
       break
     }
     case 'email_templates_create':
-    case 'email_templates_update':
-      if (args.subject !== undefined) lines.push(`Subject: “${String(args.subject).slice(0, 120)}”`)
+    case 'email_templates_update': {
+      if (args.subject !== undefined) lines.push(`Subject: “${String(args.subject).slice(0, 120)}”${!creating && current?.subject !== undefined && current.subject !== args.subject ? ` (was “${String(current.subject).slice(0, 120)}”)` : ''}`)
       if (args.html_body !== undefined || args.text_body !== undefined) lines.push(`${creating ? 'Body' : 'New body'} (${String(args.html_body ?? args.text_body).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).length} words)`)
-      if (!creating) warnings.push('Workflows using this template send the new version')
+      // The whole body change, links included.
+      if (args.html_body !== undefined) addDiff(textDiff('HTML body', creating ? '' : String(current?.html_body ?? ''), String(args.html_body)))
+      if (args.text_body !== undefined) addDiff(textDiff('Text body', creating ? '' : String(current?.text_body ?? ''), String(args.text_body)))
+      const body = `${args.subject ?? ''}\n${args.html_body ?? ''}\n${args.text_body ?? ''}`
+      const before = creating ? '' : `${current?.subject ?? ''}\n${current?.html_body ?? ''}\n${current?.text_body ?? ''}`
+      const added = newLinks(before, body)
+      if (added.length) warnings.push(`New links: ${added.slice(0, 10).map((l) => l.length > 120 ? `${l.slice(0, 120)}…` : l).join(', ')}${added.length > 10 ? ` and ${added.length - 10} more` : ''}`)
+      if (!creating) {
+        warnings.push(`${LIVE_WRITE_PREFIX} workflows using this template send the new version from their next email`)
+        danger = true
+      }
       break
+    }
     case 'integrations_test':
       lines.push('Makes a live test call with the saved credentials (nothing is changed)')
       break
   }
+  // What the edit removes that others use (removal-checks.ts): whole-layout replacement, fields / columns in use.
+  if (!creating) { const removal = await removalChecks(tool, args, current, read); lines.push(...removal.lines); warnings.push(...removal.warnings) }
   if (!lines.length) lines.push(creating ? `Create the ${noun}` : `Update the ${noun}`)
-  return { title, lines, warnings, ...(preview ? { preview } : {}) }
+  return { title, lines, warnings, ...(preview ? { preview } : {}), ...(diffs.length ? { text_diffs: diffs } : {}), ...(danger ? { danger: true } : {}) }
 }
 
 /* ── Data rows: previews on the confirmation card ── */
@@ -616,17 +692,50 @@ export interface DesignerToolsParams {
    * submitCommunityPackage), when this instance accepts submissions — absent: no share tool.
    */
   galleryShare?: SolutionPackageDeps['share']
+  /** The person's service context: the build report's test runs, the "Not live yet" tools (go-live.ts). */
+  svc?: ServiceContext
   /** Test seam: the workflow self-check (lib/assistants/workflow-check). */
   checkWorkflow?: (args: Record<string, any>, read: (name: string, a: Record<string, any>) => Promise<any>) => string[] | Promise<string[]>
+}
+
+/**
+ * The form a forms_create / forms_update would store (an update's missing
+ * fields or layout read from the form's draft), self-checked; null when the
+ * write changes neither.
+ */
+async function formWriteCheck(tool: string, args: Record<string, any>, read: (name: string, a: Record<string, any>) => Promise<any>): Promise<ReturnType<typeof formSelfCheck> | null> {
+  let fields = json(args.fields)
+  let layout = args.layout !== undefined ? json(args.layout) : undefined
+  if (fields === undefined && layout === undefined) return null
+  if (tool === 'forms_update' && (fields === undefined || layout === undefined)) {
+    const payload = await read('forms_get', { form_id: args.form_id, version: 'draft' }).catch(() => null)
+    const form = payload?.form ?? payload
+    if (fields === undefined) fields = form?.fields
+    if (layout === undefined) layout = form?.layout
+  }
+  return Array.isArray(fields) ? formSelfCheck(fields, layout ?? null) : null
 }
 
 /** Thrown by a workflow write's card when the self-check wants one correction round first. */
 export const SELF_CHECK_PREFIX = 'Self-check before showing this to the person'
 
-/** The self-check, with the linked forms read as the person (forms_get) so form / task field references are checked. */
+/**
+ * The self-check: the local checks (with the linked forms read as the person,
+ * so form / task field references are checked) plus the platform's integrity
+ * check through workflows_validate (lib/workflow-integrity.ts with the
+ * workspace's catalog: flow, ids, columns, types, assignees). An update that
+ * sends nodes but not edges is checked against the saved edges.
+ */
 const defaultWorkflowCheck = async (args: Record<string, any>, read: (name: string, a: Record<string, any>) => Promise<any>): Promise<string[]> => {
-  const draft = draftFromArgs(args)
+  let draft = draftFromArgs(args)
   if (!draft) return []
+  const def = json(args.definition) ?? {}
+  const sentEdges = args.edges !== undefined || def.edges !== undefined
+  if (args.workflow_id && (!sentEdges || (!args.trigger_type && !def.trigger_type))) {
+    const saved = await read('workflows_get_definition', { workflow_id: args.workflow_id }).catch(() => null)
+    const d = saved?.definition ?? saved
+    if (d && !saved?.error) draft = { ...draft, edges: sentEdges ? draft.edges : (Array.isArray(d.edges) ? d.edges : []), triggerType: args.trigger_type ?? def.trigger_type ?? d.trigger_type ?? draft.triggerType, triggerConfig: args.trigger_config ?? def.trigger_config ?? d.trigger_config ?? draft.triggerConfig }
+  }
   const formIds = [...new Set((draft.nodes as any[]).map((n) => n?.config?.form_id).filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)))].slice(0, 10)
   const linkedForms: Record<string, any> = {}
   await Promise.all(formIds.map(async (id) => {
@@ -634,10 +743,20 @@ const defaultWorkflowCheck = async (args: Record<string, any>, read: (name: stri
     const form = payload?.form ?? payload
     if (form && !payload?.error) linkedForms[id] = { fields: form.fields, layout: form.layout, version: form.version, name: form.name }
   }))
-  return workflowWarnings({ ...draft, linkedForms })
+  const local = workflowWarnings({ ...draft, linkedForms })
+  const server = await read('workflows_validate', {
+    nodes: JSON.stringify(draft.nodes), edges: JSON.stringify(draft.edges ?? []), trigger_type: draft.triggerType ?? undefined,
+    trigger_config: JSON.stringify(draft.triggerConfig ?? {}), user_variables: JSON.stringify(draft.rawUserVariables ?? []),
+  }).catch(() => null)
+  const remote = Array.isArray(server?.warnings) ? (server.warnings as WiringWarning[]).filter((w) => w.severity !== 'info').map(formatIntegrityWarning) : []
+  const all = [...new Set([...remote, ...local])]
+  return [...all.filter((w) => w.startsWith(BLOCKING_PREFIX)), ...all.filter((w) => !w.startsWith(BLOCKING_PREFIX))].slice(0, 30)
 }
 
-export function designerTools({ server, permissions, area = null, allTools = false, checkWorkflow = defaultWorkflowCheck, galleryShare }: DesignerToolsParams): AssistantToolDef[] {
+/** Correction rounds a workflow write gets while its warning count keeps falling (blocking problems: always). */
+export const MAX_SELF_CHECK_ROUNDS = 3
+
+export function designerTools({ server, permissions, area = null, allTools = false, checkWorkflow = defaultWorkflowCheck, galleryShare, svc }: DesignerToolsParams): AssistantToolDef[] {
   const catalog = getMcpToolCatalog()
   const byName = new Map(catalog.tools.map((t) => [t.name, t]))
   const call = async (name: string, rawArgs: Record<string, any>) => {
@@ -656,6 +775,8 @@ export function designerTools({ server, permissions, area = null, allTools = fal
   const pinnedRows = new Map<string, string[]>()
   // One automatic correction round per workflow write (per request), then the card shows what is left.
   const selfChecked = new Set<string>()
+  // Workflow writes: the last check's warning count and the rounds so far, per workflow (per request).
+  const workflowRounds = new Map<string, { count: number; rounds: number }>()
   // Failed theme checks per tool (theme-reference.ts): an invalid theme never reaches a card.
   const themeFails = new Map<string, number>()
 
@@ -673,7 +794,14 @@ export function designerTools({ server, permissions, area = null, allTools = fal
     const parsed = await (validator as any).safeParseAsync(args)
     return parsed.success ? null : `invalid ${tool} arguments: ${String(parsed.error?.issues?.slice(0, 4).map((i: any) => `${(i.path ?? []).join('.') || 'args'}: ${i.message}`).join('; ') ?? parsed.error).slice(0, 400)}`
   }
-  const planTools = createTools.size ? buildPlanTools({ call, allowedTools: createTools, draftOnly: draftOnlyArgs, validate, packaging }) : []
+  // The build report (build-report.ts): every created item read back and checked on its saved version.
+  const report = (items: BuiltItem[], sent: Record<string, Record<string, any>> = {}, tests = true) => buildReport(items, {
+    read,
+    ...(svc && tests && holdsPermission(permissions, 'workflows.edit') ? { testRun: (id: string) => agentTestRun(svc, id) } : {}),
+    ...(svc ? { trySubmit: (id: string) => dryRunFormSubmission(svc, id, null) } : {}),
+    ...(svc && holdsPermission(permissions, 'team.change_roles') ? { formGrants: async (id: string) => { const r = await read('object_permissions_list', { object_type: 'form', object_id: id }); return r?.error ? Promise.reject(new Error(r.error)) : (Array.isArray(r?.permissions) ? r.permissions.length : Array.isArray(r) ? r.length : 0) } } : {}),
+  }, sent)
+  const planTools = createTools.size ? buildPlanTools({ call, allowedTools: createTools, draftOnly: draftOnlyArgs, validate, packaging, report }) : []
   if (createTools.size && packaging.manage) {
     planTools.push(packageSolutionTool({ call, access: packaging }))
     planTools.push(packageItemsTool({ call, access: packaging }))
@@ -686,7 +814,9 @@ export function designerTools({ server, permissions, area = null, allTools = fal
     itemSchema: (tool) => {
       const def = byName.get(tool)
       if (!def || !(allowed.includes(tool) || createTools.has(tool))) return null
-      return { description: String(def.description ?? tool).slice(0, 6_000), parameters: schemaFor(tool, def.inputSchema) }
+      const description = String(def.description ?? tool)
+      // Cut to size, and said so (the arguments below are complete).
+      return { description: description.length > 6_000 ? `${description.slice(0, 6_000)} … [TRUNCATED: ${description.length - 6_000} more characters of the description; the arguments are complete]` : description, parameters: schemaFor(tool, def.inputSchema) }
     },
   })] : []
   // The theme reference: for people who can create or change forms.
@@ -743,16 +873,33 @@ export function designerTools({ server, permissions, area = null, allTools = fal
         if (name === 'workflows_create' || name === 'workflows_update') {
           const warnings = await checkWorkflow(safe, read)
           const key = `${name}:${String(safe.workflow_id ?? safe.name ?? '')}`
-          if (warnings.length && !selfChecked.has(key)) {
-            selfChecked.add(key)
-            throw new Error(`${SELF_CHECK_PREFIX}: ${warnings.length} possible wiring issue${warnings.length === 1 ? '' : 's'} — fix them (see the wiring guide) and call ${name} again with the corrected workflow; if one is intended, call again unchanged:\n- ${warnings.join('\n- ')}`)
+          const blocking = warnings.filter((w) => w.startsWith(BLOCKING_PREFIX))
+          const last = workflowRounds.get(key)
+          // Blocking problems never reach a card; the rest get rounds while the count keeps falling.
+          const again = blocking.length > 0 || (warnings.length > 0 && (!last || (warnings.length < last.count && last.rounds < MAX_SELF_CHECK_ROUNDS)))
+          if (again) {
+            workflowRounds.set(key, { count: warnings.length, rounds: (last?.rounds ?? 0) + 1 })
+            throw new Error(`${SELF_CHECK_PREFIX}: ${warnings.length} issue${warnings.length === 1 ? '' : 's'}${blocking.length ? ` (${blocking.length} BLOCKING: it cannot work as sent — fix ${blocking.length === 1 ? 'it' : 'them'}, or tell the person what is missing instead of saving)` : ''} — fix them (see the wiring guide) and call ${name} again with the corrected workflow; if a non-blocking one is intended, call again unchanged:\n- ${warnings.join('\n- ')}`)
           }
           const card = await describeWrite(name, safe, read)
-          if (warnings.length) card.warnings.unshift(`${warnings.length} possible wiring issue${warnings.length === 1 ? '' : 's'}: ${warnings.slice(0, 5).join('; ')}${warnings.length > 5 ? '; …' : ''}`)
+          if (warnings.length) card.warnings.unshift(`${warnings.length} possible issue${warnings.length === 1 ? '' : 's'}: ${warnings.slice(0, 5).join('; ')}${warnings.length > 5 ? '; …' : ''}`)
           return card
         }
         const themeError = themeCheckError(name, safe, (themeFails.get(name) ?? 0) + 1)
         if (themeError) { themeFails.set(name, (themeFails.get(name) ?? 0) + 1); throw new Error(themeError) }
+        if (name === 'forms_create' || name === 'forms_update') {
+          // The form self-check: every button does something (the List entry pattern is wired by the service), rules are valid.
+          const check = await formWriteCheck(name, safe, read)
+          const key = `${name}:${String(safe.form_id ?? safe.name ?? '')}`
+          if (check?.problems.length && !selfChecked.has(key)) {
+            selfChecked.add(key)
+            throw new Error(`${SELF_CHECK_PREFIX}: ${check.problems.length} form issue${check.problems.length === 1 ? '' : 's'} — fix them and call ${name} again with the corrected form; if one is intended, call again unchanged:\n- ${check.problems.slice(0, 10).join('\n- ')}`)
+          }
+          const card = await describeWrite(name, safe, read)
+          if (check?.auto_wired.length) card.lines.push(...check.auto_wired.map((w) => w.replace(/^Button "[^"]+" \(([^)]*)\) had no click rule: added /, 'Button “$1”: adds the rule ')))
+          if (check?.problems.length) card.warnings.unshift(`${check.problems.length} form issue${check.problems.length === 1 ? '' : 's'}: ${check.problems.slice(0, 3).join('; ')}${check.problems.length > 3 ? '; …' : ''}`)
+          return card
+        }
         return describeWrite(name, safe, read)
       } : undefined,
       run: async (args, env) => {
@@ -765,6 +912,8 @@ export function designerTools({ server, permissions, area = null, allTools = fal
         let filter: string | null = null
         if (name.endsWith('_list')) ({ args: safe, filter } = listArgs(def.inputSchema, safe))
         if (!write && WRAPPER_ARGS.some((k) => k in safe)) { safe = { ...safe }; for (const k of WRAPPER_ARGS) delete safe[k] }
+        // Edits land in the form's draft: an editor reads the draft (when there is one) so a second edit builds on the first.
+        if (name === 'forms_get' && safe.version === undefined && holdsPermission(permissions, 'forms.edit')) safe = { ...safe, version: 'draft' }
         const raw = await call(name, safe)
         let payload = name.endsWith('_list') ? compactListPayload(raw) : write ? raw : compactRead(name, args, raw)
         if (filter && payload && !payload.error) {
@@ -785,11 +934,19 @@ export function designerTools({ server, permissions, area = null, allTools = fal
             await call('form_controls_update', { form_control_id: item.id, enabled: false })
           }
           env.emit({ type: 'changed', kind, id: item.id, title: item.name ?? noun, href: hrefFor(kind, item.id), action: name.endsWith('_create') ? 'created' : 'updated' })
+          // Read back and checked on the saved version: the build report (the model relays it; the panel shows it).
+          if (item.id && REPORTED_WRITES.has(name)) {
+            const r = await report([{ key: 'item', kind, id: item.id, name: item.name ?? noun, href: hrefFor(kind, item.id) }], { item: safe }, name === 'workflows_create').catch(() => null)
+            if (r) {
+              env.emit({ type: 'build_report', id: `${env.toolCallId}-report`, title: `${name.endsWith('_create') ? 'Built' : 'Changed'}: ${item.name ?? noun}`, report: r })
+              payload = { ...payload, report: r, report_text: renderBuildReport(r), note: REPORT_NOTE }
+            }
+          }
         }
         return { result: payload }
       },
     }]
-  }), ...planTools, ...referenceTools]
+  }), ...planTools, ...referenceTools, ...goLiveTools({ call, permissions, svc })]
   // Deferred groups (not for the open builder's area).
   const deferred = new Set<string>()
   if (!allTools) for (const t of out) { const g = toolGroupOf(t.name); if (g && !(area && TOOL_GROUPS[g].areas.includes(area))) { t.group = g; deferred.add(g) } }

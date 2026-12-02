@@ -4,6 +4,21 @@ import { validateApiKey, requireApiPermission, ok, err } from '@/lib/api-auth'
 import { normalizeReportConfig } from '@/lib/report-config'
 import { reportShareDenied, scopeReportRead, scopeReportWrite } from '@/lib/reports-access'
 import { normalizeTagList, TagListError } from '@/lib/tags/normalize'
+import { fromApiAuth, isServiceError } from '@/lib/services/context'
+import { assertReportSourcesAllowed, reportSourceAccess, requireReportAccess } from '@/lib/report-object-access'
+import type { ApiKeySuccessResult } from '@/lib/api-auth'
+import type { ObjectCapability } from '@/lib/services/object-access'
+
+/** Object grants on the report (lib/report-object-access): a Response when refused, else null. */
+async function grantRefusal(auth: ApiKeySuccessResult, id: string, capability: ObjectCapability) {
+  try {
+    await requireReportAccess(fromApiAuth(auth), id, capability)
+    return null
+  } catch (e) {
+    if (isServiceError(e)) return err(e.message, e.status)
+    throw e
+  }
+}
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await validateApiKey(request)
@@ -21,6 +36,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     .single()
 
   if (error || !data) return err('Report not found', 404)
+  const refused = await grantRefusal(auth, id, 'view')
+  if (refused) return refused
   return ok({ report: data })
 }
 
@@ -31,6 +48,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   if (forbidden) return forbidden
   const { tenantId, supabase } = auth
   const { id } = await params
+  const refused = await grantRefusal(auth, id, 'edit')
+  if (refused) return refused
 
   // The GET response (`{ report: {...} }`) is accepted as the body too.
   const body = prepareRoundTripBody(undefined, { unwrap: 'report' }, await request.json()) as Record<string, any>
@@ -45,6 +64,11 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   }
   const shareDenied = reportShareDenied(updates, auth.permissions)
   if (shareDenied) return err(shareDenied, 403)
+  if (updates.config) {
+    try {
+      await assertReportSourcesAllowed(supabase, tenantId, updates.config, await reportSourceAccess(fromApiAuth(auth)), auth.scopes?.table_ids)
+    } catch (e) { return err((e as Error).message, 400) }
+  }
 
   const { data, error } = await scopeReportWrite((supabase as any)
     .from('reports')
@@ -68,6 +92,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   if (forbidden) return forbidden
   const { tenantId, supabase } = auth
   const { id } = await params
+  const refused = await grantRefusal(auth, id, 'delete')
+  if (refused) return refused
 
   const { data: deleted, error } = await scopeReportWrite((supabase as any)
     .from('reports')

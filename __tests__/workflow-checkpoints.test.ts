@@ -58,6 +58,7 @@ beforeEach(() => {
   createClientMock.mockReset()
   sendEmailMock.mockClear()
   delete process.env.WORKFLOW_CHECKPOINTS
+  delete process.env.WORKFLOW_CHECKPOINT_FLUSH_MS
 })
 
 describe('classification', () => {
@@ -90,6 +91,7 @@ describe('classification', () => {
 
 describe('checkpoints during a run', () => {
   it('records the start and each side-effecting step, then clears the checkpoint at the end', async () => {
+    process.env.WORKFLOW_CHECKPOINT_FLUSH_MS = '0' // one write per step (batching: below)
     const fake = seed(chain([trigger(), log('l1', 'one'), setVar('s1', 'who', 'Ana'), email('m1')]))
     const result = await executeWorkflow(WF, undefined, false, { input: 1 })
     expect(result.status).toBe('completed')
@@ -185,9 +187,56 @@ describe('recovery after a lost worker', () => {
   })
 })
 
+describe('checkpoint batching (WORKFLOW_CHECKPOINT_FLUSH_MS)', () => {
+  const node = (id: string, type = 'log') => ({ id, type, config: {} })
+
+  it('writes completed records together with (and before) the next started mark, and snapshots them', async () => {
+    process.env.WORKFLOW_CHECKPOINT_FLUSH_MS = '200'
+    const { CheckpointRuntime, newCheckpoint } = await import('@/lib/workflow-checkpoints')
+    const calls: any[] = []
+    const supabase = { rpc: vi.fn(async (_fn: string, args: any) => { calls.push(JSON.parse(JSON.stringify(args))); return { data: true, error: null } }) } as any
+    const runtime = new CheckpointRuntime(supabase, RUN, newCheckpoint({ kind: 'start', variables: {} } as any), 'side_effects', null)
+    const list = ['a']
+    await runtime.recordCompleted(node('l1'), 1, { list }, { set: { list }, removed: [] })
+    await runtime.recordCompleted(node('l2'), 1, { ok: true }, { set: {}, removed: [] })
+    list.push('changed later') // a later step mutating the value must not change the record
+    expect(calls).toHaveLength(0)
+    await runtime.markStarted(node('l3'), 1)
+    expect(calls).toHaveLength(1)
+    expect(Object.keys(calls[0].p_completed)).toEqual(['l1#1', 'l2#1'])
+    expect(calls[0].p_completed['l1#1'].o).toEqual({ list: ['a'] })
+    expect(Object.keys(calls[0].p_started)).toEqual(['l3#1'])
+  })
+
+  it('flushes on its own after the window, and writes every step at once with 0', async () => {
+    const { CheckpointRuntime, newCheckpoint, checkpointFlushMs } = await import('@/lib/workflow-checkpoints')
+    expect(checkpointFlushMs({})).toBe(0) // off by default (one write per step) until approved
+    expect(checkpointFlushMs({ WORKFLOW_CHECKPOINT_FLUSH_MS: '200' })).toBe(200)
+    expect(checkpointFlushMs({ WORKFLOW_CHECKPOINT_FLUSH_MS: 'x' })).toBe(0)
+    process.env.WORKFLOW_CHECKPOINT_FLUSH_MS = '200'
+    vi.useFakeTimers()
+    try {
+      const supabase = { rpc: vi.fn(async () => ({ data: true, error: null })) } as any
+      const runtime = new CheckpointRuntime(supabase, RUN, newCheckpoint({ kind: 'start', variables: {} } as any), 'side_effects', null)
+      await runtime.recordCompleted(node('l1'), 1, null, { set: {}, removed: [] })
+      await runtime.recordCompleted(node('l2'), 1, null, { set: {}, removed: [] })
+      expect(supabase.rpc).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(250)
+      expect(supabase.rpc).toHaveBeenCalledTimes(1)
+      process.env.WORKFLOW_CHECKPOINT_FLUSH_MS = '0'
+      const eager = new CheckpointRuntime(supabase, RUN, newCheckpoint({ kind: 'start', variables: {} } as any), 'side_effects', null)
+      await eager.recordCompleted(node('l3'), 1, null, { set: {}, removed: [] })
+      expect(supabase.rpc).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('checkpoint size budget (a Loop of thousands of side-effecting steps)', () => {
   it('keeps completed records within MAX_COMPLETED_BYTES: later steps are recorded without output / variables', async () => {
     const { CheckpointRuntime, MAX_COMPLETED_BYTES, newCheckpoint } = await import('@/lib/workflow-checkpoints')
+    process.env.WORKFLOW_CHECKPOINT_FLUSH_MS = '0' // count every write
     let written = 0
     const supabase = { rpc: vi.fn(async (_fn: string, args: any) => { written += JSON.stringify(args.p_completed ?? {}).length; return { data: true, error: null } }) } as any
     const cp = newCheckpoint({ kind: 'start', variables: {} } as any)

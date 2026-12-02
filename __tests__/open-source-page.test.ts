@@ -32,7 +32,7 @@ describe('/open-source', () => {
     expect(html).toContain('Then drive it from the terminal')
     expect(html).toContain('doesn&#x27;t install a server, a database or Supabase')
     expect(html).toContain('npm install -g @user-tasks/cli')
-    expect(html).toContain('usertasks login')
+    expect(html).toContain('usertasks login --url https://yourtenant.usertasks.com')
     expect(html).toContain('http://localhost:3000')
   })
 
@@ -85,11 +85,11 @@ describe('/open-source', () => {
     expect(cli.acceptedAnswer.text).toMatch(/^No\./)
   })
 
-  it('hides repository links while NEXT_PUBLIC_REPOSITORY_URL is unset', () => {
+  it('uses the public repository while NEXT_PUBLIC_REPOSITORY_URL is unset', () => {
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '')
     const bare = renderToStaticMarkup(createElement(OpenSourcePage))
-    expect(bare).not.toMatch(/github\.com/i)
-    expect(bare).toContain('git clone &lt;repository-url&gt;.git usertasks')
+    expect(bare).toContain('git clone https://github.com/homepresso/User-Tasks.git usertasks')
+    expect(bare).not.toContain('repository-url')
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', 'https://github.com/homepresso/User-Tasks')
   })
 })

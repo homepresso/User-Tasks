@@ -25,6 +25,7 @@ import { currentSigningKey, signingKeys } from "@/lib/config/signing"
 export type StartedVia =
   | "ui" // Run dialog / designer Run
   | "test" // designer Test run
+  | "agent_test" // the Agent's sandboxed test run (lib/services/workflow-agent-test.ts): steps that reach outside the run are simulated
   | "api" // REST /api/v1 (API key or OAuth token)
   | "cli" // the usertasks CLI (REST with its user agent)
   | "mcp" // MCP workflows_start
@@ -40,17 +41,24 @@ export type StartedVia =
   | "system"
 
 export const STARTED_VIA_VALUES: readonly StartedVia[] = [
-  "ui", "test", "api", "cli", "mcp", "form", "anonymous", "agent", "task", "data_table", "subworkflow", "schedule", "webhook", "event", "system",
+  "ui", "test", "agent_test", "api", "cli", "mcp", "form", "anonymous", "agent", "task", "data_table", "subworkflow", "schedule", "webhook", "event", "system",
 ]
 
 export interface RunInitiator {
   /** The person who started the run; null when no person did (the owner is used). */
   userId: string | null
   via: StartedVia
+  /**
+   * Sub-workflows: how the ROOT run of the chain was started (verified from
+   * the parent run, rootViaOfRun). A sub-run started from an Agent-started
+   * run stays an Agent run for checks that care (the UserTasks Instance step,
+   * governance steps), while its started_via column says "subworkflow".
+   */
+  rootVia?: StartedVia
 }
 
 /** Run variables only the engine sets. */
-export const INITIATOR_VARIABLES = ["workflow_started_by", "workflow_started_via", "workflow_owner_id", "workflow_initiator_user_id"] as const
+export const INITIATOR_VARIABLES = ["workflow_started_by", "workflow_started_via", "workflow_owner_id", "workflow_initiator_user_id", "workflow_root_started_via", "workflow_root_sig"] as const
 
 export const SYSTEM_INITIATOR: RunInitiator = { userId: null, via: "system" }
 
@@ -79,9 +87,23 @@ export function stripInitiatorVariables<T extends Record<string, unknown>>(varia
  * The run variables of an initiator: started_by (the owner when no user),
  * started_via and owner_id.
  */
-export function initiatorVariables(initiator: RunInitiator | null | undefined, ownerId: string | null | undefined): Record<(typeof INITIATOR_VARIABLES)[number], string> {
+export function initiatorVariables(
+  initiator: RunInitiator | null | undefined,
+  ownerId: string | null | undefined,
+  run?: { tenantId: string; runId: string | null | undefined; test?: boolean },
+): Record<(typeof INITIATOR_VARIABLES)[number], string> {
   const owner = cleanUserId(ownerId) ?? ""
+  const via: StartedVia = isStartedVia(initiator?.via) ? initiator!.via : "system"
+  // The chain's root: a test is a test; a sub-run carries its parent's verified root; else this start's own channel.
+  // Data-table events a run wrote carry that run's verified root (rootVia); a person's own row edit has none.
+  const rootVia: StartedVia = run?.test ? "test"
+    : via === "subworkflow" ? (isStartedVia(initiator?.rootVia) ? initiator!.rootVia! : "system")
+    : via === "data_table" && isStartedVia(initiator?.rootVia) ? initiator!.rootVia!
+    : via
   return {
+    // Signed over this run's id: a step that overwrites it (Set Variable …) or a value copied from another run fails verification.
+    workflow_root_started_via: rootVia,
+    workflow_root_sig: run?.runId ? signRootVia(run.tenantId, run.runId, rootVia) ?? "" : "",
     workflow_started_by: cleanUserId(initiator?.userId) ?? owner,
     workflow_started_via: isStartedVia(initiator?.via) ? initiator!.via : "system",
     workflow_owner_id: owner,
@@ -93,10 +115,41 @@ export function initiatorVariables(initiator: RunInitiator | null | undefined, o
 
 /**
  * The initiator a running run hands to what it starts (sub-workflows,
- * data-table events it writes): its own started_by.
+ * data-table events it writes): its own started_by. `rootVia`: the parent's
+ * verified root (rootViaOfRun), for sub-workflows.
  */
-export function initiatorFromRunVariables(variables: Record<string, unknown>, via: StartedVia): RunInitiator {
-  return { userId: cleanUserId(variables.workflow_started_by), via }
+export function initiatorFromRunVariables(variables: Record<string, unknown>, via: StartedVia, rootVia?: StartedVia | null): RunInitiator {
+  return { userId: cleanUserId(variables.workflow_started_by), via, ...(rootVia ? { rootVia } : {}) }
+}
+
+/* ── Root of a sub-workflow chain ─────────────────────────────────── */
+
+function rootViaMac(key: Buffer, tenantId: string, runId: string, rootVia: string): string {
+  return createHmac("sha256", key).update(["workflow_root_via", tenantId, runId, rootVia].join("\n")).digest("hex")
+}
+
+/** The signature of a run's root started_via (null without a signing key). */
+export function signRootVia(tenantId: string, runId: string, rootVia: StartedVia): string | null {
+  const key = currentSigningKey()?.key
+  return key ? rootViaMac(key, tenantId, runId, rootVia) : null
+}
+
+/**
+ * How the root run of this run's chain was started — from the run's
+ * variables, trusted only when the engine's signature over (tenant, run id,
+ * value) verifies. null: missing, overwritten or copied from another run
+ * (callers treat it as unknown and refuse what needs a known root).
+ */
+export function rootViaOfRun(tenantId: string, runId: string | null | undefined, variables: Record<string, unknown> | null | undefined): StartedVia | null {
+  const value = variables?.workflow_root_started_via
+  const sig = variables?.workflow_root_sig
+  if (!runId || !isStartedVia(value) || typeof sig !== "string" || !/^[0-9a-f]{64}$/.test(sig)) return null
+  const given = Buffer.from(sig, "hex")
+  for (const { key } of signingKeys()) {
+    const expected = Buffer.from(rootViaMac(key, tenantId, runId, value), "hex")
+    if (expected.length === given.length && timingSafeEqual(expected, given)) return value
+  }
+  return null
 }
 
 /* ── Service contexts ──────────────────────────────────────────────── */
@@ -129,6 +182,8 @@ export interface QueuedInitiator {
   via: StartedVia
   /** Signing time (ms since epoch). */
   at: number
+  /** The root started_via of the run chain that queued this start (data-table events a run wrote); signed when present. */
+  root_via?: StartedVia
   sig: string
 }
 
@@ -154,10 +209,11 @@ function signedPayload(triggerData: Record<string, unknown>): string {
   return canonicalJson(rest)
 }
 
-function sign(key: Buffer, target: { tenantId: string; workflowId: string; userId: string | null; via: StartedVia; at: number; payload: string }): string {
-  return createHmac("sha256", key)
-    .update(["workflow_initiator", target.tenantId, target.workflowId, target.userId ?? "", target.via, String(target.at), target.payload].join("\n"))
-    .digest("hex")
+function sign(key: Buffer, target: { tenantId: string; workflowId: string; userId: string | null; via: StartedVia; at: number; payload: string; rootVia?: StartedVia }): string {
+  // root_via joins the signed fields only when present, so jobs queued before it verify unchanged.
+  const fields = ["workflow_initiator", target.tenantId, target.workflowId, target.userId ?? "", target.via, String(target.at), target.payload]
+  if (target.rootVia) fields.push(`root_via=${target.rootVia}`)
+  return createHmac("sha256", key).update(fields.join("\n")).digest("hex")
 }
 
 /**
@@ -181,11 +237,13 @@ export function withQueuedInitiator(
   }
   const userId = cleanUserId(initiator.userId)
   const via = isStartedVia(initiator.via) ? initiator.via : "system"
+  const rootVia = isStartedVia(initiator.rootVia) ? initiator.rootVia : undefined
   const queued: QueuedInitiator = {
     user_id: userId,
     via,
     at: now,
-    sig: sign(key, { ...target, userId, via, at: now, payload: signedPayload(out) }),
+    ...(rootVia ? { root_via: rootVia } : {}),
+    sig: sign(key, { ...target, userId, via, at: now, payload: signedPayload(out), rootVia }),
   }
   out[QUEUED_INITIATOR_KEY] = queued
   return out
@@ -205,6 +263,8 @@ export function readQueuedInitiator(
   if (!raw || typeof raw !== "object") return null
   if (typeof raw.sig !== "string" || !/^[0-9a-f]{64}$/.test(raw.sig)) return null
   if (!isStartedVia(raw.via) || typeof raw.at !== "number" || !Number.isFinite(raw.at)) return null
+  if (raw.root_via !== undefined && !isStartedVia(raw.root_via)) return null
+  const rootVia = raw.root_via as StartedVia | undefined
   if (now - raw.at > MAX_SIGNATURE_AGE_MS || raw.at - now > 5 * 60 * 1000) return null
   const keys = signingKeys()
   if (keys.length === 0) return null
@@ -213,11 +273,11 @@ export function readQueuedInitiator(
   const payload = signedPayload(triggerData!)
   let ok = false
   for (const { key } of keys) {
-    const expected = Buffer.from(sign(key, { ...target, userId, via: raw.via, at: raw.at, payload }), "hex")
+    const expected = Buffer.from(sign(key, { ...target, userId, via: raw.via, at: raw.at, payload, rootVia }), "hex")
     if (expected.length === given.length && timingSafeEqual(expected, given)) ok = true
   }
   if (!ok) return null
-  return { userId, via: raw.via }
+  return { userId, via: raw.via, ...(rootVia ? { rootVia } : {}) }
 }
 
 /* ── Unsigned queued jobs ──────────────────────────────────────────── */

@@ -70,6 +70,7 @@ export const sharepointConnector: ConnectorDefinition = {
     // ─── Site Discovery ───
     {
       key: 'get_site',
+      risk: 'read',
       name: 'Get Site Info',
       description: 'Get site metadata (including its ID) by ID or hostname:/sites/Name',
       method: 'GET',
@@ -81,6 +82,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'list_drives',
+      risk: 'read',
       name: 'List Document Libraries',
       description: 'List all document libraries (drives) in a site',
       method: 'GET',
@@ -94,6 +96,7 @@ export const sharepointConnector: ConnectorDefinition = {
     // ─── Files ───
     {
       key: 'list_files',
+      risk: 'read',
       name: 'List Files',
       description: 'List files and folders in a document library folder (by path). Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -109,6 +112,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'list_folder',
+      risk: 'read',
       name: 'List Folder (by ID)',
       description: 'List files and folders in a library folder by item ID (root for the top of the library)',
       method: 'GET',
@@ -124,6 +128,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file',
+      risk: 'write',
       name: 'Upload File',
       description: 'Upload (create or replace) a file in a document library, up to 50 MB through this connector',
       method: 'PUT',
@@ -147,6 +152,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'get_file',
+      risk: 'read',
       name: 'Get File Metadata',
       description: 'Get metadata for a file (name, size, dates, webUrl) by item ID',
       method: 'GET',
@@ -160,6 +166,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'download_file',
+      risk: 'read',
       name: 'Download File',
       description: 'Download a file by item ID (stored as a workflow file; text and JSON files are returned inline)',
       method: 'GET',
@@ -179,6 +186,7 @@ export const sharepointConnector: ConnectorDefinition = {
     // ─── Lists ───
     {
       key: 'get_list_items',
+      risk: 'read',
       name: 'Get List Items',
       description: 'Retrieve items (with their fields) from a SharePoint list. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -199,6 +207,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'create_list_item',
+      risk: 'write',
       name: 'Create List Item',
       description: 'Add a new item to a SharePoint list',
       method: 'POST',
@@ -214,6 +223,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'update_list_item',
+      risk: 'write',
       name: 'Update List Item',
       description: 'Update fields on a SharePoint list item',
       method: 'PATCH',
@@ -230,6 +240,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_list_item',
+      risk: 'destructive',
       name: 'Delete List Item',
       description: 'Delete an item from a SharePoint list',
       method: 'DELETE',
@@ -244,6 +255,7 @@ export const sharepointConnector: ConnectorDefinition = {
     // ─── File Operations ───
     {
       key: 'delete_file',
+      risk: 'destructive',
       name: 'Delete File',
       description: 'Delete a file from a document library (moves it to the recycle bin)',
       method: 'DELETE',
@@ -257,6 +269,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'create_folder',
+      risk: 'write',
       name: 'Create Folder',
       description: 'Create a new folder in a document library folder (by ID; root for the top of the library)',
       method: 'POST',
@@ -274,6 +287,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'move_file',
+      risk: 'write',
       name: 'Move File',
       description: 'Move a file to another folder (optionally renaming it)',
       method: 'PATCH',
@@ -291,6 +305,7 @@ export const sharepointConnector: ConnectorDefinition = {
     },
     {
       key: 'rename_file',
+      risk: 'write',
       name: 'Rename File',
       description: 'Rename a file or folder in place',
       method: 'PATCH',
@@ -308,6 +323,7 @@ export const sharepointConnector: ConnectorDefinition = {
     // ─── Search ───
     {
       key: 'search',
+      risk: 'read',
       name: 'Search Document Library',
       description: 'Search files by text in the site\'s default document library (not list items or other libraries). Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -323,6 +339,7 @@ export const sharepointConnector: ConnectorDefinition = {
     // ─── Lists Discovery ───
     {
       key: 'list_lists',
+      risk: 'read',
       name: 'List SharePoint Lists',
       description: 'Get all lists and libraries in a site',
       method: 'GET',

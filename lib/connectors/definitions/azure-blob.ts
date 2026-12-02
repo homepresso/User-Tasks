@@ -52,6 +52,7 @@ export const azureBlobConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'put_blob',
+      risk: 'write',
       name: 'Upload Blob',
       description: 'Upload a block blob (single request, up to 50 MB through this connector)',
       method: 'PUT',
@@ -71,6 +72,7 @@ export const azureBlobConnector: ConnectorDefinition = {
     },
     {
       key: 'get_blob',
+      risk: 'read',
       name: 'Download Blob',
       description: 'Download a blob (stored as a workflow file; JSON blobs are returned parsed)',
       method: 'GET',
@@ -88,6 +90,7 @@ export const azureBlobConnector: ConnectorDefinition = {
     },
     {
       key: 'list_blobs',
+      risk: 'read',
       name: 'List Blobs',
       description: 'List blobs in a container with an optional prefix. Pass next_marker back as marker for the next page.',
       method: 'GET',
@@ -108,6 +111,7 @@ export const azureBlobConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_blob',
+      risk: 'destructive',
       name: 'Delete Blob',
       description: 'Delete a blob (and its snapshots)',
       method: 'DELETE',

@@ -154,6 +154,27 @@ describe('data tools', () => {
     await expect(runDataTool(runtime, 'update_data_rows', { table_name: 'Orders', filter_column: 'status', filter_value: 'open', updates: { status: 'done' } })).rejects.toThrow(/More than 100 rows match/)
   })
 
+  it('inserts are typed by column, numbered and stamped like the service; what does not fit is kept and reported', async () => {
+    db = createMemorySupabase({
+      custom_tables: [{ id: 'tbl-1', tenant_id: 'ta', name: 'Orders', columns: [
+        { key: 'id', name: 'ID', type: 'number' }, { key: 'date_created', name: 'Date Created', type: 'date' },
+        { key: 'amount', name: 'Amount', type: 'number' }, { key: 'due', name: 'Due', type: 'datetime' }, { key: 'tags', name: 'Tags', type: 'multiselect' },
+      ] }],
+      custom_table_rows: [],
+    })
+    const runtime = rt({ data_access: { mode: 'all' } })
+    const today = new Date().toISOString().slice(0, 10)
+    const one = await runDataTool(runtime, 'insert_data_row', { table_name: 'Orders', data: { amount: '1,250.50', due: '2026-11-29T10:30:00+13:00', tags: 'urgent' } })
+    expect(one).not.toHaveProperty('cell_warnings')
+    const many = await runDataTool(runtime, 'insert_data_rows', { table_name: 'Orders', rows: [{ amount: 5 }, { amount: 'lots' }] }) as any
+    expect(many.cell_warnings).toEqual([{ row: 1, column: 'amount', message: '"lots" is not a number' }])
+    expect((db as any).tables.custom_table_rows.map((r: any) => r.data)).toEqual([
+      { id: 1, date_created: today, amount: 1250.5, due: '2026-11-28T21:30:00.000Z', tags: ['urgent'] },
+      { id: 2, date_created: today, amount: 5 },
+      { id: 3, date_created: today, amount: 'lots' },
+    ])
+  })
+
   it('the acting person needs data permissions', async () => {
     await expect(runDataTool(rt({ data_access: { mode: 'all' } }, 'alice', ['data.view']), 'insert_data_row', { table_name: 'Orders', data: { a: 1 } })).rejects.toThrow(/data.manage_rows/)
   })

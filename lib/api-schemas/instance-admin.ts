@@ -87,6 +87,10 @@ export const getAdminProcessingEndpoint = defineEndpoint({
     }),
     queue: queueHealthSchema.nullable(),
     jobs: z.array(z.looseObject({ id: z.string(), tenant_id: z.string(), workflow_id: z.string(), stuck: z.boolean() })),
+    process: z.looseObject({
+      rss_mb: z.number(), heap_used_mb: z.number(), heap_limit_mb: z.number(),
+      container_limit_mb: z.number().nullable(), queue_jobs_running: z.number(), workflow_concurrency: z.number(),
+    }).optional().describe('The answering process (the web app): memory, V8 heap limit, container memory limit, event-loop delay and the queue jobs running in it now'),
     docs_href: z.string(),
   }),
   cli: { resource: 'admin-processing', verb: 'status' },

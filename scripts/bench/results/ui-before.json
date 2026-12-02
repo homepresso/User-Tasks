@@ -1,0 +1,60 @@
+[
+  {
+    "name": "designer test run",
+    "throttle": 5,
+    "ms": 9938,
+    "react_commits": 23,
+    "long_tasks": 42,
+    "long_task_ms": 7734,
+    "lag_ms": {
+      "p50": 142,
+      "p95": 1136,
+      "max": 1817
+    },
+    "evaluate_rtt_ms": {
+      "p50": 198,
+      "p95": 1654,
+      "max": 1654
+    },
+    "tasks_completed": 1,
+    "result": "Test workflow 1 passed"
+  },
+  {
+    "name": "run page: live run, 20 s",
+    "throttle": 5,
+    "ms": 20583,
+    "react_commits": 23,
+    "long_tasks": 9,
+    "long_task_ms": 2796,
+    "lag_ms": {
+      "p50": 0,
+      "p95": 24,
+      "max": 1984
+    },
+    "evaluate_rtt_ms": {
+      "p50": 14,
+      "p95": 151,
+      "max": 1830
+    },
+    "run": "f59d0378-ae5e-4b9b-a2e9-7dab6eee7cb5"
+  },
+  {
+    "name": "run page: waiting run, 60 s",
+    "throttle": 5,
+    "ms": 68175,
+    "react_commits": 28,
+    "long_tasks": 11,
+    "long_task_ms": 2088,
+    "lag_ms": {
+      "p50": 3,
+      "p95": 46,
+      "max": 1393
+    },
+    "evaluate_rtt_ms": {
+      "p50": 13,
+      "p95": 30,
+      "max": 1173
+    },
+    "run": "8a104b0d-a5fc-48e3-b093-0fc4732725b3"
+  }
+]

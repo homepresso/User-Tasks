@@ -32,7 +32,7 @@
 # USERTASKS_IMAGE runs another image (e.g. usertasks:local, or your registry's
 # copy); `docker compose build` / `up --build` always builds locally.
 x-app-image: &app-image
-  image: ${USERTASKS_IMAGE:-ghcr.io/homepresso/usertasks:0.4.5}
+  image: ${USERTASKS_IMAGE:-ghcr.io/homepresso/usertasks:0.4.7}
   env_file:
     # USERTASKS_ENV_FILE: another env file (npm run stack uses one per profile).
     - path: ${USERTASKS_ENV_FILE:-.env}
@@ -44,6 +44,21 @@ x-app-image: &app-image
     # answer inside the container: kicks to it failed and queued workflows
     # waited for the worker's next minute tick.
     INTERNAL_APP_URL: ${INTERNAL_APP_URL:-http://app:3000}
+
+# Memory sizing (docs/deployment-profiles.md → Sizing). Each container has a
+# memory cap and each Node process a V8 heap cap below it, so a heavy
+# workflow slows down (garbage collection) instead of starving the host:
+# without caps one busy process could push a small machine (an 8 GB Windows
+# host running Docker Desktop) into swap until nothing responded.
+# The defaults suit a host that gives Docker 6 GB or more (all containers
+# together stay under ~4.1 GB); hosts with less use the small-host values
+# (deploy/compose/small-host.env; the installers write them when Docker has
+# under 6 GB). Set any of them in .env; a *_MEM_LIMIT of 0 removes that cap.
+#   APP_HEAP_MB 768 · APP_MEM_LIMIT 1536m         the web app (runs workflows)
+#   WORKER_HEAP_MB 512 · WORKER_MEM_LIMIT 768m    the scheduler worker
+#   POSTGRES_MEM_LIMIT 1g (+ POSTGRES_SHARED_BUFFERS … below)
+#   MINIO_MEM_LIMIT 512m · VALKEY_MEM_LIMIT 192m · MAILPIT_MEM_LIMIT 128m
+# NODE_EXTRA_OPTIONS adds flags to both Node processes' NODE_OPTIONS.
 
 x-app-build: &app-build
   build:
@@ -74,6 +89,10 @@ x-app-build: &app-build
 services:
   app:
     <<: [*app-image, *app-build]
+    environment:
+      INTERNAL_APP_URL: ${INTERNAL_APP_URL:-http://app:3000}
+      NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768} ${NODE_EXTRA_OPTIONS:-}
+    mem_limit: ${APP_MEM_LIMIT:-1536m}
     ports:
       - "${APP_PORT:-3000}:3000"
     restart: unless-stopped
@@ -105,6 +124,36 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-usertasks}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-usertasks}
+    # Sized for a small machine instead of the stock settings. Every workflow
+    # step that changes something rewrites its run's row (checkpoints):
+    # wal_compression shrinks the full-page images that produces, and the
+    # checkpoint settings spread the writes out.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-768MB}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:-8MB}
+      - -c
+      - maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-60}
+      - -c
+      - wal_compression=on
+      - -c
+      - min_wal_size=${POSTGRES_MIN_WAL_SIZE:-80MB}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-1GB}
+      - -c
+      - checkpoint_timeout=${POSTGRES_CHECKPOINT_TIMEOUT:-10min}
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - random_page_cost=${POSTGRES_RANDOM_PAGE_COST:-1.1}
+    shm_size: 128mb
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
     volumes:
       - pgdata:/var/lib/postgresql/data
     restart: unless-stopped
@@ -155,6 +204,10 @@ services:
     <<: *app-image
     profiles: [standalone]
     command: ["node", "worker.cjs"]
+    environment:
+      INTERNAL_APP_URL: ${INTERNAL_APP_URL:-http://app:3000}
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-512} ${NODE_EXTRA_OPTIONS:-}
+    mem_limit: ${WORKER_MEM_LIMIT:-768m}
     restart: unless-stopped
     # The worker rewrites its heartbeat file every minute (lib/scheduler/heartbeat.ts):
     # unhealthy when the loop stops for 3 minutes.
@@ -175,6 +228,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-usertasks}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-}
+    mem_limit: ${MINIO_MEM_LIMIT:-512m}
     volumes:
       - miniodata:/data
     ports:
@@ -195,6 +249,7 @@ services:
     environment:
       VALKEY_PASSWORD: ${CACHE_REDIS_PASSWORD:-}
     command: ["sh", "-c", "exec valkey-server --save '' --appendonly no --maxmemory 128mb --maxmemory-policy volatile-lru $${VALKEY_PASSWORD:+--requirepass \"$$VALKEY_PASSWORD\"}"]
+    mem_limit: ${VALKEY_MEM_LIMIT:-192m}
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "valkey-cli $${VALKEY_PASSWORD:+-a \"$$VALKEY_PASSWORD\" --no-auth-warning} ping | grep -q PONG"]
@@ -207,6 +262,7 @@ services:
   mailpit:
     profiles: [standalone]
     image: axllent/mailpit:v1.27
+    mem_limit: ${MAILPIT_MEM_LIMIT:-128m}
     ports:
       - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
     restart: unless-stopped

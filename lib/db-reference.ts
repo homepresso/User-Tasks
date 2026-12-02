@@ -28,6 +28,7 @@
  */
 
 import { referenceInputText } from "./reference-input-utils";
+import { ReadOnlyReferenceError, mongoReadOnlyProblem, sqlReadOnlyProblem } from "./integrations/read-only-reference";
 
 export interface DatabaseReferenceRequest {
   integrationConfig: any;
@@ -44,6 +45,14 @@ export interface DatabaseReferenceRequest {
    * dry run, or when more rows than maxAffected change.
    */
   write?: DatabaseWriteOptions;
+  /**
+   * The caller only reads (reports, lookups, data sources): writes,
+   * procedures and anything but one query statement are refused, and the
+   * query runs in a read-only transaction where the driver supports one.
+   */
+  readOnly?: boolean;
+  /** For the read-only refusal message. */
+  referenceName?: string | null;
 }
 
 export interface DatabaseWriteOptions {
@@ -510,11 +519,13 @@ export async function executeDatabaseReference(req: DatabaseReferenceRequest): P
   const rowsShape = req.resultShape === "rows";
 
   const spec = parseSpec(req.bodyTemplate);
+  const refuse = (problem: string): never => { throw new ReadOnlyReferenceError(req.referenceName, problem); };
 
   // ── MongoDB ──
   if (dbType === "mongodb") {
     if (!spec) throw new DatabaseReferenceError("MongoDB references need a JSON operation body");
     const op = fillJson(spec, values);
+    if (req.readOnly) { const problem = mongoReadOnlyProblem(op); if (problem) refuse(problem); }
     const result: any = await executeMongoOperation(connConfig, op, { maxRows, timeoutMs });
     const data = rowsShape ? (Array.isArray(result?.documents) ? result.documents : result) : result;
     return { status: 200, data, logUrl };
@@ -522,6 +533,7 @@ export async function executeDatabaseReference(req: DatabaseReferenceRequest): P
   const dialect = dbType as Dialect;
 
   // ── Custom reference write: one compiled statement in a transaction ──
+  if (req.write && req.readOnly) refuse("writes to the database");
   if (req.write) {
     const sqlText = typeof spec?.sql === "string" ? spec.sql : "";
     if (!sqlText.trim()) throw new DatabaseReferenceError("The write statement is empty");
@@ -543,6 +555,7 @@ export async function executeDatabaseReference(req: DatabaseReferenceRequest): P
   // ── Procedure call body {"procedure": …, "params": …} ──
   const procedureTemplate = typeof spec?.procedure === "string" ? spec.procedure : "";
   if (procedureTemplate) {
+    if (req.readOnly) refuse("calls a stored procedure");
     const name = assertIdentifier(String(fillJson(procedureTemplate, values) ?? "").trim(), "procedure name");
     const explicit = resolveExplicitParams(spec?.params, values);
     const args = Array.isArray(explicit)
@@ -562,6 +575,7 @@ export async function executeDatabaseReference(req: DatabaseReferenceRequest): P
   const method = String(req.method ?? "").toUpperCase();
 
   // Legacy EXEC references: the path is the procedure name, inputs are its arguments.
+  if (method === "EXEC" && req.readOnly) refuse("calls a stored procedure");
   if (method === "EXEC" && sqlTemplate && !/\s/.test(sqlTemplate.replace(/^\s*(EXEC|EXECUTE|CALL)\s+/i, "").trim().replace(/\(\s*\)$/, ""))) {
     const name = assertIdentifier(sqlTemplate.replace(/^\s*(EXEC|EXECUTE|CALL)\s+/i, "").trim().replace(/\(\s*\)$/, ""), "procedure name");
     const args: Record<string, any> = {};
@@ -578,6 +592,11 @@ export async function executeDatabaseReference(req: DatabaseReferenceRequest): P
   const compiled = compileSql(sqlTemplate, dialect, values, inputs, explicit, maxRows);
   const finalSql = compiled.sql.trim();
   if (!finalSql) throw new DatabaseReferenceError("The SQL statement is empty");
+  if (req.readOnly) {
+    // Checked on the statement as sent (caller-written {{sql}} included).
+    const problem = sqlReadOnlyProblem(finalSql);
+    if (problem) refuse(problem);
+  }
 
   // mssql "EXEC name" (no arguments written) runs the procedure with the given params.
   const bareExec = /^\s*EXEC(UTE)?\s+([^\s(;]+)\s*;?\s*$/i.exec(finalSql);
@@ -595,13 +614,13 @@ export async function executeDatabaseReference(req: DatabaseReferenceRequest): P
   const isFunctionTemplate = /\{\{\s*(function_name|procedure_name)\s*\}\}/.test(sqlTemplate);
   // The "Run Query" template ({{sql}}) runs the caller's statement as written.
   const callerStatement = /^\s*\{\{\s*(sql|plsql|query)\s*\}\}\s*$/.test(sqlTemplate);
-  const readOnly = /\/_internal\/db\/query\b/.test(path) && !isFunctionTemplate && !callerStatement && READ_START.test(finalSql);
+  const readOnly = Boolean(req.readOnly) || (/\/_internal\/db\/query\b/.test(path) && !isFunctionTemplate && !callerStatement && READ_START.test(finalSql));
 
   const result = await executeQuery(connConfig, finalSql, compiled.params, {
     maxRows,
     timeoutMs,
     readOnly,
-    allowMultiStatement: compiled.rawOnly,
+    allowMultiStatement: compiled.rawOnly && !req.readOnly,
   });
   const rows = result.rows ?? [];
   if (rowsShape) return { status: 200, data: rows, logUrl };

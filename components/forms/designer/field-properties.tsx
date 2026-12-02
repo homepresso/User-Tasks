@@ -18,6 +18,7 @@ import { DataTableProperties } from './data-table-properties'
 import { ListProperties } from './list-properties'
 import { RepeatingSectionProperties } from './repeating-section-properties'
 import { DEFAULT_LIST_CONFIG } from '@/lib/forms/list-field'
+import { addRowRequirements } from '@/lib/forms/form-rules'
 import { LabelProperties } from './label-properties'
 import { SurveyProperties } from './survey-properties'
 import { isSurveyType, surveyFieldDefaults } from '@/lib/forms/survey/controls'
@@ -246,6 +247,8 @@ export function FieldProperties({ state, field, allowedTypes, onPatch, onChangeS
           )}
         </div>
       )}
+
+      {!display && !isLabelField && <AddRowRequirementHint state={state} fieldKey={field.key} onChangeState={onChangeState} />}
 
       {!display && !isLabelField && field.type !== 'repeating_section' && (
         <DynamicProp state={state} field={field} prop="required" label="Required when (dynamic)" expects="boolean" onPatch={onPatch}>
@@ -510,6 +513,39 @@ export function VisibleWhenEditor({ rule, fields, flags = [], onChange, emptyLab
         value={rule?.value ?? ''}
         onChange={(e) => rule && onChange({ ...rule, value: e.target.value }, true)}
       />
+    </div>
+  )
+}
+
+/**
+ * "Needed to add a row": the input is in an "Add row to list" rule's "Must be
+ * filled in" list (lib/forms/form-rules.ts addRowRequirements). That is not
+ * the Required box — the form submits without it — so say where it comes from
+ * and let the designer drop it from the rule here.
+ */
+function AddRowRequirementHint({ state, fieldKey, onChangeState }: { state: DesignerState; fieldKey: string; onChangeState: (next: DesignerState) => void }) {
+  const needs = addRowRequirements(state.layout, state.fields).get(fieldKey) ?? []
+  if (!needs.length) return null
+  const drop = (ruleId: string) => {
+    const rules = (state.layout.rules ?? []).map((r) => (r.id !== ruleId ? r : {
+      ...r,
+      then: r.then.map((a) => {
+        if (a.type !== 'add_list_row' || !(a.require ?? []).includes(fieldKey)) return a
+        const require = (a.require ?? []).filter((k) => k !== fieldKey)
+        return { ...a, require: require.length ? require : undefined }
+      }),
+    }))
+    onChangeState({ ...state, layout: { ...state.layout, rules } })
+  }
+  return (
+    <div className="space-y-0.5" data-testid="add-row-requirement">
+      {needs.map((n) => (
+        <p key={n.rule_id} className="flex flex-wrap items-center gap-x-2 text-2xs text-fg-muted">
+          <span><span className="text-(--status-blocked)" aria-hidden>* </span>Needed to add a row ({n.rule_name})</span>
+          <button type="button" className="font-medium text-primary-text" onClick={() => drop(n.rule_id)}>Don&apos;t require</button>
+        </p>
+      ))}
+      <p className="text-2xs text-fg-muted">The form can be submitted without it; the rule won&apos;t add a row until it&apos;s filled in. Change it on the Rules tab (&quot;Must be filled in&quot;).</p>
     </div>
   )
 }

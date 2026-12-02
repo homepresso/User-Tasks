@@ -19,6 +19,7 @@ import { deactivateWorkflowsReferencingAgent } from '@/lib/agent-references'
 import { invalidateDataTableTriggerCache } from '@/lib/data-table-workflow-triggers'
 import type { AuditObjectType } from '@/lib/audit-log'
 import { getDb, requirePerm, ServiceError, type ServiceContext } from './context'
+import { deniedObjectIds, isEnforcedObjectType } from './object-access'
 import { dbError } from './_shared'
 import { limitValue } from '@/lib/limits/state'
 
@@ -135,6 +136,15 @@ export async function bulkQueueDeletion(
     const { data, error } = await query
     if (error) throw dbError(error)
     let rows = (data ?? []) as any[]
+    // Object grants (lib/services/object-access): restricted objects outside the caller's
+    // grants count as not found; rows need an Edit grant on their table.
+    if (type === 'data_row') {
+      const denied = await deniedObjectIds(ctx, 'data_table', 'edit')
+      if (denied.size) rows = rows.filter((row) => !denied.has(String(row.table_id)))
+    } else if (isEnforcedObjectType(type)) {
+      const denied = await deniedObjectIds(ctx, type, 'delete')
+      if (denied.size) rows = rows.filter((row) => !denied.has(String(row.id)))
+    }
     result.missing += batch.length - rows.length
 
     if (type === 'retention_policy' && rows.length) {

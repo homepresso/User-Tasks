@@ -18,9 +18,11 @@ export interface FetchStats {
   externalCalls: number
   /** Requests to the app URL (kickQueueProcessor) — intercepted, never sent. */
   queueKicks: number
+  /** Bytes of request bodies sent to Supabase (JSON payloads: rows, RPC arguments). */
+  bytesSent: number
 }
 
-const emptyStats = (): FetchStats => ({ dbRoundTrips: 0, dbTimeMs: 0, byOp: {}, rowsWritten: 0, externalCalls: 0, queueKicks: 0 })
+const emptyStats = (): FetchStats => ({ dbRoundTrips: 0, dbTimeMs: 0, byOp: {}, rowsWritten: 0, externalCalls: 0, queueKicks: 0, bytesSent: 0 })
 
 export class FetchCounter {
   private stats = emptyStats()
@@ -45,6 +47,7 @@ export class FetchCounter {
         this.stats.dbRoundTrips++
         const op = describeOp(url, method)
         this.stats.byOp[op] = (this.stats.byOp[op] ?? 0) + 1
+        if (typeof init?.body === 'string') this.stats.bytesSent += Buffer.byteLength(init.body)
         if ((method === 'POST' || method === 'PATCH') && url.includes('/rest/v1/') && !url.includes('/rest/v1/rpc/')) {
           this.stats.rowsWritten += countRows(init?.body)
         }

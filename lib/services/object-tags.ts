@@ -33,6 +33,7 @@ import { updateEmailTemplate } from './email-templates'
 import { updateFormControl } from './form-controls'
 import { updateApp } from './apps'
 import { setPackageTags } from './packages'
+import { requireObjectAccess, type EnforcedObjectType } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows */
 
@@ -107,11 +108,18 @@ export function mergeTags(current: readonly string[], add: readonly string[], re
   return out
 }
 
+/** Taggable types whose objects carry enforced grants (lib/services/object-access); references count as their integration. */
+const GRANT_TYPE: Partial<Record<TaggableType, EnforcedObjectType>> = { integrations: 'integration', references: 'integration', agents: 'agent', data_tables: 'data_table', reports: 'report' }
+
 async function readTags(ctx: ServiceContext, type: TaggableType, id: string): Promise<string[]> {
   const db = SERVICE_READ_TYPES.has(type) ? await serviceRoleClient(ctx) : getDb(ctx)
-  const { data, error } = await (db as any).from(TAGGABLE[type].table).select('id, tags').eq('id', id).eq('tenant_id', ctx.tenantId).maybeSingle()
+  const grantType = GRANT_TYPE[type]
+  const columns = type === 'references' ? 'id, tags, integration_id' : 'id, tags'
+  const { data, error } = await (db as any).from(TAGGABLE[type].table).select(columns).eq('id', id).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw isMissingTagsColumn(error) ? tagsNotApplied(`${TAGGABLE[type].label}s`) : dbError(error)
   if (!data) throw ServiceError.notFound(`That ${TAGGABLE[type].label} was not found`)
+  // Restricted objects: changing tags is an edit (and the tags aren't shown to people who can't see the object).
+  if (grantType) await requireObjectAccess(ctx, grantType, type === 'references' ? data.integration_id : id, 'edit')
   return Array.isArray(data.tags) ? data.tags.map(String) : []
 }
 

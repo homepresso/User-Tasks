@@ -181,10 +181,11 @@ describe('background job kind', () => {
     const kind = getJobKind('data.import')!
     const base = { supabase: db.client, tenantId: 't1', actorId: 'u1', authKind: 'job', source: 'job' } as any
     const p = dataImportParams.parse({ table_id: TABLE, file_name: 'x.csv' })
-    expect(() => kind.authorize({ ...base, permissions: new Set(['data.view']) }, p)).toThrow(/data\.manage_rows/)
-    expect(() => kind.authorize({ ...base, permissions: new Set(['data.manage_rows']) }, { ...p, new_columns: [{ header: 'X' }] })).toThrow(/data\.edit_schema/)
-    expect(() => kind.authorize({ ...base, permissions: new Set(['data.manage_rows']), resourceScopes: { workflow_ids: [], table_ids: ['other'] } }, p)).toThrow(/not allowed/)
-    expect(() => kind.authorize({ ...base, permissions: new Set(['data.manage_rows']) }, p)).not.toThrow()
+    // authorize is async (it also checks the table's object grants).
+    await expect((async () => kind.authorize({ ...base, permissions: new Set(['data.view']) }, p))()).rejects.toThrow(/data\.manage_rows/)
+    await expect((async () => kind.authorize({ ...base, permissions: new Set(['data.manage_rows']) }, { ...p, new_columns: [{ header: 'X' }] }))()).rejects.toThrow(/data\.edit_schema/)
+    await expect((async () => kind.authorize({ ...base, permissions: new Set(['data.manage_rows']), resourceScopes: { workflow_ids: [], table_ids: ['other'] } }, p))()).rejects.toThrow(/not allowed/)
+    await expect((async () => kind.authorize({ ...base, permissions: new Set(['data.manage_rows']) }, p))()).resolves.toBeUndefined()
   })
 })
 

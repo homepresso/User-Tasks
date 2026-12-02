@@ -27,7 +27,7 @@ const { chromium } = requireTool('playwright-core')
 const sharp = requireTool('sharp')
 const CLEAN_CSS = `
   *, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; caret-color: transparent !important; }
-  [data-sonner-toaster], [data-sonner-toast], #nextjs-portal, nextjs-portal { display: none !important; }
+  [data-sonner-toaster], [data-sonner-toast], #nextjs-portal, nextjs-portal, [aria-label="Open the Agent"] { display: none !important; }
   ::-webkit-scrollbar { display: none; }
 `
 
@@ -42,6 +42,8 @@ async function encode(png: Buffer): Promise<Buffer> {
 
 async function shoot(page: any, name: string) {
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {})
+  // No tooltip left from the last click.
+  await page.mouse.move(2, 2)
   await page.waitForTimeout(900)
   const data = await encode(await page.screenshot({ type: 'png' }))
   writeFileSync(join(SHOTS, `${name}.webp`), data)

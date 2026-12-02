@@ -316,7 +316,7 @@ export async function enqueueDataTableEvents(params: {
         workflow_id: trigger.workflowId,
         trigger_type: 'data_table_event',
         trigger_data: params.initiator?.userId
-          ? withQueuedInitiator(triggerData, { tenantId, workflowId: trigger.workflowId }, { userId: params.initiator.userId, via: 'data_table' })
+          ? withQueuedInitiator(triggerData, { tenantId, workflowId: trigger.workflowId }, { userId: params.initiator.userId, via: 'data_table', ...(params.initiator.rootVia ? { rootVia: params.initiator.rootVia } : {}) })
           : triggerData,
       })
     }

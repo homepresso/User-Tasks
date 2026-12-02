@@ -44,6 +44,7 @@ export const claudeConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'message',
+      risk: 'read',
       name: 'Send Message',
       description: 'Generate a response from Claude. The reply is the text block in content (thinking blocks may precede it); check stop_reason (refusal / max_tokens).',
       method: 'POST',
@@ -69,6 +70,7 @@ export const claudeConnector: ConnectorDefinition = {
     },
     {
       key: 'analyze',
+      risk: 'read',
       name: 'Analyze Text',
       description: 'Analyze, summarize, or extract information from text',
       method: 'POST',

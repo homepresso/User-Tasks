@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { requirePerm, ServiceError, type ServiceContext } from '@/lib/services/context'
+import { requireObjectAccess } from '@/lib/services/object-access'
 import { runImport, type DataImportOptions, type ImportReport, type ImportState } from '@/lib/services/data-import'
 import { DATA_IMPORT_LIMITS } from '@/lib/data-import/parse'
 import { toCsv } from '@/lib/org/csv'
@@ -56,11 +57,13 @@ export function importSummary(r: ImportReport): string {
   return parts.join(', ')
 }
 
-function authorizeImport(ctx: ServiceContext, params: DataImportJobParams) {
+async function authorizeImport(ctx: ServiceContext, params: DataImportJobParams) {
   requirePerm(ctx, 'data.manage_rows')
   if (params.new_columns?.length) requirePerm(ctx, 'data.edit_schema')
   const allow = ctx.resourceScopes?.table_ids ?? []
   if (allow.length && !allow.includes(params.table_id)) throw ServiceError.forbidden('Forbidden: this credential is not allowed to access that table')
+  // A restricted table needs an Edit grant (re-checked by every import step: planImport).
+  await requireObjectAccess(ctx, 'data_table', params.table_id, 'edit')
 }
 
 export const dataImportJob = defineJobKind({

@@ -21,7 +21,7 @@ import { TableEmpty, tdClass, thClass, trClass } from '@/components/ui/table'
 import {
   Plus, Trash2, Upload, FileText, ExternalLink, Loader2, Check, X,
   PanelRightOpen, ArrowUp, ArrowDown, Type, Hash, Calendar, ToggleLeft,
-  List, Paperclip, AlignLeft, Link2, Columns3, Lock, Settings2, ChevronLeft, ChevronRight, PencilLine, ChevronDown, ChevronsDownUp, ChevronsUpDown,
+  List, ListChecks, CalendarClock, Paperclip, AlignLeft, Link2, Columns3, Lock, Settings2, ChevronLeft, ChevronRight, PencilLine, ChevronDown, ChevronsDownUp, ChevronsUpDown,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -56,6 +56,8 @@ import {
   GROUPABLE_TYPES, GROUPING_LIMITS, expandStateKey, groupFilters, groupId, groupLabel, normalizeGroupBy, parseExpandState, rootsOnlyFilter,
   type ChildRelation, type GroupNode,
 } from '@/lib/grid/grouping'
+import { dateTimeFromInput, dateTimeInputText } from '@/lib/forms/date-input'
+import { ListTextInput } from './list-text-input'
 
 /** A line of a grouped grid: a group header, a row, or a group's "show more" / loading line. */
 type GroupItem =
@@ -113,8 +115,10 @@ export const COLUMN_TYPE_ICON: Record<DataColumn['type'], typeof Type> = {
   longtext: AlignLeft,
   number: Hash,
   date: Calendar,
+  datetime: CalendarClock,
   boolean: ToggleLeft,
   select: List,
+  multiselect: ListChecks,
   file: Paperclip,
   lookup: Link2,
 }
@@ -1331,6 +1335,8 @@ function InlineCellEditor({ column, value, onChange, uploading, onUpload }: {
     )
   }
   if (column.type === 'lookup') return <LookupCellEditor column={column} value={value} onChange={onChange} />
+  if (column.type === 'datetime') return <Input size="sm" type="datetime-local" value={dateTimeInputText(value)} onChange={(e) => onChange(dateTimeFromInput(e.target.value))} aria-label={label} />
+  if (column.type === 'multiselect') return <ListTextInput size="sm" value={value} onChange={onChange} aria-label={label} placeholder="a, b" />
   return (
     <Input
       size="sm"

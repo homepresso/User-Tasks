@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   // restored from the stored config of the caller's own integration.
   let rawConfig = body.config ?? {}
   if (integrationId) {
-    const stored = await getOwnedIntegration(supabase, tenantId, String(integrationId), 'config').catch(() => null) as any
+    const stored = await getOwnedIntegration(supabase, tenantId, String(integrationId), 'config', { userId: user.id, permissions: perms, capability: 'execute' }).catch(() => null) as any
     if (stored?.config) rawConfig = resolveSecretPlaceholders(rawConfig, stored.config)
   }
   const config = decryptSensitiveFields(rawConfig)
@@ -112,7 +112,7 @@ export async function POST(request: NextRequest) {
         if (!integrationId) {
           return NextResponse.json({ success: false, message: 'Save and connect this OAuth integration before testing.' })
         }
-        await getOwnedIntegration(supabase, tenantId, String(integrationId), 'id')
+        await getOwnedIntegration(supabase, tenantId, String(integrationId), 'id', { userId: user.id, permissions: perms, capability: 'execute' })
       }
       // Token stores are scoped to the caller's tenant (auth_config.connector_id comes from the request body).
       const query: Record<string, string> = {}

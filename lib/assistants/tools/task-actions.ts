@@ -227,7 +227,7 @@ export function taskActionTools({ ctx, taskId = null, canAct, db: injected, next
     try {
       if (nextLine) return await nextLine(id, outcome)
       const { processContext } = await import('./process')
-      const out: any = await processContext({ db: await dbOf(), tenantId: ctx.tenantId, userId: ctx.actorId!, permissions: ctx.permissions ?? new Set() }, { kind: 'task', taskId: id })
+      const out: any = await processContext({ db: await dbOf(), tenantId: ctx.tenantId, userId: ctx.actorId!, permissions: ctx.permissions ?? new Set(), ctx }, { kind: 'task', taskId: id })
       const path = (out?.process?.next ?? []).find((n: any) => String(n.outcome).toLowerCase() === outcome.toLowerCase())
       const line = nextStepLine(Array.isArray(path?.steps) ? path.steps : [], outcome)
       return line ? `Next: ${line}` : null

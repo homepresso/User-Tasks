@@ -40,6 +40,7 @@ export const googleDocsConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'get_document',
+      risk: 'read',
       name: 'Get Document',
       description: 'Retrieve a Google Doc by ID (full content and structure)',
       method: 'GET',
@@ -52,6 +53,7 @@ export const googleDocsConnector: ConnectorDefinition = {
     },
     {
       key: 'create_document',
+      risk: 'write',
       name: 'Create Document',
       description: 'Create a new blank Google Doc (in the impersonated user\'s My Drive; needs Impersonate Email)',
       method: 'POST',
@@ -65,6 +67,7 @@ export const googleDocsConnector: ConnectorDefinition = {
     },
     {
       key: 'batch_update',
+      risk: 'write',
       name: 'Batch Update',
       description: 'Apply multiple updates to a document (insert, delete, replace, format)',
       method: 'POST',
@@ -80,6 +83,7 @@ export const googleDocsConnector: ConnectorDefinition = {
     },
     {
       key: 'insert_text',
+      risk: 'write',
       name: 'Insert Text',
       description: 'Insert text at a specific position in the document body',
       method: 'POST',
@@ -95,6 +99,7 @@ export const googleDocsConnector: ConnectorDefinition = {
     },
     {
       key: 'replace_text',
+      risk: 'write',
       name: 'Find & Replace Text',
       description: 'Replace all occurrences of a string in the document',
       method: 'POST',
@@ -111,6 +116,7 @@ export const googleDocsConnector: ConnectorDefinition = {
     },
     {
       key: 'append_text',
+      risk: 'write',
       name: 'Append Text',
       description: 'Append text to the end of the document body',
       method: 'POST',

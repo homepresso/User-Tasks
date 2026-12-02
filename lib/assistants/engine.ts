@@ -36,6 +36,7 @@ import { modelFetch } from '@/lib/egress-guard'
 import type { AssistantConnection } from './settings'
 import { ATTACHMENT_LIMITS, SCANNED_PDF_UNREADABLE, attachmentBlock, sanitizeAttachments, type PdfDelivery } from './attachments-core'
 import type { AssistantEvent, ChatAttachment, ChatMessage, ChatToolCall, ConfirmCard } from './types'
+import { bindCardTicket, checkCardTicket, CARD_MISMATCH_MESSAGE } from './card-binding'
 
 export interface ToolEnv {
   emit: (event: AssistantEvent) => void
@@ -123,6 +124,15 @@ export function budgetTokens(usage: AgentUsage): number {
 }
 
 /** The resumable stop (token budget or step limit): what the person reads. */
+/** A safety refusal from the model ends the turn with this (a failed turn, not a blank answer). */
+export const REFUSAL_MESSAGE = 'The model declined to answer this request. Nothing more was changed. Try rephrasing it; if you think it should be allowed, ask an admin.'
+/** The model answered with nothing, twice. */
+export const EMPTY_ANSWER_MESSAGE = 'The Agent stopped without an answer. Anything it did is shown above; ask it to continue or to summarise what it did.'
+/** Sent (not stored) after an empty answer. */
+export const EMPTY_ANSWER_NUDGE = 'You ended your turn without any reply. Answer the person now: say what you did and what is left (or ask what you need).'
+/** Appended to an answer the output limit cut short. */
+export const CUT_OFF_NOTE = '\n\n_(This answer was cut off at the output limit — ask me to continue.)_'
+
 export function resumableStopText(reason: 'budget' | 'steps', limit: number): string {
   return reason === 'budget'
     ? `I've used most of this request's token budget (${limit.toLocaleString('en-US')} tokens), so I stopped before the next step. Nothing is lost: say “continue” and I'll carry on from here.`
@@ -180,6 +190,8 @@ export interface TurnResult {
 
 export const MAX_HISTORY_MESSAGES = 40
 export const MAX_MESSAGE_CHARS = 20_000
+/** Appended to an earlier tool result cut to MAX_MESSAGE_CHARS in the history. */
+export const HISTORY_CUT_MARKER = (more: number) => ` … [TRUNCATED: ${more} more characters of this earlier tool result were cut — call the tool again if you need them]`
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/
 
 /**
@@ -196,7 +208,9 @@ export function sanitizeHistory(raw: unknown): ChatMessage[] {
   for (const m of list.slice(-200)) {
     if (!m || typeof m !== 'object') continue
     const role = (m as any).role
-    const content = typeof (m as any).content === 'string' ? (m as any).content.slice(0, MAX_MESSAGE_CHARS) : null
+    const raw = typeof (m as any).content === 'string' ? (m as any).content as string : null
+    // A tool result cut to size says so (the model calls the tool again rather than trusting a partial answer).
+    const content = raw === null ? null : raw.length <= MAX_MESSAGE_CHARS ? raw : role === 'tool' ? `${raw.slice(0, MAX_MESSAGE_CHARS)}${HISTORY_CUT_MARKER(raw.length - MAX_MESSAGE_CHARS)}` : raw.slice(0, MAX_MESSAGE_CHARS)
     if (role === 'user') {
       const attachments = sanitizeAttachments((m as any).attachments)
       if ((content && content.trim()) || attachments.length) cleaned.push({ role: 'user', content: content ?? '', ...(attachments.length ? { attachments } : {}) })
@@ -545,10 +559,14 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
           push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: wrapUntrusted(call.function.name, content, resultMax(call.function.name)) })
           continue
         }
-        emit({ type: 'confirm', card: { ...card, tool_call_id: call.id, tool: call.function.name } })
+        // Bound to these exact arguments: an approval of altered arguments is refused (lib/assistants/card-binding).
+        const ticket = bindCardTicket(card.ticket, call.id, call.function.name, args)
+        emit({ type: 'confirm', card: { ...card, ...(ticket ? { ticket } : {}), tool_call_id: call.id, tool: call.function.name } })
         return true
       } else if (decided && !decided.approved) {
         content = { declined: true, note: 'The person declined this change. Do not retry it unless they ask; ask what they would like instead.' }
+      } else if (tool.mode === 'write' && decided && !checkCardTicket(decided.ticket, call.id, call.function.name, args).ok) {
+        content = { error: CARD_MISMATCH_MESSAGE }
       } else {
         if (input.signal?.aborted) return false
         toolCalls++
@@ -556,7 +574,8 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
         emit({ type: 'tool_start', id: call.id, name: tool.name, label })
         let ok = true
         try {
-          const outcome = await tool.run(args, { emit, signal: input.signal, toolCallId: call.id, ticket: decided?.ticket ?? null })
+          const binding = decided ? checkCardTicket(decided.ticket, call.id, call.function.name, args) : null
+          const outcome = await tool.run(args, { emit, signal: input.signal, toolCallId: call.id, ticket: binding && binding.ok ? binding.toolTicket : null })
           if (tool.stopsTurn) stopAfter = true
           for (const g of outcome.activateGroups ?? []) activeGroups.add(g)
           content = outcome.result
@@ -636,10 +655,14 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
   const messagesNow = () => buildModelMessages(input.instructions, working, input.context, { vision: input.vision, compact, pdf: pdfOptions() })
   let lastPrompt = 0
   let lastChars = 0
+  let nudged = false
+  let nudgeNext = false
   for (let iteration = 1; iteration <= limits.maxIterations; iteration++) {
     if (input.signal?.aborted) return result('cancelled', 'Stopped')
     if (Date.now() >= deadline) return result('failed', 'The Agent ran out of time — try a smaller request')
     const messages = messagesNow()
+    // One automatic nudge after an empty answer (not stored: the person never sees it).
+    if (nudgeNext) { messages.push({ role: 'user', content: EMPTY_ANSWER_NUDGE } as (typeof messages)[number]); nudgeNext = false }
     const chars = promptChars(messages)
     // A token budget (when one is set): stop BEFORE a call that would go over it — resumably, with the work so far kept.
     if (limits.maxTokens > 0) {
@@ -728,11 +751,24 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
     const text = typeof msg.content === 'string' ? msg.content : Array.isArray(msg.content) ? msg.content.map((p: any) => (p?.type === 'text' ? p.text : '')).join('') : ''
     // Streamed text was already shown; a non-streamed reply is sent whole.
     if (!call.streamed && text) emit({ type: 'delta', text })
-    push({ role: 'assistant', content: text || (calls.length ? null : ''), ...(calls.length ? { tool_calls: calls } : {}) })
     if (!calls.length) {
+      // The model declined (a safety refusal): a failed turn the person can read, never a blank "completed" one.
+      if (choice?.finish_reason === 'refusal') {
+        if (text) push({ role: 'assistant', content: text })
+        return result('failed', REFUSAL_MESSAGE)
+      }
       if (choice?.finish_reason === 'length' && !text) return result('failed', 'The model hit its output limit before answering')
+      // An empty answer (often right after tool results): ask once more for the answer, then say so.
+      if (!text.trim()) {
+        if (!nudged) { nudged = true; nudgeNext = true; continue }
+        return result('failed', EMPTY_ANSWER_MESSAGE)
+      }
+      const cut = choice?.finish_reason === 'length' ? CUT_OFF_NOTE : ''
+      if (cut) emit({ type: 'delta', text: cut })
+      push({ role: 'assistant', content: text + cut })
       return result('completed')
     }
+    push({ role: 'assistant', content: text || null, tool_calls: calls })
     if (await answer(calls)) return result('awaiting_confirmation')
     if (stopAfter) return result('completed')
   }

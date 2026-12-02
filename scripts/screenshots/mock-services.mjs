@@ -11,6 +11,8 @@
  *                              so one invoice run fails realistically)
  *     GET  /vendors            vendor list: ?q= (name / id), ?country=, ?sort= &dir=,
  *                              ?page= &page_size= → { vendors, total, page } (Data table demos)
+ *     GET  /files/demo-orders.xlsx  orders workbook (Orders import test run)
+ *     GET  /budgets/:cc        remaining budget for a cost centre (Purchase request demo)
  *     POST /payments           schedules a payment → 201 { payment_id, … }
  *     POST /vendor-updates     receives one changed vendor (Data table "for each
  *                              changed row" demos) → 200 { ok, received }; vendor_id
@@ -19,19 +21,23 @@
  *     POST /services/collector/event  → {"text":"Success","code":0}
  * - Generic webhook receiver
  *     POST /hooks/:name        → 200 { ok: true }
+ * - Scripted Agent model (OpenAI-compatible, ./mock-agent.mjs)
+ *     POST /v1/chat/completions  fixed replies for the assistant-*.webp prompts
  * - GET /_stats               counts of everything received (for the seed script)
  */
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { agentReply } from './mock-agent.mjs'
 
 const PORT = Number(process.env.MOCK_PORT ?? 4010)
 const HOST = '127.0.0.1'
 
 const VENDORS = {
-  'V-1001': { id: 'V-1001', name: 'Contoso Office Supplies', category: 'office', risk: 'low', country: 'NZ', iban: 'GB33BUKB20201555555555', payment_terms_days: 30 },
-  'V-1002': { id: 'V-1002', name: 'Fabrikam Logistics', category: 'logistics', risk: 'medium', country: 'AU', iban: 'DE89370400440532013000', payment_terms_days: 45 },
+  'V-1001': { id: 'V-1001', name: 'Contoso Office Supplies', category: 'office', risk: 'low', country: 'US', iban: 'GB33BUKB20201555555555', payment_terms_days: 30 },
+  'V-1002': { id: 'V-1002', name: 'Fabrikam Logistics', category: 'logistics', risk: 'medium', country: 'MX', iban: 'DE89370400440532013000', payment_terms_days: 45 },
   'V-1003': { id: 'V-1003', name: 'Litware Hardware', category: 'capex', risk: 'high', country: 'US', iban: 'FR1420041010050500013M02606', payment_terms_days: 30 },
-  'V-1004': { id: 'V-1004', name: 'Tailspin Consulting', category: 'services', risk: 'medium', country: 'NZ', iban: 'NL91ABNA0417164300', payment_terms_days: 20 },
-  'V-1005': { id: 'V-1005', name: 'Adventure Works Catering', category: 'facilities', risk: 'low', country: 'NZ', iban: 'GB29NWBK60161331926819', payment_terms_days: 14 },
+  'V-1004': { id: 'V-1004', name: 'Tailspin Consulting', category: 'services', risk: 'medium', country: 'CA', iban: 'NL91ABNA0417164300', payment_terms_days: 20 },
+  'V-1005': { id: 'V-1005', name: 'Adventure Works Catering', category: 'facilities', risk: 'low', country: 'US', iban: 'GB29NWBK60161331926819', payment_terms_days: 14 },
   'V-1006': { id: 'V-1006', name: 'Proseware Software', category: 'it', risk: 'low', country: 'IE', iban: 'IE29AIBK93115212345678', payment_terms_days: 30 },
 }
 const FAILING_VENDOR = 'V-1099'
@@ -73,6 +79,12 @@ const server = createServer(async (req, res) => {
 
   if (req.method === 'GET' && (path === '/' || path === '/health')) return send(res, 200, { ok: true, service: 'northwind-erp-mock' })
   if (req.method === 'GET' && path === '/_stats') return send(res, 200, stats)
+  if (req.method === 'POST' && path === '/v1/chat/completions') {
+    let input = {}
+    try { input = JSON.parse(body || '{}') } catch { /* keep empty */ }
+    return send(res, 200, agentReply(input))
+  }
+  if (req.method === 'GET' && path === '/v1/models') return send(res, 200, { object: 'list', data: [{ id: 'northwind-demo', object: 'model' }] })
 
   const vendor = path.match(/^\/vendors\/([^/]+)$/)
   if (vendor && req.method === 'GET') {
@@ -84,6 +96,29 @@ const server = createServer(async (req, res) => {
     }
     if (VENDORS[id]) return send(res, 200, VENDORS[id])
     return send(res, 404, { error: `Vendor ${id} not found` })
+  }
+  // Orders workbook for the "Orders import" test run (documents-test-run): two sheets, three order rows.
+  if (path === '/files/demo-orders.xlsx' && req.method === 'GET') {
+    const ExcelJS = createRequire(new URL('../../package.json', import.meta.url))('exceljs')
+    const wb = new ExcelJS.Workbook()
+    const orders = wb.addWorksheet('Orders')
+    orders.addRow(['OrderID', 'Customer', 'Product', 'Qty', 'UnitPrice', 'OrderDate'])
+    orders.addRow([10248, 'Harbourside Traders', 'Chai', 10, 18, '2026-11-02'])
+    orders.addRow([10249, 'Blue Yonder Airlines', 'Chang', 24, 19.5, '2026-11-03'])
+    orders.addRow([10250, 'Contoso Office Supplies', 'Aniseed Syrup', 12, 10, '2026-11-04'])
+    const products = wb.addWorksheet('Products')
+    products.addRow(['Product', 'Unit'])
+    products.addRow(['Chai', '10 boxes x 20 bags'])
+    const buf = Buffer.from(await wb.xlsx.writeBuffer())
+    res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': 'attachment; filename="demo-orders.xlsx"' })
+    return res.end(buf)
+  }
+  // Budget check for the "Purchase request" demo: remaining budget per cost centre (USD).
+  const budget = path.match(/^\/budgets\/([^/]+)$/)
+  if (budget && req.method === 'GET') {
+    const amount = Number(url.searchParams.get('amount') ?? 0)
+    const remaining = 48_500
+    return send(res, 200, { cost_centre: decodeURIComponent(budget[1]), currency: 'USD', remaining, within_budget: amount <= remaining })
   }
   if (path === '/vendors' && req.method === 'GET') {
     const q = (url.searchParams.get('q') ?? '').toLowerCase()

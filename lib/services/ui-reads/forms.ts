@@ -4,6 +4,7 @@ import * as forms from '../forms'
 import { resolvePage } from '../_shared'
 import { activeMemberUsers, defineRead, id, NO_ARGS } from './define'
 import { getDb } from '../context'
+import { filterAccessibleObjects } from '../object-access'
 
 /**
  * Forms library and the form designer's pickers. The forms tables have no
@@ -324,8 +325,9 @@ export const reads = {
       const { getDb } = await import('../context')
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- custom_tables.columns is free-form JSON
       const { data } = await (getDb(ctx) as any).from('custom_tables').select('id, name, columns').order('name')
+      // Object grants: restricted tables the person can't see are left out.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return ((data ?? []) as any[]).map((t) => ({ id: String(t.id), name: String(t.name), columns: (Array.isArray(t.columns) ? t.columns : []).map((c: any) => ({ key: legacyColumnKey(c), label: String(c?.label ?? c?.name ?? c?.key ?? ''), type: String(c?.type ?? 'text'), ...(Array.isArray(c?.options) ? { options: c.options.map(String).slice(0, 200) } : {}) })).filter((c: { key: string }) => c.key) }))
+      return (await filterAccessibleObjects(ctx, 'data_table', (data ?? []) as any[])).map((t) => ({ id: String(t.id), name: String(t.name), columns: (Array.isArray(t.columns) ? t.columns : []).map((c: any) => ({ key: legacyColumnKey(c), label: String(c?.label ?? c?.name ?? c?.key ?? ''), type: String(c?.type ?? 'text'), ...(Array.isArray(c?.options) ? { options: c.options.map(String).slice(0, 200) } : {}) })).filter((c: { key: string }) => c.key) }))
     },
   }),
 }

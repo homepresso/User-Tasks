@@ -51,6 +51,7 @@ export const azureOpenaiConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'chat_completion',
+      risk: 'read',
       name: 'Chat Completion',
       description: 'Generate a chat completion via Azure OpenAI (v1 API)',
       method: 'POST',
@@ -73,6 +74,7 @@ export const azureOpenaiConnector: ConnectorDefinition = {
     },
     {
       key: 'create_embedding',
+      risk: 'read',
       name: 'Create Embedding',
       description: 'Generate vector embeddings for text with an embeddings deployment (v1 API)',
       method: 'POST',

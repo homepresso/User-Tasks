@@ -11,6 +11,7 @@
 import { NODE_CATALOG, type WorkflowNode } from '@/lib/workflow-schema'
 import { validateWorkflow } from '@/lib/workflow-validation'
 import { getBranchLabels } from '@/lib/workflow-branches'
+import { workflowFlowWarnings } from '@/lib/workflow-integrity'
 import { normalizeScheduleConfig } from '@/lib/workflow-schedule'
 import { isSemver } from '@/lib/packages/semver'
 import { normalizeOperator } from '@/lib/conditions'
@@ -210,29 +211,19 @@ function validateWorkflowAsset(wf: any, ids: Map<string, Set<string>>, refsById:
     if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) add(`edge "${edge.id}" connects unknown nodes ${edge.source} → ${edge.target}`)
     outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge])
   }
+  // Flow: the shared integrity check (lib/workflow-integrity.ts — edge labels that match no outcome / branch,
+  // loop edges, steps never reached), plus the gallery's stricter rule: every outcome / branch / case has a path.
+  for (const w of workflowFlowWarnings({ nodes, edges, triggerType: wf.trigger_type })) {
+    if (w.severity === 'info' || /has no (edge|path)/.test(w.message) || /no edges/.test(w.message)) continue
+    add(`node "${w.node_label}": ${w.message}`)
+  }
   for (const node of nodes) {
     const labels = getBranchLabels(node)
     const out = outgoing.get(node.id) ?? []
-    if (labels.length) {
-      for (const edge of out) {
-        if (!labels.some((label) => label.toLowerCase() === String(edge.label ?? '').toLowerCase())) add(`edge from "${node.label}" has label "${edge.label ?? ''}", expected one of ${labels.join(', ')}`)
-      }
-      if (node.type === 'user_task' || node.type === 'condition' || node.type === 'switch_case') {
-        for (const label of labels) if (!out.some((edge) => String(edge.label ?? '').toLowerCase() === label.toLowerCase())) add(`"${node.label}" has no path for "${label}"`)
-      }
+    if (labels.length && (node.type === 'user_task' || node.type === 'condition' || node.type === 'switch_case')) {
+      for (const label of labels) if (!out.some((edge) => String(edge.label ?? '').toLowerCase() === label.toLowerCase())) add(`"${node.label}" has no path for "${label}"`)
     }
   }
-  const reachable = new Set<string>()
-  const queue = triggers.map((t) => t.id)
-  while (queue.length) {
-    const id = queue.shift()!
-    if (reachable.has(id)) continue
-    reachable.add(id)
-    for (const edge of outgoing.get(id) ?? []) queue.push(edge.target)
-    const node = nodes.find((n) => n.id === id)
-    if (node?.type === 'goto_activity' && node.config?.target_node_id) queue.push(String(node.config.target_node_id))
-  }
-  for (const node of nodes) if (!reachable.has(node.id) && node.type !== 'section_group') add(`node "${node.label}" is not reachable from the trigger`)
 
   // Cross-asset checks per node.
   for (const node of nodes) {

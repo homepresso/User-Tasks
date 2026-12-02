@@ -81,6 +81,8 @@ export const SCREENSHOT_NAMES = [
   'workflows-designer',
   'workflows-process-viewer',
   'workflows-save-test',
+  'workflows-swimlanes',
+  'workflows-section-collapsed',
   'integrations-openapi-import',
   'integrations-data-picker',
   'integrations-custom-reference',
@@ -124,6 +126,18 @@ export const SCREENSHOT_NAMES = [
   'sharepoint-form-embedded',
   'sharepoint-designer',
   'sharepoint-setup',
+  'assistant-plan',
+  'assistant-build-report',
+  'connector-github',
+  'agent-connector-tools',
+  'settings-limits',
+  'data-table-access',
+  'task-rules-designer',
+  'task-rules-progress',
+  'tasks-my-team',
+  'team-reporting-lines',
+  'integrations-object-test',
+  'forms-lookup-free-text',
 ] as const
 
 export type ScreenshotName = (typeof SCREENSHOT_NAMES)[number]

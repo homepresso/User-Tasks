@@ -59,6 +59,7 @@ import { resolveTaskDescriptionTemplate } from "./task-description";
 import { htmlToPlainText } from "./html-sanitize";
 import { loadTaskDataObject } from "./task-data";
 import { USER_TASK_PER_STEP_VARIABLES } from "./workflow-system-variables";
+import { outcomeMatchesLabel, staleOutcomeEdge } from "./workflow-outcomes";
 
 /** `{{task.attachments}}`: the run task's Attachments tab files (service client, the run's tenant). */
 function taskAttachmentsLoader(db: unknown) {
@@ -83,6 +84,7 @@ import {
   INITIATOR_VARIABLES,
   initiatorFromRunVariables,
   initiatorVariables,
+  rootViaOfRun,
   stripInitiatorVariables,
   SYSTEM_INITIATOR,
   type RunInitiator,
@@ -121,6 +123,8 @@ import { setVariableAssignments, usesSetVariableAssignments } from "./workflow-s
 import { mergeAgentContexts } from "./agents/shared-context";
 import { matchesAgentErrorConfig, normalizeAgentErrorConfig } from "./agents/error-trigger";
 import { runInstanceStep } from "./services/instance-admin/workflow-step";
+import { assertGovernanceStepAllowed, RETENTION_WRITE_PERMISSION } from "./services/workflow-governance";
+import { assertRunMayUseObject, type EnforcedObjectType, type ObjectCapability } from "./services/object-access";
 import { limitValue } from "./limits/state";
 import {
   applyReplayedStep,
@@ -144,6 +148,7 @@ import { usesAssigneeList } from "./tasks/multi-assignee";
 import { insertInBatches, planMultiAssignment, type MultiAssigneeResult } from "./tasks/multi-assignee-runtime";
 import { evaluateTaskRules, hasTaskRules, normaliseTaskRules } from "./tasks/task-rules";
 import { ensureRuleState, insertRuleVoters, peopleFromValue, planRuleVoters, type RuleVoterPlan } from "./tasks/task-rules-runtime";
+import { coerceRowCells, type RowCoercionWarning } from "./data-table-coerce";
 
 export { RunNotResumableError };
 
@@ -196,33 +201,78 @@ function toErrorMessage(err: unknown): string {
   return String(err);
 }
 
-function normalizeUserTaskOutcomeLabel(value: string | null | undefined) {
-  const base = String(value ?? "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "");
-  return base.replace(
-    /(ation|ition|ment|ance|ence|ality|ality|ing|ed|al|e|s)$/g,
-    "",
-  );
-}
-
+/** Outcome ↔ edge label matching, shared with the integrity check (lib/workflow-integrity.ts). */
 function userTaskOutcomeMatches(
   edgeLabel: string | null | undefined,
   outcome: string | null | undefined,
 ) {
-  const edgeRaw = String(edgeLabel ?? "")
-    .toLowerCase()
-    .trim();
-  const outcomeRaw = String(outcome ?? "")
-    .toLowerCase()
-    .trim();
-  if (!edgeRaw || !outcomeRaw) return false;
-  if (edgeRaw === outcomeRaw) return true;
+  return outcomeMatchesLabel(edgeLabel, outcome);
+}
 
-  const edgeNorm = normalizeUserTaskOutcomeLabel(edgeLabel);
-  const outcomeNorm = normalizeUserTaskOutcomeLabel(outcome);
-  return Boolean(edgeNorm && outcomeNorm && edgeNorm === outcomeNorm);
+/** Keys a step writes that the table has no column for (stored, but no grid, report or lookup shows them). */
+function unknownRowColumns(row: Record<string, unknown>, columns: Array<{ key: string }>): string[] {
+  if (!columns.length) return [];
+  const known = new Set(columns.map((c) => c.key));
+  return Object.keys(row).filter((k) => !known.has(k) && !["id", "row_id", "date_created", "Date Created"].includes(k));
+}
+
+function warnUnknownColumns(ctx: ExecutionContext, node: WorkflowNode, tableId: string, keys: string[]) {
+  ctx.logs.push({
+    node_id: node.id,
+    node_type: node.type,
+    node_label: node.label,
+    level: "warn",
+    message: `${node.label}: the table has no column ${keys.map((k) => `"${k}"`).join(", ")} — the value is stored where no grid, report or lookup shows it`,
+    metadata: { table_id: tableId, unknown_columns: keys },
+  });
+}
+
+function warnCellCoercions(ctx: ExecutionContext, node: WorkflowNode, tableId: string, warnings: RowCoercionWarning[]) {
+  ctx.logs.push({
+    node_id: node.id,
+    node_type: node.type,
+    node_label: node.label,
+    level: "warn",
+    message: `${node.label}: ${warnings.slice(0, 5).map((w) => `"${w.column}": ${w.message}`).join("; ")}${warnings.length > 5 ? ` (+${warnings.length - 5} more)` : ""} — stored as given`,
+    metadata: { table_id: tableId, cell_warnings: warnings },
+  });
+}
+
+/**
+ * Step types an Agent test run executes for real: triggers, logic, data
+ * shaping, decision tables, reads, and User Tasks (which a test run pauses
+ * with a prompt, creating no task). Everything else is simulated.
+ */
+export const SANDBOX_RUN_TYPES: ReadonlySet<string> = new Set([
+  "condition", "switch_case", "loop", "loop_n_times", "parallel", "goto_activity", "end_workflow", "section_group", "log",
+  "set_variable", "math", "text_template", "modify_string", "regex", "format_date", "date_math",
+  "json_build_object", "json_build_array", "json_add_to_array", "json_get_value",
+  "collection_count", "collection_filter", "collection_get", "collection_join", "collection_sort", "collection_unique",
+  "decision_table", "user_task", "check_permission", "set_title", "set_sla",
+]);
+
+function runsInSandbox(node: WorkflowNode): boolean {
+  if (SANDBOX_RUN_TYPES.has(node.type)) return true;
+  if (TRIGGER_NODE_TYPES_FOR_SANDBOX.has(node.type) || isExtensionTriggerType(node.type)) return true;
+  // Data table reads run; writes are simulated.
+  if (node.type === "update_data_table") return ["get", "list"].includes(String(node.config?.operation ?? "insert"));
+  return false;
+}
+
+const TRIGGER_NODE_TYPES_FOR_SANDBOX: ReadonlySet<string> = new Set([
+  "agent_error", "data_table_event", "esign_event", "form_submitted", "middleware_received", "retention_policy_executed", "retention_policy_review", "schedule",
+  "task_completed", "task_created", "task_received", "task_rejected", "task_submitted", "task_updated", "webhook_received", "workflow_error", "workflow_sla", "manual",
+]);
+
+/** A simulated step: recorded as such; an insert's row id variable gets a stand-in so later steps still read one. */
+function simulateInSandbox(node: WorkflowNode, ctx: ExecutionContext) {
+  const config = (node.config ?? {}) as Record<string, any>;
+  if (node.type === "update_data_table" && (config.operation ?? "insert") === "insert") {
+    const rowIdVar = config.output_row_id_var || config.output_var || "row_id";
+    ctx.variables[rowIdVar] = `test-row-${node.id}`;
+  }
+  ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "info", message: `Simulated (Agent test run): ${node.label} — nothing was sent or written` });
+  return { simulated: true, type: node.type };
 }
 
 class PauseError extends Error {
@@ -417,6 +467,13 @@ interface ExecutionContext {
   logs: LogEntry[];
   onEvent?: (event: NodeEvent) => void;
   isTest?: boolean;
+  /** An Agent test run: only SANDBOX_RUN_TYPES run for real; every other step is simulated (nothing sent or written). */
+  sandbox?: boolean;
+  /**
+   * Designer test runs: the person testing, from the trusted start options (the run row keeps no
+   * started_by for tests). In memory only — a resumed test run has none (governance steps then refuse).
+   */
+  testerId?: string | null;
   /**
    * A designer test run with "Use form drafts": User Task steps linking a
    * reusable form use its working draft (lib/services/form-design-drafts)
@@ -591,6 +648,8 @@ interface RunCache {
   roles: Map<string, Promise<CachedRow>>;
   /** Live-binding names referenced by each node's config (scan once per run). */
   liveBindingNames: Map<string, string[]>;
+  /** Object-grant checks passed in this run (`type:id:capability`), so loops check once. */
+  objectAccess?: Map<string, Promise<void>>;
   /** USER_NAME / USER_EMAIL directory (lib/workflow-people.ts). */
   people?: Promise<Map<string, PersonEntry>>;
 }
@@ -704,6 +763,48 @@ function loadReference(ctx: ExecutionContext, refId: string): Promise<CachedRow>
   });
 }
 
+/**
+ * Object grants (lib/services/object-access.ts) on the data tables,
+ * integrations and agents a step uses. A run acts as the WORKFLOW, not as
+ * whoever started it: on a published run the person who published the
+ * running version must have access to a restricted object (a grant naming
+ * them, a role they hold or a team of theirs — or Manage roles); test runs
+ * and unpublished drafts check the person testing. A sub-workflow is its own
+ * run, so its own published version's publisher counts. Objects without
+ * grants always pass (one query, cached per run). Same "who vouches" rule as
+ * the governance steps (lib/services/workflow-governance.ts).
+ */
+function assertStepMayUse(
+  ctx: ExecutionContext,
+  type: EnforcedObjectType,
+  objectId: string | null | undefined,
+  capability: ObjectCapability,
+  step: string,
+): Promise<void> {
+  if (!objectId) return Promise.resolve();
+  const cache = (getRunCache(ctx).objectAccess ??= new Map());
+  return cachedLookup(cache, `${type}:${objectId}:${capability}`, () =>
+    assertRunMayUseObject({
+      db: ctx.supabase as any,
+      tenantId: ctx.tenantId,
+      runId: ctx.runId,
+      isTest: !!ctx.isTest,
+      testerId: ctx.testerId ?? null,
+      type,
+      objectId: String(objectId),
+      capability,
+      step,
+    }),
+  );
+}
+
+/** The integration a reference row belongs to. */
+function referenceIntegrationId(ref: CachedRow | null | undefined): string | null {
+  const r = ref as any;
+  const id = r?.integration_id ?? r?.integration?.id ?? null;
+  return id ? String(id) : null;
+}
+
 /** Data table column definitions, cached per run. */
 function loadTableColumns(
   ctx: ExecutionContext,
@@ -796,6 +897,11 @@ function urlForMessage(raw: string): string {
 
 /** Engine-owned run variable: how deep in Call Sub-workflow this run is. */
 const SUBWORKFLOW_DEPTH_KEY = "_subworkflow_depth";
+
+/** The verified root started_via of this run's chain (null: unknown, treated strictly). */
+function governanceRootVia(ctx: ExecutionContext): string | null {
+  return rootViaOfRun(ctx.tenantId, ctx.runId, ctx.variables);
+}
 
 /** A run that took more steps than ENGINE_LIMITS.maxStepsPerRun: fails the run (never continued past by onError=continue). */
 export class StepLimitError extends Error {
@@ -1408,7 +1514,7 @@ export async function executeWorkflow(
           test,
           ...(testFormDrafts ? { test_form_drafts: true } : {}),
           variables: startVariables,
-          initiator: options?.initiator ? { userId: options.initiator.userId ?? null, via: options.initiator.via } : null,
+          initiator: options?.initiator ? { userId: options.initiator.userId ?? null, via: options.initiator.via, ...(options.initiator.rootVia ? { rootVia: options.initiator.rootVia } : {}) } : null,
         } satisfies CheckpointBase);
   const runPromise: Promise<string | undefined> = recover
     ? Promise.resolve(recover.runId)
@@ -1471,7 +1577,7 @@ export async function executeWorkflow(
       tenant_id: workflow.tenant_id,
       workflow_started_at: new Date().toISOString(),
       // Who started the run (the owner when no person did) and the creator.
-      ...initiatorVariables(options?.initiator ?? SYSTEM_INITIATOR, (workflow as any).created_by),
+      ...initiatorVariables(options?.initiator ?? SYSTEM_INITIATOR, (workflow as any).created_by, { tenantId: workflow.tenant_id, runId, test }),
       workflow_id: workflowId,
       workflow_name: workflow.name ?? "",
       trigger_type: workflow.trigger_type,
@@ -1491,6 +1597,9 @@ export async function executeWorkflow(
     logs: [],
     onEvent,
     isTest: test,
+    // An Agent test run (via agent_test): steps that reach outside the run are simulated (SANDBOX_RUN_TYPES).
+    sandbox: test && options?.initiator?.via === "agent_test",
+    testerId: test ? options?.initiator?.userId ?? null : null,
     testFormDrafts,
     metrics: {
       startedAt: Date.now(),
@@ -2453,7 +2562,7 @@ export async function recoverRunFromCheckpoint(
       run.trace_id ?? null,
       {
         supabase,
-        ...(base.initiator ? { initiator: { userId: base.initiator.userId, via: base.initiator.via as RunInitiator["via"] } } : {}),
+        ...(base.initiator ? { initiator: { userId: base.initiator.userId, via: base.initiator.via as RunInitiator["via"], ...(base.initiator.rootVia ? { rootVia: base.initiator.rootVia as RunInitiator["via"] } : {}) } } : {}),
         ...(base.test_form_drafts ? { testFormDrafts: true } : {}),
         recover: { runId, checkpoint },
       },
@@ -2658,7 +2767,8 @@ export async function resumeWorkflow(
     // A designer test run stays one after a resume (its next User Task /
     // server event is simulated, not a real task). From the SAVED engine-owned
     // variable: a task's values cannot switch it.
-    isTest: savedVariables.workflow_started_via === "test",
+    isTest: savedVariables.workflow_started_via === "test" || savedVariables.workflow_started_via === "agent_test",
+    sandbox: savedVariables.workflow_started_via === "agent_test",
     // From the saved variables too (a task's values cannot switch it on).
     testFormDrafts: savedVariables.workflow_started_via === "test" && savedVariables._test_form_drafts === true,
     metrics: {
@@ -3026,21 +3136,21 @@ async function followPausedNode(
         const configuredOutcomes = Array.isArray(pausedNode.config?.outcomes)
           ? (pausedNode.config.outcomes as string[])
           : [];
-        const matchedOutcomeIndex = configuredOutcomes.findIndex((candidate) =>
-          userTaskOutcomeMatches(candidate, outcome),
-        );
-        if (matchedOutcomeIndex >= 0 && outEdges[matchedOutcomeIndex]) {
-          edgesToFollow = [outEdges[matchedOutcomeIndex]];
+        // Never by position (edges are in drawing order, not outcome order): only the one
+        // edge whose label matches no outcome, when this is the one outcome without an edge
+        // (an outcome renamed after its edge was drawn).
+        const stale = staleOutcomeEdge(configuredOutcomes.map(String), outEdges, outcome);
+        if (stale) {
+          edgesToFollow = [stale];
           pushResumeLog({
             level: "warn",
-            message: `Falling back to outcome index routing for "${outcome}" on ${pausedNode.label}`,
+            message: `No edge is labelled "${outcome}" on ${pausedNode.label}: following the edge labelled "${stale.label}", which matches no outcome — relabel it`,
             node_id: pausedNode.id,
             node_type: pausedNode.type,
             node_label: pausedNode.label,
             metadata: {
-              matched_outcome_index: matchedOutcomeIndex,
               configured_outcomes: configuredOutcomes,
-              selected_edge_label: outEdges[matchedOutcomeIndex]?.label ?? null,
+              selected_edge_label: stale.label ?? null,
             },
           });
         }
@@ -3053,14 +3163,18 @@ async function followPausedNode(
       ) {
         pushResumeLog({
           level: "warn",
-          message: `No matching outcome branch found for "${outcome}" on ${pausedNode.label}`,
+          message: `No matching outcome branch found for "${outcome}" on ${pausedNode.label}: the run ends here — add an edge labelled "${outcome}"`,
           node_id: pausedNode.id,
           node_type: pausedNode.type,
           node_label: pausedNode.label,
           metadata: {
             available_edges: outEdges.map((edge) => edge.label ?? ""),
+            unrouted_outcome: outcome,
           },
         });
+        // Flag it on the step's result (the run timeline shows it), not only in the logs.
+        const prior = ctx.nodeResults[pausedNodeId];
+        if (prior) ctx.nodeResults[pausedNodeId] = { ...prior, output: { ...((prior.output ?? {}) as Record<string, unknown>), unrouted_outcome: outcome } };
       }
 
       // Allow the chosen post-pause branch to re-enter its downstream subgraph.
@@ -3355,6 +3469,7 @@ async function resolveLiveBindingsForNode(
       ) {
         const snap = binding.configSnapshot;
         const tblId = snap.table_id;
+        await assertStepMayUse(ctx, "data_table", tblId ? String(tblId) : null, "view", "Live data table");
         if (binding.referenceId === "__data_table_list") {
           let query = ctx.supabase
             .from("custom_table_rows")
@@ -3410,6 +3525,7 @@ async function resolveLiveBindingsForNode(
         const ref = await loadReference(ctx, binding.referenceId).catch(
           () => null,
         );
+        if (ref) await assertStepMayUse(ctx, "integration", referenceIntegrationId(ref), "execute", "Live Reference");
         const inputs = (ref?.inputs as any[]) ?? [];
         for (const inp of inputs) {
           const mapped = binding.inputMappings[inp.name];
@@ -4355,6 +4471,8 @@ async function executeNode(
   try {
     const output = await runStep(node, ctx);
     const dur = Date.now() - start;
+    // Once per step: the log row and the node_complete event share it.
+    const summary = summarizeOutput(node.type, output);
     const logEntry = {
       node_id: node.id,
       node_type: node.type,
@@ -4362,7 +4480,7 @@ async function executeNode(
       level: "info",
       message: `Executed: ${node.label}`,
       duration_ms: dur,
-      metadata: summarizeOutput(node.type, output),
+      metadata: summary,
     };
     ctx.logs.push(logEntry);
     ctx.nodeResults[node.id] = {
@@ -4376,7 +4494,7 @@ async function executeNode(
       node_label: node.label,
       data: {
         status: "success",
-        output: summarizeOutput(node.type, output),
+        output: summary,
         duration_ms: dur,
       },
     });
@@ -4580,6 +4698,7 @@ async function executeNode(
           reason: error.reason,
           response: responseSummary,
         };
+        const summary = summarizeOutput(node.type, output);
         const logEntry: LogEntry = {
           node_id: node.id,
           node_type: node.type,
@@ -4587,7 +4706,7 @@ async function executeNode(
           level: "info",
           message: `Executed: ${node.label}`,
           duration_ms: dur,
-          metadata: summarizeOutput(node.type, output),
+          metadata: summary,
         };
         ctx.logs.push(logEntry);
         ctx.nodeResults[node.id] = {
@@ -4601,7 +4720,7 @@ async function executeNode(
           node_label: node.label,
           data: {
             status: "success",
-            output: summarizeOutput(node.type, output),
+            output: summary,
             duration_ms: dur,
           },
         });
@@ -4782,6 +4901,8 @@ async function runNodeAction(
   node: WorkflowNode,
   ctx: ExecutionContext,
 ): Promise<any> {
+  // Agent test runs: nothing leaves the run (no email, row write, API call, agent, sub-workflow, wait).
+  if (ctx.sandbox && !runsInSandbox(node)) return simulateInSandbox(node, ctx);
   const config = node.config;
   // Output prefix: user-configurable or auto-generated from node label
   const _prefix = nodeVariablePrefix(node);
@@ -4825,7 +4946,7 @@ async function runNodeAction(
     if (explicitRoleId) {
       const { data: role, error } = await (supabase as any)
         .from("roles")
-        .select("id, name, slug, is_system")
+        .select("id, name, slug, is_system, permissions")
         .eq("tenant_id", tenantId)
         .eq("id", explicitRoleId)
         .single();
@@ -4841,7 +4962,7 @@ async function runNodeAction(
       .replace(/^_|_$/g, "");
     const { data: roleBySlug, error: slugError } = await (supabase as any)
       .from("roles")
-      .select("id, name, slug, is_system")
+      .select("id, name, slug, is_system, permissions")
       .eq("tenant_id", tenantId)
       .eq("slug", slug)
       .maybeSingle();
@@ -4850,7 +4971,7 @@ async function runNodeAction(
 
     const { data: roleByName, error: nameError } = await (supabase as any)
       .from("roles")
-      .select("id, name, slug, is_system")
+      .select("id, name, slug, is_system, permissions")
       .eq("tenant_id", tenantId)
       .eq("name", explicitRoleName)
       .maybeSingle();
@@ -5000,7 +5121,9 @@ async function runNodeAction(
 
       // The sub-run is started by whoever started this run, in this run's
       // workspace only (tenantId: a workflow id of another one is not found).
-      const subInitiator = initiatorFromRunVariables(ctx.variables, "subworkflow");
+      // …and keeps the chain's verified root (an Agent-started parent stays an Agent run for the
+      // UserTasks Instance step and governance steps; unknown → "system", refused by both).
+      const subInitiator = initiatorFromRunVariables(ctx.variables, "subworkflow", rootViaOfRun(tenantId, ctx.runId, ctx.variables) ?? "system");
       if (node.executionMode === "async") {
         // Fire and forget — don't wait
         executeWorkflow(subWorkflowId, taskId, false, subVariables, undefined, undefined, undefined, {
@@ -5155,6 +5278,13 @@ async function runNodeAction(
 
     case "retention_policies": {
       const operation = String(config.operation ?? "list_policies");
+      if (operation !== "list_policies" && operation !== "list_assets") {
+        // Retention changes: the publisher (and an Agent / test starter) must hold settings.edit (lib/services/workflow-governance).
+        await assertGovernanceStepAllowed({
+          db: supabase, tenantId, runId: ctx.runId, isTest: !!ctx.isTest, testerId: ctx.testerId ?? null, nodeType: "retention_policies",
+          permission: RETENTION_WRITE_PERMISSION, rootVia: governanceRootVia(ctx),
+        });
+      }
       const normalizeAppliesTo = (value: unknown) => {
         const allowed = new Set(["data_tables", "data_rows", "roles"]);
         if (!Array.isArray(value)) return ["data_tables", "data_rows", "roles"];
@@ -5706,6 +5836,10 @@ async function runNodeAction(
       // The step's form: a linked reusable form (pinned version in a
       // published snapshot, else the latest) or the node's own fields.
       const runtimeForm = await resolveRuntimeForm(supabase, tenantId, config, { useDraft: Boolean(ctx.isTest && ctx.testFormDrafts) });
+      // Options read from a data table now: View on that table (object grants, see assertStepMayUse).
+      for (const field of runtimeForm.fields as Array<{ options_source?: { table_id?: string } }>) {
+        if (field.options_source?.table_id) await assertStepMayUse(ctx, "data_table", String(field.options_source.table_id), "view", "User Task");
+      }
       // Lookup filters / reference inputs may use workflow {{variables}}:
       // resolved now; {{task_data.<key>}} / {{search}} stay for the lookup.
       const taskFields = (
@@ -6235,6 +6369,9 @@ async function runNodeAction(
       if (!refId) return { skipped: true, reason: "No reference selected" };
       const bindingName =
         config.binding_name || node.label.replace(/\s+/g, "_").toLowerCase();
+      // Object grants on the reference's integration (Execute), before the binding is registered.
+      const liveRef = await loadReference(ctx, refId).catch(() => null);
+      if (liveRef) await assertStepMayUse(ctx, "integration", referenceIntegrationId(liveRef), "execute", "Live Reference");
 
       // Register the live binding — no API call yet
       ctx.liveBindings[bindingName] = {
@@ -6421,6 +6558,9 @@ async function runNodeAction(
       // Execute outbound action (send event_id to external system)
       const outboundAction = config.outbound_action ?? "none";
       if (outboundAction === "api_reference" && config.reference_id) {
+        // Object grants on the reference's integration (Execute).
+        const eventRef = await loadReference(ctx, config.reference_id).catch(() => null);
+        if (eventRef) await assertStepMayUse(ctx, "integration", referenceIntegrationId(eventRef), "execute", "Server Event");
         const referenceInputMappings = (config.reference_input_mappings ??
           {}) as Record<string, string>;
         const hasInputMappings = Object.values(referenceInputMappings).some(
@@ -6520,6 +6660,7 @@ async function runNodeAction(
         // row: the table must be this workspace's, a failed insert fails the
         // step, and the table's row-created triggers fire.
         const eventTableId = String(dataTableIdOf(config));
+        await assertStepMayUse(ctx, "data_table", eventTableId, "edit", "Server Event");
         const { data: eventTable, error: tableError } = await supabase
           .from("custom_tables")
           .select("id")
@@ -6548,7 +6689,7 @@ async function runNodeAction(
             rowData: outboundPayload,
             eventType: "created",
             tableCache: getRunCache(ctx).triggerTables,
-            initiator: initiatorFromRunVariables(ctx.variables, "data_table"),
+            initiator: initiatorFromRunVariables(ctx.variables, "data_table", rootViaOfRun(ctx.tenantId, ctx.runId, ctx.variables) ?? "system"),
           });
         }
       }
@@ -6743,6 +6884,14 @@ async function runNodeAction(
         throw new Error("Data table not found");
       });
       const operation = config.operation ?? "insert";
+      // Object grants on the table: reads need View, writes Edit, deletes Delete (see assertStepMayUse).
+      await assertStepMayUse(
+        ctx,
+        "data_table",
+        tableId,
+        operation === "get" || operation === "list" ? "view" : operation === "delete" ? "delete" : "edit",
+        "Update Data Table",
+      );
       const shouldApplyRowRetention =
         operation === "set_retention" ||
         ((operation === "insert" || operation === "update") &&
@@ -6982,10 +7131,16 @@ async function runNodeAction(
           // Reserved in one statement: runs inserting at the same moment never share a number.
           if (idCol) rowData.id = await reserveRowNumbers(supabase, tableId, tenantId);
         }
+        // Under the column's KEY (date_created), as the service and grid write it — never its label.
         if (!rowData.date_created && !rowData["Date Created"]) {
           if (tblCols.find((c: any) => c.key === "date_created"))
-            rowData["Date Created"] = new Date().toISOString().split("T")[0];
+            rowData.date_created = new Date().toISOString().split("T")[0];
         }
+        const unknownColumns = unknownRowColumns(rowData, tblCols);
+        if (unknownColumns.length) warnUnknownColumns(ctx, node, tableId, unknownColumns);
+        const typed = coerceRowCells(rowData, tblCols);
+        rowData = typed.data;
+        if (typed.warnings.length) warnCellCoercions(ctx, node, tableId, typed.warnings);
         const { data: inserted, error } = await supabase
           .from("custom_table_rows")
           .insert({
@@ -7011,7 +7166,7 @@ async function runNodeAction(
             rowData,
             eventType: "created",
             tableCache: getRunCache(ctx).triggerTables,
-            initiator: initiatorFromRunVariables(ctx.variables, "data_table"),
+            initiator: initiatorFromRunVariables(ctx.variables, "data_table", rootViaOfRun(ctx.tenantId, ctx.runId, ctx.variables) ?? "system"),
           });
         }
         setVar(rowIdVar, insertedRowId);
@@ -7022,6 +7177,8 @@ async function runNodeAction(
           table_id: tableId,
           row_id: insertedRowId,
           columns: Object.keys(rowData),
+          ...(unknownColumns.length ? { unknown_columns: unknownColumns } : {}),
+          ...(typed.warnings.length ? { cell_warnings: typed.warnings } : {}),
           retention_policy_id: shouldApplyRowRetention
             ? resolvedRetentionPolicyId
             : null,
@@ -7035,7 +7192,12 @@ async function runNodeAction(
         // Merge over the existing row data — an update that sets two columns
         // must not wipe the others (data is a single jsonb blob in the DB) —
         // and without undoing a change another run made at the same moment.
-        const changedCells = rowData;
+        const updateCols = await loadTableColumns(ctx, tableId).catch(() => []);
+        const unknownColumns = unknownRowColumns(rowData, updateCols);
+        if (unknownColumns.length) warnUnknownColumns(ctx, node, tableId, unknownColumns);
+        const typed = coerceRowCells(rowData, updateCols);
+        if (typed.warnings.length) warnCellCoercions(ctx, node, tableId, typed.warnings);
+        const changedCells = typed.data;
         try {
           const merged = await mergeRowData(
             supabase,
@@ -7055,7 +7217,7 @@ async function runNodeAction(
           rowData,
           eventType: "updated",
           tableCache: getRunCache(ctx).triggerTables,
-          initiator: initiatorFromRunVariables(ctx.variables, "data_table"),
+          initiator: initiatorFromRunVariables(ctx.variables, "data_table", rootViaOfRun(ctx.tenantId, ctx.runId, ctx.variables) ?? "system"),
         });
         setVar(rowIdVar, rowId);
         if (shouldApplyRowRetention)
@@ -7065,6 +7227,8 @@ async function runNodeAction(
           table_id: tableId,
           row_id: rowId,
           columns: Object.keys(rowData),
+          ...(unknownColumns.length ? { unknown_columns: unknownColumns } : {}),
+          ...(typed.warnings.length ? { cell_warnings: typed.warnings } : {}),
           retention_policy_id: shouldApplyRowRetention
             ? resolvedRetentionPolicyId
             : null,
@@ -7092,7 +7256,7 @@ async function runNodeAction(
           rowData: (existingRow?.data as Record<string, any> | null) ?? {},
           eventType: "deleted",
           tableCache: getRunCache(ctx).triggerTables,
-          initiator: initiatorFromRunVariables(ctx.variables, "data_table"),
+          initiator: initiatorFromRunVariables(ctx.variables, "data_table", rootViaOfRun(ctx.tenantId, ctx.runId, ctx.variables) ?? "system"),
         });
         setVar(rowIdVar, rowId);
         return { operation, table_id: tableId, row_id: rowId };
@@ -7207,6 +7371,7 @@ async function runNodeAction(
       // and MCP: escaped templates, minted auth, egress guard, retries,
       // database / S3 / Azure Blob / SFTP executors, binary downloads as files.
       const ref = await loadReference(ctx, refId);
+      await assertStepMayUse(ctx, "integration", referenceIntegrationId(ref), "execute", "Call Reference");
       const inputs = (ref.inputs as any[]) ?? [];
 
       // Resolve input values — check config.input_mappings first (from wizard), fall back to ref defaults
@@ -7546,6 +7711,11 @@ async function runNodeAction(
     case "add_user_to_role": {
       const user = await resolveGovernanceUser();
       const role = await resolveGovernanceRole();
+      // Who built / published / started this run may grant this role? Never Owner (lib/services/workflow-governance).
+      await assertGovernanceStepAllowed({
+        db: supabase, tenantId, runId: ctx.runId, isTest: !!ctx.isTest, testerId: ctx.testerId ?? null, nodeType: node.type,
+        permission: "team.change_roles", role, rootVia: governanceRootVia(ctx),
+      });
       const { data: existing } = await (supabase as any)
         .from("user_roles")
         .select("id")
@@ -7626,6 +7796,10 @@ async function runNodeAction(
     case "remove_user_from_role": {
       const user = await resolveGovernanceUser();
       const role = await resolveGovernanceRole();
+      await assertGovernanceStepAllowed({
+        db: supabase, tenantId, runId: ctx.runId, isTest: !!ctx.isTest, testerId: ctx.testerId ?? null, nodeType: node.type,
+        permission: "team.change_roles", role, rootVia: governanceRootVia(ctx),
+      });
       const { data: existing } = await (supabase as any)
         .from("user_roles")
         .select("id")
@@ -7891,6 +8065,8 @@ async function runNodeAction(
       // The agent of this tenant, active, with its own tenant's AI provider —
       // at the version the published workflow pinned (lib/agents/pins.ts);
       // drafts / Save & Test carry no pin and run the latest version.
+      // Object grants on the agent (Execute): the publisher / tester must be allowed to run it.
+      await assertStepMayUse(ctx, "agent", agentId, "execute", "Run Agent");
       const pinnedVersion = Number(config.agent_version) >= 1 ? Math.floor(Number(config.agent_version)) : null;
       // The run's loop-guard depth (a run started by an Agent error trigger, or one of its sub-workflows).
       const agentErrorDepth = Math.max(0, Math.floor(Number(ctx.variables.agent_error_depth) || 0));
@@ -8721,6 +8897,9 @@ async function runNodeAction(
     // ─── Document Generation (dynamic imports to keep bundle small) ───
     case "doc_word": {
       const { handleDocWord } = await import("./doc-handlers");
+      // A template read from a data table row: View on that table (object grants).
+      if (config.source_mode === "table" && config.table_id)
+        await assertStepMayUse(ctx, "data_table", String(config.table_id), "view", "Word Document");
       const resolve = (e: any) => resolveExpression(e, ctx);
       const result = await handleDocWord(
         config,
@@ -8736,6 +8915,9 @@ async function runNodeAction(
     }
     case "doc_excel": {
       const { handleDocExcel } = await import("./doc-handlers");
+      // A template read from a data table row: View on that table (object grants).
+      if (config.source_mode === "table" && config.table_id)
+        await assertStepMayUse(ctx, "data_table", String(config.table_id), "view", "Excel Document");
       const resolve = (e: any) => resolveExpression(e, ctx);
       const result = await handleDocExcel(
         config,
@@ -8751,6 +8933,9 @@ async function runNodeAction(
     }
     case "doc_powerpoint": {
       const { handleDocPowerpoint } = await import("./doc-handlers");
+      // A template read from a data table row: View on that table (object grants).
+      if (config.source_mode === "table" && config.table_id)
+        await assertStepMayUse(ctx, "data_table", String(config.table_id), "view", "PowerPoint Document");
       const resolve = (e: any) => resolveExpression(e, ctx);
       const result = await handleDocPowerpoint(
         config,
@@ -8774,6 +8959,9 @@ async function runNodeAction(
     case "doc_redact":
     case "doc_inspect": {
       const { runDocumentNode } = await import("./documents/handlers");
+      // Extracted rows written to a data table: Edit on that table (object grants).
+      if (config.to_table && config.table_id)
+        await assertStepMayUse(ctx, "data_table", String(config.table_id), "edit", "Document step");
       return runDocumentNode({
         type: node.type,
         config,
@@ -8783,7 +8971,7 @@ async function runNodeAction(
         variables: ctx.variables,
         setVar,
         warn: docLog,
-        initiator: initiatorFromRunVariables(ctx.variables, "data_table"),
+        initiator: initiatorFromRunVariables(ctx.variables, "data_table", rootViaOfRun(ctx.tenantId, ctx.runId, ctx.variables) ?? "system"),
       });
     }
 

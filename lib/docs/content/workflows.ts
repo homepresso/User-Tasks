@@ -79,6 +79,14 @@ Open **Build › Workflows**, then a workflow (or **New workflow**). The designe
 
 ::image designer | Designer with the User Task settings panel open | Configuring a User Task: title, outcomes (each becomes an outgoing edge), typed fields and assignment.
 
+## Swimlanes and sections
+
+**Swimlanes** are horizontal bands across the canvas, for example one per team or phase. With no step selected, the settings panel lists them under **Swimlanes**: **Add swimlane**, then its name, colour, position and height. A **Section** frames related steps; collapse it to its header (the chevron) and the edges join at the header. Both are visual only: they never change how a run goes, and the process view of every run draws them too.
+
+::image workflows-swimlanes | A purchase request workflow in the designer with four swimlanes (Requester · intake, Department manager, Finance, Procurement) below the trigger band, a "Check the request" section and a "Raise the purchase order" section | Swimlanes per team and two sections; the finance checks run in parallel and the purchase order lines in a loop.
+
+::image workflows-section-collapsed | The same workflow with the "Check the request" section collapsed to its header | A collapsed section shows its name and step count; its edges join at the header.
+
 ## Connecting nodes
 
 Drag from a node's port to another node. Nodes with several exits label their edges:
@@ -168,7 +176,7 @@ The body is available as \`{{_raw}}\`, and a payload mapping can turn fields int
 A schedule trigger runs \`every_minutes\`, \`hourly\`, \`daily\`, \`weekly\`, \`monthly\` or \`once\`, in an IANA time zone. pg_cron checks schedules every minute and fires each occurrence exactly once; if the scheduler was down, only the most recent missed occurrence runs.
 
 \`\`\`json
-{ "schedule_mode": "weekly", "day_of_week": 1, "time_of_day": "07:00", "timezone": "Pacific/Auckland" }
+{ "schedule_mode": "weekly", "day_of_week": 1, "time_of_day": "07:00", "timezone": "America/New_York" }
 \`\`\`
 
 ## Variables a trigger provides
@@ -363,8 +371,8 @@ A list (shown as \`data[]\`), or any field inside one, asks how you want it:
 
 \`\`\`json title="Sample response (Get Customers)"
 { "total": 2, "data": [
-  { "id": 1, "name": "Ada", "email": "ada@example.com", "address": { "city": "Wellington" } },
-  { "id": 2, "name": "Grace", "email": "grace@example.com", "address": { "city": "Auckland" } }
+  { "id": 1, "name": "Ada", "email": "ada@example.com", "address": { "city": "Seattle" } },
+  { "id": 2, "name": "Grace", "email": "grace@example.com", "address": { "city": "Austin" } }
 ] }
 \`\`\`
 

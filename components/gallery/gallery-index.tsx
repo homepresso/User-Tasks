@@ -13,11 +13,8 @@ import { GalleryBreadcrumbs } from "./detail-ui"
 export const GALLERY_TITLE = "Workflow package gallery"
 export const GALLERY_DESCRIPTION = "The UserTasks gallery is where the community uploads and shares solutions: ready-made workflow packages for HR, finance, IT, sales, workplace and compliance, Workday and SAP integrations, and packages that need no integrations at all. Install in minutes on UserTasks cloud or self-hosted."
 
-/** Public repository link once it is launched (NEXT_PUBLIC_REPOSITORY_URL). */
-export function repositoryUrl(): string | null {
-  const raw = String(process.env.NEXT_PUBLIC_REPOSITORY_URL ?? "").trim()
-  return /^https:\/\//.test(raw) ? raw.replace(/\/+$/, "") : null
-}
+import { repositoryUrl } from "@/lib/site-links"
+export { repositoryUrl }
 
 const FAQS = [
   { question: "What is in a package?", answer: "A .utpkg file holds a workflow and everything it uses: sub-workflows, decision tables, data tables with sample rows, REST integrations with their API references and response models, email templates and AI agents. It is a signed ZIP in the same config-as-code layout the CLI and GitHub sync use." },

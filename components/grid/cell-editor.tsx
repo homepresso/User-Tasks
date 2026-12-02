@@ -15,6 +15,7 @@ import {
 } from '@/lib/grid/column-model'
 import { cn } from '@/lib/utils'
 import { useBoundLabel, useBoundOptions, useGridSurface } from './grid-context'
+import { localDateTimeText } from '@/lib/forms/date-input'
 
 /**
  * The in-place editor of one cell, by its control (lib/grid/column-model.ts)
@@ -47,8 +48,7 @@ function rawText(col: GridColumnDef, v: unknown): string {
   if (col.control === 'datetime') {
     const d = new Date(String(v))
     if (Number.isNaN(d.getTime())) return ''
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return localDateTimeText(d)
   }
   if (col.control === 'date') return String(v).slice(0, 10)
   if (typeof v === 'object') return ''

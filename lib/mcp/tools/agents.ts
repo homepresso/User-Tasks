@@ -5,6 +5,7 @@ import { mcpOk, mcpErr } from '../server'
 import { agentExecutionRateLimit } from '@/lib/rate-limit'
 import { fromMcpContext, isServiceError } from '@/lib/services/context'
 import * as agents from '@/lib/services/agents'
+import { canAccessObject, deniedObjectIds } from '@/lib/services/object-access'
 import { COST_SOURCES, GROUP_BYS, PERIOD_PRESETS } from '@/lib/agents/cost-breakdown'
 
 function parseJson(value: string | undefined, label: string): { ok: true; value: any } | { ok: false; error: string } {
@@ -74,6 +75,9 @@ export function registerAgentTools(server: McpToolServer, ctx: McpContext) {
       .eq('tenant_id', tenantId)
       .order('updated_at', { ascending: false }).limit(Math.min(args.limit ?? 50, 200))
     if (args.active !== undefined) query = query.eq('is_active', args.active)
+    // Security trimming: agents with grants the caller isn't named in (lib/services/object-access).
+    const denied = await deniedObjectIds(svc(), 'agent', 'view')
+    if (denied.size) query = query.not('id', 'in', `(${[...denied].join(',')})`)
     const { data, error } = await query
     if (error) return mcpErr(error.message)
     return mcpOk({ agents: data ?? [], count: (data ?? []).length })
@@ -86,6 +90,7 @@ export function registerAgentTools(server: McpToolServer, ctx: McpContext) {
     const { data, error } = await (supabase as any).from('agents')
       .select('*').eq('id', args.agent_id).eq('tenant_id', tenantId).single()
     if (error) return mcpErr('Agent not found')
+    if (!(await canAccessObject(svc(), 'agent', args.agent_id, 'view'))) return mcpErr('Agent not found')
 
     let runs = null
     if (args.include_runs) {
@@ -170,6 +175,8 @@ ${capabilityModelNote}`, {
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: false }).limit(Math.min(args.limit ?? 20, 200))
     if (args.agent_id) query = query.eq('agent_id', args.agent_id)
+    const deniedAgents = await deniedObjectIds(svc(), 'agent', 'view')
+    if (deniedAgents.size) query = query.not('agent_id', 'in', `(${[...deniedAgents].join(',')})`)
     const { data, error } = await query
     if (error) return mcpErr(error.message)
     return mcpOk({ runs: data ?? [], count: (data ?? []).length })

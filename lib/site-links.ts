@@ -1,20 +1,21 @@
 /**
  * Public project links used by the marketing site and docs.
  *
- * The source repository stays private until launch, so its URL is not
- * hardcoded: set NEXT_PUBLIC_REPOSITORY_URL (baked in at build time) once the
- * public repository exists. While it is unset, every repository link, button
- * and structured-data reference is omitted (see docs/launch-checklist.md).
+ * The public source repository. NEXT_PUBLIC_REPOSITORY_URL (baked in at build
+ * time) can point a fork's site at its own repository.
  */
-export function repositoryUrl(): string | null {
+export const REPOSITORY_URL = 'https://github.com/homepresso/User-Tasks'
+
+/** The repository to link to: a valid NEXT_PUBLIC_REPOSITORY_URL override, otherwise REPOSITORY_URL. */
+export function repositoryUrl(): string {
   const value = process.env.NEXT_PUBLIC_REPOSITORY_URL?.trim()
-  if (!value) return null
+  if (!value) return REPOSITORY_URL
   try {
     const url = new URL(value)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return REPOSITORY_URL
     return url.toString().replace(/\/+$/, '')
   } catch {
-    return null
+    return REPOSITORY_URL
   }
 }
 

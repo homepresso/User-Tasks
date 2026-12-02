@@ -8,6 +8,7 @@ import * as referencesService from '@/lib/services/references'
 import type { ActionResult } from '@/lib/action-result'
 import { runAction } from '@/lib/actions/run-action'
 import { parseApiAddress } from '@/lib/data-sources/api-rows'
+import { filterAccessibleObjects } from '@/lib/services/object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- integration rows */
 
@@ -36,7 +37,8 @@ export async function quickCreateApiReference(input: QuickReferenceInput): Promi
   return runAction('quickCreateApiReference', 'Could not create the API reference.', async () => {
     const ctx = await fromSession()
     const { data: rows } = await (ctx.supabase as any).from('integrations').select('id, type, config').eq('tenant_id', ctx.tenantId).in('type', ['rest_api', 'odata'])
-    const connections = ((rows ?? []) as any[]).map((r) => ({ id: String(r.id), base_url: typeof r.config?.base_url === 'string' ? r.config.base_url : null }))
+    // Restricted connections the person may not edit are not offered (object grants, lib/services/object-access).
+    const connections = (await filterAccessibleObjects(ctx, 'integration', (rows ?? []) as any[], 'edit')).map((r) => ({ id: String(r.id), base_url: typeof r.config?.base_url === 'string' ? r.config.base_url : null }))
     const pool = input.connection_id ? connections.filter((c) => c.id === input.connection_id) : connections
     if (input.connection_id && !pool.length) throw ServiceError.validation('That connection was not found')
     const parsed = parseApiAddress(String(input.address ?? '').slice(0, 2000), pool)

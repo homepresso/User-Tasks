@@ -245,8 +245,9 @@ describe('client-safe modules', () => {
     const { readFileSync } = await import('node:fs')
     const imports = (file: string) => [...readFileSync(file, 'utf8').matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1])
     expect(imports('lib/providers/auth/sso/schema.ts')).toEqual(['zod'])
+    expect(imports('lib/install/sizing.ts')).toEqual([])
     for (const file of ['lib/setup/wizard-model.ts', 'lib/install/profile.ts']) {
-      for (const dep of imports(file)) expect(dep, `${file} → ${dep}`).toMatch(/^(zod|@\/lib\/config\/(schema|provider-forms)|@\/lib\/providers\/auth\/sso\/schema)$/)
+      for (const dep of imports(file)) expect(dep, `${file} → ${dep}`).toMatch(/^(zod|@\/lib\/config\/(schema|provider-forms)|@\/lib\/providers\/auth\/sso\/schema|@\/lib\/install\/sizing)$/)
     }
   })
 })

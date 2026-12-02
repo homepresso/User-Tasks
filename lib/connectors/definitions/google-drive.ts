@@ -49,6 +49,7 @@ export const googleDriveConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'list_files',
+      risk: 'read',
       name: 'List Files',
       description: "List or search files. query uses Drive query syntax (e.g. name contains 'report' and trashed=false); inside quoted values escape ' as \\' and \\ as \\\\. Page with page_token = the previous nextPageToken.",
       method: 'GET',
@@ -65,6 +66,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'get_file',
+      risk: 'read',
       name: 'Get File Metadata',
       description: 'Get metadata for a file by ID',
       method: 'GET',
@@ -76,6 +78,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'download_file',
+      risk: 'read',
       name: 'Download File',
       description: 'Download a stored file (PDF, image, Office file …) as a workflow file. Google Docs/Sheets/Slides cannot be downloaded — use Export Google Doc.',
       method: 'GET',
@@ -88,6 +91,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file',
+      risk: 'write',
       name: 'Upload File',
       description: 'Upload a workflow file (a form attachment) to a folder. content must be the file (attachment) value, not text.',
       method: 'POST',
@@ -105,6 +109,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'update_file',
+      risk: 'write',
       name: 'Update File Metadata',
       description: 'Rename, describe, or move a file (only the fields you set change)',
       method: 'PATCH',
@@ -123,6 +128,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_file',
+      risk: 'destructive',
       name: 'Delete File Permanently',
       description: 'Permanently delete a file, skipping the trash (shared drives: organizer role needed). Prefer Move to Trash.',
       method: 'DELETE',
@@ -134,6 +140,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'trash_file',
+      risk: 'write',
       name: 'Move to Trash',
       description: 'Move a file to the trash (recoverable)',
       method: 'PATCH',
@@ -147,6 +154,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'copy_file',
+      risk: 'write',
       name: 'Copy File',
       description: 'Create a copy of a file (same folder unless parent_ids is set)',
       method: 'POST',
@@ -162,6 +170,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'create_folder',
+      risk: 'write',
       name: 'Create Folder',
       description: 'Create a new folder',
       method: 'POST',
@@ -176,6 +185,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'share_file',
+      risk: 'destructive',
       name: 'Share File',
       description: 'Share a file or folder with a user, group, domain, or anyone with the link',
       method: 'POST',
@@ -196,6 +206,7 @@ export const googleDriveConnector: ConnectorDefinition = {
     },
     {
       key: 'export_file',
+      risk: 'read',
       name: 'Export Google Doc',
       description: 'Export a Google Docs/Sheets/Slides file to PDF, DOCX, XLSX, CSV … as a workflow file (exports are limited to 10 MB)',
       method: 'GET',

@@ -40,7 +40,9 @@ import { FormThemeRefSchema, formatFormThemeIssues } from '@/lib/forms/form-them
 import { diffFormContent, type FormDraftDiff } from '@/lib/forms/draft-diff'
 import { hasPerm, isServiceError, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient, syncChange } from './_shared'
-import { FORM_LIMITS, getFormVersion, resolveThemeOverrides, updateForm, validateFormContent, type FormRow } from './forms'
+import { formReferenceProblems } from './form-integrity'
+import { assertFormObjectsBindable } from './object-bindings'
+import { checkFormButtons, FORM_LIMITS, sentContentProblems, withContentWarnings, getFormVersion, resolveThemeOverrides, updateForm, validateFormContent, type FormWriteCheck, type FormRow } from './forms'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the draft tables are not in the generated Database types */
 
@@ -255,9 +257,9 @@ export function cleanDraftContent(input: Required<Pick<DraftContentInput, 'field
 }
 
 export type SaveDraftResult =
-  | { mode: 'draft'; draft: DesignDraftRow & { summary: DraftSummary }; publish_problems: string[] }
+  | { mode: 'draft'; draft: DesignDraftRow & { summary: DraftSummary }; publish_problems: string[]; checks?: FormWriteCheck }
   /** Drafts not available (migration not applied): saved and published as a new version, as before. */
-  | { mode: 'live'; form: FormRow & { version_changed: boolean } }
+  | { mode: 'live'; form: FormRow & { version_changed: boolean; checks?: FormWriteCheck } }
 
 /**
  * Save the form's working draft (create or replace; partial input keeps
@@ -266,13 +268,13 @@ export type SaveDraftResult =
  * was no draft) — a 409 when someone saved or started it since ("reload to
  * see their changes"). Omitted: last save wins (API callers).
  */
-export async function saveDesignDraft(ctx: ServiceContext, formId: string, input: DraftContentInput & { expected_updated_at?: string | null }): Promise<SaveDraftResult> {
+export async function saveDesignDraft(ctx: ServiceContext, formId: string, input: DraftContentInput & { expected_updated_at?: string | null }, options: { wireButtons?: boolean } = {}): Promise<SaveDraftResult> {
   await requireDesignAccess(ctx, 'form', formId)
   const db = await serviceRoleClient(ctx)
   const form = await loadFormRow(db, ctx.tenantId, formId)
   if (!(await designDraftsAvailable(db))) {
     const { expected_updated_at: _ignored, ...content } = input
-    return { mode: 'live', form: await updateForm(ctx, formId, content) }
+    return { mode: 'live', form: await updateForm(ctx, formId, content, { wireButtons: options.wireButtons }) }
   }
   const existing = await draftRow(db, ctx.tenantId, formId)
   if (input.expected_updated_at && existing && existing.updated_at !== input.expected_updated_at) {
@@ -290,7 +292,16 @@ export async function saveDesignDraft(ctx: ServiceContext, formId: string, input
   }
   const base = existing ?? form
   const pick = <K extends keyof DraftContentInput>(k: K) => (input[k] !== undefined ? input[k] : (base as any)[k])
-  const stored = cleanDraftContent({ fields: pick('fields'), layout: pick('layout'), theme: pick('theme'), buttons: pick('buttons'), header: pick('header') })
+  // Dead buttons (lib/forms/button-wiring.ts): checked when the fields or the layout change; wired for agents.
+  const buttons = input.fields !== undefined || input.layout !== undefined ? checkFormButtons(pick('fields'), pick('layout'), options.wireButtons === true) : { layout: pick('layout'), check: null }
+  // Unknown types / events / actions / operators are refused here too (a draft must still mean what was sent).
+  const sent = input.fields !== undefined || input.layout !== undefined ? sentContentProblems(pick('fields'), buttons.layout) : { warnings: [] }
+  // Data references (lookups, option sources, Data table fields): reported on a draft, refused on publish.
+  const refs = input.fields !== undefined || input.layout !== undefined ? await formReferenceProblems(db, ctx.tenantId, { fields: pick('fields'), layout: buttons.layout }, { fields: form.fields }) : { errors: [], warnings: [] }
+  const check = withContentWarnings(buttons.check, [...sent.warnings, ...refs.errors, ...refs.warnings])
+  const stored = cleanDraftContent({ fields: pick('fields'), layout: buttons.layout, theme: pick('theme'), buttons: pick('buttons'), header: pick('header') })
+  // Restricted tables / references / reports the draft ADDS (not in the published form or the saved draft): the saver needs the grant.
+  await assertFormObjectsBindable(ctx, stored, [form, existing])
   let row: DesignDraftRow | null
   if (existing) {
     let query = (db as any).from('form_design_drafts').update({ ...stored, updated_by: ctx.actorId }).eq('tenant_id', ctx.tenantId).eq('form_id', formId)
@@ -308,7 +319,7 @@ export async function saveDesignDraft(ctx: ServiceContext, formId: string, input
     row = data as DesignDraftRow
     await audit(ctx, { objectType: 'form', objectId: formId, action: 'update', summary: `Started a draft of form "${form.name}"`, metadata: { draft: true, base_version: form.version } })
   }
-  return { mode: 'draft', draft: { ...row!, summary: await draftSummary(ctx, row!) }, publish_problems: publishProblems(row!, ctx.tenantId) }
+  return { mode: 'draft', draft: { ...row!, summary: await draftSummary(ctx, row!) }, publish_problems: publishProblems(row!, ctx.tenantId), ...(check ? { checks: check } : {}) }
 }
 
 // ── publish / discard / restore ─────────────────────────────────────────────
@@ -393,6 +404,8 @@ export async function restoreFormVersionAsDraft(ctx: ServiceContext, formId: str
   await requireDrafts(db)
   const snapshot = await getFormVersion(ctx, formId, version)
   const stored = cleanDraftContent({ fields: snapshot.fields, layout: snapshot.layout, theme: snapshot.theme, buttons: snapshot.buttons ?? null, header: snapshot.header ?? null })
+  // The restored version becomes the draft: restricted objects it adds need the restorer's grant (as a draft save).
+  await assertFormObjectsBindable(ctx, stored, [form, await draftRow(db, ctx.tenantId, formId)])
   const { data, error } = await (db as any).from('form_design_drafts').upsert({
     form_id: formId, tenant_id: ctx.tenantId, ...stored, base_version: form.version, created_by: ctx.actorId, updated_by: ctx.actorId,
   }, { onConflict: 'form_id' }).select(DRAFT_COLUMNS).single()

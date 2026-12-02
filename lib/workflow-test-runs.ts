@@ -32,7 +32,9 @@ const BATCH = 500
 
 export function isDesignerTestRun(run: { pause_variables?: unknown } | null | undefined): boolean {
   const vars = run?.pause_variables
-  return !!vars && typeof vars === 'object' && (vars as Record<string, unknown>).workflow_started_via === 'test'
+  const via = vars && typeof vars === 'object' ? (vars as Record<string, unknown>).workflow_started_via : null
+  // The designer's Test runner, or the Agent's sandboxed test run (lib/services/workflow-agent-test.ts).
+  return via === 'test' || via === 'agent_test'
 }
 
 export interface TestRunScope {
@@ -90,22 +92,25 @@ export async function cancelWaitingTestRuns(
   db: SupabaseClient<any, any, any>,
   scope: TestRunScope,
 ): Promise<{ runs: string[]; tasks: string[] }> {
-  let query = (db as any).from('workflow_runs')
-    .select('id, tenant_id, workflow_id, status, event_id, paused_at, pause_variables')
-    .in('status', WAITING)
-    .filter('pause_variables->>workflow_started_via', 'eq', 'test')
-  if (scope.tenantId) query = query.eq('tenant_id', scope.tenantId)
-  if (scope.workflowId) query = query.eq('workflow_id', scope.workflowId)
-  if (scope.startedBy) query = query.filter('pause_variables->>workflow_started_by', 'eq', scope.startedBy)
-  if (scope.runIds) {
-    if (!scope.runIds.length) return { runs: [], tasks: [] }
-    query = query.in('id', scope.runIds)
-  }
-  if (scope.pausedBefore) query = query.lte('paused_at', scope.pausedBefore)
-  const { data, error } = await query.limit(BATCH)
-  if (error) {
-    console.warn('[test-runs] listing waiting test runs failed:', error.message)
-    return { runs: [], tasks: [] }
+  if (scope.runIds && !scope.runIds.length) return { runs: [], tasks: [] }
+  // The designer's test runs, then the Agent's (each an exact match on the engine-owned variable).
+  const data: any[] = []
+  for (const via of ['test', 'agent_test']) {
+    let query = (db as any).from('workflow_runs')
+      .select('id, tenant_id, workflow_id, status, event_id, paused_at, pause_variables')
+      .in('status', WAITING)
+      .filter('pause_variables->>workflow_started_via', 'eq', via)
+    if (scope.tenantId) query = query.eq('tenant_id', scope.tenantId)
+    if (scope.workflowId) query = query.eq('workflow_id', scope.workflowId)
+    if (scope.startedBy) query = query.filter('pause_variables->>workflow_started_by', 'eq', scope.startedBy)
+    if (scope.runIds) query = query.in('id', scope.runIds)
+    if (scope.pausedBefore) query = query.lte('paused_at', scope.pausedBefore)
+    const { data: rows, error } = await query.limit(BATCH)
+    if (error) {
+      console.warn('[test-runs] listing waiting test runs failed:', error.message)
+      continue
+    }
+    data.push(...(rows ?? []))
   }
   const runs: string[] = []
   const tasks: string[] = []

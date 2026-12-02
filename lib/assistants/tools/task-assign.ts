@@ -21,7 +21,7 @@
 import type { AssistantToolDef } from '../engine'
 import type { ServiceContext } from '@/lib/services/context'
 import { serviceRoleClient } from '@/lib/services/_shared'
-import { authorizeTaskAssignment } from '@/lib/task-authz'
+import { authorizeTaskAssignment, canViewTask } from '@/lib/task-authz'
 import { assignTask, takeTaskOwnership } from '@/lib/services/task-ownership'
 import { listActiveTasks } from '@/lib/services/active-tasks'
 import { claimTask } from '@/lib/services/home'
@@ -209,7 +209,11 @@ export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): Assista
       mode: 'write',
       label: () => 'Claiming the task',
       confirm: async (args) => {
-        const facts = await loadFacts(ctx, taskIdOf(args))
+        const id = taskIdOf(args)
+        // The card names the task and its holder: only for a task the person can see (as a claim's team / group member can).
+        const visible = await canViewTask(await serviceRoleClient(ctx), { tenantId: ctx.tenantId, taskId: id, actorId: ctx.actorId ?? null, permissions: ctx.permissions })
+        if (!visible) throw new Error('Task not found')
+        const facts = await loadFacts(ctx, id)
         return { title: `Claim “${facts.title}”`, lines: [`From: ${facts.who}`, 'To: you'], warnings: ['Other members of the team stop seeing it in their queue.'], confirm_label: 'Claim' }
       },
       run: async (args, env) => {

@@ -48,7 +48,7 @@ npm install
 npm run stack -- up --email you@example.com --org "Acme Inc"`
 
 const CLI = `npm install -g ${CLI_PACKAGE}
-usertasks login
+usertasks login --url https://yourtenant.usertasks.com
 usertasks workflows list`
 
 /** The beginner guide's commands, one per snippet (each copy button copies one thing). */
@@ -78,16 +78,15 @@ const IN_THE_REPO = [
 const FAQS = [
   { question: "Is UserTasks really open source?", answer: "Yes. The whole platform is licensed under Apache-2.0: you can run it, change it and ship it, commercially or not. The cloud edition at usertasks.com runs the same code and is free during the beta." },
   { question: "What do I need to run it locally?", answer: "Git, Node.js 22 LTS (20.9 or later works) and Docker Desktop. From source, npm run setup:local starts the local Supabase in Docker and writes your settings; the standalone stack runs PostgreSQL, storage and the scheduler in Docker with no Supabase. Everything runs on Windows, macOS and Linux." },
-  { question: "Does the CLI install UserTasks?", answer: "No. The CLI (@user-tasks/cli) is a remote control: it talks to a UserTasks server that is already running — your local one at http://localhost:3000, your company's server, or usertasks.com. It doesn't install a server, a database or Supabase. To run UserTasks itself, use npm run setup:local (from source) or npm run stack -- up (all in Docker)." },
+  { question: "Does the CLI install UserTasks?", answer: "No. The CLI (@user-tasks/cli) is a remote control: it talks to a UserTasks server that is already running — your workspace on usertasks.com (such as https://yourtenant.usertasks.com), your company's server, or your local one at http://localhost:3000. It doesn't install a server, a database or Supabase. To run UserTasks itself, use npm run setup:local (from source) or npm run stack -- up (all in Docker)." },
   { question: "Do I need Supabase?", answer: "No. Supabase is the default and our recommended way to run UserTasks, but the standalone stack (free, all in Docker) uses plain PostgreSQL, S3-compatible storage and built-in sign-in. Moving areas to AWS, Azure, Google Cloud or your own servers later is the Infrastructure add-on, a paid extension; the open-source core runs any configuration." },
   { question: "How do I create the first account?", answer: "Open http://localhost:3000 and fill in Create your admin account with the setup code printed in the terminal. Scripts can use npm run bootstrap instead. After that, people join by invitation or through your SSO." },
   { question: "How do I contribute or report a security issue?", answer: "Open an issue or a pull request on GitHub; CONTRIBUTING.md explains the workflow and the checks. Report security issues privately as described in SECURITY.md, not in public issues." },
 ]
 
 export function OpenSourcePage() {
-  // NEXT_PUBLIC_REPOSITORY_URL (lib/site-links): while unset, no repository links are shown.
   const repoUrl = repositoryUrl()
-  const repo = repoUrl ?? "<repository-url>"
+  const repo = repoUrl
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -254,11 +253,11 @@ export function OpenSourcePage() {
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.18em] text-(color:--mkt-bronze)">Optional · The CLI from npm</p>
                 <h3 className="mt-2 text-xl font-semibold">Then drive it from the terminal</h3>
-                <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)"><InlineCode>{CLI_PACKAGE}</InlineCode> is a remote control, not an installer: it needs a UserTasks server that&rsquo;s already running, and it doesn&rsquo;t install a server, a database or Supabase. Point it at your local install (<InlineCode>http://localhost:3000</InlineCode>, the default), your company&rsquo;s server, or usertasks.com. Logging in opens your browser; on machines without one, use <InlineCode>usertasks login --api-key</InlineCode>.</p>
+                <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)"><InlineCode>{CLI_PACKAGE}</InlineCode> is a remote control, not an installer: it needs a UserTasks server that&rsquo;s already running, and it doesn&rsquo;t install a server, a database or Supabase. Point it at your workspace on usertasks.com (<InlineCode>https://yourtenant.usertasks.com</InlineCode>), your company&rsquo;s server, or your local install (<InlineCode>http://localhost:3000</InlineCode>, the default). Logging in opens your browser; on machines without one, use <InlineCode>usertasks login --api-key</InlineCode>.</p>
               </div>
               <div className="min-w-0">
                 <Snippet code={CLI} />
-                <p className="mt-3 text-sm leading-6 text-(color:--mkt-text)"><InlineCode>usertasks login</InlineCode> signs in to your local install at <InlineCode>http://localhost:3000</InlineCode>; for any other server, add its address: <InlineCode>usertasks login --url https://tasks.example.com</InlineCode>.</p>
+                <p className="mt-3 text-sm leading-6 text-(color:--mkt-text)">Replace <InlineCode>yourtenant</InlineCode> with your workspace, or use your own server&rsquo;s address. With no <InlineCode>--url</InlineCode>, <InlineCode>usertasks login</InlineCode> signs in to a local install at <InlineCode>http://localhost:3000</InlineCode>.</p>
               </div>
             </article>
 

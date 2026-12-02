@@ -21,6 +21,7 @@ import { getConnectorDefinition } from '@/lib/connectors/registry'
 import { referenceRisk, type ReferenceRisk } from '@/lib/connectors/reference-risk'
 import { DEFAULT_MODEL, providerAllowsNoKey, resolveAgentEndpoint, type AgentProviderKind } from './provider'
 import { permissionsResolver, type AgentToolRuntime } from './tools/runtime'
+import { agentMayUseTable } from './tools/data'
 import { limitValue } from '@/lib/limits/state'
 import { workspaceDefaultProvider } from './trial'
 
@@ -158,11 +159,15 @@ export async function buildAgentRun(params: {
   const { db, tenantId, loaded, actingUserId } = params
   const a = loaded.agent
   const outputConfig = normalizeAgentOutputConfig(a.output_config)
+  const runtime = toolRuntime(params, outputConfig)
 
   let tableNames: string[] = []
   if (outputConfig.data_access.mode === 'selected' && outputConfig.data_access.table_ids.length > 0) {
     const { data: tables } = await (db as any).from('custom_tables').select('id, name').eq('tenant_id', tenantId).in('id', outputConfig.data_access.table_ids)
-    tableNames = (tables ?? []).filter((t: any) => t?.name).map((t: any) => {
+    // Restricted tables the run may not read (object grants: the acting person, else the agent's creator) are not named.
+    const named = ((tables ?? []) as any[]).filter((t: any) => t?.name)
+    const readable = await Promise.all(named.map((t: any) => agentMayUseTable(runtime, String(t.id), 'read')))
+    tableNames = named.filter((_: any, i: number) => readable[i]).map((t: any) => {
       const grant = outputConfig.data_access.grants.find((g) => g.table_id === t.id)
       const ops = grant ? (['read', 'insert', 'update', 'delete'] as const).filter((op) => grant[op]) : []
       return `${String(t.name)} (${ops.join(', ')})`
@@ -193,8 +198,6 @@ export async function buildAgentRun(params: {
     provider: endpoint.kind,
     endpoint: { url: endpoint.url, headers: endpoint.headers },
   }
-
-  const runtime = toolRuntime(params, outputConfig)
 
   return {
     config, outputConfig, provider: endpoint.kind, recordProvider: endpoint.kind, runtime,

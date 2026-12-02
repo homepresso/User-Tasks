@@ -14,6 +14,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { FileValueContext } from '@/lib/services/form-files'
+import type { SourceGate } from '@/lib/services/object-access-forms'
 import { coerceTaskFieldValues, mergeTaskFieldValues, normalizeTaskFields, usesFileUploads } from '@/lib/task-field-schema'
 import { isPlainObject } from '@/lib/utils/guards'
 import { isPeopleList, normalizePeopleValue } from './people-field'
@@ -92,6 +93,33 @@ export interface CheckOptions {
   ruleCtx?: import('@/lib/services/context').ServiceContext | null
 }
 
+/**
+ * Object grants on the sources a submission's confirmations re-read (lookup
+ * values, List lookup cells, dynamic options, Data table rows, stored
+ * labels' rows): the same delegated rule as the reads that offered the
+ * values (lib/services/object-access-forms submissionSourceGate) — the
+ * person submitting, else whoever vouches: a reusable form's author, a
+ * task's workflow publisher (or its creator). Built lazily: a submission
+ * without a bound source costs nothing.
+ */
+function submissionGate(tenantId: string, options: CheckOptions): SourceGate {
+  let gate: Promise<SourceGate> | null = null
+  const build = async (): Promise<SourceGate> => {
+    const { formAuthors, submissionSourceGate, taskVouchers } = await import('@/lib/services/object-access-forms')
+    const { createServiceClient } = await import('@/lib/cron-auth')
+    const db = createServiceClient() as any
+    const target = options.ruleTarget ?? null
+    const formId = target && 'form_id' in target ? target.form_id : null
+    const taskId = target && 'task_id' in target ? target.task_id : UUID_RE.test(String(options.taskId ?? '')) ? String(options.taskId) : null
+    const task = (options.task ?? null) as { workflow_run_id?: string | null; created_by?: string | null } | null
+    const vouchers = () => formId ? formAuthors(db, tenantId, formId)
+      : taskId ? taskVouchers(db, tenantId, { id: taskId, workflow_run_id: task?.workflow_run_id ?? null, created_by: task?.created_by ?? null })
+        : Promise.resolve([] as string[])
+    return submissionSourceGate(db, tenantId, { ctx: options.ctx ?? null, actorId: options.actorId ?? options.ctx?.actorId ?? null }, vouchers)
+  }
+  return async (src) => (await (gate ??= build()))(src)
+}
+
 export async function mergeTaskFieldValuesChecked(
   supabase: SupabaseClient<any, any, any>,
   tenantId: string,
@@ -116,17 +144,18 @@ export async function mergeTaskFieldValuesChecked(
   // Dynamic properties (lib/forms/dynamic-values.ts): options, bounds and required re-resolved on the
   // server for this submission's context — what is judged is the server's list, never the browser's.
   let dynamicErrors: Record<string, string> = {}
+  const mayUse = submissionGate(tenantId, options)
   if (!options.partial && values) {
     const fields = normalizeTaskFields(metadata?.fields)
     const { needsDynamicValidation, resolveDynamicFields } = await import('@/lib/services/form-dynamic-values')
     if (needsDynamicValidation(fields)) {
       const existing = isPlainObject(metadata?.template_values) ? metadata!.template_values as Record<string, unknown> : {}
-      const resolved = await resolveDynamicFields(options.ctx ?? null, tenantId, fields, { ...existing, ...values }, { actorId: options.actorId ?? options.ctx?.actorId ?? null, task: options.task ?? null })
+      const resolved = await resolveDynamicFields(options.ctx ?? null, tenantId, fields, { ...existing, ...values }, { actorId: options.actorId ?? options.ctx?.actorId ?? null, task: options.task ?? null, mayUse })
       metadata = { ...(metadata ?? {}), fields: resolved.fields }
       dynamicErrors = resolved.errors
     }
   }
-  const checked = await checkedValues(supabase, tenantId, metadata, values, options)
+  const checked = await checkedValues(supabase, tenantId, metadata, values, options, mayUse)
   const result = Object.keys(dynamicErrors).length ? { errors: { ...checked.errors, ...dynamicErrors }, templateValues: checked.templateValues } : checked
   return Object.keys(included).length ? { errors: result.errors, templateValues: { ...result.templateValues, ...included } } : result
 }
@@ -137,6 +166,7 @@ async function checkedValues(
   metadata: Record<string, unknown> | null | undefined,
   values: Record<string, unknown> | null | undefined,
   options: CheckOptions,
+  mayUse: SourceGate,
 ): Promise<{ errors: Record<string, string>; templateValues: Record<string, unknown> }> {
   // Labels stored with the submission that add up a table's rows: the server reads those rows itself (lib/forms/label-field.ts).
   const allFields = normalizeTaskFields(metadata?.fields)
@@ -144,7 +174,7 @@ async function checkedValues(
   let labelRows: Record<string, Array<Record<string, unknown>>> | undefined
   if (rowTables.length) {
     const { serverLabelRows } = await import('@/lib/services/form-data-table')
-    const read = await serverLabelRows(options.ctx ?? null, tenantId, allFields, rowTables, values ?? {}, options.actorId ?? options.ctx?.actorId ?? null)
+    const read = await serverLabelRows(options.ctx ?? null, tenantId, allFields, rowTables, values ?? {}, options.actorId ?? options.ctx?.actorId ?? null, mayUse)
     if (Object.keys(read.errors).length) return { errors: read.errors, templateValues: {} }
     labelRows = read.rows
   }
@@ -178,6 +208,7 @@ async function checkedValues(
       task: options.task ?? null,
       previous: existing,
       keys,
+      mayUse,
     })
   }
   const lookupInput = lookupKeys.length && values ? { ...existing, ...values } : null
@@ -213,7 +244,7 @@ async function checkedValues(
   if (listKeys.length) {
     const { verifyListLookups } = await import('@/lib/services/form-lookup')
     const { createServiceClient } = await import('@/lib/cron-auth')
-    const verified = await verifyListLookups(createServiceClient(), tenantId, fields, { ...templateValues, ...context }, { strict: !options.partial, taskId: options.taskId ?? null, task: options.task ?? null, keys: listKeys })
+    const verified = await verifyListLookups(createServiceClient(), tenantId, fields, { ...templateValues, ...context }, { strict: !options.partial, taskId: options.taskId ?? null, task: options.task ?? null, keys: listKeys, mayUse, layout: metadata?.form_layout })
     Object.assign(errors, verified.errors)
     templateValues = { ...templateValues, ...verified.values }
   }
@@ -242,7 +273,7 @@ async function checkedValues(
     : tables.map((f) => f.key)
   if (tableKeys.length) {
     const { resolveDataTableValues } = await import('@/lib/services/form-data-table')
-    const resolved = await resolveDataTableValues(options.ctx ?? null, tenantId, fields, { ...templateValues, ...context }, { keys: tableKeys, strict: !options.partial, actorId: options.actorId ?? options.ctx?.actorId ?? null })
+    const resolved = await resolveDataTableValues(options.ctx ?? null, tenantId, fields, { ...templateValues, ...context }, { keys: tableKeys, strict: !options.partial, actorId: options.actorId ?? options.ctx?.actorId ?? null, mayUse })
     Object.assign(errors, resolved.errors)
     templateValues = { ...templateValues, ...resolved.values }
   }

@@ -278,7 +278,11 @@ export function labelsOf(nodes: readonly any[]): Map<string, string> {
  * service-role client (tenant-filtered reads); the caller must already have
  * passed the run visibility check.
  */
-export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: { labels: Map<string, string>; db?: AnySupabaseClient }): Promise<RunTask[]> {
+export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: {
+  /** Step labels, or a loader called only when the run has tasks (saves reading the definition for runs without any). */
+  labels: Map<string, string> | (() => Promise<Map<string, string>>)
+  db?: AnySupabaseClient
+}): Promise<RunTask[]> {
   const db = (options.db ?? await serviceRoleClient(ctx)) as any
   const tenantId = ctx.tenantId
   const { data: taskRows, error } = await db.from('tasks').select(TASK_COLUMNS)
@@ -287,6 +291,7 @@ export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: { 
   if (error) throw dbError(error)
   const tasks = (taskRows ?? []) as any[]
   if (!tasks.length) return []
+  const labels = typeof options.labels === 'function' ? await options.labels() : options.labels
   const taskIds = tasks.map((t) => String(t.id))
   const me = ctx.actorId
   const workflowIds = [...new Set([run.workflow_id, ...tasks.map((t) => t.workflow_id)].filter(Boolean).map(String))]
@@ -341,7 +346,7 @@ export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: { 
   for (const t of (teamsResult.data ?? []) as any[]) teams.set(String(t.id), String(t.name ?? 'Team'))
 
   const shaped = shapeRunTasks({
-    tasks, assignees, responses, events, people, teams, assigneeTotals: (assigneesResult as any).totals, labels: options.labels,
+    tasks, assignees, responses, events, people, teams, assigneeTotals: (assigneesResult as any).totals, labels,
     myTeams: new Set(((myTeamsResult.data ?? []) as any[]).map((r) => String(r.team_id))),
     managedWorkflows: new Set(managed),
     reporting,

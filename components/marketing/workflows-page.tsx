@@ -106,7 +106,7 @@ export function WorkflowsPage() {
         <section className="relative">
           <div className="mx-auto max-w-6xl px-4 pb-6 pt-14 sm:px-6">
             <div className="mt-12">
-              <Shot name="workflows-designer" alt="The designer with a supplier invoice workflow: a loop over invoice lines, an approval policy, a four-way branch by approver with finance manager and CFO tasks, a rework loop, vendor onboarding as a sub-workflow, payment and notification in parallel, and a payment error path; the Branch by Value settings are open" sizes="(min-width: 1152px) 1104px, 100vw" priority />
+              <Shot name="workflows-designer" alt="The designer with a purchase request workflow in four swimlanes (requester intake, department manager, finance, procurement): a section that checks the request, a branch on the amount, manager and finance approval tasks, finance checks in parallel, and a section that loops over the order lines; the Finance approval User Task settings are open in sections" sizes="(min-width: 1152px) 1104px, 100vw" priority />
             </div>
             <ul className="mt-8 grid gap-3 text-sm text-(color:--mkt-text) sm:grid-cols-3">
               {[
@@ -230,7 +230,7 @@ Payment failed?         {{has_error}} equals true
               Save & Test runs the draft with saved test cases. When the run reaches a User Task, the task appears right there in test mode — fill it in, choose an outcome and watch the run continue.
             </SectionHeading>
             <div className="mt-10">
-              <Shot name="workflows-save-test" alt="The Test Workflow dialog: a Finance manager approval task in test mode with a comment and Approved, Rejected and Needs info buttons, above the process view showing the steps completed so far and the task waiting" sizes="(min-width: 1152px) 1104px, 100vw" />
+              <Shot name="workflows-save-test" alt="The Test Workflow dialog: a Finance approval task in test mode with the approved amount, cost centre, a comment and Approved and Rejected buttons, above the process view showing the steps completed so far and the task waiting" sizes="(min-width: 1152px) 1104px, 100vw" />
             </div>
             <div className="mt-8 grid gap-5 md:grid-cols-3">
               <FeatureCard icon={FlaskConical} title="Test cases">Named sets of inputs that are kept with the workflow. Run one or all.</FeatureCard>
@@ -243,7 +243,7 @@ Payment failed?         {{has_error}} equals true
         {/* Runs */}
         <section id="runs" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
           <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[3fr_2fr]">
-            <Shot name="workflows-process-viewer" alt="The process view of a completed run: the path through the approval policy, the finance manager approval and both parallel branches marked completed, and the steps that did not run greyed out" sizes="(min-width: 1024px) 650px, 100vw" />
+            <Shot name="workflows-process-viewer" alt="The process view of a completed run: the path through the approval policy, the manager and finance approvals and both parallel branches marked completed, and the steps that did not run greyed out" sizes="(min-width: 1024px) 650px, 100vw" />
             <div>
               <SectionHeading eyebrow="Every run, on the canvas" title="See the path each run took.">
                 The process view draws a run on its own workflow: completed steps with their timings, steps that did not run, loops with their visit counts and the step that is waiting.

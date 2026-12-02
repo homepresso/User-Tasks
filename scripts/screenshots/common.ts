@@ -18,7 +18,7 @@ export const TRANSCRIPTS = join(HERE, 'transcripts')
 export const DEMO = {
   org: 'Northwind Trading',
   slug: 'northwind-trading',
-  name: 'Ada Lovelace',
+  name: 'Ada Brooks',
   email: 'ada@northwind.example',
   password: 'demo-password-2026',
 }

@@ -21,6 +21,12 @@ import { isPlainObject } from '@/lib/utils/guards'
 import { pinWorkflowForms } from './forms'
 import { pinWorkflowAgents } from '@/lib/agents/pins'
 import { workflowWiringWarnings } from './workflow-wiring'
+import { integrityErrors } from '@/lib/workflow-integrity'
+import { validateWorkflow } from '@/lib/workflow-validation'
+import { entraGroupCapabilities } from '@/lib/directory-sync/entra-groups'
+import type { WorkflowNode } from '@/lib/workflow-schema'
+import { assertGovernancePublishable } from './workflow-governance'
+import { assertObjectsBindable } from './object-bindings'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- workflow rows are untyped here */
 
@@ -213,6 +219,8 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
     throw ServiceError.validation(`Nodes must include a trigger node of type '${triggerType}'`)
   }
   validateGraph(triggerType, nodes, edges)
+  // Restricted tables / references / agents: only someone holding the grant binds them (lib/services/object-bindings).
+  await assertObjectsBindable(ctx, nodes)
 
   const { data, error } = await (ctx.supabase as any).from('workflows').insert({
     tenant_id: ctx.tenantId,
@@ -241,7 +249,7 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
 
   const published = input.publish ? await publishWorkflow(ctx, data.id, input.publish_notes) : null
   // Wiring warnings (references that will be blank, ignored config keys): advisory, never block the save.
-  const warnings = await workflowWiringWarnings(ctx.supabase, ctx.tenantId, { nodes, edges, user_variables: input.user_variables })
+  const warnings = await workflowWiringWarnings(ctx.supabase, ctx.tenantId, { nodes, edges, user_variables: input.user_variables, trigger_type: triggerType, trigger_config: input.trigger_config })
   return {
     workflow_id: data.id as string,
     name,
@@ -287,6 +295,7 @@ export async function updateWorkflow(ctx: ServiceContext, workflowId: string, in
       changes.edges ?? before.edges,
     )
   }
+  if (changes.nodes !== undefined) await assertObjectsBindable(ctx, changes.nodes, before.nodes)
   const activeChange = input.is_active !== undefined && input.is_active !== Boolean(existing.is_active)
   if (activeChange) requirePerm(ctx, 'workflows.activate')
   if (activeChange && input.is_active) await assertActivatable(ctx, workflowId)
@@ -314,6 +323,8 @@ export async function updateWorkflow(ctx: ServiceContext, workflowId: string, in
     nodes: changes.nodes ?? before.nodes,
     edges: changes.edges ?? before.edges,
     user_variables: changes.user_variables ?? before.user_variables,
+    trigger_type: changes.trigger_type ?? before.trigger_type,
+    trigger_config: changes.trigger_config ?? before.trigger_config,
   })
   return {
     workflow_id: workflowId,
@@ -326,6 +337,20 @@ export async function updateWorkflow(ctx: ServiceContext, workflowId: string, in
   }
 }
 
+/** Refused (validation, with the node errors) when the workflow's steps have errors the editor blocks publishing on. */
+export async function assertPublishable(ctx: ServiceContext, workflow: { nodes?: unknown; trigger_type?: unknown }) {
+  const nodes = (Array.isArray(workflow.nodes) ? workflow.nodes : []) as WorkflowNode[]
+  // AAD group assignment needs the workspace's Entra ID connection (as the editor and workflows_validate check it).
+  const usesAadGroup = nodes.some((node: any) => node?.type === 'user_task' && node?.config?.assignment_type === 'aad_group')
+  const entraGroups = usesAadGroup
+    ? (await entraGroupCapabilities(ctx.supabase as any, ctx.tenantId).catch(() => null))?.entraGroups
+    : undefined
+  const validation = validateWorkflow(nodes, String(workflow.trigger_type ?? '') || undefined, { entraGroups })
+  if (validation.valid) return
+  const lines = validation.nodeErrors.flatMap((n) => n.errors.map((e) => `${n.nodeLabel || n.nodeId}: ${e}`))
+  throw ServiceError.validation(`The workflow can't be published until ${validation.totalErrors === 1 ? 'this step problem is' : `these ${validation.totalErrors} step problems are`} fixed (the editor blocks publishing on them too): ${lines.slice(0, 8).join('; ')}${lines.length > 8 ? '; …' : ''}`, { node_errors: validation.nodeErrors })
+}
+
 /** Snapshot the current draft as the next active version (what runs execute) and activate the workflow. */
 export async function publishWorkflow(ctx: ServiceContext, workflowId: string, notes?: string | null, options: { onConflict?: 'keep_both' | 'take_over' | null } = {}) {
   requirePerm(ctx, 'workflows.activate')
@@ -336,6 +361,15 @@ export async function publishWorkflow(ctx: ServiceContext, workflowId: string, n
   if (error) throw dbError(error)
   if (!workflow) throw ServiceError.notFound('Workflow not found')
   validateGraph(String(workflow.trigger_type ?? ''), workflow.nodes ?? [], workflow.edges ?? [])
+  // The editor's publish gate (workflow-builder: Publish is disabled while validateWorkflow reports errors), on every path:
+  // REST, MCP, the Agent's run-now, packages and extensions publish only what the editor would.
+  await assertPublishable(ctx, workflow)
+  // Governance steps (roles, retention changes) publish only for someone who holds their permission.
+  assertGovernancePublishable(ctx, workflow.nodes ?? [])
+  // Restricted objects the steps use: the publisher vouches, so they must hold the grants (lib/services/object-bindings).
+  await assertObjectsBindable(ctx, workflow.nodes ?? [])
+  // The integrity check (lib/workflow-integrity.ts): what cannot work refuses the publish; the rest is returned.
+  const integrity = await publishIntegrity(ctx, workflow)
   await assertActivatable(ctx, workflowId)
   // Extension steps (ext.<id>.*): installed, enabled and licensed, or no publish (402 / 403).
   if ((workflow.nodes ?? []).some((n: { type?: unknown }) => typeof n?.type === 'string' && n.type.startsWith('ext.'))) {
@@ -399,7 +433,28 @@ export async function publishWorkflow(ctx: ServiceContext, workflowId: string, n
     metadata: { version_number: versionNumber, version_id: version.id, publish_notes: notes ?? null },
   })
   await syncChange(ctx, 'workflow', workflow)
-  return { workflow_id: workflowId, published: true as const, version_number: versionNumber, version_id: version.id as string }
+  return { workflow_id: workflowId, published: true as const, version_number: versionNumber, version_id: version.id as string, ...(integrity.length ? { warnings: integrity } : {}) }
+}
+
+/**
+ * Publish's integrity gate: severity `error` (a missing table / form /
+ * template / decision table, a placeholder id, no edges) refuses the
+ * publish with the list; the other warnings are returned with the result.
+ * Read with the service-role client (tenant-filtered), so what the
+ * publisher can't see is not mistaken for missing.
+ */
+export async function publishIntegrity(ctx: ServiceContext, workflow: Record<string, any>) {
+  let db: any = ctx.supabase
+  try { db = await serviceRoleClient(ctx) } catch { /* unit tests: no service-role credentials */ }
+  const warnings = await workflowWiringWarnings(db, ctx.tenantId, {
+    nodes: workflow.nodes, edges: workflow.edges, user_variables: workflow.user_variables, trigger_type: workflow.trigger_type, trigger_config: workflow.trigger_config,
+  })
+  const errors = integrityErrors(warnings)
+  if (errors.length) {
+    const lines = errors.map((w) => `${w.node_label}: ${w.message}`)
+    throw ServiceError.validation(`The workflow can't be published until ${errors.length === 1 ? 'this problem is' : `these ${errors.length} problems are`} fixed: ${lines.slice(0, 8).join('; ')}${lines.length > 8 ? '; …' : ''}`, { integrity_errors: errors })
+  }
+  return warnings.filter((w) => w.severity !== 'info')
 }
 
 /**
@@ -442,6 +497,8 @@ export async function updatePinnedAgentVersion(ctx: ServiceContext, workflowId: 
   const { data: live, error } = await db.from('workflow_versions').select('*').eq('id', workflow.published_version_id).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!live) throw ServiceError.notFound('Published version not found')
+  // A re-pin publishes a new version in this person's name: same governance gate as publishing.
+  assertGovernancePublishable(ctx, live.nodes ?? [])
   const { agentPins, currentAgentVersions, pinAgentVersions } = await import('@/lib/agents/pins')
   const pins = agentPins(live.nodes).filter((p) => !nodeId || p.node_id === nodeId)
   if (!pins.length) throw ServiceError.validation(nodeId ? 'That step is not a Run Agent step of the published version' : 'The published version has no Run Agent steps')

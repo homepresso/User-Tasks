@@ -64,8 +64,8 @@ describe('Extensions section', () => {
     expect(extensionById('sharepoint')).toMatchObject({ href: '/sharepoint', status: 'available', price: { amount: SHAREPOINT_PRICE.amount, value: SHAREPOINT_PRICE.value } })
     expect(extensionById('infrastructure').price.value).toBe('9000')
     expect(extensionById('processing').price.value).toBe('2500')
-    expect(extensionById('infrastructure').status).toBe('early-access')
-    expect(extensionById('processing').status).toBe('early-access')
+    expect(extensionById('infrastructure').status).toBe('available') // released in the Enterprise edition (0.4.2-ent.1)
+    expect(extensionById('processing').status).toBe('available') // released in the Enterprise edition (0.4.5-ent.1)
   })
 
   it('makes no unverifiable claims', () => {
@@ -129,11 +129,11 @@ describe('Extensions section', () => {
       const html = renderToStaticMarkup(createElement(ExtensionDetailPage, { extension }))
       const main = mainHtml(html)
       expect(main).toContain(extension.price.amount)
-      expect(main).toContain('Early access')
+      expect(main).toContain(extension.status === 'available' ? 'Available' : 'Early access')
       expect(main).toContain(extensionDetail(id).free[0].replace(/'/g, '&#x27;'))
       for (const href of [...main.matchAll(/href="(\/[^"]*)"/g)].map((m) => m[1])) expect(resolves(href), href).toBe(true)
       const product = jsonLd(html).find((node) => Array.isArray(node['@type']) && node['@type'].includes('Product'))!
-      expect(product.offers.availability).toBe('https://schema.org/PreOrder')
+      expect(product.offers.availability).toBe(extension.status === 'available' ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder')
     }
   })
 

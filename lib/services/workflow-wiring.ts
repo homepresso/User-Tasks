@@ -1,18 +1,27 @@
 /**
- * Wiring warnings (lib/workflow-wiring.ts) for programmatic builders: REST
- * create / update, MCP workflows_create / workflows_update /
- * workflows_validate. The linked forms the nodes name are read once (one
- * query) so `{{form.<key>}}` and User Task fields can be checked even when a
- * node has no cached `fields` copy. Never throws: warnings are advisory.
+ * Integrity warnings (lib/workflow-integrity.ts: wiring + flow + references)
+ * for programmatic builders: REST create / update, MCP workflows_create /
+ * workflows_update / workflows_validate, publish, and the Agent (through
+ * workflows_validate). What the nodes name is read once per kind (one query
+ * each): linked forms (so `{{form.<key>}}` and User Task fields are checked
+ * even when a node has no cached `fields` copy), data tables (columns),
+ * decision tables (inputs / outputs), email templates, sub-workflows,
+ * agents, API references, custom actions, retention policies, teams, people
+ * and roles. Items of a build that are not created yet (`planned`) are
+ * checked as if they existed. Never throws: warnings are advisory (callers
+ * decide what blocks, e.g. publish refuses `severity: 'error'`).
  */
 
 import type { LinkedFormLike, PickerWorkflowVariable } from '@/lib/workflow-data-picker'
-import { validateWorkflowWiring, type WiringWarning } from '@/lib/workflow-wiring'
+import type { WiringWarning } from '@/lib/workflow-wiring'
+import { checkWorkflowIntegrity, collectWorkflowDependencyIds, type CatalogItem, type DependencyKind, type IntegrityCatalog } from '@/lib/workflow-integrity'
+import { effectiveAssigneeTargets } from '@/lib/tasks/multi-assignee'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- workflow JSON is untyped here */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_WARNINGS = 100
+const MAX_IDS = 50
 
 /** Latest versions of the forms `nodes` link (form_id), by id. */
 export async function loadWiringForms(db: any, tenantId: string, nodes: unknown): Promise<Record<string, LinkedFormLike>> {
@@ -26,23 +35,120 @@ export async function loadWiringForms(db: any, tenantId: string, nodes: unknown)
   return Object.fromEntries(((data ?? []) as any[]).map((form) => [String(form.id), { fields: form.fields, layout: form.layout, version: form.version, name: form.name }]))
 }
 
-/** The response shape: `{ node_id, node_label, kind, message, suggestion?, reference?, key? }`. */
+/** Items of the same build that are not created yet, keyed by their stand-in ids (build_plan). */
+export interface PlannedItems {
+  tables?: Array<{ id: string; name: string; columns?: unknown }>
+  forms?: Array<{ id: string; name: string; fields?: unknown; layout?: unknown }>
+  decision_tables?: Array<{ id: string; name: string; inputs?: unknown; outputs?: unknown }>
+  workflows?: Array<{ id: string; name: string }>
+}
+
+const LOADERS: Partial<Record<DependencyKind, { table: string; select: string; item: (row: any) => CatalogItem }>> = {
+  data_table: { table: 'custom_tables', select: 'id, name, columns', item: (r) => ({ name: r.name, columns: Array.isArray(r.columns) ? r.columns.map((c: any) => ({ key: String(c?.key ?? ''), name: c?.name, type: c?.type, options: Array.isArray(c?.options) ? c.options.map(String) : undefined })) : [] }) },
+  form: { table: 'forms', select: 'id, name, version, fields, layout', item: (r) => ({ name: r.name, fields: Array.isArray(r.fields) ? r.fields : [], layout: r.layout, version: r.version }) },
+  decision_table: { table: 'decision_tables', select: 'id, name, inputs, outputs', item: (r) => ({ name: r.name, inputs: Array.isArray(r.inputs) ? r.inputs : [], outputs: Array.isArray(r.outputs) ? r.outputs : [] }) },
+  email_template: { table: 'email_templates', select: 'id, name', item: (r) => ({ name: r.name }) },
+  workflow: { table: 'workflows', select: 'id, name, is_active', item: (r) => ({ name: r.name, active: r.is_active !== false }) },
+  agent: { table: 'agents', select: 'id, name, is_active', item: (r) => ({ name: r.name, active: r.is_active !== false }) },
+  reference: { table: 'integration_references', select: 'id, name', item: (r) => ({ name: r.name }) },
+  workflow_activity: { table: 'custom_workflow_activities', select: 'id, name', item: (r) => ({ name: r.name }) },
+  retention_policy: { table: 'retention_policies', select: 'id, name', item: (r) => ({ name: r.name }) },
+  team: { table: 'teams', select: 'id, name', item: (r) => ({ name: r.name }) },
+  role: { table: 'roles', select: 'id, name', item: (r) => ({ name: r.name }) },
+}
+
+function plannedItems(planned: PlannedItems | null | undefined): Array<[DependencyKind, string, CatalogItem]> {
+  const out: Array<[DependencyKind, string, CatalogItem]> = []
+  for (const t of planned?.tables ?? []) out.push(['data_table', t.id, LOADERS.data_table!.item(t)])
+  for (const f of planned?.forms ?? []) out.push(['form', f.id, LOADERS.form!.item(f)])
+  for (const d of planned?.decision_tables ?? []) out.push(['decision_table', d.id, LOADERS.decision_table!.item(d)])
+  for (const w of planned?.workflows ?? []) out.push(['workflow', w.id, { name: w.name }])
+  return out
+}
+
+/**
+ * What exists of the ids the workflow names (each kind read once; a kind
+ * whose read fails stays unchecked, so nothing is reported missing on a
+ * failed read).
+ */
+export async function loadIntegrityCatalog(db: any, tenantId: string, input: { nodes: unknown; triggerType?: string | null; triggerConfig?: unknown }, planned?: PlannedItems | null): Promise<IntegrityCatalog> {
+  const nodes = Array.isArray(input.nodes) ? input.nodes : []
+  const refs = collectWorkflowDependencyIds(nodes, String(input.triggerType ?? ''), input.triggerConfig ?? {})
+  const catalog: IntegrityCatalog = { checked: new Set(), items: {}, planned: new Set() }
+  for (const [kind, id, item] of plannedItems(planned)) {
+    catalog.planned!.add(id)
+    ;(catalog.items[kind] ??= new Map()).set(id, item)
+  }
+  const ids = (kind: DependencyKind) => [...refs[kind].keys()].filter((id) => UUID.test(id) && !catalog.planned!.has(id)).slice(0, MAX_IDS)
+  const reads: Array<Promise<void>> = []
+  for (const [kind, loader] of Object.entries(LOADERS) as Array<[DependencyKind, NonNullable<(typeof LOADERS)[DependencyKind]>]>) {
+    const wanted = ids(kind)
+    if (!wanted.length) { catalog.checked.add(kind); continue }
+    reads.push((async () => {
+      const { data, error } = await db.from(loader.table).select(loader.select).eq('tenant_id', tenantId).in('id', wanted)
+      if (error || !Array.isArray(data)) return
+      const map = (catalog.items[kind] ??= new Map())
+      for (const row of data) if (row?.id) map.set(String(row.id), loader.item(row))
+      catalog.checked.add(kind)
+    })().catch(() => undefined))
+  }
+  // People: active members of this workspace.
+  const people = ids('user')
+  if (people.length) {
+    reads.push((async () => {
+      const { data, error } = await db.from('user_memberships').select('user_id').eq('tenant_id', tenantId).eq('is_active', true).in('user_id', people)
+      if (error || !Array.isArray(data)) return
+      const map = (catalog.items.user ??= new Map())
+      for (const row of data) if (row?.user_id) map.set(String(row.user_id), { name: String(row.user_id) })
+      catalog.checked.add('user')
+    })().catch(() => undefined))
+  } else catalog.checked.add('user')
+  await Promise.all(reads)
+  // Teams named by steps: how many members (an empty team's tasks reach nobody).
+  const teams = [...(catalog.items.team?.keys() ?? [])].filter((id) => !catalog.planned!.has(id))
+  if (teams.length) {
+    try {
+      const { data, error } = await db.from('user_teams').select('team_id').in('team_id', teams)
+      if (!error && Array.isArray(data)) for (const id of teams) catalog.items.team!.get(id)!.members = data.filter((r: any) => String(r?.team_id) === id).length
+    } catch { /* member counts are advisory */ }
+  }
+  // Manager assignments: how many active members have no manager.
+  const usesManager = nodes.some((n: any) => n?.type === 'user_task' && effectiveAssigneeTargets(n.config).some((t) => t.type === 'initiator_manager' || (t.type === 'variable' && /manager/i.test(t.value))))
+  if (usesManager) {
+    try {
+      const [all, missing] = await Promise.all([
+        db.from('user_memberships').select('user_id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('is_active', true),
+        db.from('user_memberships').select('user_id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('is_active', true).is('manager_user_id', null),
+      ])
+      if (!all?.error && !missing?.error && typeof all?.count === 'number' && typeof missing?.count === 'number') catalog.people = { members: all.count, without_manager: missing.count }
+    } catch { /* reporting lines are advisory */ }
+  }
+  return catalog
+}
+
+/** The response shape: `{ node_id, node_label, kind, severity?, message, suggestion?, reference?, key? }`. */
 export type WorkflowWarning = WiringWarning
 
 export async function workflowWiringWarnings(
   db: any,
   tenantId: string,
-  definition: { nodes?: unknown; edges?: unknown; user_variables?: unknown },
+  definition: { nodes?: unknown; edges?: unknown; user_variables?: unknown; trigger_type?: unknown; trigger_config?: unknown },
+  options: { planned?: PlannedItems | null } = {},
 ): Promise<WorkflowWarning[]> {
   try {
     const nodes = Array.isArray(definition.nodes) ? definition.nodes : []
     if (!nodes.length) return []
-    const linkedForms = await loadWiringForms(db, tenantId, nodes).catch(() => ({}))
-    return validateWorkflowWiring({
+    const triggerType = typeof definition.trigger_type === 'string' && definition.trigger_type ? definition.trigger_type : null
+    const catalog = await loadIntegrityCatalog(db, tenantId, { nodes, triggerType, triggerConfig: definition.trigger_config }, options.planned).catch(() => null)
+    const linkedForms = catalog ? undefined : await loadWiringForms(db, tenantId, nodes).catch(() => ({}))
+    return checkWorkflowIntegrity({
       nodes,
       edges: Array.isArray(definition.edges) ? definition.edges : [],
       workflowVariables: Array.isArray(definition.user_variables) ? (definition.user_variables as PickerWorkflowVariable[]) : [],
-      linkedForms,
+      linkedForms: linkedForms ?? null,
+      triggerType,
+      triggerConfig: definition.trigger_config,
+      catalog,
     }).slice(0, MAX_WARNINGS)
   } catch {
     return []

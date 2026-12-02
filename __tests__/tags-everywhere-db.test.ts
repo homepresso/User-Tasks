@@ -1,7 +1,19 @@
 /**
  * Tags on every object type against the real schema and RLS (migration
- * 20270122150000_tags_everywhere, applied inside this test's transaction and
- * rolled back):
+ * 20270122150000_tags_everywhere, with 20270121150000_tag_styles before it
+ * and 20270130150000_app_tags_audience after it):
+ *
+ *  - On a database whose history already has the three migrations (the DB
+ *    suites migrate first; with the same file contents where the runner
+ *    recorded checksums), nothing is re-applied: re-running their DDL took
+ *    ACCESS EXCLUSIVE locks on custom_tables, reports, apps, … for the whole
+ *    test while other DB test files ran in parallel on the same database,
+ *    and deadlocked with them (CI run 46217611483). The assertions below run
+ *    against the migrated schema unchanged.
+ *  - On a database without them, they are applied inside this test's
+ *    transaction (rolled back), behind a transaction-scoped advisory lock.
+ *
+ * What is checked:
  *
  *  - each new table has `tags text[] NOT NULL DEFAULT '{}'` and a GIN index;
  *    rows inserted without tags read as {};
@@ -29,6 +41,9 @@ const STYLES = readFileSync(join(process.cwd(), 'supabase/migrations/20270121150
 const MIGRATION = readFileSync(join(process.cwd(), 'supabase/migrations/20270122150000_tags_everywhere.sql'), 'utf8')
 // App tags for an app's audience (published apps only), on top of the above.
 const AUDIENCE = readFileSync(join(process.cwd(), 'supabase/migrations/20270130150000_app_tags_audience.sql'), 'utf8')
+const MIGRATIONS: Record<string, string> = { '20270121150000': STYLES, '20270122150000': MIGRATION, '20270130150000': AUDIENCE }
+/** sha256 as lib/admin/ops/migrations.ts checksumOf records it. */
+const checksumOf = (sql: string) => createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex')
 
 function uid(key: string): string {
   const h = createHash('md5').update(`tags-everywhere-db:${key}`).digest('hex')
@@ -68,12 +83,36 @@ describe.skipIf(!DB_URL)('tags on every object type (local DB, RLS)', () => {
     return Object.fromEntries(rows.map((r) => [`${r.object_type}:${r.name_key}`, r.uses]))
   }
 
+  /**
+   * The three migrations are in this database's history (usertasks-admin db
+   * migrate or the Supabase CLI) and, where the runner recorded checksums,
+   * with these files' contents: then re-applying them would only re-take
+   * their table locks.
+   */
+  async function alreadyMigrated(): Promise<boolean> {
+    const { rows: [ledger] } = await db.query(`SELECT to_regclass('supabase_migrations.schema_migrations') IS NOT NULL AS history, to_regclass('supabase_migrations.usertasks_checksums') IS NOT NULL AS checksums`)
+    if (!ledger.history) return false
+    const versions = Object.keys(MIGRATIONS)
+    const { rows } = await db.query('SELECT version FROM supabase_migrations.schema_migrations WHERE version = ANY($1)', [versions])
+    if (rows.length !== versions.length) return false
+    if (ledger.checksums) {
+      const { rows: sums } = await db.query('SELECT version, checksum FROM supabase_migrations.usertasks_checksums WHERE version = ANY($1)', [versions])
+      if (sums.some((row: any) => row.checksum !== checksumOf(MIGRATIONS[row.version]))) return false
+    }
+    return true
+  }
+
   beforeAll(async () => {
     await db.connect()
+    const migrated = await alreadyMigrated()
     await db.query('BEGIN')
-    await db.query(STYLES)
-    await db.query(MIGRATION)
-    await db.query(AUDIENCE)
+    if (!migrated) {
+      // A database without them: apply here (rolled back), one test file at a time.
+      await db.query(`SELECT pg_advisory_xact_lock(hashtext('usertasks.db-tests.ddl'))`)
+      await db.query(STYLES)
+      await db.query(MIGRATION)
+      await db.query(AUDIENCE)
+    }
     for (const k of ['A', 'B'] as const) {
       await db.query('INSERT INTO public.tenants (id, name, slug) VALUES ($1, $2, $3)', [TENANT[k], `tags everywhere ${k}`, `tags-everywhere-db-${k.toLowerCase()}`])
     }

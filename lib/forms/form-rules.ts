@@ -99,11 +99,11 @@ import { isPlainObject } from '@/lib/utils/guards'
 import { orderedMatch } from '@/lib/conditions'
 import { pathValue } from './lookup'
 import {
-  DATA_TABLE_OPERATORS, DATA_TABLE_OPERATOR_LABELS, changeCount, isChangeSet, isConditionGroup, normalizeConditionGroup,
+  DATA_TABLE_OPERATORS, DATA_TABLE_OPERATOR_LABELS, changeCount, isChangeSet, isConditionGroup, normalizeConditionGroup, resolveConditionOperator,
   type DataTableCondition, type DataTableConditionGroup, type DataTableOperator,
 } from './data-table'
 import {
-  FIELD_BUTTON_ACTION_LABELS, isServerRuleAction, actionAt, actionStyle, allActions, listClearFields, listSourceField, normalizeFieldButtonAction,
+  FIELD_BUTTON_ACTION_LABELS, FIELD_BUTTON_ACTION_TYPES, RULE_ONLY_ACTION_TYPES, isServerRuleAction, actionAt, actionStyle, allActions, listClearFields, listSourceField, normalizeFieldButtonAction,
   type ActionBranch, type FieldButtonAction, type FieldButtonActionType,
 } from './field-buttons'
 import { DISMISSED_RESPONSE, promptButton } from './form-messages'
@@ -334,6 +334,69 @@ function cleanGroup(raw: unknown): DataTableConditionGroup | undefined {
   return keep(group)
 }
 
+/** The rule vocabulary, from the real enums (the Agent's form reference and the MCP help use it, so they can't drift). */
+export function formRuleVocabulary(): { events: string[]; actions: string[]; button_actions: string[]; operators: string[] } {
+  return {
+    events: [...FORM_RULE_EVENTS],
+    actions: [...new Set([...FIELD_BUTTON_ACTION_TYPES, ...RULE_ONLY_ACTION_TYPES])],
+    button_actions: [...FIELD_BUTTON_ACTION_TYPES],
+    operators: [...DATA_TABLE_OPERATORS],
+  }
+}
+
+/** Raw condition groups: unknown operators (errors) and aliases (warnings). */
+function conditionInputProblems(raw: unknown, where: string, errors: string[], warnings: string[]) {
+  if (!isPlainObject(raw) || !Array.isArray(raw.conditions)) return
+  for (const c of raw.conditions) {
+    if (isPlainObject(c) && Array.isArray(c.conditions)) { conditionInputProblems(c, where, errors, warnings); continue }
+    if (!isPlainObject(c) || c.operator === undefined) continue
+    const op = resolveConditionOperator(c.operator)
+    if (!op) errors.push(`${where}: unknown condition operator "${String(c.operator)}" — one of ${DATA_TABLE_OPERATORS.join(', ')}`)
+    else if (op !== c.operator) warnings.push(`${where}: operator "${String(c.operator)}" is stored as "${op}" — use "${op}"`)
+  }
+}
+
+/** Raw actions: unknown types or actions the normalizer would drop (errors), recursively through on_success / on_failure. */
+function actionInputProblems(raw: unknown, where: string, rule: boolean, errors: string[]) {
+  if (!Array.isArray(raw)) return
+  const allowed = rule ? [...new Set([...FIELD_BUTTON_ACTION_TYPES, ...RULE_ONLY_ACTION_TYPES])] : FIELD_BUTTON_ACTION_TYPES
+  for (const a of raw) {
+    if (!isPlainObject(a)) { errors.push(`${where}: an action is not an object`); continue }
+    if (!(allowed as string[]).includes(String(a.type))) {
+      errors.push(`${where}: unknown action type "${String(a.type)}"${!rule && (RULE_ONLY_ACTION_TYPES as string[]).includes(String(a.type)) ? ' on a button (it only works in a rule: put it in layout.rules with event "button_click")' : ` — one of ${allowed.join(', ')}`}`)
+      continue
+    }
+    if (!normalizeFieldButtonAction(a, { rule })) errors.push(`${where}: action "${String(a.type)}" is incomplete and would be dropped`)
+    actionInputProblems(a.on_success, where, rule, errors)
+    actionInputProblems(a.on_failure, where, rule, errors)
+  }
+}
+
+/**
+ * What normalizeFormRules would silently drop or change in a layout's rules
+ * as sent: unknown events, unknown or incomplete actions and unknown
+ * condition operators (errors); operator aliases (warnings). `buttons`: the
+ * raw fields, whose Button actions are checked the same way.
+ */
+export function formRuleInputProblems(layout: unknown, fields?: unknown): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const rules = isPlainObject(layout) && Array.isArray(layout.rules) ? layout.rules : []
+  rules.forEach((r, i) => {
+    const where = `rule "${isPlainObject(r) && (r.name || r.id) ? String(r.name || r.id) : i + 1}"`
+    if (!isPlainObject(r)) { errors.push(`${where}: not an object`); return }
+    if (!FORM_RULE_EVENTS.includes(r.event as FormRuleEventType)) errors.push(`${where}: unknown event "${String(r.event)}" — one of ${FORM_RULE_EVENTS.join(', ')}`)
+    if (r.then !== undefined && !Array.isArray(r.then)) errors.push(`${where}: then must be a list of actions`)
+    actionInputProblems(r.then, where, true, errors)
+    conditionInputProblems(r.if, where, errors, warnings)
+  })
+  for (const f of Array.isArray(fields) ? fields : []) {
+    if (!isPlainObject(f) || f.type !== 'button' || !isPlainObject(f.button)) continue
+    actionInputProblems(f.button.actions, `button "${String(f.key ?? f.label ?? '?')}"`, false, errors)
+  }
+  return { errors, warnings }
+}
+
 /** Clean stored / submitted rules (unknown props dropped, ids unique, actions normalized; `known` drops rules on missing targets). */
 export function normalizeFormRules(raw: unknown): FormRule[] {
   if (!Array.isArray(raw)) return []
@@ -376,6 +439,63 @@ export function normalizeFormRules(raw: unknown): FormRule[] {
 export function listStagingKeys(layout: unknown): Set<string> {
   const out = new Set<string>()
   for (const rule of layoutFormRules(layout)) for (const a of allActions(rule.then)) if (a.type === 'add_list_row') for (const k of listClearFields(a)) out.add(k)
+  return out
+}
+
+/** An input an "Add row to list" rule needs before it adds a row (its `require` list). */
+export interface AddRowRequirement {
+  rule_id: string
+  /** The rule's name, else "<button label> rule". */
+  rule_name: string
+  list_field: string
+  /** The button whose click runs the rule (button_click rules). */
+  button?: string
+}
+
+/**
+ * Inputs that "Add row to list" rules need (the rule's "Must be filled in"
+ * list) — separate from the input's own Required box: the form submits
+ * without them, but no row is added until they are filled. Input key → the
+ * rules that need it (enabled rules only). The designer shows them beside the
+ * field; the form marks such inputs.
+ */
+export function addRowRequirements(layout: unknown, fields: Array<{ key: string; label?: string }> = []): Map<string, AddRowRequirement[]> {
+  const out = new Map<string, AddRowRequirement[]>()
+  const labelOf = (k: string) => fields.find((f) => f.key === k)?.label || k
+  for (const rule of layoutFormRules(layout)) {
+    if (rule.disabled) continue
+    const button = rule.event === 'button_click' && rule.target ? rule.target : undefined
+    const name = rule.name?.trim() || (button ? `${labelOf(button)} rule` : 'Add row rule')
+    for (const a of allActions(rule.then)) {
+      if (a.type !== 'add_list_row' || !a.list_field) continue
+      for (const key of a.require ?? []) {
+        const list = out.get(key) ?? []
+        if (!list.some((r) => r.rule_id === rule.id)) list.push({ rule_id: rule.id, rule_name: name, list_field: a.list_field, ...(button ? { button } : {}) })
+        out.set(key, list)
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * List lookup columns that take free text because an "Add row to list" rule
+ * fills them from an autocomplete input with "Allow free text" on
+ * (`<list>.<column>`): what the input accepted, the row keeps. Read from the
+ * saved form only.
+ */
+export function freeTextListColumns(layout: unknown, fields: Array<{ key: string; type?: string; lookup?: { allow_free_text?: boolean } | null }>): Set<string> {
+  const out = new Set<string>()
+  const byKey = new Map(fields.map((f) => [f.key, f]))
+  for (const rule of layoutFormRules(layout)) {
+    for (const a of allActions(rule.then)) {
+      if (a.type !== 'add_list_row' || !a.list_field || a.child) continue
+      for (const [column, template] of Object.entries(a.values ?? {})) {
+        const input = byKey.get(listSourceField(template) ?? '')
+        if (input?.type === 'lookup' && input.lookup?.allow_free_text === true) out.add(`${a.list_field}.${column}`)
+      }
+    }
+  }
   return out
 }
 

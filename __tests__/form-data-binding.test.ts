@@ -277,7 +277,9 @@ describe('the designer: bound fields placed where they were dropped', () => {
 })
 
 describe('describe / bind service: one path for core sources and extension targets', () => {
-  const ctx = { tenantId: 't1', actorId: 'u1', permissions: new Set(['forms.edit', 'forms.view', 'integrations.view']), db: {} as any, supabase: {} as any, authKind: 'session', source: 'ui' } as unknown as ServiceContext
+  // No object grants in the workspace (lib/services/object-access.ts reads object_permissions).
+  const noGrants = { from: () => { const q: any = { select: () => q, eq: () => q, in: () => q, then: (r: (v: unknown) => void) => r({ data: [], error: null }) }; return q } }
+  const ctx = { tenantId: 't1', actorId: 'u1', permissions: new Set(['forms.edit', 'forms.view', 'integrations.view']), db: noGrants as any, supabase: noGrants as any, authKind: 'session', source: 'ui' } as unknown as ServiceContext
   afterEach(() => { vi.restoreAllMocks() })
 
   it('a data table form: described from the table, bound in core', async () => {

@@ -20,7 +20,7 @@ export const deepgramConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'list_projects', name: 'List Projects', description: 'The projects this API key can use (checks the key)', method: 'GET',
+      key: 'list_projects', risk: 'read', name: 'List Projects', description: 'The projects this API key can use (checks the key)', method: 'GET',
       pathTemplate: '/v1/projects', inputs: [], outputs: [{ name: 'projects', type: 'array' }],
     },
   ],

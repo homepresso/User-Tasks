@@ -4,6 +4,8 @@ import { getDb, hasPerm, type ServiceContext } from '../context'
 import * as analytics from '../report-analytics'
 import { normalizeTaskSummary, summarizeTasks, type TaskSummary } from '@/lib/reports/task-summary'
 import { canRunReportConfig } from '@/lib/mcp/tools/reports'
+import { filterReportsForContext } from '@/lib/report-object-access'
+import { canAccessObject, deniedObjectIds } from '../object-access'
 
 const isMissingFunction = (error: any) => ['PGRST202', '42883'].includes(String(error?.code ?? '')) || /could not find the function|does not exist/i.test(String(error?.message ?? ''))
 import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
@@ -160,7 +162,8 @@ export const reads = {
         .order('updated_at', { ascending: false }))
       // Only reports this person can run: a shared report on a source their role can't read
       // (e.g. Workflow runs without workflows.view_runs) would only open to "Couldn't run this report".
-      return ((data ?? []) as any[]).filter((report) => canRunReportConfig(report.config ?? {}, ctx.permissions))
+      // Object grants: restricted reports, and reports over restricted tables / integrations, are left out.
+      return filterReportsForContext(ctx, ((data ?? []) as any[]).filter((report) => canRunReportConfig(report.config ?? {}, ctx.permissions)))
     },
   }),
 
@@ -169,7 +172,9 @@ export const reads = {
     perm: PERM,
     run: async (ctx, { id }) => {
       const { data, error } = await (getDb(ctx) as any).from('reports').select('*').eq('id', id).or(visibleTo(ctx)).maybeSingle()
-      return error || !data ? null : data as any
+      if (error || !data) return null
+      // A restricted report reads as not found for people without a grant.
+      return (await canAccessObject(ctx, 'report', id, 'view')) ? data as any : null
     },
   }),
 
@@ -302,15 +307,18 @@ export const reads = {
     perm: 'integrations.view',
     run: async (ctx) => {
       const db = getDb(ctx) as any
-      const [{ data: integrations }, { data: references }, { data: connectors }] = await Promise.all([
+      const [{ data: integrations }, { data: references }, { data: connectors }, hidden] = await Promise.all([
         db.from('integrations').select('id, name, type, is_active, last_test_status, last_tested_at, created_at, updated_at'),
         db.from('integration_references').select('id, integration_id, name'),
         db.from('tenant_connectors').select('id, integration_id, connector_key, is_enabled'),
+        deniedObjectIds(ctx, 'integration', 'view'),
       ])
+      // Object grants: restricted integrations (and their references / connectors) are left out.
+      const visible = (row: any, key: string) => !hidden.has(String(row?.[key] ?? ''))
       return {
-        integrations: (integrations ?? []) as any[],
-        references: (references ?? []) as any[],
-        connectors: (connectors ?? []) as any[],
+        integrations: ((integrations ?? []) as any[]).filter((r) => visible(r, 'id')),
+        references: ((references ?? []) as any[]).filter((r) => visible(r, 'integration_id')),
+        connectors: ((connectors ?? []) as any[]).filter((r) => visible(r, 'integration_id')),
       }
     },
   }),

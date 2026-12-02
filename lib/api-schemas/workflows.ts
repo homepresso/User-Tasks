@@ -248,13 +248,13 @@ export const getWorkflowDefinitionEndpoint = defineEndpoint({
 const workflowWarnings = z.array(z.looseObject({
   node_id: z.string(),
   node_label: z.string(),
-  kind: z.enum(['reference', 'config_key', 'syntax', 'prefill', 'unassigned', 'assigned_for_testing']),
-  severity: z.enum(['warning', 'info']).optional().describe('info: a note that needs no fix (assigned_for_testing); warnings otherwise'),
+  kind: z.enum(['reference', 'config_key', 'syntax', 'prefill', 'unassigned', 'assigned_for_testing', 'import_review', 'template_variable', 'flow', 'trigger', 'placeholder', 'column', 'type', 'assignee']),
+  severity: z.enum(['error', 'warning', 'info']).optional().describe('error: it cannot work (a missing table / form / template, a placeholder id, no edges) and publish refuses it; info: a note that needs no fix (assigned_for_testing); warnings otherwise'),
   message: z.string(),
   suggestion: z.string().optional().describe('What to write instead: an expression such as {{form.full_name}}, or a config key'),
   reference: z.string().optional(),
   key: z.string().optional().describe('Where in the node config'),
-})).describe('Advisory wiring warnings: references that will be blank at run time (e.g. {{full_name}} after a Form submitted trigger — use {{form.full_name}}), config keys the engine ignores, and User Tasks with no assignee (kind unassigned: the task would sit in the queue with nobody assigned). They never block the save.')
+})).describe('Advisory wiring warnings: references that will be blank at run time (e.g. {{full_name}} after a Form submitted trigger — use {{form.full_name}}), config keys the engine ignores, User Tasks with no assignee (kind unassigned: the task would sit in the queue with nobody assigned), flow problems (an outcome or branch with no edge, an edge label matching no outcome, steps never reached), ids that do not exist, column keys the table lacks, field / column type mismatches and assignees that resolve to nobody. They never block the save; publish refuses severity error.')
 
 export const updateWorkflowDefinitionEndpoint = defineEndpoint({
   method: 'PATCH', path: '/workflows/{id}', operationId: 'updateWorkflowDefinition', tags,

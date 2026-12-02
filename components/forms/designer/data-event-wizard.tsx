@@ -18,7 +18,7 @@ import { useJobs } from '@/components/jobs/jobs-provider'
 import { getDataEventOptions, createDataEventWorkflow } from '@/app/actions/form-data-event'
 import { definitionFrom, type DesignerState } from '@/lib/forms/designer-state'
 import {
-  SYSTEM_COLUMNS, autoMap, autoOrder, compileDirectRule, dataEventSources, fieldColumnFit, formDataEvents, hasErrors, idFeeds, itemWords, moveStep,
+  SYSTEM_COLUMNS, autoMap, autoOrder, compileDirectRule, dataEventSources, fieldColumnFit, fitFieldType, formDataEvents, hasErrors, idFeeds, itemWords, moveStep,
   newStepId, parentPath, planProblems, proposeTable, proposedStep, proposedTarget, sourceChain, suggestParentLink,
   type DataEventColumn, type DataEventDestination, type DataEventField, type DataEventPlan, type DataEventProblem, type DataEventSource,
   type DataEventStep, type DataEventTarget, type DataEventValue, type ProposedTable,
@@ -494,7 +494,7 @@ function MapRow({ step, column, value, fields, steps, targets, options, onChange
   onChange: (v: DataEventValue | null) => void
 }) {
   const field = value?.kind === 'field' ? fields.find((f) => f.key === value.key) : undefined
-  const fit = field ? fieldColumnFit(field.type, column.type) : null
+  const fit = field ? fieldColumnFit(fitFieldType(field), column.type) : null
   const labelId = `de-col-${step.id}-${column.key}`
   return (
     <tr className="border-t border-border-subtle align-top" data-map-column={column.key}>

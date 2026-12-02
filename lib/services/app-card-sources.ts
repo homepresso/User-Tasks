@@ -20,6 +20,12 @@
  *     · responses cached per widget for its TTL, calls rate-limited per
  *       viewer and widget; credentials, URLs and request details never
  *       leave the server — the browser gets only the template's values.
+ *
+ * Object grants (lib/services/object-access): a restricted table or report
+ * shows only to viewers with a grant (else "not available"); a report's
+ * restricted sources read as unknown; a reference whose integration is
+ * restricted runs only for viewers with an Execute grant on it — "Allow app
+ * viewers" does not lift a grant.
  */
 
 import { createHash } from 'node:crypto'
@@ -32,6 +38,8 @@ import { dbError, serviceRoleClient } from './_shared'
 import { getDataTable, queryRows, type RowFilter } from './data-tables'
 import { displayRow, instanceList, instanceRowId, widgetColumnType } from './instance-admin/widgets'
 import { eligibleCaller } from './instance-admin/access'
+import { requireObjectAccess } from './object-access'
+import { reportSourceAccess } from '@/lib/report-object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- response bodies and rows */
 
@@ -217,8 +225,10 @@ export async function cardViewData(ctx: ServiceContext, c: WidgetConfig<'card_vi
     const { data: report, error } = await db.from('reports').select('id, config, is_shared, created_by').eq('tenant_id', ctx.tenantId).eq('id', reportId).maybeSingle()
     if (error) throw dbError(error)
     if (!report || !(report.is_shared || report.created_by === ctx.actorId)) throw ServiceError.notFound('This report isn’t available to you')
+    await requireObjectAccess(ctx, 'report', reportId, 'view').catch(() => { throw ServiceError.notFound('This report isn’t available to you') })
+    const access = await reportSourceAccess(ctx)
     const { executeReportPreview } = await import('@/lib/mcp/tools/reports')
-    const rows = await executeReportPreview(db, ctx.tenantId, report.config ?? {}, ctx.resourceScopes?.table_ids ?? null, ctx.permissions ? [...ctx.permissions] : null, { maxRows: CARD_RECORD_CAP, actorId: eligibleCaller(ctx) }) as any
+    const rows = await executeReportPreview(db, ctx.tenantId, report.config ?? {}, ctx.resourceScopes?.table_ids ?? null, ctx.permissions ? [...ctx.permissions] : null, { maxRows: CARD_RECORD_CAP, actorId: eligibleCaller(ctx), access }) as any
     const records = (Array.isArray(rows) ? rows : Array.isArray(rows?.data) ? rows.data : []) as Array<Record<string, unknown>>
     const { list, total } = searchSortPage(records, { q, sort: c.sort, dir: c.sort_dir, page, size })
     return finish(list.map((r, i) => ({ id: String(r.id ?? `${page}-${i}`), record: r })), total, { truncated: records.length >= CARD_RECORD_CAP })
@@ -231,9 +241,10 @@ export async function cardViewData(ctx: ServiceContext, c: WidgetConfig<'card_vi
   if (extra.preview && !canIntegrations) throw ServiceError.forbidden('Binding an API reference needs View integrations')
   if (!canIntegrations && !c.allow_viewers) throw ServiceError.forbidden('This API data is only shown to people with integration access')
   const db = await serviceRoleClient(ctx)
-  const { data: ref, error } = await (db as any).from('integration_references').select('id, inputs, request_config').eq('tenant_id', ctx.tenantId).eq('id', referenceId).maybeSingle()
+  const { data: ref, error } = await (db as any).from('integration_references').select('id, inputs, request_config, integration_id').eq('tenant_id', ctx.tenantId).eq('id', referenceId).maybeSingle()
   if (error) throw dbError(error)
   if (!ref) return { type: 'empty', reason: 'This API reference no longer exists' }
+  if (ref.integration_id) await requireObjectAccess(ctx, 'integration', String(ref.integration_id), 'execute').catch(() => { throw ServiceError.forbidden('This API data is restricted to the people given access to its integration') })
   const { isWriteReference } = await import('@/lib/custom-references/types')
   if (isWriteReference(ref)) throw ServiceError.validation('This API reference writes data — cards only read')
   const declared = ((Array.isArray(ref.inputs) ? ref.inputs : []) as any[]).map((i) => String(i?.name ?? i?.key ?? '')).filter(Boolean)

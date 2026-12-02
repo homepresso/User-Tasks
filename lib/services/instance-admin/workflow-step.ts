@@ -7,6 +7,7 @@ import { runInstanceAction } from './actions'
 import { readDataset, type InstancePage } from './reads'
 import { instanceDatasetParamsSchema } from '@/lib/instance-admin/schema'
 import { rateLimit } from '@/lib/rate-limit'
+import { rootViaOfRun } from '@/lib/workflow-initiator'
 
 /**
  * The "UserTasks instance" workflow step (node type `instance_admin`): read
@@ -55,9 +56,19 @@ async function whoRuns(input: InstanceStepInput): Promise<{ admin: InstanceAdmin
   if (input.isTest) return { admin: null, systemRead: false, reason: 'Test runs can’t use UserTasks instance steps: run the published workflow' }
   if (!input.runId) return { admin: null, systemRead: false, reason: 'This step needs a saved run' }
   const db = instanceDb() as any
-  const { data: run } = await db.from('workflow_runs').select('id, tenant_id, workflow_id, started_by, started_via, version_id').eq('id', input.runId).maybeSingle()
+  const { data: run } = await db.from('workflow_runs').select('id, tenant_id, workflow_id, started_by, started_via, version_id, variables').eq('id', input.runId).maybeSingle()
   if (!run || run.tenant_id !== input.tenantId) return { admin: null, systemRead: false, reason: 'The run was not found' }
   const via = String(run.started_via ?? '')
+  if (via === 'subworkflow' || via === 'data_table') {
+    // A sub-run, or a run a data-table event started, acts for a person only when the chain's ROOT was a
+    // person's start: an Agent-, test-, webhook- or schedule-started run does not become a "person" run by
+    // calling a sub-workflow or writing a row that starts another workflow. (A person's own row edit is its
+    // own root, 'data_table'.)
+    const root = rootViaOfRun(input.tenantId, run.id, run.variables)
+    if (!root || root === 'subworkflow' || !PERSON_VIA.has(root)) {
+      return { admin: null, systemRead: false, reason: `This ${via === 'subworkflow' ? 'sub-workflow' : 'data-table'} run belongs to a run started by ${root ?? 'an unknown trigger'}, which can’t use UserTasks instance steps` }
+    }
+  }
   if (run.started_by && PERSON_VIA.has(via)) {
     const who = await isInstanceAdminUser(run.started_by)
     if (who.ok && who.email) return { admin: { userId: run.started_by, email: who.email, via: 'workflow' }, systemRead: false, reason: '' }

@@ -22,6 +22,14 @@ usertasks upgrade --to {{version}}
 
 It backs up first, verifies this release, applies the migrations, switches and health-checks, and rolls the code back by itself if the new version doesn't come up. Other ways of running UserTasks: [Upgrade to a new release](https://usertasks.com/docs/self-hosting/upgrade).
 
+On Windows the one-line installer can do the same, using this release's own upgrade command:
+
+```powershell
+& ([scriptblock]::Create((irm https://usertasks.com/install.ps1))) -Upgrade -Version {{version}}
+```
+
+On Windows PowerShell 5.1, upgrade from 0.4.5 or earlier this way (re-run the one-line installer with `-Upgrade`) rather than with `usertasks upgrade`: the older command stops on normal Docker messages under 5.1.
+
 ### Database migrations
 
 {{migrations_count}} new since {{previous}}:

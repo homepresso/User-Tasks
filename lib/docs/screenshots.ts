@@ -75,6 +75,8 @@ import formsTableChangesRule from '@/public/screenshots/forms-table-changes-rule
 import workflowsDesigner from '@/public/screenshots/workflows-designer.webp'
 import workflowsProcessViewer from '@/public/screenshots/workflows-process-viewer.webp'
 import workflowsSaveTest from '@/public/screenshots/workflows-save-test.webp'
+import workflowsSwimlanes from '@/public/screenshots/workflows-swimlanes.webp'
+import workflowsSectionCollapsed from '@/public/screenshots/workflows-section-collapsed.webp'
 import integrationsOpenapiImport from '@/public/screenshots/integrations-openapi-import.webp'
 import integrationsDataPicker from '@/public/screenshots/integrations-data-picker.webp'
 import integrationsCustomReference from '@/public/screenshots/integrations-custom-reference.webp'
@@ -120,6 +122,18 @@ import sharepointMyTasks from '@/public/screenshots/sharepoint-my-tasks.webp'
 import sharepointFormEmbedded from '@/public/screenshots/sharepoint-form-embedded.webp'
 import sharepointDesigner from '@/public/screenshots/sharepoint-designer.webp'
 import sharepointSetup from '@/public/screenshots/sharepoint-setup.webp'
+import assistantPlan from '@/public/screenshots/assistant-plan.webp'
+import assistantBuildReport from '@/public/screenshots/assistant-build-report.webp'
+import connectorGithub from '@/public/screenshots/connector-github.webp'
+import agentConnectorTools from '@/public/screenshots/agent-connector-tools.webp'
+import settingsLimits from '@/public/screenshots/settings-limits.webp'
+import dataTableAccess from '@/public/screenshots/data-table-access.webp'
+import taskRulesDesigner from '@/public/screenshots/task-rules-designer.webp'
+import taskRulesProgress from '@/public/screenshots/task-rules-progress.webp'
+import tasksMyTeam from '@/public/screenshots/tasks-my-team.webp'
+import teamReportingLines from '@/public/screenshots/team-reporting-lines.webp'
+import integrationsObjectTest from '@/public/screenshots/integrations-object-test.webp'
+import formsLookupFreeText from '@/public/screenshots/forms-lookup-free-text.webp'
 /** Static imports of public/screenshots (width, height and blur placeholder come from the files). */
 export const SCREENSHOTS: Record<ScreenshotName, StaticImageData> = {
   'designer': designer,
@@ -198,6 +212,8 @@ export const SCREENSHOTS: Record<ScreenshotName, StaticImageData> = {
   'workflows-designer': workflowsDesigner,
   'workflows-process-viewer': workflowsProcessViewer,
   'workflows-save-test': workflowsSaveTest,
+  'workflows-swimlanes': workflowsSwimlanes,
+  'workflows-section-collapsed': workflowsSectionCollapsed,
   'integrations-openapi-import': integrationsOpenapiImport,
   'integrations-data-picker': integrationsDataPicker,
   'integrations-custom-reference': integrationsCustomReference,
@@ -241,4 +257,16 @@ export const SCREENSHOTS: Record<ScreenshotName, StaticImageData> = {
   'sharepoint-form-embedded': sharepointFormEmbedded,
   'sharepoint-designer': sharepointDesigner,
   'sharepoint-setup': sharepointSetup,
+  'assistant-plan': assistantPlan,
+  'assistant-build-report': assistantBuildReport,
+  'connector-github': connectorGithub,
+  'agent-connector-tools': agentConnectorTools,
+  'settings-limits': settingsLimits,
+  'data-table-access': dataTableAccess,
+  'task-rules-designer': taskRulesDesigner,
+  'task-rules-progress': taskRulesProgress,
+  'tasks-my-team': tasksMyTeam,
+  'team-reporting-lines': teamReportingLines,
+  'integrations-object-test': integrationsObjectTest,
+  'forms-lookup-free-text': formsLookupFreeText,
 }

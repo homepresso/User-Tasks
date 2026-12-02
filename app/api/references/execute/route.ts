@@ -4,6 +4,7 @@ import { executeReference } from '@/lib/reference-executor'
 import { getCurrentTenantId, getOwnedReference } from '@/lib/integrations/auth'
 import { createServiceClient, isAuthorizedServiceCall } from '@/lib/cron-auth'
 import { getUserPermissions } from '@/lib/permissions-server'
+import { userMayAccess } from '@/lib/services/object-access'
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}))
@@ -20,7 +21,13 @@ export async function POST(request: NextRequest) {
     const supabase = createServiceClient()
     try {
       // Verify the reference belongs to the resolved tenant before executing.
-      await getOwnedReference(supabase, tenantId, referenceId)
+      const reference = await getOwnedReference(supabase, tenantId, referenceId) as { integration_id?: string | null }
+      // Object grants (lib/services/object-access): the call acts for acting_user_id, who must be
+      // allowed to run a restricted integration (Execute); without one nobody vouches and a
+      // restricted integration is refused. Answered as not found, like the session path.
+      if (reference?.integration_id && !(await userMayAccess(supabase as any, tenantId, actingUserId, 'integration', String(reference.integration_id), 'execute')).ok) {
+        return NextResponse.json({ error: 'Reference not found' }, { status: 404 })
+      }
       const result = await executeReference({
         supabase,
         referenceId,
@@ -44,13 +51,14 @@ export async function POST(request: NextRequest) {
   // Same gate as POST /api/v1/references/{id}/execute: running a reference
   // calls the external system with the workspace's saved credentials, and
   // readOnly only restricts custom references.
-  if (!(await getUserPermissions()).has('integrations.test')) {
+  const perms = await getUserPermissions()
+  if (!perms.has('integrations.test')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
   try {
     const tenantId = await getCurrentTenantId(supabase, user.id)
-    await getOwnedReference(supabase, tenantId, referenceId)
+    await getOwnedReference(supabase, tenantId, referenceId, undefined, { userId: user.id, permissions: perms, capability: 'execute' })
     // Browser sessions only read here: write references run from workflows,
     // form rule actions / table changes (server, saved targets), agents and the API.
     const result = await executeReference({
@@ -65,7 +73,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result)
   } catch (e: any) {
     const message = e.message ?? 'Execution failed'
-    const status = message === 'Reference not found' ? 404 : e?.name === 'CustomReferenceError' ? (e.status ?? 400) : 500
+    const status = message === 'Reference not found' ? 404 : e?.name === 'CustomReferenceError' || e?.name === 'ReadOnlyReferenceError' ? (e.status ?? 400) : 500
     return NextResponse.json({ error: message }, { status })
   }
 }

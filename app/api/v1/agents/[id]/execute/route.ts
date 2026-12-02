@@ -3,6 +3,7 @@ import { validateApiKey, requireApiPermission, ok, err } from '@/lib/api-auth'
 import { agentExecutionRateLimit } from '@/lib/rate-limit'
 import { fromApiAuth, isServiceError } from '@/lib/services/context'
 import { enqueueAgentRun } from '@/lib/services/agents'
+import { requireObjectAccess } from '@/lib/services/object-access'
 import { AgentRunError } from '@/lib/agents/prepare'
 import { loadAndRunAgent } from '@/lib/agents/run'
 import { newTraceId } from '@/lib/trace'
@@ -35,6 +36,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const message = String(body?.message ?? '')
   if (!message.trim()) return err('message is required')
   if (message.length > 100_000) return err('message exceeds the maximum length of 100000 characters')
+
+  // Object grants (lib/services/object-access): a restricted agent runs only for those with an Execute grant.
+  try {
+    await requireObjectAccess(fromApiAuth(auth), 'agent', id, 'execute')
+  } catch (error) {
+    if (isServiceError(error)) return err(error.message, error.status)
+    throw error
+  }
 
   if (body.async) {
     try {

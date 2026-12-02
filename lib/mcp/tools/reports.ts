@@ -36,6 +36,7 @@ import { isInstanceReportSourceKey } from '@/lib/instance-admin/report-sources'
 import { instanceReportRows } from '@/lib/services/instance-admin/report-rows'
 import { isRunVariableColumnKey, readRunVariable, RUN_VARIABLE_COLUMN_PREFIX } from '@/lib/workflow-run-variables'
 import { isTaskFieldColumnKey, TASK_FIELD_COLUMN_PREFIX } from '@/lib/report-workflow-variables'
+import { assertReportSourcesAllowed, filterReportsForContext, reportSourceAccess, requireReportAccess, type ReportSourceAccess } from '@/lib/report-object-access'
 
 function parseJsonString<T>(value: string | undefined, fieldName: string): T | null | { error: string } {
   if (value == null) return null
@@ -627,13 +628,19 @@ export async function executeReportPreview(
   scopedTableIds?: string[] | null,
   permissions?: Iterable<string> | null,
   /** maxRows: read up to this many rows instead of the config's row_limit (summary charts, lib/report-charts-server). */
-  options: { maxRows?: number; actorId?: string | null } = {},
+  /**
+   * access: the viewer's restricted tables / integrations (object grants,
+   * lib/report-object-access) — a source among them reads as unknown.
+   * Every surface passes it; omitted = no grants apply (internal callers).
+   */
+  options: { maxRows?: number; actorId?: string | null; access?: ReportSourceAccess | null } = {},
 ) {
   config = normalizeReportConfig(config)
   const rowCap = (fallback: number) => (options.maxRows ? Math.max(1, Math.floor(options.maxRows)) : fallback)
   const dataSource = String(config.data_source ?? '')
   if (!dataSource) throw new Error('config.data_source is required')
   assertReportSourceAccess(config, permissions)
+  await assertReportSourcesAllowed(supabase, tenantId, config, options.access, scopedTableIds)
 
   const source = await resolveSource(supabase, dataSource, tenantId, config.source_inputs)
   if (!source) throw new Error(`Unknown data source: ${dataSource}`)
@@ -714,7 +721,7 @@ export async function executeReportPreview(
 
   if (source.virtual && source.key === 'retention_policy_assignments') {
     const allowedKeys = new Set(source.columns.map((column) => column.key))
-    let rows = await buildRetentionPolicyAssignmentRows(supabase, tenantId)
+    let rows = await buildRetentionPolicyAssignmentRows(supabase, tenantId, options.access)
 
     const safeFilters = Array.isArray(config.filters)
       ? (config.filters as ReportFilter[]).filter((filter) => filter?.field && allowedKeys.has(filter.field))
@@ -1515,7 +1522,7 @@ function resolveRetentionDueDates(policy: any, appliedAt?: string | null, create
   }
 }
 
-async function buildRetentionPolicyAssignmentRows(supabase: any, tenantId: string) {
+async function buildRetentionPolicyAssignmentRows(supabase: any, tenantId: string, access?: ReportSourceAccess | null) {
   const [tables, rows, roles] = await Promise.all([
     (supabase as any)
       .from('custom_tables')
@@ -1525,7 +1532,7 @@ async function buildRetentionPolicyAssignmentRows(supabase: any, tenantId: strin
       .limit(5000),
     (supabase as any)
       .from('custom_table_rows')
-      .select('id, data, created_at, retention_policy_id, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date, applies_to)')
+      .select('id, table_id, data, created_at, retention_policy_id, retention_policy:retention_policies(id, name, policy_mode, duration_value, duration_unit, exact_date, applies_to)')
       .eq('tenant_id', tenantId)
       .not('retention_policy_id', 'is', null)
       .limit(5000),
@@ -1572,8 +1579,11 @@ async function buildRetentionPolicyAssignmentRows(supabase: any, tenantId: strin
     })
   }
 
-  for (const record of (tables.data ?? [])) append('data_table', record, record.name || `Table ${record.id}`)
+  // Restricted tables (object grants) and their rows are left out for viewers without a grant.
+  const deniedTables = access?.deniedTableIds ?? new Set<string>()
+  for (const record of (tables.data ?? [])) if (!deniedTables.has(String(record.id))) append('data_table', record, record.name || `Table ${record.id}`)
   for (const record of (rows.data ?? [])) {
+    if (deniedTables.has(String(record.table_id ?? ''))) continue
     const rowName = String(record?.data?.name ?? record?.data?.title ?? record?.data?.id ?? record.id)
     append('data_row', record, rowName)
   }
@@ -1584,6 +1594,10 @@ async function buildRetentionPolicyAssignmentRows(supabase: any, tenantId: strin
 
 export function registerReportTools(server: McpToolServer, ctx: McpContext) {
   const { tenantId, supabase } = ctx
+  // Object grants (lib/report-object-access): one service context per tool
+  // call, so its grant reads are cached for that call.
+  const grantCtx = () => fromMcpContext(ctx)
+  const sourceAccess = () => reportSourceAccess(grantCtx())
 
   server.tool('reports_query', 'Query report data from any source with filters, grouping, and aggregation. This is useful for ad hoc analysis, but for saved custom reports prefer reports_preview plus reports_create so MCP can validate the exact config before saving.', {
     source: z.string().describe('Data source key (e.g. tasks, workflow_runs, agent_runs)'),
@@ -1613,7 +1627,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
         visualization: 'table',
         sort: args.sort_field ? { field: args.sort_field, direction: args.sort_direction ?? 'asc' } : undefined,
         row_limit: Math.min(args.limit ?? 100, 200),
-      }, ctx.scopes?.table_ids, ctx.permissions ?? null)
+      }, ctx.scopes?.table_ids, ctx.permissions ?? null, { access: await sourceAccess() })
       return mcpOk({ data: preview.data, count: preview.total, source: args.source, available_columns: preview.available_columns })
     } catch (error: any) {
       return mcpErr(error?.message ?? 'Failed to query report source')
@@ -1623,7 +1637,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
   server.tool('reports_sources_list', 'List available report data sources with the columns MCP can query. Use this before building a custom report so you can choose the right source and fields.', {
     include_columns: z.boolean().optional().describe('Include the full column metadata for each source'),
   }, async (args) => {
-    const sources = (await listTenantReportSources(supabase, tenantId)).map((source) => ({
+    const sources = (await listTenantReportSources(supabase, tenantId, { access: await sourceAccess() })).map((source) => ({
       key: source.key,
       label: source.label,
       description: source.description,
@@ -1647,6 +1661,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
     }
     let source: ReportSource | undefined
     try {
+      await assertReportSourcesAllowed(supabase, tenantId, { data_source: args.source }, await sourceAccess())
       source = await resolveSource(supabase, args.source, tenantId, args.workflow_id ? { workflow_id: args.workflow_id } : null)
     } catch (error: any) {
       return mcpErr(error?.message ?? 'Workflow not found')
@@ -1731,10 +1746,11 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
       return mcpErr(`Report config is invalid: ${validation.errors.join('; ')}`)
     }
 
+    const access = await sourceAccess()
     const [preview, charts] = await Promise.all([
-      executeReportPreview(supabase, tenantId, config, ctx.scopes?.table_ids, ctx.permissions ?? null, { actorId: mcpPersonId(ctx) }),
+      executeReportPreview(supabase, tenantId, config, ctx.scopes?.table_ids, ctx.permissions ?? null, { actorId: mcpPersonId(ctx), access }),
       config.charts?.length
-        ? executeReportCharts(supabase, tenantId, config, { scopedTableIds: ctx.scopes?.table_ids, permissions: ctx.permissions ?? null, timezone: args.timezone, actorId: mcpPersonId(ctx) })
+        ? executeReportCharts(supabase, tenantId, config, { scopedTableIds: ctx.scopes?.table_ids, permissions: ctx.permissions ?? null, timezone: args.timezone, actorId: mcpPersonId(ctx), access })
         : Promise.resolve(null),
     ])
     return mcpOk({
@@ -1784,7 +1800,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
       return query
     })
     if (error) return mcpErr(error.message)
-    return mcpOk({ reports: data ?? [] })
+    return mcpOk({ reports: await filterReportsForContext(grantCtx(), (data ?? []) as any[]) })
   })
 
   server.tool('reports_get', 'Get a saved report with full configuration. Useful before updating or cloning a report through MCP.', {
@@ -1796,6 +1812,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
       .eq('tenant_id', tenantId), ctx.actingUserId)
       .single()
     if (error || !data) return mcpErr('Report not found')
+    try { await requireReportAccess(grantCtx(), args.report_id, 'view') } catch (e) { return mcpErr((e as Error).message) }
     return mcpOk({ report: summarizeReport(data) })
   })
 
@@ -1818,6 +1835,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
     if (validation.errors.length > 0) {
       return mcpErr(`Report config is invalid: ${validation.errors.join('; ')}`)
     }
+    try { await assertReportSourcesAllowed(supabase, tenantId, config, await sourceAccess(), ctx.scopes?.table_ids) } catch (e) { return mcpErr((e as Error).message) }
 
     const { data, error } = await (supabase as any).from('reports').insert({
       tenant_id: tenantId,
@@ -1841,6 +1859,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
     is_shared: z.boolean().optional(),
     tags: z.array(z.string()).optional().describe('Replacement tags ([] clears)'),
   }, async (args) => {
+    try { await requireReportAccess(grantCtx(), args.report_id, 'edit') } catch (e) { return mcpErr((e as Error).message) }
     const updates: any = {}
     if (args.tags !== undefined) {
       try { updates.tags = normalizeTagList(args.tags) } catch (e) { return mcpErr(e instanceof Error ? e.message : 'Invalid tags') }
@@ -1858,6 +1877,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
       if (validation.errors.length > 0) {
         return mcpErr(`Report config is invalid: ${validation.errors.join('; ')}`)
       }
+      try { await assertReportSourcesAllowed(supabase, tenantId, config, await sourceAccess(), ctx.scopes?.table_ids) } catch (e) { return mcpErr((e as Error).message) }
       updates.config = config
       if (validation.warnings.length > 0) {
         updates._mcp_warnings = validation.warnings
@@ -1902,6 +1922,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
   server.tool('reports_delete', 'Delete a saved report by ID.', {
     report_id: z.string().describe('Report ID'),
   }, async (args) => {
+    try { await requireReportAccess(grantCtx(), args.report_id, 'delete') } catch (e) { return mcpErr((e as Error).message) }
     const { data: removed, error } = await scopeReportWrite((supabase as any).from('reports').delete().eq('id', args.report_id).eq('tenant_id', tenantId), ctx.actingUserId).select('id')
     if (error) return mcpErr(error.message)
     if (!removed?.length) return mcpErr('Report not found')

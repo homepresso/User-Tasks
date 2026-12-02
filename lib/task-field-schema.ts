@@ -281,6 +281,71 @@ const CURRENCY_RE = /^[A-Z]{3}$/
 const MAX_OPTIONS = 500
 const MAX_TEXT = 50_000
 
+/**
+ * What a Date / Date & time control sends while it is only partly filled in
+ * (a date picked but no time, a year half typed): the browser's native input
+ * reports "" then, which used to be stored as an empty answer — the person's
+ * entry silently became null. This marker is refused with a clear message
+ * instead (client and server), and never stored.
+ */
+export const INCOMPLETE_DATE_VALUE = '__incomplete_date__'
+
+/**
+ * Common names for field types that are not this platform's (HTML / other
+ * form builders, and what models tend to write): stored as the real type,
+ * and reported (fieldInputProblems) so the caller learns the real name.
+ */
+export const FIELD_TYPE_ALIASES: Readonly<Record<string, TaskFieldType>> = {
+  select: 'choice', dropdown: 'choice', radio: 'choice', single_select: 'choice', single_choice: 'choice',
+  multiselect: 'multi_choice', multi_select: 'multi_choice', checkboxes: 'multi_choice',
+  checkbox: 'boolean', toggle: 'boolean', switch: 'boolean', yes_no: 'boolean',
+  file: 'attachments', files: 'attachments', upload: 'attachments', attachment: 'attachments',
+  person: 'user', people: 'user',
+  long_text: 'textarea', paragraph: 'textarea', multiline: 'textarea',
+  integer: 'number', decimal: 'number', money: 'currency', tel: 'phone', link: 'url', date_time: 'datetime',
+}
+
+/** A raw type as the field type it is stored as (an alias mapped; unknown → null). */
+export function resolveFieldType(value: unknown): TaskFieldType | null {
+  if (isTaskFieldType(value)) return value
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FIELD_TYPE_ALIASES, value.trim().toLowerCase()) ? FIELD_TYPE_ALIASES[value.trim().toLowerCase()] : null
+}
+
+/**
+ * What normalizeTaskFields would silently change in a field list as sent:
+ * errors (an unknown type — it would become text and lose its settings — a
+ * duplicate or reserved key, a field without key or label) and warnings (an
+ * alias stored as the real type). Repeating sections' inner fields are
+ * checked too.
+ */
+export function fieldInputProblems(raw: unknown, path = ''): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (!Array.isArray(raw)) return { errors, warnings }
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!isPlainObject(entry)) { errors.push(`${path}a field is not an object`); continue }
+    const label = typeof entry.label === 'string' ? entry.label.trim() : ''
+    const rawKey = typeof entry.key === 'string' ? entry.key.trim() : ''
+    const key = taskDataFieldSlug(rawKey || label).slice(0, 64)
+    const name = `${path}field "${rawKey || label || '?'}"`
+    if (!key) { errors.push(`${name}: give it a key or a label`); continue }
+    if (seen.has(key)) errors.push(`${name}: the key "${key}" is used by another field (keys must be unique)`)
+    seen.add(key)
+    if (entry.type === undefined) continue
+    if (!isTaskFieldType(entry.type)) {
+      const real = resolveFieldType(entry.type)
+      if (real) warnings.push(`${name}: type "${String(entry.type)}" is stored as "${real}"${entry.type === 'radio' ? ' (display: "radio")' : ''} — use "${real}"`)
+      else errors.push(`${name}: unknown type "${String(entry.type)}" — one of ${TASK_FIELD_TYPES.join(', ')}`)
+    }
+    if ((entry.type === 'repeating_section') && isPlainObject(entry.repeating_section)) {
+      const inner = fieldInputProblems((entry.repeating_section as Record<string, unknown>).fields, `${name} → `)
+      errors.push(...inner.errors); warnings.push(...inner.warnings)
+    }
+  }
+  return { errors, warnings }
+}
+
 function isTaskFieldType(value: unknown): value is TaskFieldType {
   return typeof value === 'string' && (TASK_FIELD_TYPES as string[]).includes(value)
 }
@@ -480,7 +545,7 @@ function normalizeFieldsAt(raw: unknown, sectionDepth: number): TaskFieldDef[] {
     if (!isPlainObject(entry)) continue
     const label = typeof entry.label === 'string' ? entry.label.trim() : ''
     const rawKey = typeof entry.key === 'string' ? entry.key.trim() : ''
-    const type: TaskFieldType = isTaskFieldType(entry.type) ? entry.type : 'text'
+    const type: TaskFieldType = resolveFieldType(entry.type) ?? 'text'
     const key = taskDataFieldSlug(rawKey || label).slice(0, 64)
     if (!key || seen.has(key) || RESERVED_FIELD_KEYS.has(key)) continue
     seen.add(key)
@@ -523,7 +588,7 @@ function normalizeFieldsAt(raw: unknown, sectionDepth: number): TaskFieldDef[] {
         && entry.options_source.table_id && entry.options_source.column) {
         field.options_source = { table_id: entry.options_source.table_id, column: String(entry.options_source.column).slice(0, 120) }
       }
-      if (type === 'choice' && entry.display === 'radio') field.display = 'radio'
+      if (type === 'choice' && (entry.display === 'radio' || entry.type === 'radio')) field.display = 'radio'
       if (type === 'multi_choice' && (entry.display === 'checkboxes' || entry.display === 'listbox')) field.display = entry.display
     }
     if (SURVEY_OPTION_TYPES.has(type)) {
@@ -1126,6 +1191,8 @@ export function validateTaskFieldValues(
       continue
     }
     if (!visible) continue
+    // A draft keeps a half-entered date as empty (coerceOne); only a submission is refused for it.
+    if (options.partial && value === INCOMPLETE_DATE_VALUE) continue
     const error = valueError(field, value, Boolean(options.looseOptions?.has(field.key)))
     if (error) errors[field.key] = error
   }
@@ -1219,6 +1286,7 @@ function valueError(field: TaskFieldDef, value: unknown, looseOptions = false): 
     }
     case 'date':
     case 'datetime': {
+      if (s === INCOMPLETE_DATE_VALUE) return field.type === 'date' ? `${label}: finish entering the date` : `${label}: enter both a date and a time`
       if (!validDate(s)) return field.type === 'date' ? `${label} must be a date (YYYY-MM-DD)` : `${label} must be a date and time (ISO 8601)`
       if (field.min_date && dateKey(s) < dateKey(field.min_date)) return `${label} must be on or after ${field.min_date}`
       if (field.max_date && dateKey(s) > dateKey(field.max_date)) return `${label} must be on or before ${field.max_date}`
@@ -1295,7 +1363,7 @@ function coerceOne(field: TaskFieldDef, value: unknown): TaskFieldValue {
   if (field.type === 'text_list') return textListItems(value)
   if (isPeopleList(field)) return normalizePeopleValue(value)
   if (field.type === 'rich_text') return sanitizeRichText(value) || null
-  if (isBlank(value)) return null
+  if (isBlank(value) || value === INCOMPLETE_DATE_VALUE) return null
   if (field.type === 'number' || field.type === 'currency') return toNumber(value)
   if (field.type === 'datetime') {
     // No timezone in the text: UTC (workspaces have no timezone setting), never the server's local zone.

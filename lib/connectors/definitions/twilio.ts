@@ -56,6 +56,7 @@ export const twilioConnector: ConnectorDefinition = {
     // ─── SMS ───
     {
       key: 'send_sms',
+      risk: 'write',
       name: 'Send SMS',
       description: 'Send an SMS message',
       method: 'POST',
@@ -74,6 +75,7 @@ export const twilioConnector: ConnectorDefinition = {
     },
     {
       key: 'get_message',
+      risk: 'read',
       name: 'Get Message Status',
       description: 'Check the delivery status of a sent message',
       method: 'GET',
@@ -86,6 +88,7 @@ export const twilioConnector: ConnectorDefinition = {
     },
     {
       key: 'list_messages',
+      risk: 'read',
       name: 'List Messages',
       description: 'List sent and received messages. For the next page pass next_page_uri as next_link.',
       method: 'GET',
@@ -103,6 +106,7 @@ export const twilioConnector: ConnectorDefinition = {
     // ─── Voice ───
     {
       key: 'make_call',
+      risk: 'write',
       name: 'Make Voice Call',
       description: 'Initiate an outbound voice call',
       method: 'POST',
@@ -120,6 +124,7 @@ export const twilioConnector: ConnectorDefinition = {
     },
     {
       key: 'get_call',
+      risk: 'read',
       name: 'Get Call Status',
       description: 'Check the status of a call',
       method: 'GET',
@@ -133,6 +138,7 @@ export const twilioConnector: ConnectorDefinition = {
     // ─── Verify (2FA) ───
     {
       key: 'send_verification',
+      risk: 'write',
       name: 'Send Verification Code',
       description: 'Send a verification code via SMS or voice for 2FA',
       method: 'POST',
@@ -149,6 +155,7 @@ export const twilioConnector: ConnectorDefinition = {
     },
     {
       key: 'check_verification',
+      risk: 'write',
       name: 'Check Verification Code',
       description: 'Verify a code entered by the user',
       method: 'POST',
@@ -166,6 +173,7 @@ export const twilioConnector: ConnectorDefinition = {
     // ─── Lookup ───
     {
       key: 'lookup_number',
+      risk: 'read',
       name: 'Lookup Phone Number',
       description: 'Look up information about a phone number (carrier, type, caller name)',
       method: 'GET',

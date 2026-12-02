@@ -73,8 +73,10 @@ import { getDb, hasPerm, isServiceError, requirePerm, type ServiceContext } from
 import { audit } from '@/lib/services/_shared'
 import { publishWorkflow, setWorkflowActive } from '@/lib/services/workflows'
 import { startWorkflow } from '@/lib/services/workflow-start'
+import { governancePublishBlock, governanceSteps } from '@/lib/services/workflow-governance'
 import { loadRunTasksForRun } from '@/lib/services/run-tasks'
 import { deriveInputFields, formatInputErrors, validateWorkflowInputs, type WorkflowInputField } from '@/lib/workflow-inputs'
+import { validateWorkflow } from '@/lib/workflow-validation'
 import { isTriggerNodeType } from '@/lib/workflow-schema'
 import { ToolPrecheck, type AssistantToolDef, type ConfirmEnv, type ToolEnv, type ToolOutcome } from '../engine'
 import { ASSIGNED_FOR_TESTING_NOTE, assigneeNameLookup, assignmentCardParts, describeAssignee, resolveMeAssignee, type AssignmentDeps } from '../assignment'
@@ -208,6 +210,16 @@ interface RunPlan {
  * schedule / event trigger that would be activated, missing inputs). Used
  * for the card and again when it runs.
  */
+/** The editor's publish gate (validateWorkflow) on steps about to be published: problems in plain words. */
+export function publishGateProblems(rawNodes: unknown, triggerType: unknown): string[] {
+  let nodes: unknown = rawNodes
+  if (typeof nodes === 'string') { try { nodes = JSON.parse(nodes) } catch { nodes = [] } }
+  const v = validateWorkflow(listOf(nodes), triggerType ? String(triggerType) : undefined)
+  return v.nodeErrors.flatMap((n) => n.errors.map((e) => `${n.nodeLabel || n.nodeId}: ${e}`))
+}
+
+const gateMessage = (name: string, problems: string[], fix: string) => `“${name}” can't be published yet — the workflow editor would block it on ${problems.length === 1 ? 'this step problem' : `these ${problems.length} step problems`}: ${problems.slice(0, 8).join('; ')}${problems.length > 8 ? '; …' : ''}. ${fix} Nothing was published or started.`
+
 async function planRun(ctx: ServiceContext, workflowId: string, variables: Record<string, unknown>, options: { publishDraft?: boolean } = {}): Promise<RunPlan> {
   if (!UUID.test(workflowId)) throw new Error('Pass the workflow\'s id as workflow_id (look it up by name with workflows_list).')
   const db = getDb(ctx) as any
@@ -233,6 +245,13 @@ async function planRun(ctx: ServiceContext, workflowId: string, variables: Recor
   const nonManual = typeOf(wf.trigger_type) ?? typeOf(version?.trigger_type) ?? otherTrigger([...listOf(wf.nodes), ...nodes]) ?? (wf.trigger_type ? null : 'unknown')
   // Never published or switched on from here. Already live: one run by hand, as its Run button allows — nothing about it changes.
   if (nonManual && (publish || activate)) throw new Error(notManualMessage(name, nonManual, String(wf.id)))
+  if (publish) {
+    const problems = publishGateProblems(wf.nodes, wf.trigger_type)
+    if (problems.length) throw new ToolPrecheck(gateMessage(name, problems, 'Fix them with workflows_update (or tell the person to fix them in the editor), then call again.'), { node_errors: problems })
+  }
+  // Governance steps (roles, retention changes): never from the chat for someone who couldn't publish them.
+  const governanceBlock = governancePublishBlock(ctx.permissions, nodes)
+  if (governanceBlock) throw new Error(`${governanceBlock} ${GOVERNANCE_AGENT_NOTE}`)
   const fields = deriveInputFields(source.user_variables)
   const checked = validateWorkflowInputs(fields, variables)
   if (!checked.ok) {
@@ -271,6 +290,16 @@ function inputLines(fields: readonly WorkflowInputField[], values: Record<string
   const label = new Map(fields.map((f) => [f.key, f.label]))
   return Object.entries(values).filter(([k]) => !k.endsWith('_count') || label.has(k)).slice(0, 12)
     .map(([k, v]) => `Input ${label.get(k) ?? k}: ${show(v)}`)
+}
+
+export const GOVERNANCE_AGENT_NOTE = 'Nothing was published or started. Tell the person; do not try another way to make this change.'
+
+/** Red card line for steps that change who can do what (roles, retention). */
+export function governanceWarnings(nodes: unknown): string[] {
+  const steps = governanceSteps(nodes)
+  if (!steps.length) return []
+  const names = steps.slice(0, 5).map((s) => `“${s.label}”`).join(', ')
+  return [`Changes access in this workspace: ${names}${steps.length > 5 ? ` and ${steps.length - 5} more` : ''} ${steps.length === 1 ? 'grants, removes or changes' : 'grant, remove or change'} roles or retention policies as soon as the run reaches ${steps.length === 1 ? 'it' : 'them'}. The Owner role is never changed by a workflow.`]
 }
 
 export const STARTED_BY_LINE = 'Started in your name, through the Agent (recorded on the run and in the audit log)'
@@ -472,6 +501,7 @@ export function workflowRunTool(deps: WorkflowRunDeps): AssistantToolDef {
         warnings: [
           ...(plan.draftBehind ? ['The draft has unpublished changes: they are NOT part of this run'] : []),
           ...(plan.oneOff ? ['The run starts without the data its usual trigger provides (a submitted form, a changed row, an event), unless you gave it as inputs'] : []),
+          ...governanceWarnings(plan.nodes),
           ...who.warnings,
         ],
         confirm_label: plan.publish ? 'Publish and run' : 'Run now',
@@ -552,9 +582,14 @@ export function withRunNow(create: AssistantToolDef, deps: WorkflowRunDeps): Ass
       const name = String(args.name ?? 'Untitled')
       const trigger = createTriggerType(args)
       if (trigger !== 'manual') throw new Error(`${notManualMessage(name, trigger || 'unknown')} Call workflows_create again without run_now: it is saved as an inactive draft for the person to publish in the editor.`)
+      const gate = publishGateProblems(args.nodes ?? objectOf(args.definition).nodes, trigger)
+      if (gate.length) throw new ToolPrecheck(gateMessage(name, gate, 'Fix the steps and call workflows_create again (or without run_now to save it as a draft).'), { node_errors: gate })
       const fields = deriveInputFields(listOf(args.user_variables).length ? listOf(args.user_variables) : listOf(objectOf(args.definition).user_variables))
       const checked = validateWorkflowInputs(fields, objectOf(args[RUN_VARIABLES_ARG]))
       if (!checked.ok) throw new ToolPrecheck(`The run needs these inputs: ${formatInputErrors(checked.errors)}. Ask the person, then call again with ${RUN_VARIABLES_ARG}.`, { inputs: fields.map((f) => ({ key: f.key, label: f.label, type: f.type, required: f.required })) })
+      const createNodes = listOf(args.nodes).length ? listOf(args.nodes) : listOf(objectOf(args.definition).nodes)
+      const governanceBlock = governancePublishBlock(deps.ctx.permissions, createNodes)
+      if (governanceBlock) throw new Error(`${governanceBlock} Call workflows_create again without run_now to save it as a draft for an admin to review and publish, and tell the person.`)
       const card = await base(strip(args), cenv)
       const tasks = card.lines.some((l) => l.startsWith('Assignee of '))
       return {
@@ -567,7 +602,7 @@ export function withRunNow(create: AssistantToolDef, deps: WorkflowRunDeps): Ass
           `Published and started as soon as you confirm: one run${tasks ? ', and its tasks go out now to the assignees above' : ' (it has no User Tasks, so nobody is sent a task)'}`,
           STARTED_BY_LINE,
         ],
-        warnings: card.warnings.map(testingNote),
+        warnings: [...governanceWarnings(createNodes), ...card.warnings.map(testingNote)],
         confirm_label: 'Create, publish and run',
       }
     },
@@ -680,9 +715,19 @@ export function withPlanRunNow(plan: AssistantToolDef, deps: WorkflowRunDeps): A
       const itemArgs = objectOf(t.item.args)
       const trigger = createTriggerType(itemArgs)
       if (trigger !== 'manual') throw new Error(`${notManualMessage(name, trigger || 'unknown')} Call build_plan again without run_now: the plan's workflows are saved as inactive drafts for the person to publish in the editor.`)
+      // Plan references ({{ref:…}}) are filled in at build time: checked with stand-ins, not as missing values.
+      const rawNodes = itemArgs.nodes ?? objectOf(itemArgs.definition).nodes
+      const standIns = JSON.stringify(typeof rawNodes === 'string' ? (() => { try { return JSON.parse(rawNodes) } catch { return [] } })() : rawNodes ?? [])
+        .replace(/\{\{\s*ref:[A-Za-z0-9_-]+\.id\s*\}\}/g, '00000000-0000-4000-8000-000000000001')
+        .replace(/\{\{\s*ref:[A-Za-z0-9_-]+\.(?:name|source)\s*\}\}/g, 'Plan item')
+      const gate = publishGateProblems(standIns, trigger)
+      if (gate.length) throw new ToolPrecheck(gateMessage(name, gate, 'Fix that workflow item and call build_plan again (or leave run_now out to keep everything a draft).'), { node_errors: gate })
       const fields = deriveInputFields(listOf(itemArgs.user_variables).length ? listOf(itemArgs.user_variables) : listOf(objectOf(itemArgs.definition).user_variables))
       const checked = validateWorkflowInputs(fields, t.variables)
       if (!checked.ok) throw new ToolPrecheck(`The run needs these inputs: ${formatInputErrors(checked.errors)}. Ask the person, then call again with run_now.variables.`, { inputs: fields.map((f) => ({ key: f.key, label: f.label, type: f.type, required: f.required })) })
+      const planNodes = listOf(itemArgs.nodes).length ? listOf(itemArgs.nodes) : listOf(objectOf(itemArgs.definition).nodes)
+      const governanceBlock = governancePublishBlock(deps.ctx.permissions, planNodes)
+      if (governanceBlock) throw new Error(`${governanceBlock} Call build_plan again without run_now to keep everything a draft for an admin to review and publish, and tell the person.`)
       const card = await base(strip(args), cenv)
       const who = await recipientNames(itemArgs, names)
       return {
@@ -694,7 +739,7 @@ export function withPlanRunNow(plan: AssistantToolDef, deps: WorkflowRunDeps): A
           ...inputLines(fields, checked.values),
           STARTED_BY_LINE,
         ],
-        warnings: card.warnings.map(testingNote),
+        warnings: [...governanceWarnings(planNodes), ...card.warnings.map(testingNote)],
         confirm_label: 'Build all and run',
       }
     },

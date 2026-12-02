@@ -4,7 +4,7 @@ import { use, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { serverRead } from '@/lib/server-read'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dynamic from 'next/dynamic'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { ArrowLeft, ArrowRight, Clock, MoveRight } from 'lucide-react'
@@ -17,7 +17,7 @@ import { formatAbsolute, formatRelative } from '@/lib/format/date'
 import { FollowButton } from '@/components/home/shared'
 import { RunWaitingChip } from '@/components/automations/run-task-links'
 import { RunAskAgentFix } from '@/components/automations/run-ask-agent-fix'
-import { processViewPollMs } from '@/lib/automations/process-view-poll'
+import { mergeProcessView, processViewKnown, processViewPollMs } from '@/lib/automations/process-view-poll'
 import { RUN_VIEW_TABS, type RunViewTab } from '@/lib/automations/run-view-tabs'
 
 // The process viewer (graph + trace replay) is the bulk of this route's JS;
@@ -39,15 +39,27 @@ export default function ProcessViewPage({ params }: { params: Promise<{ id: stri
   const initialTab: RunViewTab = (RUN_VIEW_TABS as readonly string[]).includes(requestedTab ?? '') ? requestedTab as RunViewTab : builder ? 'canvas' : 'timeline'
   const [moving, setMoving] = useState(false)
 
+  const queryClient = useQueryClient()
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['process-view', id],
-    queryFn: async () => (await serverRead('automations.processView', { id })).data,
+    // Polls send what the page already has and merge the answer (only what
+    // changed comes back: lib/automations/process-view-poll).
+    queryFn: async () => {
+      const previous = queryClient.getQueryData(['process-view', id])
+      const known = processViewKnown(previous)
+      const next = (await serverRead('automations.processView', known ? { id, known } : { id })).data
+      return mergeProcessView(previous, next)
+    },
     // Live: always re-read on open / focus, and poll while the run is still
-    // moving (a completed task resumes the run within seconds).
+    // moving (a completed task resumes the run within seconds), less often
+    // while nothing changes.
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-    refetchInterval: (query) => processViewPollMs((query.state.data as any)?.run?.status),
+    refetchInterval: (query) => {
+      const current = query.state.data as any
+      return processViewPollMs(current?.run?.status, current?._unchanged ?? 0)
+    },
     meta: { persist: false },
   })
   const runId: string | undefined = data?.run?.id

@@ -34,6 +34,7 @@ import { isSensitiveKey } from '@/lib/secret-keys'
 import { EgressBlockedError } from '@/lib/egress-guard'
 import { truncateForStorage } from '@/lib/truncate'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess, type ObjectCapability } from './object-access'
 import { dbError } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- reference rows are free-form JSON */
@@ -42,11 +43,13 @@ const DB_URL = /^(postgresql|postgres|mssql|mysql|oracle|mongodb|snowflake):\/\/
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_.$-]{1,100})\s*\}\}/g
 
-async function loadIntegration(ctx: ServiceContext, integrationId: string) {
+/** The integration, usable for `capability` under its object grants (building references edits it). */
+async function loadIntegration(ctx: ServiceContext, integrationId: string, capability: ObjectCapability = 'edit') {
   const { data, error } = await ctx.supabase.from('integrations')
     .select('id, name, type, config').eq('id', integrationId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Integration not found')
+  await requireObjectAccess(ctx, 'integration', String((data as any).id), capability)
   return data as { id: string; name: string; type: string; config: any }
 }
 
@@ -317,7 +320,7 @@ function runtimeViewModel(model: any) {
 /** What a custom reference on this integration can be built from. */
 export async function customReferenceSources(ctx: ServiceContext, integrationId: string) {
   requirePerm(ctx, 'integrations.view')
-  const integration = await loadIntegration(ctx, integrationId)
+  const integration = await loadIntegration(ctx, integrationId, 'view')
   const { data, error } = await ctx.supabase.from('integration_references')
     .select('id, name, inputs, request_config').eq('integration_id', integrationId).eq('tenant_id', ctx.tenantId).order('name')
   if (error) throw dbError(error)
@@ -379,6 +382,8 @@ export async function previewCustomReference(ctx: ServiceContext, integrationId:
   requirePerm(ctx, 'integrations.manage_references')
   if (!hasPerm(ctx, 'integrations.test') && !hasPerm(ctx, 'integrations.edit')) requirePerm(ctx, 'integrations.test')
   const stage = input.stage === 'source' ? 'source' : 'shaped'
+  // A preview CALLS the integration: the Execute grant (building it needs Edit, checked when it is materialized).
+  await loadIntegration(ctx, integrationId, 'execute')
   let existing: any = null
   if (input.reference_id) {
     const { data } = await ctx.supabase.from('integration_references').select('id, integration_id, inputs, outputs, request_config')

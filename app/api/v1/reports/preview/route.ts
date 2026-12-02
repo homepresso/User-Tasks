@@ -6,6 +6,8 @@ import { executeReportPreview } from "@/lib/mcp/tools/reports";
 import { executeReportCharts } from "@/lib/report-charts-server";
 import { validTimeZone } from "@/lib/report-charts";
 import { getUserPermissions } from "@/lib/permissions-server";
+import { fromApiAuth } from "@/lib/services/context";
+import { reportSourceAccess, sessionReportContext } from "@/lib/report-object-access";
 
 export async function POST(request: NextRequest) {
   try {
@@ -67,10 +69,14 @@ export async function POST(request: NextRequest) {
       "UTC";
 
     try {
+      // Object grants: a source over a table / integration the reader has no grant on reads as unknown.
+      const access = await reportSourceAccess(apiAuth.success
+        ? fromApiAuth(apiAuth)
+        : sessionReportContext({ supabase, tenantId, userId: String(actorId ?? ""), permissions }));
       const [preview, charts] = await Promise.all([
-        executeReportPreview(supabase, tenantId, body as any, scopedTableIds, permissions, { actorId }),
+        executeReportPreview(supabase, tenantId, body as any, scopedTableIds, permissions, { actorId, access }),
         body.charts?.length
-          ? executeReportCharts(supabase, tenantId, body as any, { scopedTableIds, permissions, timezone, actorId })
+          ? executeReportCharts(supabase, tenantId, body as any, { scopedTableIds, permissions, timezone, actorId, access })
           : Promise.resolve(null),
       ]);
       return NextResponse.json({

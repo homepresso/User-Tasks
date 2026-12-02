@@ -130,6 +130,10 @@ export function summarizeForm(payload: any): any {
       ...(sections.length ? { sections: sections.map((s: any) => String(s?.title ?? s?.label ?? s?.id ?? '')).slice(0, 20) } : {}),
       ...(Array.isArray(form?.buttons) && form.buttons.length ? { buttons: form.buttons.map((b: any) => String(b?.label ?? b?.id ?? '')) } : {}),
       ...(Array.isArray(form?.usages) ? { used_by: form.usages.length } : {}),
+      // Which content this is: the working draft (edits since the published version) or the published version.
+      ...(form?.content ? { content: form.content } : {}),
+      ...(form?.draft ? { has_draft: true } : {}),
+      ...(form?.rules_count === undefined && Array.isArray(layout?.rules) ? { rules: layout.rules.length } : {}),
     },
     summary: true,
     note: 'Compact summary of the form. Pass detail: true for every field setting, the layout and the theme (needed to edit it with forms_update).',

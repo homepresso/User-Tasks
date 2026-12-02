@@ -31,7 +31,7 @@ import { resolveDependencyClosure, type AssetRef, type DependencyAssetType } fro
 import { fromPackageFiles } from '@/lib/packages/build'
 import { PACKAGE_ASSETS_PREFIX } from '@/lib/packages/format'
 import { addToDraft } from '@/lib/packages/asset-picker'
-import { dependentsOf, describeDependents, itemDependencyGraph, itemKey, removeFromLists, versionChanges, versionItemRefs, type Dependent, type ItemGraph } from '@/lib/packages/items'
+import { dependentsOf, describeDependents, isPackageEffectivelyDeleted, itemDependencyGraph, itemKey, removeFromLists, SHARED_DEPENDENCY_TYPES, versionChanges, versionItemRefs, type Dependent, type ItemGraph, type PackageRemaining } from '@/lib/packages/items'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient } from './_shared'
 import { selectWithTags } from './tags-column'
@@ -70,6 +70,8 @@ export interface PackageItemsResult {
   changes: PackageChanges
   /** Installed in this workspace (the package was built and installed here): building can update the install. */
   install: { id: string; version: string; status: string } | null
+  /** What is left of the package in this workspace: effectively_deleted when none of its items exist any more. */
+  remaining: PackageRemaining
 }
 
 const TABLE: Record<DependencyAssetType, { table: string; name: string }> = {
@@ -162,6 +164,7 @@ export async function listPackageItems(ctx: ServiceContext, packageId: string): 
   const current = state.items.map(({ type, id, name, label }) => ({ type, id, name, label }))
   const diff = built ? versionChanges(current, built) : { added: current, removed: [] }
   const excludedNames = await namesOf(ctx, db, pkg.excluded)
+  const remaining = await remainingOf(ctx, db, pkg, built)
   const groups: PackageItemsResult['groups'] = []
   for (const item of state.items) {
     const group = groups.find((g) => g.type === item.type)
@@ -175,7 +178,39 @@ export async function listPackageItems(ctx: ServiceContext, packageId: string): 
     excluded: pkg.excluded.map((ref) => ({ ...ref, name: excludedNames.get(itemKey(ref)) ?? null, label: labelOf(ref.type) })),
     changes: { since_version: pkg.latest_version, unpublished: !built || diff.added.length > 0 || diff.removed.length > 0, ...diff },
     install,
+    remaining,
   }
+}
+
+/** How many of the package's own items and latest-version items still exist here (isPackageEffectivelyDeleted). */
+async function remainingOf(ctx: ServiceContext, db: AnySupabaseClient, pkg: PackageRow, built: PackageItemRef[] | null): Promise<PackageRemaining> {
+  const dedupe = (refs: ReadonlyArray<{ type: string; id: string }>) => [...new Map(refs.map((ref) => [itemKey(ref), ref])).values()]
+  const own = dedupe([...pkg.roots, ...pkg.items])
+  const version = dedupe((built ?? []).filter((ref) => !SHARED_DEPENDENCY_TYPES.has(ref.type)))
+  const all = dedupe([...own, ...version])
+  const [existing, deleting] = await Promise.all([namesOf(ctx, db, all), queuedForDeletion(ctx, db, all)])
+  // Workflows, tables, reports… are hard-deleted by the deletion queue: queued counts as deleted.
+  const exists = (ref: { type: string; id: string }) => existing.has(itemKey(ref)) && !deleting.has(itemKey(ref))
+  const counts = {
+    own_items: own.length,
+    own_items_existing: own.filter(exists).length,
+    version_items: version.length,
+    version_items_existing: version.filter(exists).length,
+  }
+  return { ...counts, effectively_deleted: isPackageEffectivelyDeleted(counts) }
+}
+
+/** `type:id` of the items waiting in the deletion queue (deleted, the hard delete still to run). */
+async function queuedForDeletion(ctx: ServiceContext, db: AnySupabaseClient, refs: ReadonlyArray<{ type: string; id: string }>): Promise<Set<string>> {
+  const out = new Set<string>()
+  const ids = [...new Set(refs.map((ref) => ref.id))]
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await (db as any).from('deletion_queue').select('target_type, target_id')
+      .eq('tenant_id', ctx.tenantId).in('target_id', ids.slice(i, i + 100)).in('status', ['pending', 'processing', 'failed'])
+    if (error) continue
+    for (const row of (data ?? []) as any[]) out.add(`${row.target_type}:${row.target_id}`)
+  }
+  return out
 }
 
 async function saveLists(ctx: ServiceContext, db: AnySupabaseClient, pkg: PackageRow, lists: { roots: PackageItemInput[]; items: PackageItemInput[]; excluded: PackageItemInput[] }, summary: string, metadata: Record<string, unknown>) {

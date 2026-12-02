@@ -14,6 +14,7 @@
  */
 import type { AgentKnowledgeFile } from '@/lib/agent-knowledge'
 import { AgentToolError, type AgentToolRuntime, type ToolResult } from './runtime'
+import { agentMayUseTable } from './data'
 
 const PASSAGE_CHARS = 1_200
 const PASSAGE_OVERLAP = 200
@@ -125,6 +126,8 @@ export async function runKnowledgeTool(runtime: AgentToolRuntime, name: string, 
     const db = runtime.db() as any
     const { data: tables } = await db.from('custom_tables').select('id, name').eq('tenant_id', runtime.tenantId).in('id', table_ids)
     for (const table of tables ?? []) {
+      // Object grants: a restricted table is searched only for someone it is granted to (lib/agents/tools/data.ts agentMayUseTable).
+      if (!(await agentMayUseTable(runtime, String(table.id), 'read'))) continue
       const { data: rows } = await db.from('custom_table_rows').select('id, data').eq('tenant_id', runtime.tenantId).eq('table_id', table.id)
         .order('updated_at', { ascending: false }).limit(MAX_ROWS_PER_TABLE)
       for (const row of rows ?? []) {

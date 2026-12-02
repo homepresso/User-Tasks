@@ -30,6 +30,7 @@ import { audit, dbError, serviceRoleClient } from './_shared'
 import { scopeReportRead } from '@/lib/reports-access'
 import { isMissingTagsColumn } from './tags-column'
 import { listApps } from './apps'
+import { deniedObjectIds, type EnforcedObjectType } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tag_styles is not in the generated types yet */
 
@@ -96,7 +97,8 @@ async function scopedRows(ctx: ServiceContext, type: TagObjectType): Promise<Sco
     const query = (getDb(ctx) as any).from('reports').select('id, name, tags').eq('tenant_id', ctx.tenantId).limit(5000)
     const { data, error } = await scopeReportRead(query, ctx.authKind === 'session' ? null : ctx.actorId)
     if (error) { if (isMissingTagsColumn(error)) return []; throw dbError(error, 'Failed to read report tags') }
-    return clean(data ?? [])
+    const hidden = await deniedObjectIds(ctx, 'report')
+    return clean(((data ?? []) as any[]).filter((r) => !hidden.has(String(r.id))))
   }
   if (type === 'packages') {
     const admin = await serviceRoleClient(ctx)
@@ -303,14 +305,20 @@ export async function listTagObjects(ctx: ServiceContext, input: { name: unknown
   }
   const { data, error } = await (getDb(ctx) as any).rpc('tag_objects', { p_tenant_id: ctx.tenantId, p_key: name, p_type: type, p_limit: limit, p_offset: offset })
   if (error) throw isMissingRelation(error) ? notApplied() : dbError(error, 'Failed to list the tagged objects')
-  const rows = (data ?? []) as any[]
+  const all = (data ?? []) as any[]
+  // Security trimming (object grants): restricted objects the caller holds no grant on (references: their integration's).
+  const grantType = TAG_GRANT_TYPE[type]
+  const hidden = grantType ? await deniedObjectIds(ctx, grantType) : new Set<string>()
+  const rows = hidden.size ? all.filter((r) => !hidden.has(String(type === 'references' ? r.parent_id : r.id))) : all
   return {
     type,
     items: rows.map((r) => ({ id: String(r.id), name: String(r.name ?? 'Untitled'), href: tagObjectHref(type, String(r.id), String(r.name ?? ''), r.parent_id ?? null) })),
-    total: rows.length ? Number(rows[0].total) : 0,
+    total: all.length ? Math.max(0, Number(all[0].total) - (all.length - rows.length)) : 0,
     limit, offset,
   }
 }
+
+const TAG_GRANT_TYPE: Partial<Record<TagObjectType, EnforcedObjectType>> = { integrations: 'integration', references: 'integration', agents: 'agent', data_tables: 'data_table', reports: 'report' }
 
 /** Where an object opens in the app. */
 export function tagObjectHref(type: TagObjectType, id: string, name: string, parentId: string | null, slug: string | null = null): string {

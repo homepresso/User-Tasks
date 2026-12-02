@@ -29,6 +29,7 @@ import { isMultiValue } from '@/lib/grid/column-model'
 import { useEditAll } from '@/components/grid/use-edit-all'
 import { EDIT_ALL_CHANGED_WASH, EDIT_ALL_FIELD, EDIT_ALL_READONLY, EditAllBar } from '@/components/grid/edit-all-bar'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { localDateTimeText } from '@/lib/forms/date-input'
 
 /**
  * The Data table field (lib/forms/data-table.ts) on a form: rows from the
@@ -117,8 +118,7 @@ function rawEditorValue(col: DataTableColumn, v: unknown): string {
   if (col.type === 'datetime') {
     const d = new Date(String(v))
     if (Number.isNaN(d.getTime())) return ''
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return localDateTimeText(d)
   }
   if (col.type === 'date') return String(v).slice(0, 10)
   return String(v)

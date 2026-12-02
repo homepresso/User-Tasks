@@ -25,6 +25,8 @@ import type { ReportResult } from '@/lib/forms/custom-controls/contract'
 import { normalizeTaskFields, type TaskFieldDef } from '@/lib/task-field-schema'
 import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, hasPerm, rateSubject, requirePerm, ServiceError, type ServiceContext } from './context'
+import { canAccessObject } from './object-access'
+import { reportSourceAccess } from '@/lib/report-object-access'
 import { serviceRoleClient } from './_shared'
 import { loadLookupTask } from './form-lookup'
 
@@ -103,12 +105,15 @@ export async function runControlReport(ctx: ServiceContext, input: ControlReport
     .or(`created_by.eq.${ctx.actorId},is_shared.eq.true`)
     .maybeSingle()
   if (!report) throw ServiceError.notFound('The report is not shared with you, or no longer exists')
+  // Object grants: a restricted report (or one over restricted tables / integrations) shows only to people with a grant.
+  if (!(await canAccessObject(ctx, 'report', reportId, 'view'))) throw ServiceError.notFound('The report is not shared with you, or no longer exists')
+  const access = await reportSourceAccess(ctx)
   const { executeReportPreview } = await import('@/lib/mcp/tools/reports')
   const { normalizeReportConfig } = await import('@/lib/report-config')
   const config = normalizeReportConfig(report.config ?? {})
   let preview: { data: any[]; total: number; available_columns?: Array<{ key: string; label?: string; type?: string }> }
   try {
-    preview = await executeReportPreview(db, ctx.tenantId, config, undefined, ctx.permissions ? [...ctx.permissions] : null, { actorId: eligibleCaller(ctx) }) as any
+    preview = await executeReportPreview(db, ctx.tenantId, config, undefined, ctx.permissions ? [...ctx.permissions] : null, { actorId: eligibleCaller(ctx), access }) as any
   } catch (error) {
     throw ServiceError.validation(`The report could not run: ${String((error as Error)?.message ?? 'error').slice(0, 200)}`)
   }

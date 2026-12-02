@@ -240,9 +240,9 @@ describe('"@me": the person building, on the card and when it runs', () => {
         { key: 'form', kind: 'form', name: 'Leave request', args: { fields: [] } },
         { key: 'wf', kind: 'workflow', name: 'Leave approval', args: { nodes: [
           { id: 't', type: 'form_submitted', label: 'Start', config: { form_id: '{{ref:form.id}}' } },
-          { id: 'a', type: 'user_task', label: 'Manager approval', config: { task_title: 'Approve', assignee_id: '@me' } },
-          { id: 'h', type: 'user_task', label: 'HR check', config: { task_title: 'Check', assignment_type: 'team', team_id: TEAM } },
-        ], edges: [] } },
+          { id: 'a', type: 'user_task', label: 'Manager approval', config: { task_title: 'Approve', assignee_id: '@me', outcomes: ['Approve'] } },
+          { id: 'h', type: 'user_task', label: 'HR check', config: { task_title: 'Check', assignment_type: 'team', team_id: TEAM, outcomes: ['Done'] } },
+        ], edges: [{ source: 't', target: 'a' }, { source: 'a', target: 'h', label: 'Approve' }] } },
       ],
     }
     const card = await tool.confirm!(args)

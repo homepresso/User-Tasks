@@ -44,6 +44,7 @@ import {
   type DateOrder, type EmptyCells, type ImportableColumnType, type ImportMapping, type ImportRowError, type ImportTargetColumn, type ValidationResult,
 } from '@/lib/data-import/rows'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { audit, dbError, queueDeletions } from './_shared'
 import { updateDataTable } from './data-tables'
 
@@ -194,6 +195,8 @@ export async function readImportFile(raw: Uint8Array, options: Pick<DataImportOp
 async function loadImportTable(ctx: ServiceContext, tableId: string) {
   const allow = ctx.resourceScopes?.table_ids ?? []
   if (allow.length && !allow.includes(tableId)) throw ServiceError.forbidden('Forbidden: this credential is not allowed to access that table')
+  // Importing writes rows: a restricted table needs an Edit grant (lib/services/object-access).
+  await requireObjectAccess(ctx, 'data_table', tableId, 'edit')
   const { data, error } = await (ctx.supabase as any).from('custom_tables')
     .select('id, name, columns').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)

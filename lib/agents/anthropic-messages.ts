@@ -199,7 +199,7 @@ export function toMessagesBody(body: Record<string, any>): Record<string, unknow
   return out
 }
 
-const FINISH: Record<string, string> = { tool_use: 'tool_calls', max_tokens: 'length', end_turn: 'stop', stop_sequence: 'stop', pause_turn: 'stop' }
+const FINISH: Record<string, string> = { tool_use: 'tool_calls', max_tokens: 'length', end_turn: 'stop', stop_sequence: 'stop', pause_turn: 'stop', refusal: 'refusal' }
 
 /** A non-streamed Messages response in the OpenAI chat-completion shape the loop reads. */
 export function fromMessagesResponse(json: any): any {

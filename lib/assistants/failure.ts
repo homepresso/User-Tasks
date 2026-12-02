@@ -71,7 +71,7 @@ export function buildFailureContext(input: FailureInput): Record<string, unknown
   const failed = input.failedNodeId ? byId.get(input.failedNodeId) : undefined
   const step = (n: FailureInput['nodes'][number] | undefined) => (n ? { id: n.id, type: n.type, label: n.label ?? null, config: redactForAgent(n.config ?? {}) } : null)
   let warnings: string[] = []
-  try { warnings = workflowWarnings({ nodes: input.nodes as any, triggerType: input.triggerType ?? null, userVariables: [] }) } catch { warnings = [] }
+  try { warnings = workflowWarnings({ nodes: input.nodes as any, edges: input.edges as any, triggerType: input.triggerType ?? null, userVariables: [] }) } catch { warnings = [] }
   const logs = (input.logs ?? []).filter((l) => l?.message).slice(-20).map((l) => ({ level: l.level ?? 'info', step: l.node_id ?? null, message: String(redactForAgent(String(l.message))) }))
   return {
     kind: input.source === 'test' ? 'workflow test run failure' : 'workflow run failure',

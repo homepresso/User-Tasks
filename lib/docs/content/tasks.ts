@@ -291,7 +291,7 @@ They are stored in \`users.preferences.queue_rules\` (version 2):
 {
   "version": 2,
   "default": "queue",
-  "working_hours": { "days": [1, 2, 3, 4, 5], "start": "09:00", "end": "17:00", "time_zone": "Pacific/Auckland" },
+  "working_hours": { "days": [1, 2, 3, 4, 5], "start": "09:00", "end": "17:00", "time_zone": "America/New_York" },
   "rules": [
     {
       "id": "r1",
@@ -491,6 +491,8 @@ Task rules decide **when** a User Task that several people respond to is done, a
 
 Open the User Task step, choose **Task rules** and start from a preset, then refine it in the advanced builder. A live sentence describes the rule ("Approved when 2 of Directors choose Approved. If it can no longer be met: Rejected."), and warnings appear when it cannot work, e.g. *Only 3 people match Directors; the rule needs 5*.
 
+::image task-rules-designer | A User Task step assigned to three people and the Accounts payable team with Everyone gets it, and its task rules described in a sentence: rejected as soon as the controller rejects, approved when 2 finance leads approve, otherwise rejected if it can no longer be met | A User Task for several people, decided by task rules.
+
 ## Presets
 
 | Preset | Means |
@@ -531,6 +533,8 @@ Early decisions are automatic: once no decision can be reached any more (not eno
 ## Seeing where it stands
 
 The task page and the Process view show the rule's state in plain words, e.g. **Approved: 3 of 5 · Legal (Approved): 0 of 1 · waiting on Legal**. When it is decided, the history records which condition decided it ("Rejected as soon as anyone in Legal chooses Rejected") with the counts, and the step's next steps can read it as \`{{rule_decision.condition}}\`, \`{{rule_decision.summary}}\` and \`{{rule_decision.counts}}\`.
+
+::image task-rules-progress | A capital expenditure task with its rule line: Controller (Rejected) 0 of 1, Finance leads (Approved) 1 of 2, waiting on Controller and Finance leads | Where the rule stands on the task: one finance lead has approved.
 
 ## Examples
 
@@ -943,7 +947,9 @@ An **Autocomplete / lookup** field suggests values as the assignee types, from a
 
 ::image forms-lookup | Preview of a form with the Customer lookup open, suggesting two customers with their city and country | **Preview** runs the real lookup: suggestions from the Customers table, with the city and country on the second line.
 
-Both sources can **allow several** selections (chips), **allow free text** (a value that isn't a suggestion) and **fill other fields** from the selected item — choosing a customer can fill their email and phone (the assignee can still edit them). **Preview** in the designer runs the real lookup.
+Both sources can **allow several** selections (chips), **allow free text** (people can type a value that isn't in the list; it is stored as typed, as the value and the label, and the server accepts it on submit — in Lists and rows added by an *Add row to list* rule too) and **fill other fields** from the selected item — choosing a customer can fill their email and phone (the assignee can still edit them). **Preview** in the designer runs the real lookup.
+
+::image forms-lookup-free-text | The form designer with the Merchant lookup selected: its source is the Vendors table and Allow free text is on, with the note that a typed value is kept as typed | A lookup on the Vendors table that also accepts a merchant that isn't in it.
 
 **Display value vs stored value.** What people see and what is stored can differ: store the row id (or a code) and show the name. **Store as the value** picks the stored column / field; **Display template** (optional) sets what is shown — \`{{company_name}} ({{customer_id}})\` — in the input, read-only views, submissions and the task; **Secondary text in the list** sets each suggestion's second line; **Search also matches the stored value** lets people type a code or id. When a form opens with a value (a default, task data, a draft) and no label yet, the server resolves the label from the field's own source, with the same filters and permission rules as a search (\`resolve\` on the lookup endpoints).
 
@@ -1178,14 +1184,14 @@ Pending rows show a **New** or **Edited** badge; **✓ / ✕ on pending rows** (
   "fields": [
     { "key": "line_items_item", "label": "Item", "type": "text" },
     { "key": "line_items_quantity", "label": "Quantity", "type": "number", "default": "1" },
-    { "key": "line_items_unit_price", "label": "Unit price", "type": "currency", "currency": "NZD" },
+    { "key": "line_items_unit_price", "label": "Unit price", "type": "currency", "currency": "USD" },
     { "key": "add_item", "label": "Add item", "type": "button", "button": { "style": "primary", "icon": "plus", "actions": [] } },
     { "key": "line_items", "label": "Line items", "type": "list", "required": true, "list": {
       "columns": [
         { "key": "item", "label": "Item", "type": "text", "required": true },
         { "key": "quantity", "label": "Quantity", "type": "number", "required": true, "min": 1 },
-        { "key": "unit_price", "label": "Unit price", "type": "currency", "currency": "NZD" },
-        { "key": "total", "label": "Total", "type": "calculated", "formula": "quantity * unit_price", "currency": "NZD" }
+        { "key": "unit_price", "label": "Unit price", "type": "currency", "currency": "USD" },
+        { "key": "total", "label": "Total", "type": "calculated", "formula": "quantity * unit_price", "currency": "USD" }
       ],
       "totals": [{ "column": "total", "fn": "sum" }], "max_rows": 50 } }
   ],
@@ -1196,6 +1202,10 @@ Pending rows show a **New** or **Edited** badge; **✓ / ✕ on pending rows** (
   ] }] }
 }
 \`\`\`
+
+**Needed to add a row vs Required.** \`require\` lists the inputs the rule needs before it adds a row — by default the inputs of the List's **required columns**. It is not the inputs' own **Required** box: the form can still be submitted without them (they are cleared after each row), but **Add** refuses with *Fill in Category to add this expense*. The form marks such inputs with \`*\`, and the designer shows *Needed to add a row (<rule>)* beside the field with **Don't require**; the rule's **Must be filled in** boxes change the list too. Don't tick **Required** on these inputs — the form could never be submitted once they are cleared.
+
+**Autocomplete inputs with free text.** An autocomplete input with **Allow free text** passes what was typed into the row when no suggestion was picked: the List column keeps it as the value and the label, and the server accepts it on submit instead of *must be one of the suggestions*. A List lookup column edited in place has its own **Allow free text**.
 
 **Editable table instead.** \`entry_mode: "inline"\` makes the rows editable in place: **Add row** appends a blank row and focuses it; Enter moves to the next cell and adds a row from the last one.
 
@@ -2720,6 +2730,8 @@ Assignment notifications use the workspace default, or an [email template](/docs
 
 Each workspace member can have a **manager** in that workspace. Set it on the **Team** page (**Reporting lines**: pick a manager per member; needs **Manage roles**), with \`PUT /api/v1/users/{id}/manager\`, MCP \`users_manager_set\` or \`usertasks users set-manager <id> --set manager_user_id=<manager-id>\` (\`--set manager_user_id:=null\` clears it); \`usertasks users reports me\` lists your reports. A member cannot manage themselves and loops are refused.
 
+::image team-reporting-lines | The Team page: the Accounts payable and Procurement teams, and Reporting lines with each member's manager and Ada Brooks's five direct reports | Reporting lines on the Team page.
+
 Directory sync fills reporting lines from the directory's manager attribute:
 
 | Directory | Attribute |
@@ -2754,6 +2766,8 @@ The **Organization** page draws reporting lines as an org chart and edits them a
 - Search matches people by name or job title, and by the titles of their open tasks. It opens the path to each match and highlights it.
 - With **View all tasks** you can start the tree from another person.
 - On a phone it is an indented list.
+
+::image tasks-my-team | Tasks → My team for a manager with five direct reports: open, overdue and SLA counts, workload per person, and the reporting-line tree with one person opened to show their two open tasks | My team, grouped by reporting line, with one report opened.
 
 The tree only covers your own reporting line. The same layout, also the default, is on the Task tracker's **Team members** tab as **Group by → Reporting line**.
 

@@ -27,6 +27,7 @@ import { AGENT_CAPS } from '@/lib/agents/prepare'
 import { referenceRisk, riskRequiresApproval } from '@/lib/connectors/reference-risk'
 import { normalizeExpectations } from '@/lib/agents/evals'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 import { audit, dbError, queueDeletion, resolvePage, serviceRoleClient, syncChange, type PageInput } from './_shared'
 import { agentTrialView } from './agent-trial'
 
@@ -232,6 +233,66 @@ async function loadAgent(db: AnySupabaseClient, tenantId: string, id: string): P
   return data
 }
 
+/**
+ * The agent, usable by the caller for `capability` under its object grants
+ * (lib/services/object-access): an agent with grants is not found for people
+ * outside them; run / test needs Execute, changes Edit, deleting Delete.
+ */
+async function loadAgentFor(ctx: ServiceContext, db: AnySupabaseClient, id: string, capability: ObjectCapability): Promise<Record<string, any>> {
+  const agent = await loadAgent(db, ctx.tenantId, id)
+  await requireObjectAccess(ctx, 'agent', String(agent.id), capability)
+  return agent
+}
+
+/** Throw unless the caller may use the agent (by id) for `capability` — for rows that only carry agent_id. */
+async function requireAgentAccess(ctx: ServiceContext, agentId: string | null | undefined, capability: ObjectCapability): Promise<void> {
+  try {
+    await requireObjectAccess(ctx, 'agent', agentId ? String(agentId) : null, capability)
+  } catch (e) {
+    if (e instanceof ServiceError && e.code === 'not_found') throw ServiceError.notFound('Agent not found')
+    throw e
+  }
+}
+
+/** The restricted objects an agent save binds: its AI connection, reference tools' integrations, data / knowledge tables. */
+async function agentBindings(db: AnySupabaseClient, tenantId: string, fields: Record<string, any>): Promise<{ integrations: Set<string>; tables: Set<string> }> {
+  const integrations = new Set<string>()
+  const tables = new Set<string>()
+  if (fields.integration_id) integrations.add(String(fields.integration_id))
+  const refIds = (Array.isArray(fields.tools) ? fields.tools : []).filter((t: any) => t?.type === 'reference' && t.referenceId).map((t: any) => String(t.referenceId))
+  if (refIds.length) {
+    const { data } = await (db as any).from('integration_references').select('id, integration_id').eq('tenant_id', tenantId).in('id', refIds)
+    for (const r of (data ?? []) as any[]) if (r.integration_id) integrations.add(String(r.integration_id))
+  }
+  const config = fields.output_config
+  if (config && typeof config === 'object') {
+    for (const g of config.data_access?.grants ?? []) if (g?.table_id) tables.add(String(g.table_id))
+    for (const id of config.knowledge?.table_ids ?? []) tables.add(String(id))
+  }
+  return { integrations, tables }
+}
+
+/**
+ * Binding a restricted integration or table to an agent hands it to everyone
+ * who may run the agent, so only someone with a grant on it may ADD it (it
+ * was already there: unchanged). Owners / admins bypass (object-access).
+ */
+async function assertAgentBindingsAllowed(ctx: ServiceContext, db: AnySupabaseClient, fields: Record<string, any>, existing: Record<string, any> | null): Promise<void> {
+  const next = await agentBindings(db, ctx.tenantId, fields)
+  if (!next.integrations.size && !next.tables.size) return
+  const before = existing ? await agentBindings(db, ctx.tenantId, { integration_id: existing.integration_id, tools: existing.tools, output_config: normalizeAgentOutputConfig(existing.output_config) }) : { integrations: new Set<string>(), tables: new Set<string>() }
+  const [deniedIntegrations, deniedTables] = await Promise.all([
+    deniedObjectIds(ctx, 'integration', 'execute'),
+    deniedObjectIds(ctx, 'data_table', 'view'),
+  ])
+  if ([...next.integrations].some((id) => !before.integrations.has(id) && deniedIntegrations.has(id))) {
+    throw ServiceError.forbidden('Forbidden: this agent would use a restricted integration you have no Execute grant on. Ask an owner or admin.')
+  }
+  if ([...next.tables].some((id) => !before.tables.has(id) && deniedTables.has(id))) {
+    throw ServiceError.forbidden('Forbidden: this agent would use a restricted data table you have no grant on. Ask an owner or admin.')
+  }
+}
+
 async function snapshot(db: AnySupabaseClient, ctx: ServiceContext, agent: Record<string, any>, note: string | null) {
   const { error } = await (db as any).from('agent_versions').upsert({
     tenant_id: ctx.tenantId, agent_id: agent.id, version: agent.version ?? 1, snapshot: snapshotOf(agent), note, created_by: ctx.actorId,
@@ -243,6 +304,7 @@ export async function createAgent(ctx: ServiceContext, input: AgentInput): Promi
   requirePerm(ctx, 'agents.create')
   const db = await serviceRoleClient(ctx)
   const fields = await validateAgentFields(db, ctx.tenantId, { ...input, name: input.name })
+  await assertAgentBindingsAllowed(ctx, db, fields, null)
   const row = {
     tenant_id: ctx.tenantId,
     created_by: ctx.actorId,
@@ -274,10 +336,11 @@ export async function createAgent(ctx: ServiceContext, input: AgentInput): Promi
 export async function updateAgent(ctx: ServiceContext, agentId: string, input: AgentInput, options: { note?: string | null; action?: string } = {}): Promise<Record<string, any>> {
   requirePerm(ctx, 'agents.edit')
   const db = await serviceRoleClient(ctx)
-  const existing = await loadAgent(db, ctx.tenantId, agentId)
+  const existing = await loadAgentFor(ctx, db, agentId, 'edit')
   const fields = await validateAgentFields(db, ctx.tenantId, input, { existingDataAccessMode: normalizeAgentOutputConfig(existing.output_config).data_access.mode })
   const changed = Object.keys(fields).filter((k) => JSON.stringify(fields[k] ?? null) !== JSON.stringify(existing[k] ?? null))
   if (changed.length === 0) return existing
+  await assertAgentBindingsAllowed(ctx, db, fields, existing)
   // History starts with the state before the first tracked change.
   await snapshot(db, ctx, existing, null)
   const version = (Number(existing.version) || 1) + 1
@@ -298,7 +361,7 @@ export async function updateAgent(ctx: ServiceContext, agentId: string, input: A
 export async function deleteAgent(ctx: ServiceContext, agentId: string): Promise<{ deleted: true; queued: true; deactivated_workflows: Array<{ id: string; name: string }> }> {
   requirePerm(ctx, 'agents.delete')
   const db = await serviceRoleClient(ctx)
-  const agent = await loadAgent(db, ctx.tenantId, agentId)
+  const agent = await loadAgentFor(ctx, db, agentId, 'delete')
   const deactivated = await deactivateWorkflowsReferencingAgent(db, ctx.tenantId, agentId)
   await queueDeletion(ctx, 'agent', agentId, { name: agent.name ?? null })
   await audit(ctx, {
@@ -314,7 +377,7 @@ export async function deleteAgent(ctx: ServiceContext, agentId: string): Promise
 export async function listAgentVersions(ctx: ServiceContext, agentId: string) {
   requirePerm(ctx, 'agents.view')
   const db = await serviceRoleClient(ctx)
-  const agent = await loadAgent(db, ctx.tenantId, agentId)
+  const agent = await loadAgentFor(ctx, db, agentId, 'view')
   const { data, error } = await (db as any).from('agent_versions').select('id, version, note, created_by, created_at, snapshot')
     .eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).order('version', { ascending: false }).limit(100)
   if (error) throw dbError(error)
@@ -324,6 +387,7 @@ export async function listAgentVersions(ctx: ServiceContext, agentId: string) {
 export async function restoreAgentVersion(ctx: ServiceContext, agentId: string, version: number) {
   requirePerm(ctx, 'agents.edit')
   const db = await serviceRoleClient(ctx)
+  await loadAgentFor(ctx, db, agentId, 'edit')
   const { data: row } = await (db as any).from('agent_versions').select('snapshot, version')
     .eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).eq('version', Math.floor(Number(version))).maybeSingle()
   if (!row) throw ServiceError.notFound(`Version ${version} not found`)
@@ -346,7 +410,7 @@ export async function enqueueAgentRun(ctx: ServiceContext, agentId: string, inpu
   const message = String(input.message ?? '')
   if (!message.trim()) throw ServiceError.validation('message is required')
   const db = await serviceRoleClient(ctx)
-  const agent = await loadAgent(db, ctx.tenantId, agentId)
+  const agent = await loadAgentFor(ctx, db, agentId, 'execute')
   if (agent.is_active === false) throw ServiceError.validation('Agent is inactive')
   const { data, error } = await (db as any).from('agent_queue').insert({
     agent_id: agentId, tenant_id: ctx.tenantId, input_message: message.slice(0, 100_000),
@@ -367,6 +431,7 @@ export async function getAgentQueueJob(ctx: ServiceContext, jobId: string) {
     .select('id, agent_id, kind, status, input_message, attempts, error, result, run_id, created_at, started_at, completed_at')
     .eq('id', jobId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (!data) throw ServiceError.notFound('Job not found')
+  await requireAgentAccess(ctx, data.agent_id, 'view')
   return { job: data }
 }
 
@@ -380,6 +445,9 @@ export async function listAgentRuns(ctx: ServiceContext, filters: { agentId?: st
   if (filters.agentId) q = q.eq('agent_id', filters.agentId)
   if (filters.status) q = q.eq('status', filters.status)
   if (filters.callerType) q = q.eq('caller_type', filters.callerType)
+  // Security trimming: runs of restricted agents the caller has no grant on.
+  const denied = await deniedObjectIds(ctx, 'agent', 'view')
+  if (denied.size) q = q.not('agent_id', 'in', `(${[...denied].join(',')})`)
   q = page.offset > 0 ? q.range(page.offset, page.offset + (page.limit ?? 50) - 1) : q.limit(page.limit ?? 50)
   const { data, count, error } = await q
   if (error) throw dbError(error)
@@ -391,6 +459,12 @@ export async function getAgentRun(ctx: ServiceContext, runId: string) {
   const db = await serviceRoleClient(ctx)
   const { data } = await (db as any).from('agent_runs').select('*').eq('id', runId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (!data) throw ServiceError.notFound('Run not found')
+  if (data.agent_id) {
+    try { await requireObjectAccess(ctx, 'agent', String(data.agent_id), 'view') } catch (e) {
+      if (e instanceof ServiceError && e.code === 'not_found') throw ServiceError.notFound('Run not found')
+      throw e
+    }
+  }
   // The resumable state holds the conversation; callers get the pending call only.
   const paused = data.paused_context as any
   const { paused_context: _omit, ...run } = data
@@ -406,7 +480,7 @@ export async function getAgentRun(ctx: ServiceContext, runId: string) {
 export async function agentUsage(ctx: ServiceContext, agentId: string, days = 30) {
   requirePerm(ctx, 'agents.view')
   const db = await serviceRoleClient(ctx)
-  const agent = await loadAgent(db, ctx.tenantId, agentId)
+  const agent = await loadAgentFor(ctx, db, agentId, 'view')
   const { agentUsageView } = await import('@/lib/agents/usage')
   return agentUsageView({ ...ctx, db, supabase: db }, agent, days)
 }
@@ -443,7 +517,7 @@ export async function workspaceCostBreakdown(ctx: ServiceContext, query: import(
   const { workspaceCostBreakdown: load } = await import('@/lib/agents/usage')
   const { PeriodError } = await import('@/lib/agents/cost-breakdown')
   try {
-    return await load(db, ctx.tenantId, query, { canSeePeople: hasPerm(ctx, 'assistants.manage') })
+    return await load(db, ctx.tenantId, query, { canSeePeople: hasPerm(ctx, 'assistants.manage'), hiddenAgentIds: await deniedObjectIds(ctx, 'agent', 'view') })
   } catch (error) {
     if (error instanceof PeriodError) throw ServiceError.validation(error.message)
     throw error
@@ -582,7 +656,7 @@ export async function applyPriceUpdates(ctx: ServiceContext, input: { keys?: unk
 export async function listEvalCases(ctx: ServiceContext, agentId: string) {
   requirePerm(ctx, 'agents.view')
   const db = await serviceRoleClient(ctx)
-  await loadAgent(db, ctx.tenantId, agentId)
+  await loadAgentFor(ctx, db, agentId, 'view')
   const { data, error } = await (db as any).from('agent_eval_cases').select('*').eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).order('created_at')
   if (error) throw dbError(error)
   return { cases: data ?? [] }
@@ -591,7 +665,7 @@ export async function listEvalCases(ctx: ServiceContext, agentId: string) {
 export async function saveEvalCase(ctx: ServiceContext, agentId: string, input: { id?: string | null; name?: string; input_message?: string; expected?: unknown; is_active?: boolean }) {
   requirePerm(ctx, 'agents.edit')
   const db = await serviceRoleClient(ctx)
-  await loadAgent(db, ctx.tenantId, agentId)
+  await loadAgentFor(ctx, db, agentId, 'edit')
   const name = String(input.name ?? '').trim().slice(0, 200)
   const message = String(input.input_message ?? '')
   if (!name) throw ServiceError.validation('name is required')
@@ -613,6 +687,7 @@ export async function saveEvalCase(ctx: ServiceContext, agentId: string, input: 
 export async function deleteEvalCase(ctx: ServiceContext, agentId: string, caseId: string) {
   requirePerm(ctx, 'agents.edit')
   const db = await serviceRoleClient(ctx)
+  await requireAgentAccess(ctx, agentId, 'edit')
   const { error } = await (db as any).from('agent_eval_cases').delete().eq('id', caseId).eq('tenant_id', ctx.tenantId).eq('agent_id', agentId)
   if (error) throw dbError(error)
   return { deleted: true }
@@ -621,6 +696,7 @@ export async function deleteEvalCase(ctx: ServiceContext, agentId: string, caseI
 export async function listEvalRuns(ctx: ServiceContext, agentId: string, limit = 20) {
   requirePerm(ctx, 'agents.view')
   const db = await serviceRoleClient(ctx)
+  await requireAgentAccess(ctx, agentId, 'view')
   const { data, error } = await (db as any).from('agent_eval_runs').select('*').eq('tenant_id', ctx.tenantId).eq('agent_id', agentId)
     .order('started_at', { ascending: false }).limit(Math.min(Math.max(limit, 1), 100))
   if (error) throw dbError(error)
@@ -632,6 +708,7 @@ export async function getEvalRun(ctx: ServiceContext, evalRunId: string) {
   const db = await serviceRoleClient(ctx)
   const { data } = await (db as any).from('agent_eval_runs').select('*').eq('id', evalRunId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (!data) throw ServiceError.notFound('Evaluation run not found')
+  await requireAgentAccess(ctx, data.agent_id, 'view')
   return { run: data }
 }
 
@@ -642,7 +719,7 @@ export async function getEvalRun(ctx: ServiceContext, evalRunId: string) {
 export async function startEvalRun(ctx: ServiceContext, agentId: string, input: { case_ids?: string[] } = {}) {
   requirePerm(ctx, 'agents.test')
   const db = await serviceRoleClient(ctx)
-  const agent = await loadAgent(db, ctx.tenantId, agentId)
+  const agent = await loadAgentFor(ctx, db, agentId, 'execute')
   let q = (db as any).from('agent_eval_cases').select('id').eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).eq('is_active', true)
   if (Array.isArray(input.case_ids) && input.case_ids.length) q = q.in('id', input.case_ids)
   const { data: cases } = await q

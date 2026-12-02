@@ -10,6 +10,7 @@
  * is applied the history is simply unavailable (no error).
  */
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { isMissingObject } from './data-table-grouping'
 import { dbError } from './_shared'
 
@@ -58,6 +59,7 @@ export async function listRowChanges(ctx: ServiceContext, tableId: string, rowId
   const db = ctx.supabase as any
   const table = opts.table ?? (await db.from('custom_tables').select('*').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()).data
   if (!table) throw ServiceError.notFound('Data table not found')
+  await requireObjectAccess(ctx, 'data_table', tableId)
   if (!('audit_changes' in table)) return { available: false, audited: false, changes: [] }
   const limit = Math.max(1, Math.min(MAX_ROW_CHANGES, Math.floor(Number(opts.limit ?? 50)) || 50))
   const { data, error } = await db.from('custom_table_row_changes')

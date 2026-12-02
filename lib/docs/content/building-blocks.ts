@@ -164,7 +164,9 @@ Data tables hold the reference data and records your processes need — vendors,
 
 ## Columns
 
-Column types: \`text\`, \`longtext\`, \`number\`, \`date\`, \`boolean\`, \`select\` (with options), \`file\` and \`lookup\` (a reference to a row in another table).
+Column types: \`text\`, \`longtext\` (also holds structured answers, shown as JSON), \`number\`, \`date\` (\`YYYY-MM-DD\`), \`datetime\` (an ISO 8601 instant in UTC, e.g. \`2026-11-29T21:30:00.000Z\`), \`boolean\`, \`select\` (with options), \`multiselect\` (a list of values), \`file\` and \`lookup\` (a reference to a row in another table).
+
+Every write — a workflow's Update data table step, a form rule, the API — stores each cell as its column's type (\`"42"\` → \`42\` in a number column, \`"yes"\` → \`true\`, a date and time → UTC). A value that does not fit is stored as given, never dropped, and reported (the workflow step's \`cell_warnings\`).
 
 \`\`\`bash
 usertasks tables create -f vendors.yaml

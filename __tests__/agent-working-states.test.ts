@@ -103,7 +103,7 @@ describe('working states', () => {
     expect(state().status).toBe('Thinking…')
     // The timing hints keep counting from the last real change of phase.
     expect(activityText(a, a.since + 9_000)?.text).toBe('Still working…')
-    expect(activityText(a, a.since + 26_000)?.text).toBe('This is taking longer than usual…')
+    expect(activityText(a, a.since + 26_000)?.text).toBe('Building…')
     const shown = JSON.stringify([state().status, state().items, activityText(a), activityText(a, a.since + 26_000)])
     expect(shown).not.toMatch(/provider|retry|retrying|attempt|rate limit/i)
     // Nothing was added to the conversation for the retry.
@@ -144,11 +144,11 @@ describe('working states', () => {
     expect((state().items.at(-1) as any).retries).toBeUndefined()
   })
 
-  it('a long wait says "Still working…" then "This is taking longer than usual…"', () => {
+  it('a long wait says "Still working…" then "Building…"', () => {
     const since = 1_000_000
     expect(activityText({ phase: 'thinking', since }, since + 2_000)?.text).toBe('Thinking…')
     expect(activityText({ phase: 'working', since }, since + 8_500)?.text).toBe('Still working…')
-    expect(activityText({ phase: 'thinking', since }, since + 26_000)?.text).toBe('This is taking longer than usual…')
+    expect(activityText({ phase: 'thinking', since }, since + 26_000)?.text).toBe('Building…')
     expect(activityText({ phase: 'tool', label: 'Reading the form', since }, since + 9_000)).toEqual({ text: 'Reading the form…', hint: 'Still working…' })
   })
 

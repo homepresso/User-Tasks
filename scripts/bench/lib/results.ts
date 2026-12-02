@@ -71,7 +71,7 @@ export function saveSuite(label: string, name: string, result: SuiteResult, dura
   return file
 }
 
-const SUITE_ORDER = ['engine', 'probes', 'queue', 'api', 'db', 'size']
+const SUITE_ORDER = ['engine', 'kitchen-sink', 'probes', 'queue', 'api', 'db', 'size']
 
 export function renderMarkdown(file: ResultFile): string {
   const out: string[] = [`# Bench results: ${file.label}`, '', `Updated ${file.updatedAt}.`, '']

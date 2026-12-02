@@ -1,24 +1,41 @@
 $ usertasks config export ./config
-Exported 17 files to ./config.
+job running
+job succeeded — Completed
+Exported 34 files to ./config.
 # Raise the auto-approve limit from 1,000 to 1,500
-$ sed -i '' 's/"value": "1000"/"value": "1500"/' config/decision-tables/invoice-approval-policy-0e7f6402.json
+$ sed -i '' 's/"value": "1000"/"value": "1500"/' config/decision-tables/invoice-approval-policy-a34b2c6c.json
 $ usertasks config diff ./config
 = unchanged email_templates      Invoice approved
 = unchanged email_templates      UserTasks Default
+= unchanged connectors           AWS (production account)
+= unchanged connectors           GitHub (northwind-trading)
+= unchanged data_tables          Vendor invoices
 = unchanged data_tables          Vendors
+= unchanged integrations         Deepgram
+= unchanged integrations         Google Gemini
 = unchanged integrations         Northwind ERP
 = unchanged references           Create payment
 = unchanged references           Get vendor
 = unchanged references           List vendors
+= unchanged objects              Vendors with invoices
 ~ update    decision_tables      Invoice approval policy
       rules[0].conditions[0].value: "1000" → "1500"
 = unchanged roles                Finance approver
 = unchanged workflow_activities  Validate IBAN
 = unchanged reports              Invoice approvals by outcome
+= unchanged forms                Expense claim
+= unchanged workflows            Capital expenditure approval
+= unchanged workflows            Contract review — compare versions
+= unchanged workflows            Customer welcome pack
+= unchanged workflows            ID photo check
 = unchanged workflows            Invoice approval
 = unchanged workflows            Nightly payment sync
+= unchanged workflows            Orders import
+= unchanged workflows            Purchase request
+= unchanged workflows            Support call recording
 = unchanged workflows            Vendor onboarding
 = unchanged log_destinations     Ops webhook
 = unchanged log_destinations     Splunk (SOC)
+= unchanged workspace_theme      Onyx
 
-Plan: 0 to create, 1 to update, 15 unchanged, 0 errors.
+Plan: 0 to create, 1 to update, 30 unchanged, 0 errors.

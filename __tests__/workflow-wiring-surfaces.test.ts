@@ -27,6 +27,7 @@ import { createMemorySupabase } from './fixtures/supabase-memory'
 type Memory = ReturnType<typeof createMemorySupabase>
 const FORM_ID = '44444444-4444-4444-8444-444444444444'
 const TASK_FORM = '77777777-7777-4777-8777-777777777777'
+const TABLE_ID = '88888888-8888-4888-8888-888888888888'
 
 function seed(): Memory {
   return createMemorySupabase({
@@ -36,6 +37,9 @@ function seed(): Memory {
       { id: FORM_ID, tenant_id: 'tenant-a', name: 'Onboarding', version: 2, fields: [{ key: 'full_name', label: 'Full name', type: 'text' }, { key: 'department', label: 'Department', type: 'text' }] },
       { id: TASK_FORM, tenant_id: 'tenant-a', name: 'HR approval', version: 1, fields: [{ key: 'approver_comment', label: 'Comment', type: 'textarea' }] },
     ],
+    // The integrity check resolves assignees to members and table ids to tables (lib/workflow-integrity.ts).
+    user_memberships: [{ id: 'm1', tenant_id: 'tenant-a', user_id: '11111111-1111-4111-8111-111111111111', is_active: true, manager_user_id: null }],
+    custom_tables: [{ id: TABLE_ID, tenant_id: 'tenant-a', name: 'People', columns: [{ key: 'name', name: 'Name', type: 'text' }] }],
   })
 }
 
@@ -105,7 +109,7 @@ describe('MCP', () => {
   })
 
   it('a Data insert with output_var is saved as output_row_id_var (no key warning left)', async () => {
-    const nodes = [NODES[0], { id: 'ins', type: 'update_data_table', label: 'Insert', position: { x: 0, y: 120 }, config: { table_id: 't1', operation: 'insert', column_values: { name: '{{form.full_name}}' }, output_var: 'new_id' } }, { id: 'l', type: 'log', label: 'L', position: { x: 0, y: 240 }, config: { message: '{{new_id}}' } }]
+    const nodes = [NODES[0], { id: 'ins', type: 'update_data_table', label: 'Insert', position: { x: 0, y: 120 }, config: { table_id: TABLE_ID, operation: 'insert', column_values: { name: '{{form.full_name}}' }, output_var: 'new_id' } }, { id: 'l', type: 'log', label: 'L', position: { x: 0, y: 240 }, config: { message: '{{new_id}}' } }]
     const memory = seed()
     const created = payload(await mcp(memory).callTool('workflows_create', { name: 'Ins', trigger_type: 'form_submitted', nodes: JSON.stringify(nodes), edges: JSON.stringify([{ id: 'a', source: 'trigger', target: 'ins' }, { id: 'b', source: 'ins', target: 'l' }]) }))
     expect(created.warnings).toEqual([])

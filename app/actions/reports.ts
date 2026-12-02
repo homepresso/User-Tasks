@@ -3,7 +3,9 @@
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import type { ReportConfig } from '@/lib/report-sources'
-import { requirePermission } from '@/lib/permissions-server'
+import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
+import { assertReportSourcesAllowed, reportSourceAccess, sessionReportContext } from '@/lib/report-object-access'
+import { canAccessObject, filterAccessibleIds, type ObjectCapability } from '@/lib/services/object-access'
 import { writeAudit } from '@/lib/audit-log'
 import { enqueueDeletionJob, kickDeletionProcessor } from '@/lib/deletion-queue'
 import { normalizeReportConfig } from '@/lib/report-config'
@@ -22,9 +24,30 @@ async function getAuthContext() {
   return { supabase, userId: user.id, tenantId }
 }
 
+/** The person's grant context (object grants, lib/services/object-access). */
+async function grantContext(auth: { supabase: any; userId: string; tenantId: string }) {
+  return sessionReportContext({ supabase: auth.supabase, tenantId: auth.tenantId, userId: auth.userId, permissions: await getUserPermissions() })
+}
+
+/** Throws unless the person may use the report for `capability` (a restricted report they can't see reads as not found). */
+async function requireReportGrant(auth: { supabase: any; userId: string; tenantId: string }, id: string, capability: ObjectCapability, failure: string) {
+  const ctx = await grantContext(auth)
+  if (!(await canAccessObject(ctx, 'report', id, 'view'))) throw new Error(failure)
+  if (capability !== 'view' && !(await canAccessObject(ctx, 'report', id, capability))) {
+    throw new Error("This report is restricted, and you don't have a grant to change it. Ask an owner or admin.")
+  }
+}
+
+/** Throws when the config reads a table / integration the person has no grant on. */
+async function requireReadableSources(auth: { supabase: any; userId: string; tenantId: string }, config: unknown) {
+  const ctx = await grantContext(auth)
+  await assertReportSourcesAllowed(auth.supabase, auth.tenantId, config, await reportSourceAccess(ctx))
+}
+
 export async function getReport(id: string) {
   await requirePermission('reports.view')
-  const { supabase, userId } = await getAuthContext()
+  const auth = await getAuthContext()
+  const { supabase, userId } = auth
   // Own or shared reports only (as reports_select RLS and the reports.get read).
   const { data, error } = await (supabase as any)
     .from('reports')
@@ -33,6 +56,7 @@ export async function getReport(id: string) {
     .or(`created_by.eq.${userId},is_shared.eq.true`)
     .single()
   if (error || !data) throw new Error('Report not found')
+  await requireReportGrant(auth, id, 'view', 'Report not found')
   return data as any
 }
 
@@ -58,9 +82,11 @@ export async function createReport(input: {
   is_shared?: boolean
   tags?: string[]
 }) {
-  const { supabase, userId, tenantId } = await getAuthContext()
+  const auth = await getAuthContext()
+  const { supabase, userId, tenantId } = auth
   await requirePermission('reports.create')
   const tags = normalizeTagList(input.tags)
+  await requireReadableSources(auth, normalizeReportConfig(input.config))
 
   // A repeated save (double click, retry) reuses the report this user just created.
   const recent = await findRecentDuplicate<{ id: string }>(supabase, 'reports', { tenant_id: tenantId, created_by: userId, name: input.name })
@@ -100,8 +126,11 @@ export async function updateReport(id: string, input: {
   category?: string
   tags?: string[]
 }) {
-  const { supabase, userId, tenantId } = await getAuthContext()
+  const auth = await getAuthContext()
+  const { supabase, userId, tenantId } = auth
   await requirePermission('reports.edit_own')
+  await requireReportGrant(auth, id, 'edit', 'Failed to update report')
+  if (input.config !== undefined) await requireReadableSources(auth, normalizeReportConfig(input.config))
   const updates: Record<string, any> = { updated_at: new Date().toISOString() }
   if (input.tags !== undefined) updates.tags = normalizeTagList(input.tags)
   if (input.name !== undefined) updates.name = input.name
@@ -131,8 +160,10 @@ export async function updateReport(id: string, input: {
 }
 
 export async function deleteReport(id: string) {
-  const { supabase, userId, tenantId } = await getAuthContext()
+  const auth = await getAuthContext()
+  const { supabase, userId, tenantId } = auth
   await requirePermission('reports.delete')
+  await requireReportGrant(auth, id, 'delete', 'Failed to delete report')
   const { data: report } = await (supabase as any).from('reports').select('name').eq('id', id).eq('created_by', userId).single()
   if (!report) throw new Error('Failed to delete report')
   await enqueueDeletionJob(supabase, {
@@ -158,7 +189,9 @@ export async function bulkDeleteReports(ids: string[]) {
   const { supabase, userId, tenantId } = await getAuthContext()
   await requirePermission('reports.delete')
 
-  const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)))
+  const requested = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)))
+  // Object grants: restricted reports need a Delete grant (the rest are skipped, like other people's).
+  const uniqueIds = await filterAccessibleIds(await grantContext({ supabase, userId, tenantId }), 'report', requested, 'delete')
   if (uniqueIds.length === 0) return { queued: 0 }
 
   const { data: ownedReports, error } = await (supabase as any)
@@ -223,7 +256,9 @@ export async function duplicateReport(id: string) {
 }
 
 export async function toggleFavorite(id: string) {
-  const { supabase, userId } = await getAuthContext()
+  const auth = await getAuthContext()
+  const { supabase, userId } = auth
+  await requireReportGrant(auth, id, 'view', 'Report not found')
   const { data: current } = await (supabase as any)
     .from('reports')
     .select('is_favorite')
@@ -241,7 +276,9 @@ export async function toggleFavorite(id: string) {
 
 export async function toggleShare(id: string) {
   await requirePermission('reports.share')
-  const { supabase, userId } = await getAuthContext()
+  const auth = await getAuthContext()
+  const { supabase, userId } = auth
+  await requireReportGrant(auth, id, 'edit', 'Report not found')
   const { data: current } = await (supabase as any)
     .from('reports')
     .select('is_shared')

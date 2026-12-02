@@ -389,15 +389,18 @@ export function LookupProperties({ state, field, onPatch, rowColumns }: {
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           <Toggle checked={config.multiple === true} onChange={(v) => set({ multiple: v || undefined })}>Allow several</Toggle>
-          <Toggle checked={config.allow_free_text === true} onChange={(v) => set({ allow_free_text: v || undefined })}>Allow free text</Toggle>
           <Toggle checked={config.anonymous_read === true} onChange={(v) => set({ anonymous_read: v || undefined })}>Allow anonymous read</Toggle>
+        </div>
+        <div data-testid="lookup-allow-free-text">
+          <Toggle checked={config.allow_free_text === true} onChange={(v) => set({ allow_free_text: v || undefined })}>Allow free text</Toggle>
+          <Hint>People can type a value that isn&apos;t in the list. It is kept as typed (value and label) when no suggestion is picked{field.key.includes('.') ? '' : ', and carries into a List row added from this input'}.</Hint>
         </div>
         <Hint>
           Anonymous read: on a public form link, visitors who aren&apos;t signed in get suggestions from this lookup (off: nothing).
           {config.anonymous_read === true && <span className="text-danger"> Anyone with the link can search this source&apos;s shown columns / fields (at most 20 results a search).</span>}
         </Hint>
         <Hint>
-          Without free text the value must be one of the suggestions — checked again on the server when the task is completed.
+          Without free text the value must be one of the suggestions — checked again on the server when the form is submitted.
           Downstream: <code className="text-primary-text">{`{{task_data.${field.key}}}`}</code> (the value), <code className="text-primary-text">{`{{task_data.${field.key}_label}}`}</code> (what was shown) and <code className="text-primary-text">{`{{task_data.${lookupItemKey(field.key)}}}`}</code>.
         </Hint>
       </Section>

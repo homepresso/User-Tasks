@@ -30,7 +30,7 @@ interface TableColumn {
   id: string
   key?: string
   name: string
-  type: 'text' | 'number' | 'date' | 'boolean' | 'select' | 'file' | 'longtext'
+  type: 'text' | 'number' | 'date' | 'datetime' | 'boolean' | 'select' | 'multiselect' | 'file' | 'longtext'
   options?: string[]
   required?: boolean
 }

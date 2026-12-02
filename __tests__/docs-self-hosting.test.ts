@@ -63,7 +63,7 @@ describe('self-hosting guide', () => {
     }
 
     const cli = text('self-hosting/cli')
-    for (const needle of ['npm install -g @user-tasks/cli', 'user-tasks-cli-', 'usertasks login --url https://tasks.example.com', '--api-key']) expect(cli, needle).toContain(needle)
+    for (const needle of ['npm install -g @user-tasks/cli', 'user-tasks-cli-', 'usertasks login --url https://yourtenant.usertasks.com', 'usertasks login --url https://tasks.example.com', 'USERTASKS_URL=https://yourtenant.usertasks.com', '--api-key']) expect(cli, needle).toContain(needle)
 
     const windows = text('self-hosting/admin-account')
     for (const needle of ['npm run setup-code', 'Test-Path package.json', 'dir package.json', 'single quotes', 'double quotes', 'npx tsx --env-file=.env.local scripts/bootstrap-tenant.ts', 'docker compose exec app node admin.cjs bootstrap']) {
@@ -71,6 +71,11 @@ describe('self-hosting guide', () => {
     }
     expect(windows).not.toContain('set -a')
     expect(text('self-hosting/cli')).toContain('logs in to http://localhost:3000')
+    // CLI examples lead with a cloud workspace address; the no---url localhost default is still stated.
+    for (const slug of ['cli', 'quickstart/cloud']) {
+      expect(text(slug), slug).toContain('usertasks login --url https://yourtenant.usertasks.com')
+      expect(text(slug), slug).toContain('http://localhost:3000')
+    }
 
     const trouble = text('self-hosting/troubleshooting')
     for (const needle of ['ENOENT', 'Could not read package.json', 'Missing environment variables: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.', 'DB_PROVIDER=postgres', 'AUTH_PROVIDER=builtin', 'CLI 0.1.2']) {
@@ -81,7 +86,7 @@ describe('self-hosting guide', () => {
 
   it('has a beginner quick start led by npm run setup:local, and install / quickstart lead with it too', () => {
     const quick = text('self-hosting/quick-start')
-    for (const needle of ['git-scm.com', 'nodejs.org', 'docker-desktop', 'WSL 2', 'PowerShell', 'git clone <repository-url> usertasks', 'cd usertasks', 'npm run setup:local', 'npm run dev', 'UserTasks setup code: ABCD-EFGH-JKLM', 'http://localhost:3000', 'Create your admin account', 'npx supabase stop', 'npx supabase start', 'npm run setup-code', 'Could not read package.json', '/docs/self-hosting/troubleshooting', '--reset', 'What you\'ll see']) {
+    for (const needle of ['git-scm.com', 'nodejs.org', 'docker-desktop', 'WSL 2', 'PowerShell', 'git clone https://github.com/homepresso/User-Tasks.git usertasks', 'cd usertasks', 'npm run setup:local', 'npm run dev', 'UserTasks setup code: ABCD-EFGH-JKLM', 'http://localhost:3000', 'Create your admin account', 'npx supabase stop', 'npx supabase start', 'npm run setup-code', 'Could not read package.json', '/docs/self-hosting/troubleshooting', '--reset', 'What you\'ll see']) {
       expect(quick, needle).toContain(needle)
     }
     expect(quick).toContain("doesn't install anything")

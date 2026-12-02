@@ -29,6 +29,7 @@ import { createDataTable } from './data-tables'
 import { createWorkflow } from './workflows'
 import { audit, dbError, serviceRoleClient } from './_shared'
 import { getDb, hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
+import { filterAccessibleObjects, requireObjectAccess } from './object-access'
 import { columnKey } from '@/lib/data-table-cells'
 import { isWriteReference } from '@/lib/custom-references/types'
 import { normalizeTaskFields, type TaskFieldDef } from '@/lib/task-field-schema'
@@ -46,7 +47,8 @@ import { isPlainObject } from '@/lib/utils/guards'
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables, references and workflows are free-form JSON rows */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const COLUMN_TYPES = new Set(['text', 'number', 'date', 'boolean', 'select', 'file', 'longtext'])
+/** Column types a proposed table may use (lib/forms/field-column-types.ts maps fields onto them). */
+const COLUMN_TYPES = new Set(['text', 'number', 'date', 'datetime', 'boolean', 'select', 'multiselect', 'file', 'longtext'])
 
 export interface DataEventPermissions {
   /** forms.edit: change the form (add the rule). */
@@ -126,13 +128,29 @@ async function listTables(ctx: ServiceContext): Promise<DataEventTarget[]> {
   if (error) ({ data, error } = await db.from('custom_tables').select('id, name, columns').eq('tenant_id', ctx.tenantId).order('name').limit(500))
   if (error) throw dbError(error)
   const allow = ctx.resourceScopes?.table_ids ?? []
-  return ((data ?? []) as any[]).filter((t) => !allow.length || allow.includes(t.id)).map(tableTarget)
+  // Object grants: only tables the person may write to (Edit) are offered.
+  const rows = await filterAccessibleObjects(ctx, 'data_table', ((data ?? []) as any[]).filter((t) => !allow.length || allow.includes(t.id)), 'edit')
+  return rows.map(tableTarget)
 }
 
 async function listReferences(ctx: ServiceContext): Promise<DataEventTarget[]> {
   const { data, error } = await (getDb(ctx) as any).from('integration_references').select('*, integration:integrations(id, name, type)').eq('tenant_id', ctx.tenantId).order('name').limit(500)
   if (error) throw dbError(error)
-  return ((data ?? []) as any[]).map(referenceTarget)
+  // Object grants: only references whose integration the person may run (Execute) are offered.
+  const rows = await filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[], 'execute', (r: any) => r.integration_id ?? r.integration?.id)
+  return rows.map(referenceTarget)
+}
+
+/** Object grants on every existing destination of a plan: Edit on tables, Execute on the references' integrations. */
+async function requirePlanTargets(ctx: ServiceContext, steps: Array<{ target: { kind: string; id: string; new_table?: boolean } }>): Promise<void> {
+  const refIds = new Set<string>()
+  for (const s of steps) {
+    if (s.target.kind === 'table' && !s.target.new_table && UUID_RE.test(s.target.id)) await requireObjectAccess(ctx, 'data_table', s.target.id, 'edit')
+    if (s.target.kind === 'reference' && UUID_RE.test(s.target.id)) refIds.add(s.target.id)
+  }
+  if (!refIds.size) return
+  const { data } = await (getDb(ctx) as any).from('integration_references').select('id, integration_id').eq('tenant_id', ctx.tenantId).in('id', [...refIds])
+  for (const r of (data ?? []) as any[]) if (r.integration_id) await requireObjectAccess(ctx, 'integration', String(r.integration_id), 'execute')
 }
 
 /** Workflows (drafts and published) whose Form submitted trigger names the form. */
@@ -188,7 +206,7 @@ function cleanNewTables(raw: unknown): ProposedTable[] {
       if (!isPlainObject(c) || typeof c.key !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(c.key) || ['id', 'date_created'].includes(c.key)) return []
       const type = typeof c.type === 'string' && COLUMN_TYPES.has(c.type) ? c.type : 'text'
       const colName = typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 90) : c.key
-      return [{ key: c.key, name: colName, type, ...(type === 'select' && Array.isArray(c.options) ? { options: c.options.map(String).slice(0, 200) } : {}) }]
+      return [{ key: c.key, name: colName, type, ...((type === 'select' || type === 'multiselect') && Array.isArray(c.options) ? { options: c.options.map(String).slice(0, 200) } : {}) }]
     })
     out.push({ source, name, columns })
   }
@@ -231,6 +249,7 @@ export async function planDataEventRule(ctx: ServiceContext, input: { form_id: s
   const plan = { ...normalizeDataEventPlan(input.plan), destination: 'direct' as const }
   if (plan.steps.some((s) => s.target.kind === 'table')) { requirePerm(ctx, 'data.view'); requirePerm(ctx, 'data.manage_rows') }
   if (plan.steps.some((s) => s.target.kind === 'reference')) { requirePerm(ctx, 'integrations.view'); requirePerm(ctx, 'integrations.test') }
+  await requirePlanTargets(ctx, plan.steps)
   const sources = dataEventSources(form.fields, form.name)
   const [tables, references] = await Promise.all([
     plan.steps.some((s) => s.target.kind === 'table') ? listTables(ctx) : Promise.resolve([]),
@@ -304,6 +323,7 @@ export async function createDataEventWorkflow(ctx: ServiceContext, input: DataEv
   if (proposed.length) requirePerm(ctx, 'data.create')
   if (plan.steps.some((s) => s.target.kind === 'table' && !s.target.new_table)) requirePerm(ctx, 'data.view')
   if (plan.steps.some((s) => s.target.kind === 'reference')) requirePerm(ctx, 'integrations.view')
+  await requirePlanTargets(ctx, plan.steps)
   const [tables, references] = await Promise.all([
     plan.steps.some((s) => s.target.kind === 'table' && !s.target.new_table) ? listTables(ctx) : Promise.resolve([]),
     plan.steps.some((s) => s.target.kind === 'reference') ? listReferences(ctx) : Promise.resolve([]),

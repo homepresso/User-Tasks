@@ -23,6 +23,7 @@ import { GITHUB_CONNECTOR_KEY } from '@/lib/github-sync/connection'
 import { providerForConnectorKey } from '@/lib/directory-sync/connection'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 import { applyPage, audit, dbError, maskSecrets, resolveSecretPlaceholders, SECRET_PLACEHOLDER, syncChange, type Page } from './_shared'
 import { normalizeReferenceInput, normalizeReferenceOutput } from './references'
 import { normalizeResponseSchema, schemaFromOutputs } from '@/lib/response-schema'
@@ -123,8 +124,11 @@ function referenceRowsFor(definition: ConnectorDefinition, ctx: ServiceContext, 
   }))
 }
 
-/** Raw (still encrypted) connector row owned by the tenant. */
-async function loadOwned(ctx: ServiceContext, connectorId: string) {
+/**
+ * Raw (still encrypted) connector row owned by the tenant. A connector is
+ * governed by its backing integration's object grants (lib/services/object-access).
+ */
+async function loadOwned(ctx: ServiceContext, connectorId: string, capability: ObjectCapability = 'view') {
   const { data, error } = await ctx.supabase.from('tenant_connectors')
     .select('*, integration:integrations(id, name, type, config, is_active, last_test_status, last_tested_at, last_test_message)')
     .eq('id', connectorId)
@@ -132,6 +136,12 @@ async function loadOwned(ctx: ServiceContext, connectorId: string) {
     .maybeSingle()
   if (error) throw dbError(error)
   if (!data || data.connector_key === GITHUB_CONNECTOR_KEY) throw ServiceError.notFound('Connector not found')
+  try {
+    await requireObjectAccess(ctx, 'integration', data.integration_id ? String(data.integration_id) : null, capability)
+  } catch (e) {
+    if (e instanceof ServiceError && e.code === 'not_found') throw ServiceError.notFound('Connector not found')
+    throw e
+  }
   return data as any
 }
 
@@ -142,8 +152,8 @@ async function loadOwned(ctx: ServiceContext, connectorId: string) {
  * to integrations.* — the database refuses end-user writes to them too
  * (migration 20270202100000).
  */
-async function loadOwnedForWrite(ctx: ServiceContext, connectorId: string) {
-  const connector = await loadOwned(ctx, connectorId)
+async function loadOwnedForWrite(ctx: ServiceContext, connectorId: string, capability: ObjectCapability = 'edit') {
+  const connector = await loadOwned(ctx, connectorId, capability)
   if (providerForConnectorKey(String(connector.connector_key))) {
     throw ServiceError.forbidden('Directory connectors are managed in Settings > SSO & directory, not as integrations')
   }
@@ -177,6 +187,9 @@ export async function listConnectors(ctx: ServiceContext, filters: { enabled?: b
     .order('created_at', { ascending: false })
   if (filters.enabled !== undefined) query = query.eq('is_enabled', filters.enabled)
   if (filters.connectorKey) query = query.eq('connector_key', filters.connectorKey)
+  // Security trimming: connectors of restricted integrations the caller has no grant on.
+  const denied = await deniedObjectIds(ctx, 'integration', 'view')
+  if (denied.size) query = query.not('integration_id', 'in', `(${[...denied].join(',')})`)
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
   return { connectors: (data ?? []).map(presentConnector), total: count ?? (data ?? []).length }
@@ -393,7 +406,7 @@ export async function updateConnector(
   options: { mode?: 'merge' | 'replace' } = {},
 ) {
   requirePerm(ctx, 'integrations.edit')
-  const connector = await loadOwned(ctx, connectorId)
+  const connector = await loadOwned(ctx, connectorId, 'edit')
   const definition = requireDefinition(connector.connector_key)
   const mode = options.mode ?? 'merge'
 
@@ -484,7 +497,7 @@ export async function setConnectorEnabled(ctx: ServiceContext, connectorId: stri
 /** Delete the connector, its generated references and its backing integration. */
 export async function deleteConnector(ctx: ServiceContext, connectorId: string) {
   requirePerm(ctx, 'integrations.delete')
-  const connector = await loadOwnedForWrite(ctx, connectorId)
+  const connector = await loadOwnedForWrite(ctx, connectorId, 'delete')
   if (connector.integration_id) {
     const { error } = await ctx.supabase.from('integration_references')
       .delete().eq('integration_id', connector.integration_id).eq('tenant_id', ctx.tenantId)
@@ -510,7 +523,7 @@ export async function deleteConnector(ctx: ServiceContext, connectorId: string) 
 /** Replace the generated references with the current template set. */
 export async function regenerateConnectorReferences(ctx: ServiceContext, connectorId: string) {
   requirePerm(ctx, 'integrations.manage_references')
-  const connector = await loadOwned(ctx, connectorId)
+  const connector = await loadOwned(ctx, connectorId, 'edit')
   if (!connector.integration_id) throw ServiceError.validation('Connector has no linked integration')
   const definition = requireDefinition(connector.connector_key)
   const count = await replaceReferences(ctx, definition, connector.integration_id, connector.display_name || definition.name)
@@ -541,7 +554,7 @@ export async function testConnector(
 ): Promise<ConnectorTestResult> {
   requirePerm(ctx, 'integrations.test')
   const definition = requireDefinition(input.connector_key)
-  const owned = input.connector_id ? await loadOwned(ctx, input.connector_id) : null
+  const owned = input.connector_id ? await loadOwned(ctx, input.connector_id, 'execute') : null
   if (owned && owned.connector_key !== input.connector_key) throw ServiceError.validation('connector_key does not match the connector')
   // Edit UIs send '__SECRET__' (or ciphertext) for stored secrets — restore
   // them from the saved connector, then decrypt before validating/probing.
@@ -620,7 +633,7 @@ export async function testConnector(
 /** Test a saved connector with its stored values. */
 export async function testSavedConnector(ctx: ServiceContext, connectorId: string) {
   requirePerm(ctx, 'integrations.test')
-  const connector = await loadOwned(ctx, connectorId)
+  const connector = await loadOwned(ctx, connectorId, 'execute')
   return testConnector(ctx, {
     connector_key: connector.connector_key,
     config: connector.config ?? {},
@@ -739,7 +752,7 @@ export async function applyConnectorManifest(ctx: ServiceContext, asset: Connect
     created = true
   } else {
     requirePerm(ctx, 'integrations.edit')
-    const connector = await loadOwned(ctx, existingId)
+    const connector = await loadOwned(ctx, existingId, 'edit')
     if (connector.connector_key !== definition.key) {
       throw ServiceError.validation(`connector_key cannot change (local connector is ${connector.connector_key})`)
     }

@@ -158,7 +158,11 @@ describe('test-workflows/17-kitchen-sink.json (end to end)', () => {
       custom_tables: [{ ...asset('data_tables'), tenant_id: TENANT }],
       decision_tables: [{ ...asset('decision_tables'), tenant_id: TENANT }],
       forms: [{ ...asset('forms'), tenant_id: TENANT, layout: null, buttons: null, header: null, version: 1 }],
-      roles: [{ ...asset('roles'), tenant_id: TENANT, is_system: false }],
+      // The tester is an admin of the workspace: governance steps (Add / Remove role) need the
+      // person running the draft to hold team.change_roles and the role's permissions (lib/services/workflow-governance).
+      roles: [{ ...asset('roles'), tenant_id: TENANT, is_system: false }, { id: 'ks-admin-role', tenant_id: TENANT, name: 'Admin', slug: 'admin', is_system: true, permissions: ['team.change_roles', ...asset('roles').permissions] }],
+      user_roles: [{ id: 'ks-admin-assignment', tenant_id: TENANT, user_id: USER, role_id: 'ks-admin-role' }],
+      user_memberships: [{ tenant_id: TENANT, user_id: USER, is_active: true }],
       users: [{ id: USER, tenant_id: TENANT, display_name: 'Kitchen Sink Tester', email: 'tester@example.com' }],
       custom_workflow_activities: [{ ...action, tenant_id: TENANT, sha256: null }],
     })

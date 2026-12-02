@@ -25,6 +25,7 @@ import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceConte
 import { dbError, serviceRoleClient } from './_shared'
 import { authorizeFileDownload, fileAuthzBatch } from './form-files'
 import { filterVisibleTaskIds, hasTaskOversight } from '@/lib/task-authz'
+import { bypassesGrants, deniedObjectIds, type EnforcedObjectType } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- search rows */
 
@@ -146,6 +147,34 @@ function searchableText(value: unknown): string {
 
 const join = (...parts: Array<string | null | undefined | false>) => parts.filter(Boolean).join(' · ')
 const enc = encodeURIComponent
+
+/**
+ * The object (type, id) a hit stands for under object grants, or null when
+ * grants don't apply to it. Rows count as their table; API references as
+ * their integration.
+ */
+export function grantObjectOfHit(hit: Pick<SearchHit, 'kind' | 'id'>, row: any): { type: EnforcedObjectType; id: string } | null {
+  switch (hit.kind) {
+    case 'table': return { type: 'data_table', id: String(hit.id) }
+    case 'row': return row?.table_id ? { type: 'data_table', id: String(row.table_id) } : null
+    case 'report': return { type: 'report', id: String(hit.id) }
+    case 'agent': return { type: 'agent', id: String(hit.id) }
+    case 'integration': return { type: 'integration', id: String(hit.id) }
+    case 'reference': return row?.integration_id ? { type: 'integration', id: String(row.integration_id) } : null
+    default: return null
+  }
+}
+
+/** Security trimming: drop hits on restricted objects the caller holds no grant on (lib/services/object-access). */
+export async function trimHitsByGrants(ctx: ServiceContext, hits: SearchHit[], rows: Map<string, any>): Promise<SearchHit[]> {
+  if (!hits.length || bypassesGrants(ctx)) return hits
+  const objects = hits.map((hit) => grantObjectOfHit(hit, rows.get(hit.id)))
+  const types = [...new Set(objects.filter(Boolean).map((o) => o!.type))]
+  if (!types.length) return hits
+  const denied = new Map<EnforcedObjectType, Set<string>>()
+  await Promise.all(types.map(async (type) => { denied.set(type, await deniedObjectIds(ctx, type, 'view')) }))
+  return hits.filter((_, i) => !objects[i] || !denied.get(objects[i]!.type)!.has(objects[i]!.id))
+}
 
 /** One section's query: resolves to at most `want` candidate rows. */
 type Loader = (want: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>
@@ -562,6 +591,7 @@ export async function globalSearch(ctx: ServiceContext, rawQuery: string, option
         hits.push(hit)
       }
     }
+    hits = await trimHitsByGrants(ctx, hits, byId)
     if (plan.rank !== false) hits = rankByMatch(hits, q, (hit) => hit.title)
     if (plan.filter) hits = await plan.filter(hits.slice(0, limit + 1), byId)
     const label = SEARCH_SECTIONS.find((s) => s.key === plan.key)!.label
@@ -581,5 +611,8 @@ export async function searchDataTableRows(ctx: ServiceContext, rawQuery: string,
   const q = normalizeQuery(rawQuery)
   const { data, error } = await (getDb(ctx) as any).rpc('search_custom_table_rows', { q, lim: Math.min(Math.max(Math.trunc(limit) || 50, 1), 200) })
   if (error) throw dbError(error)
-  return (data ?? []) as Array<{ id: string; table_id: string; data: Record<string, unknown>; table_name: string }>
+  const found = (data ?? []) as Array<{ id: string; table_id: string; data: Record<string, unknown>; table_name: string }>
+  // Rows of restricted tables the caller holds no grant on are trimmed.
+  const denied = await deniedObjectIds(ctx, 'data_table', 'view')
+  return denied.size ? found.filter((r) => !denied.has(String(r.table_id))) : found
 }

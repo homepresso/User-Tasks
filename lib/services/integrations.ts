@@ -19,6 +19,7 @@ import { validateWindowsAuthConfig } from '@/lib/integrations/windows-auth/confi
 import { processDeletionQueueBatch } from '@/lib/deletion-queue'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 import {
   applyPage, audit, dbError, ilikeTerm, maskSecrets, queueDeletion, resolveSecretPlaceholders, syncChange, type Page,
 } from './_shared'
@@ -132,11 +133,17 @@ export function presentIntegration<T extends Record<string, any>>(row: T): T {
   return 'config' in row ? { ...row, config: maskSecrets(row.config ?? {}) } : row
 }
 
-async function loadOwned(ctx: ServiceContext, integrationId: string, select = '*') {
+/**
+ * The integration in the caller's workspace, usable for `capability` under
+ * its object grants (lib/services/object-access): a restricted integration
+ * is not found for people outside its grants.
+ */
+async function loadOwned(ctx: ServiceContext, integrationId: string, select = '*', capability: ObjectCapability = 'view') {
   const { data, error } = await ctx.supabase.from('integrations')
     .select(select).eq('id', integrationId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Integration not found')
+  await requireObjectAccess(ctx, 'integration', integrationId, capability)
   return data as any
 }
 
@@ -149,6 +156,9 @@ export async function listIntegrations(ctx: ServiceContext, filters: { active?: 
   if (filters.active !== undefined) query = query.eq('is_active', filters.active)
   if (filters.type) query = query.eq('type', filters.type)
   if (filters.search?.trim()) query = query.ilike('name', `%${ilikeTerm(filters.search)}%`)
+  // Security trimming: restricted integrations the caller has no grant on are not listed (nor counted).
+  const denied = await deniedObjectIds(ctx, 'integration', 'view')
+  if (denied.size) query = query.not('id', 'in', `(${[...denied].join(',')})`)
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
   // presentIntegration is a no-op for the selected columns; it guards against config ever being selected here.
@@ -337,7 +347,7 @@ export interface IntegrationUpdateInput {
 
 export async function updateIntegration(ctx: ServiceContext, integrationId: string, input: IntegrationUpdateInput) {
   requirePerm(ctx, 'integrations.edit')
-  const existing = await loadOwned(ctx, integrationId, 'id, name, type, config')
+  const existing = await loadOwned(ctx, integrationId, 'id, name, type, config', 'edit')
 
   const updates: Record<string, any> = {}
   if (input.name !== undefined) updates.name = validateName(input.name)
@@ -381,7 +391,7 @@ export async function updateIntegration(ctx: ServiceContext, integrationId: stri
  */
 export async function deleteIntegration(ctx: ServiceContext, integrationId: string, options: { processInline?: boolean } = {}) {
   requirePerm(ctx, 'integrations.delete')
-  const existing = await loadOwned(ctx, integrationId, 'id, name')
+  const existing = await loadOwned(ctx, integrationId, 'id, name', 'delete')
   await queueDeletion(ctx, 'integration', integrationId, { name: existing.name ?? null })
   await audit(ctx, {
     objectType: 'integration', objectId: integrationId, action: 'delete',
@@ -395,7 +405,7 @@ export async function deleteIntegration(ctx: ServiceContext, integrationId: stri
 /** GET the base URL with the integration's auth; records the outcome on the row. */
 export async function testIntegration(ctx: ServiceContext, integrationId: string) {
   requirePerm(ctx, 'integrations.test')
-  const integration = await loadOwned(ctx, integrationId, 'id, type, config')
+  const integration = await loadOwned(ctx, integrationId, 'id, type, config', 'execute')
   // Credential fields are encrypted at rest — decrypt so auth headers carry plaintext.
   const config = decryptSensitiveFields(integration.config ?? {}) as any
 

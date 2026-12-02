@@ -4,6 +4,7 @@ import type { ActionResult } from '@/lib/action-result'
 import { runAction } from '@/lib/actions/run-action'
 import { fromSession, isServiceError } from '@/lib/services/context'
 import * as views from '@/lib/services/data-table-views'
+import { requireUsableTable } from '@/lib/services/data-table-access'
 
 /**
  * The Data grid's server actions (components/data/data-grid.tsx): its views
@@ -68,6 +69,8 @@ export async function saveChildRelations(tableId: string, relations: unknown[]) 
 export async function addChildRow(parentTableId: string, parentRowId: string, relationId: string) {
   return runAction('addChildRow', 'The child row could not be added.', async () => {
     const ctx = await fromSession()
+    // The parent table must be one the person may see (object grants); upsertRows checks the child table.
+    await requireUsableTable(ctx, parentTableId)
     const { loadChildRows } = await import('@/lib/services/data-table-grouping')
     const { upsertRows } = await import('@/lib/services/data-tables')
     const { ServiceError } = await import('@/lib/services/context')

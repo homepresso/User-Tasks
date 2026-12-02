@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import type { ActionResult } from '@/lib/action-result'
 import { runAction } from '@/lib/actions/run-action'
-import { fromSession, ServiceError } from '@/lib/services/context'
+import { fromSession, requirePerm, ServiceError } from '@/lib/services/context'
 import * as agents from '@/lib/services/agents'
 import { findRecentDuplicate } from '@/lib/recent-duplicate'
 
@@ -41,20 +41,31 @@ export async function deleteAgent(agentId: string) {
   revalidatePath('/agents')
 }
 
-export async function bulkDeleteAgents(agentIds: string[]) {
+/**
+ * Delete several agents. Each is deleted on its own: one the caller may not
+ * delete (an agent restricted by object grants they hold no Delete grant on,
+ * or another refusal) is skipped and reported in `failed` — the rest are
+ * still deleted. Agents not found (another workspace, or restricted from the
+ * caller altogether) count as `missing`, like the list's bulk delete.
+ */
+export async function bulkDeleteAgents(agentIds: string[]): Promise<{ queued: number; missing: number; failed: Array<{ id: string; error: string }> }> {
   const ctx = await fromSession()
+  // No permission at all is one refusal, not one per agent.
+  requirePerm(ctx, 'agents.delete')
   const uniqueIds = Array.from(new Set(agentIds.map((id) => id.trim()).filter(Boolean)))
-  let queued = 0
+  const result = { queued: 0, missing: 0, failed: [] as Array<{ id: string; error: string }> }
   for (const id of uniqueIds) {
     try {
       await agents.deleteAgent(ctx, id)
-      queued++
+      result.queued++
     } catch (error) {
-      if (!(error instanceof ServiceError && error.code === 'not_found')) throw error
+      if (!(error instanceof ServiceError)) throw error
+      if (error.code === 'not_found') result.missing++
+      else result.failed.push({ id, error: error.message })
     }
   }
   revalidatePath('/agents')
-  return { queued }
+  return result
 }
 
 export async function restoreAgentVersion(agentId: string, version: number): Promise<ActionResult<{ version: number }>> {

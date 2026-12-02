@@ -140,6 +140,19 @@ export function IntegrationsPage() {
             <SectionHeading eyebrow="Connectors" title={`${CONNECTOR_COUNT} connectors, ready when you are.`}>
               A connector asks only for that service’s settings and credentials, tests the connection with a service-specific check and creates ready-made references. This list is generated from the product’s connector registry.
             </SectionHeading>
+            <div className="mt-10 grid grid-cols-1 items-center gap-10 lg:grid-cols-[3fr_2fr]">
+              <Shot name="agent-connector-tools" alt="An agent's Tools tab with five GitHub references: list issues and get issue, add labels and create an issue comment marked as writing data, and delete branch marked destructive, approved by a person on every call" sizes="(min-width: 1024px) 650px, 100vw" />
+              <div>
+                <h3 className="font-display text-2xl font-bold tracking-tight">GitHub, AWS, Azure and Google Cloud, with a risk on every action.</h3>
+                <CheckList items={[
+                  "Each action is Read, Write or Destructive",
+                  "Agents always ask a person before a destructive action runs",
+                  "MCP clients must confirm a destructive call",
+                  "Credentials are stored encrypted and never shown again",
+                ]} />
+                <DocLinks links={[{ href: "/docs/integrations/github", label: "GitHub connector" }, { href: "/docs/integrations/aws", label: "AWS connector" }]} />
+              </div>
+            </div>
             <div className="mt-10 space-y-10">
               {groups.map((group) => (
                 <div key={group.id} id={`connectors-${group.id}`} className="scroll-mt-8">

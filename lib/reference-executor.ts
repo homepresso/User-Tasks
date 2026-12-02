@@ -7,6 +7,15 @@
  * position), authenticated by lib/integrations/attach-auth (static or minted
  * tokens) and sent by lib/integrations/http (egress guard on every hop,
  * timeout budget, 429/5xx retries, response size caps).
+ *
+ * Object grants (lib/services/object-access) are NOT checked here: this is
+ * the transport, given a service-role client. Every entry point checks them
+ * before calling — the services (references, custom-references, objects,
+ * app cards / rule actions, form lookups / data tables / rule actions / table
+ * changes), the engine's steps (assertStepMayUse), agent reference tools,
+ * MCP report sources, POST /api/integrations/test-reference and both paths of
+ * POST /api/references/execute (the session's own grant; the processor
+ * path's acting_user_id). A new caller must do the same.
  */
 
 import { resolveTransportFetch } from "@/lib/integrations/transports";
@@ -35,6 +44,13 @@ import { mergeRowData } from "./data-table-row-merge";
 import { referenceInputText } from "./reference-input-utils";
 import { isCustomReference } from "./custom-references/types";
 import { objectReferenceData, runObject } from "./objects/run";
+import {
+  ReadOnlyReferenceError,
+  READ_ONLY_ESIGN_OPERATIONS,
+  READ_ONLY_OBJECT_OPERATIONS,
+  READ_ONLY_SFTP_OPERATIONS,
+  httpMethodReadOnlyProblem,
+} from "./integrations/read-only-reference";
 
 interface ExecuteReferenceOptions {
   supabase: SupabaseClient;
@@ -74,8 +90,9 @@ interface ExecuteReferenceOptions {
    */
   writeMode?: "run" | "dry_run";
   /**
-   * The caller only reads (form lookups, Data table sources, reports): a
-   * write-kind custom reference is refused.
+   * The caller only reads (form lookups, Data table sources, reports, Live
+   * Reference bindings, app cards): anything that could change the external
+   * system is refused, for every executor (lib/integrations/read-only-reference).
    */
   readOnly?: boolean;
   /** Internal (custom reference writes): database transaction options. */
@@ -506,11 +523,29 @@ async function executeLoadedReference(
     previewRequest,
   } = opts;
   let effectiveRef: any = ref;
+  // Read-only callers trust only a connector template's declared risk ('read'
+  // runs as-is; 'write' / 'destructive' never runs); everything else is judged
+  // by the method / operation / statement it sends (lib/integrations/read-only-reference).
+  let templateRisk: "read" | "write" | "destructive" | null = null;
   if (integration?.type && (ref as any).request_config?.connector_template) {
     const { getConnectorDefinition } = await import("@/lib/connectors/registry");
     const { currentConnectorReference } = await import("@/lib/connectors/reference-upgrade");
-    effectiveRef = currentConnectorReference(ref as any, getConnectorDefinition(String(integration.type)));
+    const definition = getConnectorDefinition(String(integration.type));
+    effectiveRef = currentConnectorReference(ref as any, definition);
+    if (opts.readOnly) {
+      const { referenceRisk } = await import("@/lib/connectors/reference-risk");
+      templateRisk = referenceRisk(effectiveRef, definition);
+    }
   }
+  const readOnly = Boolean(opts.readOnly);
+  const refName = (ref as any)?.name ?? null;
+  if (readOnly && (templateRisk === "write" || templateRisk === "destructive")) {
+    throw new ReadOnlyReferenceError(refName, templateRisk === "destructive" ? "is a destructive operation" : "changes data in the connected system");
+  }
+  /** Read-only callers: refuse unless the template is declared 'read' or the check passes. */
+  const assertReadOnly = (problem: string | null) => {
+    if (readOnly && templateRisk !== "read" && problem) throw new ReadOnlyReferenceError(refName, problem);
+  };
   const reqConfig = effectiveRef.request_config as any;
   const inputs = (effectiveRef.inputs as any[]) ?? [];
   const method = (reqConfig?.method ?? "GET").toUpperCase();
@@ -581,6 +616,7 @@ async function executeLoadedReference(
   if (reqConfig?._executor === "object" && reqConfig?.table_id) {
     const tableId = reqConfig.table_id;
     const operation = reqConfig.operation ?? "list";
+    assertReadOnly(READ_ONLY_OBJECT_OPERATIONS.has(String(operation)) ? null : `runs the table operation "${operation}", which changes rows`);
     const limit = Number(inputValues.limit ?? 50) || 50;
     const offset = Number(inputValues.offset ?? 0) || 0;
 
@@ -713,7 +749,9 @@ async function executeLoadedReference(
   if (typeof rawPathTemplate === "string" && rawPathTemplate.startsWith("/_internal/esign/") && integration?.type) {
     const { isEsignConnector } = await import("@/lib/esign/catalog");
     if (isEsignConnector(String(integration.type))) {
-      const { executeEsignReference } = await import("@/lib/esign/executor");
+      const { executeEsignReference, esignOperationFromPath } = await import("@/lib/esign/executor");
+      const esignOperation = esignOperationFromPath(rawPathTemplate);
+      assertReadOnly(esignOperation && READ_ONLY_ESIGN_OPERATIONS.has(esignOperation) ? null : `runs the e-signature operation "${esignOperation ?? rawPathTemplate}", which sends, cancels or creates something`);
       const esign = await executeEsignReference({
         integration: { id: String(integration.id), type: String(integration.type) },
         integrationConfig,
@@ -765,6 +803,8 @@ async function executeLoadedReference(
       resultShape: dbResultShape ?? "smart",
       timeout,
       ...(dbWrite ? { write: dbWrite } : {}),
+      // Statements are always checked read-only, even under a 'read' template (caller-written SQL).
+      ...(readOnly ? { readOnly: true, referenceName: refName } : {}),
     });
     return {
       status: db.status,
@@ -837,6 +877,9 @@ async function executeLoadedReference(
   if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(effectiveMethod)) {
     throw new Error(`Unsupported HTTP method "${effectiveMethod}"`);
   }
+  // SFTP is judged by its operation (below); every other executor here sends
+  // this method (HTTP, S3, Azure Blob, GitHub, Google Cloud, Azure, AWS).
+  if (integrationConfig?.auth_config?._executor !== "sftp") assertReadOnly(httpMethodReadOnlyProblem(effectiveMethod));
   const body = renderBodyTemplate(rawBodyTemplate, values, contentType, inputTypes);
 
   // Custom reference REST dry run: the request as it would be sent (before
@@ -892,7 +935,13 @@ async function executeLoadedReference(
 
   // SFTP executor — file operations over SSH
   if (integrationConfig?.auth_config?._executor === "sftp") {
-    const { executeSftpReference } = await import("@/lib/sftp-executor");
+    const { executeSftpReference, renderSftpBody, sftpOperationOf } = await import("@/lib/sftp-executor");
+    if (readOnly && templateRisk !== "read") {
+      let sftpOperation: string;
+      try { sftpOperation = sftpOperationOf(reqConfig, renderSftpBody(reqConfig?.body_template, resolvedParams ?? {})); }
+      catch { sftpOperation = "unknown"; }
+      assertReadOnly(READ_ONLY_SFTP_OPERATIONS.has(sftpOperation) ? null : `runs the SFTP operation "${sftpOperation}", which changes files`);
+    }
     const sftp = await executeSftpReference(integrationConfig, reqConfig, resolvedParams, {
       timeout,
       tenantId: integrationTenantId,

@@ -82,7 +82,7 @@ describe('WorkingBubble never mentions retries', () => {
   it('a working bubble only says it is working', () => {
     for (const phase of ['working', 'thinking'] as const) {
       const html = renderToStaticMarkup(createElement(WorkingBubble, { activity: { phase, since: Date.now() - 30_000 } }))
-      expect(html).toContain('This is taking longer than usual…')
+      expect(html).toContain('Building…')
       expect(html).not.toMatch(/provider|retry|attempt/i)
     }
   })

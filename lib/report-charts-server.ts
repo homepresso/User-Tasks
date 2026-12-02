@@ -19,6 +19,7 @@ import {
 } from '@/lib/report-charts'
 import { getReportValue, type ReportConfig, type ReportFilter } from '@/lib/report-sources'
 import { limitValue } from '@/lib/limits/state'
+import type { ReportSourceAccess } from '@/lib/report-object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- supabase clients are untyped here */
 
@@ -29,6 +30,8 @@ export interface ReportChartRunOptions {
   scopedTableIds?: string[] | null
   /** The caller's permissions (service-role surfaces); null = RLS only (session client). */
   permissions?: Iterable<string> | null
+  /** The viewer's restricted tables / integrations (object grants, lib/report-object-access). */
+  access?: ReportSourceAccess | null
   /** IANA zone for time buckets; invalid / missing → UTC. */
   timezone?: string | null
   now?: Date
@@ -83,7 +86,7 @@ export async function executeReportCharts(
     }
     try {
       // One row more than the cap tells a truncated read apart from an exact one.
-      const preview = await executeReportPreview(supabase, tenantId, derived, options.scopedTableIds, options.permissions ?? null, { maxRows: cap + 1, actorId: options.actorId ?? null })
+      const preview = await executeReportPreview(supabase, tenantId, derived, options.scopedTableIds, options.permissions ?? null, { maxRows: cap + 1, actorId: options.actorId ?? null, access: options.access ?? null })
       const truncated = preview.data.length > cap
       const rows = truncated ? preview.data.slice(0, cap) : preview.data
       for (const chart of group.charts) {

@@ -434,3 +434,30 @@ describe('Agent get_timeline', () => {
     expect(denied).toMatchObject({ ok: false, result: { error: 'Run not found' } })
   })
 })
+
+describe('object grants: restricted tables are not named in a run timeline', () => {
+  const PAYROLL = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'
+  function seedRestricted() {
+    const fake = seed(true)
+    fake.tables.workflow_runs[0].execution_trace = trace
+    fake.tables.workflows[0].nodes = [nodes[0], { ...nodes[1], config: { table_id: PAYROLL, operation: 'insert', table_name: 'Payroll' } }]
+    fake.tables.custom_tables = [{ id: PAYROLL, tenant_id: 'T', name: 'Payroll' }]
+    fake.tables.object_permissions = [{ tenant_id: 'T', object_type: 'data_table', object_id: PAYROLL, user_id: 'priya', role_id: null, team_id: null, can_view: true, can_edit: false, can_delete: false, can_execute: false }]
+    fake.tables.user_roles = []; fake.tables.user_teams = []
+    return fake
+  }
+  const titles = (tl: any) => tl.events.map((e: any) => String(e.title)).join('\n')
+
+  it('a viewer outside the grants sees "a restricted data table" (not its name, nor the step\'s stored table name)', async () => {
+    memory.db = seedRestricted().client
+    const tl = await getRunTimeline(ctx(['workflows.view_runs'], { actorId: null, supabase: memory.db }), RUN)
+    expect(titles(tl)).toContain('Recorded in a restricted data table')
+    expect(titles(tl)).not.toContain('Payroll')
+  })
+
+  it('an owner / admin sees the name', async () => {
+    memory.db = seedRestricted().client
+    const tl = await getRunTimeline(ctx(['workflows.view_runs', 'team.change_roles'], { actorId: null, supabase: memory.db }), RUN)
+    expect(titles(tl)).toContain('Recorded in Payroll')
+  })
+})

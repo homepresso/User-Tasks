@@ -336,14 +336,14 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
   if (profileTools(settings.agent.tools, profile).designer) {
     const { designerTools, allowedDesignerToolNames } = await import('./tools/designer')
     if (allowedDesignerToolNames(ctx.permissions).length) {
-      const { server } = await serverForPerson()
+      const [{ server, mcpCtx }, { fromMcpContext }] = await Promise.all([serverForPerson(), import('@/lib/services/context')])
       // Sharing a packaged solution to the community gallery: only where this instance accepts submissions.
       const gallery = await import('@/lib/services/gallery-community')
       const galleryShare = gallery.communityGalleryEnabled() ? async (file: { name: string; bytes: Uint8Array }, listing: unknown) => {
         const { data: me } = await (db as any).from('users').select('email').eq('id', ctx.actorId).maybeSingle()
         return gallery.submitCommunityPackage({ id: ctx.actorId!, email: me?.email ?? null, tenantId: ctx.tenantId }, { file, listing })
       } : undefined
-      const designer = designerTools({ server, permissions: ctx.permissions, area: d?.area ?? null, galleryShare })
+      const designer = designerTools({ server, permissions: ctx.permissions, area: d?.area ?? null, galleryShare, svc: fromMcpContext(mcpCtx) })
       tools.push(...designer)
       const canWrite = designer.some((t) => t.mode === 'write')
       groups.push('designer')
@@ -399,7 +399,7 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     : formId && !taskId ? { kind: 'form', formId }
     : openItem?.kind === 'workflow' ? { kind: 'workflow', workflowId: openItem.id }
     : null
-  if (processTarget) tools.push(processTool({ db, tenantId: ctx.tenantId, userId: ctx.actorId, permissions: ctx.permissions }, processTarget))
+  if (processTarget) tools.push(processTool({ db, tenantId: ctx.tenantId, userId: ctx.actorId, permissions: ctx.permissions, ctx }, processTarget))
   // "What's happened on this request?": its timeline (lib/assistants/tools/timeline.ts) — any open task, a run page or a timeline page.
   const timelineRun = runMatch?.[1] ?? String(screen?.path ?? '').match(/^\/timeline\/([0-9a-f-]{36})/i)?.[1] ?? null
   const timelineTarget = task ? { taskId: task.id } : timelineRun ? { runId: timelineRun } : null
@@ -457,6 +457,11 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
   }
 }
 
+/** The usage row's note for a resumable stop: "stopped: step limit (24 steps)" / "stopped: token budget (…)". */
+export function stopReasonNote(reason: 'budget' | 'steps', limits: Partial<TurnLimits> | undefined): string {
+  return reason === 'steps' ? `stopped: step limit${limits?.maxIterations ? ` (${limits.maxIterations} steps)` : ''}` : `stopped: token budget${limits?.maxTokens ? ` (${limits.maxTokens} tokens)` : ''}`
+}
+
 /** Run the prepared turn, record its usage, return the result. */
 export async function runPreparedTurn(ctx: ServiceContext, prepared: PreparedTurn, request: ChatRequest, deps: ChatDeps & { onEvent: (e: AssistantEvent) => void; signal?: AbortSignal; conversationId?: string | null }): Promise<TurnResult> {
   const result = await runAssistantTurn({
@@ -505,7 +510,8 @@ export async function runPreparedTurn(ctx: ServiceContext, prepared: PreparedTur
     llmCalls: result.llmCalls,
     toolCalls: result.toolCalls,
     usageMissing: result.usageMissing,
-    error: result.failure ? `${result.error} [${result.failureDetail ?? result.failure.code}]` : result.error ?? null,
+    // A resumable stop is recorded as such (status stays completed: the work so far is kept).
+    error: result.failure ? `${result.error} [${result.failureDetail ?? result.failure.code}]` : result.error ?? (result.stopReason ? stopReasonNote(result.stopReason, prepared.limits) : null),
   })
   return result
 }

@@ -12,25 +12,39 @@
  * on a TTY). Side effects are cleaned up (the created role, template and log
  * destination are deleted afterwards); the workflow-edit session publishes a
  * real new version of "Invoice approval".
+ *
+ * The local app URL (and any other http://localhost:<port> or 127.0.0.1:<port>
+ * origin) is shown as https://yourtenant.usertasks.com, the address a reader
+ * would use; the mock Splunk endpoint is shown as https://splunk.example.com:8088.
+ *
+ * Render-only mode rebuilds the images from the saved transcripts, with no
+ * running stack (lines starting "$ " are commands, "# " comments, the rest
+ * output), and rewrites the transcripts through the same redaction:
+ *
+ *   SCREENSHOT_TOOLS_DIR=/path/with/playwright-core npx tsx scripts/screenshots/terminal.ts --from-transcripts [session ...]
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- playwright types come from an external tools dir */
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   APP_URL, FAKE_TOKEN, MOCK_URL, OUT, ROOT, SHOTS, TRANSCRIPTS, assertLocal, ensureDir, makeApi, readApiKey, readState, requireTool, sleep,
 } from './common'
 
-assertLocal()
+const FROM_TRANSCRIPTS = process.argv.includes('--from-transcripts')
+if (!FROM_TRANSCRIPTS) assertLocal()
 
-const KEY = readApiKey()
-const state = readState()
+const KEY = FROM_TRANSCRIPTS ? '' : readApiKey()
+const state: Record<string, any> = FROM_TRANSCRIPTS ? {} : readState()
 const api = makeApi(KEY)
 const CRON_SECRET = process.env.CRON_SECRET ?? ''
 const WORK = join(OUT, 'terminal-work')
 const BIN = join(WORK, 'bin')
 const XDG = join(WORK, 'xdg')
 const MAX_BYTES = 250 * 1024
+/** What the screenshots show instead of the local app URL / the mock Splunk endpoint. */
+const PUBLIC_APP_URL = 'https://yourtenant.usertasks.com'
+const PUBLIC_MOCK_URL = 'https://splunk.example.com:8088'
 
 // ─── CLI shim + shell ───
 
@@ -75,6 +89,17 @@ function sh(command: string, input?: string): string {
 type Line = { kind: 'cmd' | 'out' | 'comment'; text: string }
 interface Session { name: string; title: string; lines: Line[] }
 
+const TITLES: Record<string, string> = {
+  'cli-login': 'usertasks — login',
+  'cli-edit-workflow': 'usertasks — edit a workflow as code',
+  'cli-crud': 'usertasks — create, update, delete',
+  'cli-log-destinations': 'usertasks — log export',
+  'cli-migrate-instances': 'usertasks — migrate live instances',
+  'cli-logs-tail': 'usertasks — logs tail',
+  'cli-config-diff': 'usertasks — config as code',
+}
+const session = (name: string, lines: Line[]): Session => ({ name, title: TITLES[name], lines })
+
 class Recorder {
   lines: Line[] = []
   /** Show `display` at the prompt, run `run` (defaults to display). */
@@ -99,7 +124,7 @@ async function sessionLogin(): Promise<Session> {
   r.run(`echo "$USERTASKS_API_KEY" | usertasks login --url ${APP_URL} --api-key -`, `printf '%s\\n' "$UT_DEMO_KEY" | usertasks login --url ${APP_URL} --api-key -`)
   r.run('usertasks whoami')
   r.run('usertasks workflows list')
-  return { name: 'cli-login', title: 'usertasks — login', lines: r.lines }
+  return session('cli-login', r.lines)
 }
 
 async function sessionEditWorkflow(): Promise<Session> {
@@ -113,7 +138,7 @@ async function sessionEditWorkflow(): Promise<Session> {
   r.run(`usertasks workflows versions ${id}`)
   // Restore the 2-day due date (unpublished draft only) so re-runs keep showing a change.
   sh(`jq '(.nodes[] | select(.id == "approve") | .config.due_offset_amount) = 2' wf.json > wf.next && usertasks workflows update ${id} -f wf.next -o json`)
-  return { name: 'cli-edit-workflow', title: 'usertasks — edit a workflow as code', lines: r.lines }
+  return session('cli-edit-workflow', r.lines)
 }
 
 async function sessionCrud(): Promise<Session> {
@@ -139,7 +164,7 @@ async function sessionCrud(): Promise<Session> {
   // Clean up the template (not shown).
   const tplId = (tplOut.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) ?? [])[0]
   if (tplId) await api('DELETE', `/email-templates/${tplId}`).catch(() => null)
-  return { name: 'cli-crud', title: 'usertasks — create, update, delete', lines: r.lines }
+  return session('cli-crud', r.lines)
 }
 
 async function sessionMigrateInstances(): Promise<Session> {
@@ -150,7 +175,7 @@ async function sessionMigrateInstances(): Promise<Session> {
   const v2 = sh(`usertasks workflows versions ${id} -o json | jq -r '.versions[0].id'`).trim()
   r.comment('Plan only: every live instance → the newest version, continuing at the same node')
   r.run(`usertasks workflows migrate-instances ${id} --to $V2 --all --dry-run -o table`, `usertasks workflows migrate-instances ${id} --to ${v2} --all --dry-run -o table`)
-  return { name: 'cli-migrate-instances', title: 'usertasks — migrate live instances', lines: r.lines }
+  return session('cli-migrate-instances', r.lines)
 }
 
 async function sessionLogDestinations(): Promise<Session> {
@@ -179,7 +204,7 @@ async function sessionLogDestinations(): Promise<Session> {
     r.run(`usertasks log-destinations status ${id}`)
     await api('DELETE', `/log-destinations/${id}`).catch(() => null)
   }
-  return { name: 'cli-log-destinations', title: 'usertasks — log export', lines: r.lines }
+  return session('cli-log-destinations', r.lines)
 }
 
 async function sessionLogsTail(): Promise<Session> {
@@ -192,9 +217,9 @@ async function sessionLogsTail(): Promise<Session> {
   await sleep(2500)
   // Start a few invoices in parallel and let the queue processor run them.
   const invoices = [
-    { invoice_number: 'INV-24031', vendor_id: 'V-1005', amount: 380, currency: 'NZD', requester_name: 'Grace Hopper', requester_email: 'grace@northwind.example' },
-    { invoice_number: 'INV-24032', vendor_id: 'V-1002', amount: 6120, currency: 'NZD', requester_name: 'Alan Turing', requester_email: 'alan@northwind.example' },
-    { invoice_number: 'INV-24033', vendor_id: 'V-1001', amount: 95.4, currency: 'NZD', requester_name: 'Margaret Hamilton', requester_email: 'margaret@northwind.example' },
+    { invoice_number: 'INV-24031', vendor_id: 'V-1005', amount: 380, currency: 'USD', requester_name: 'Nina Patel', requester_email: 'nina@northwind.example' },
+    { invoice_number: 'INV-24032', vendor_id: 'V-1002', amount: 6120, currency: 'USD', requester_name: 'Owen Fischer', requester_email: 'owen@northwind.example' },
+    { invoice_number: 'INV-24033', vendor_id: 'V-1001', amount: 95.4, currency: 'USD', requester_name: 'Theo Grant', requester_email: 'theo@northwind.example' },
   ]
   await Promise.all(invoices.map((variables) => api('POST', '/workflows/start', { workflow_id: state.workflow_id, variables, async: true })))
   if (CRON_SECRET) { await cron('/api/workflows/process'); await sleep(1500); await cron('/api/workflows/process') }
@@ -208,7 +233,7 @@ async function sessionLogsTail(): Promise<Session> {
   const lines = buf.replace(/\s+$/, '').split('\n').slice(0, 18)
   r.out(lines.join('\n'))
   r.out('^C')
-  return { name: 'cli-logs-tail', title: 'usertasks — logs tail', lines: r.lines }
+  return session('cli-logs-tail', r.lines)
 }
 
 async function sessionConfigDiff(): Promise<Session> {
@@ -218,19 +243,36 @@ async function sessionConfigDiff(): Promise<Session> {
   r.comment('Raise the auto-approve limit from 1,000 to 1,500')
   r.run(`sed -i '' 's/"value": "1000"/"value": "1500"/' config/decision-tables/${file}`, `sed -i.bak 's/"value": "1000"/"value": "1500"/' config/decision-tables/${file} && rm -f config/decision-tables/${file}.bak`)
   r.run('usertasks config diff ./config')
-  return { name: 'cli-config-diff', title: 'usertasks — config as code', lines: r.lines }
+  return session('cli-config-diff', r.lines)
 }
 
 // ─── Redaction ───
 
+const LOCAL_ORIGIN = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?![\w.-])/g
+
 function redact(text: string): string {
-  return text
-    .split(KEY).join('ut_••••••••')
+  return (KEY ? text.split(KEY).join('ut_••••••••') : text)
     .replace(/\but_[0-9a-f]{16,}\b/g, 'ut_••••••••')
     .replace(/\bwhsec_[A-Za-z0-9]+/g, 'whsec_••••••••')
     .replace(/(bearer|token|secret|password|api[_-]?key)("?\s*[:=]\s*"?)(?!__SECRET__|00000000-|ut_••)[A-Za-z0-9._\-]{16,}/gi, `$1$2${FAKE_TOKEN}`)
     .split(WORK).join('~/northwind')
     .split(XDG).join('~/.config')
+    .split(MOCK_URL).join(PUBLIC_MOCK_URL)
+    .split(APP_URL).join(PUBLIC_APP_URL)
+    .replace(LOCAL_ORIGIN, PUBLIC_APP_URL)
+}
+
+/** A saved transcript back into a session: "$ " commands, "# " comments, runs of other lines as one output block. */
+function fromTranscript(name: string): Session {
+  const lines: Line[] = []
+  const text = readFileSync(join(TRANSCRIPTS, `${name}.txt`), 'utf8').replace(/\n$/, '')
+  for (const raw of text.split('\n')) {
+    if (raw.startsWith('$ ')) lines.push({ kind: 'cmd', text: raw.slice(2) })
+    else if (raw.startsWith('# ')) lines.push({ kind: 'comment', text: raw })
+    else if (lines.at(-1)?.kind === 'out') lines.at(-1)!.text += `\n${raw}`
+    else lines.push({ kind: 'out', text: raw })
+  }
+  return session(name, lines)
 }
 
 // ─── Rendering ───
@@ -338,8 +380,27 @@ const SESSIONS: Record<string, () => Promise<Session>> = {
   'cli-config-diff': sessionConfigDiff,
 }
 
+async function renderFromTranscripts(only: string[]) {
+  ensureDir(WORK)
+  ensureDir(SHOTS)
+  const { chromium } = requireTool('playwright-core')
+  const sharp = requireTool('sharp')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  try {
+    for (const name of Object.keys(SESSIONS)) {
+      if (only.length && !only.includes(name)) continue
+      const saved = fromTranscript(name)
+      writeFileSync(join(TRANSCRIPTS, `${name}.txt`), transcript(saved))
+      await screenshot(browser, sharp, saved)
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function main() {
-  const only = process.argv.slice(2)
+  const only = process.argv.slice(2).filter((arg) => arg !== '--from-transcripts')
+  if (FROM_TRANSCRIPTS) return renderFromTranscripts(only)
   setupWork()
   ensureDir(SHOTS)
   ensureDir(TRANSCRIPTS)
@@ -351,11 +412,11 @@ async function main() {
   try {
     for (const [name, run] of Object.entries(SESSIONS)) {
       if (only.length && !only.includes(name)) continue
-      const session = await run()
-      const text = transcript(session)
+      const recorded = await run()
+      const text = transcript(recorded)
       if (text.includes(KEY)) throw new Error(`${name}: API key leaked into the transcript`)
       writeFileSync(join(TRANSCRIPTS, `${name}.txt`), text)
-      await screenshot(browser, sharp, session)
+      await screenshot(browser, sharp, recorded)
     }
   } finally {
     await browser.close()

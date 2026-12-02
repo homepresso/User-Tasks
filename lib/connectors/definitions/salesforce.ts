@@ -23,6 +23,7 @@ const QUERY_OUT = [
 const referenceTemplates: ReferenceTemplate[] = [
   {
     key: 'soql_query',
+    risk: 'read',
     name: 'SOQL Query',
     description: 'Execute a SOQL query. When done is false, pass nextRecordsUrl to "SOQL Query: Next Page".',
     method: 'GET',
@@ -35,6 +36,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'query_more',
+    risk: 'read',
     name: 'SOQL Query: Next Page',
     description: 'Fetch the next batch of a SOQL query using the nextRecordsUrl from the previous page',
     method: 'GET',
@@ -47,6 +49,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'list_records',
+    risk: 'read',
     name: 'List Records',
     description: 'List records from a Salesforce object with field selection and filtering',
     method: 'GET',
@@ -63,6 +66,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'get_record',
+    risk: 'read',
     name: 'Get Record',
     description: 'Retrieve a single Salesforce record by ID',
     method: 'GET',
@@ -80,6 +84,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'create_record',
+    risk: 'write',
     name: 'Create Record',
     description: 'Create a new Salesforce record',
     method: 'POST',
@@ -99,6 +104,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'update_record',
+    risk: 'write',
     name: 'Update Record',
     description: 'Update an existing Salesforce record (returns 204 No Content on success)',
     method: 'PATCH',
@@ -117,6 +123,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'upsert_record',
+    risk: 'write',
     name: 'Upsert Record (External ID)',
     description: 'Create or update a record matched on an external ID field — safe to retry (idempotent)',
     method: 'PATCH',
@@ -138,6 +145,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'delete_record',
+    risk: 'destructive',
     name: 'Delete Record',
     description: 'Delete a Salesforce record by ID',
     method: 'DELETE',
@@ -153,6 +161,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_query',
+    risk: 'write',
     name: 'Bulk API Query (Create Job)',
     description: 'Submit a Bulk API 2.0 query job for large datasets; poll "Bulk API Query Status", then "Bulk API Query Results"',
     method: 'POST',
@@ -172,6 +181,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_query_status',
+    risk: 'read',
     name: 'Bulk API Query Status',
     description: 'Check the status of a Bulk API 2.0 query job',
     method: 'GET',
@@ -188,6 +198,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_query_results',
+    risk: 'read',
     name: 'Bulk API Query Results',
     description: 'Download CSV results of a completed query job. For more pages, pass the Sforce-Locator response header as locator.',
     method: 'GET',
@@ -205,6 +216,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_ingest',
+    risk: 'destructive',
     name: 'Bulk API Ingest (Create Job)',
     description: 'Create a Bulk API 2.0 ingest job for mass insert/update/upsert/delete',
     method: 'POST',
@@ -226,6 +238,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_upload_data',
+    risk: 'write',
     name: 'Bulk API Upload Data',
     description: 'Upload CSV data to a Bulk API 2.0 ingest job',
     method: 'PUT',
@@ -243,6 +256,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_close_job',
+    risk: 'write',
     name: 'Bulk API Close Job',
     description: 'Close a Bulk API ingest job to begin processing (set state to UploadComplete)',
     method: 'PATCH',
@@ -260,6 +274,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_job_status',
+    risk: 'read',
     name: 'Bulk API Ingest Job Status',
     description: 'Check the status of a Bulk API 2.0 ingest job (use "Bulk API Query Status" for query jobs)',
     method: 'GET',
@@ -278,6 +293,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'bulk_get_results',
+    risk: 'read',
     name: 'Bulk API Ingest Results',
     description: 'Download successful, failed or unprocessed records (CSV) from a completed ingest job',
     method: 'GET',

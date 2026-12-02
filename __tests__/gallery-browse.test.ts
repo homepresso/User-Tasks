@@ -253,11 +253,11 @@ describe('gallery pages', () => {
     expect(actionHtml).toMatch(new RegExp(`href="${action.file.file}" download="${action.file.file_name}" data-testid="download-action"`))
   })
 
-  it('shows View source on GitHub only when the repository is public', () => {
+  it('links View source on GitHub to the public repository, or the configured one', () => {
     const before = process.env.NEXT_PUBLIC_REPOSITORY_URL
     try {
       delete process.env.NEXT_PUBLIC_REPOSITORY_URL
-      expect(renderToStaticMarkup(createElement(GalleryPackagePage, { pkg }))).not.toContain('View source on GitHub')
+      expect(renderToStaticMarkup(createElement(GalleryPackagePage, { pkg }))).toContain(`https://github.com/homepresso/User-Tasks/tree/main/gallery/packages/${pkg.slug}`)
       process.env.NEXT_PUBLIC_REPOSITORY_URL = 'https://github.com/example/usertasks'
       expect(renderToStaticMarkup(createElement(GalleryPackagePage, { pkg }))).toContain(`https://github.com/example/usertasks/tree/main/gallery/packages/${pkg.slug}`)
     } finally {

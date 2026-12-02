@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import Link from "next/link"
 import dynamic from "next/dynamic"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowRightLeft, Bell, Bot, Check, ChevronRight, CircleStop, Clock, Cog, Copy, Database, Eye, FileText, Flag, GitBranch,
   History, Hourglass, ListChecks, Mail, MessageSquare, Paperclip, Pause, Play, Plug, Printer, Save, Share2, Table2, Timer,
@@ -18,7 +18,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip } from "@/components/ui/tooltip"
 import { formatAbsolute, formatDay, formatRelative, formatTime, toDate } from "@/lib/format/date"
-import { processViewPollMs } from "@/lib/automations/process-view-poll"
+import { processViewPollMs, unchangedPolls } from "@/lib/automations/process-view-poll"
 import {
   filterTimeline, formatGap, timelineAsText, TIMELINE_FILTERS,
   type RunTimeline as RunTimelineData, type TimelineCategory, type TimelineEvent, type TimelineField, type TimelineIcon, type TimelineTarget,
@@ -40,20 +40,24 @@ export function timelineQueryKey(target: TimelineTarget) {
 
 /** Read the timeline; polls while the run moves (processViewPollMs). */
 export function useTimeline(target: TimelineTarget, enabled = true) {
+  const queryClient = useQueryClient()
+  const key = timelineQueryKey(target)
   return useQuery({
-    queryKey: timelineQueryKey(target),
+    queryKey: key,
     enabled,
     queryFn: async () => {
       const result = await serverRead("automations.timeline", target.runId ? { runId: target.runId } : { taskId: target.taskId })
       if (result.error) throw new Error(result.error.status === 404 ? "This timeline isn’t available to you." : result.error.message)
-      return result.data as RunTimelineData
+      const data = result.data as RunTimelineData
+      // Polls that bring nothing new back the interval off (processViewPollMs).
+      return { ...data, _unchanged: unchangedPolls(queryClient.getQueryData(key), data) } as RunTimelineData & { _unchanged: number }
     },
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
-      const data = query.state.data as RunTimelineData | undefined
+      const data = query.state.data as (RunTimelineData & { _unchanged?: number }) | undefined
       if (!data?.live) return false
-      return data.kind === "run" ? processViewPollMs(data.header.status) : 30_000
+      return data.kind === "run" ? processViewPollMs(data.header.status, data._unchanged ?? 0) : 30_000
     },
     meta: { persist: false },
   })

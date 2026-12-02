@@ -41,6 +41,7 @@ import {
   type TimelineIcon, type TimelineLink, type TimelinePerson, type TimelineTarget, type TimelineTone,
 } from '@/lib/run-timeline'
 import { hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { deniedObjectIds } from './object-access'
 import { dbError, serviceRoleClient } from './_shared'
 import { resolveRunScope, runInScope } from './run-visibility'
 import { describeRepeatingValue } from '@/lib/forms/repeating-section'
@@ -909,13 +910,20 @@ async function loadTeams(db: any, tenantId: string, ids: Iterable<string>): Prom
 async function loadRunTimeline(ctx: ServiceContext, db: any, run: any, tier: 'full' | 'progress', focusTaskId: string | null): Promise<RunTimeline> {
   const tenantId = ctx.tenantId
   const [{ data: workflow }, versionResult, submissionResult, taskRowsResult] = await Promise.all([
-    db.from('workflows').select('id, name, nodes').eq('id', run.workflow_id).eq('tenant_id', tenantId).maybeSingle(),
+    // The draft's steps only when the run has no version (a 300-step draft
+    // was read on every poll of a live run and then ignored).
+    db.from('workflows').select(run.version_id ? 'id, name' : 'id, name, nodes').eq('id', run.workflow_id).eq('tenant_id', tenantId).maybeSingle(),
     run.version_id ? db.from('workflow_versions').select('version_number, nodes').eq('id', run.version_id).eq('tenant_id', tenantId).maybeSingle() : Promise.resolve({ data: null }),
     run.form_submission_id ? db.from('form_submissions').select('id, form_id, form_name, created_at, submitted_by').eq('id', run.form_submission_id).eq('tenant_id', tenantId).maybeSingle() : Promise.resolve({ data: null }),
     db.from('tasks').select(TASK_COLUMNS).eq('tenant_id', tenantId).eq('workflow_run_id', run.id).is('deleted_at', null).order('created_at', { ascending: true }).limit(200),
   ])
   if (taskRowsResult.error) throw dbError(taskRowsResult.error)
-  const nodes: any[] = Array.isArray(versionResult.data?.nodes) && versionResult.data.nodes.length ? versionResult.data.nodes : Array.isArray(workflow?.nodes) ? workflow.nodes : []
+  let nodes: any[] = Array.isArray(versionResult.data?.nodes) && versionResult.data.nodes.length ? versionResult.data.nodes : Array.isArray(workflow?.nodes) ? workflow.nodes : []
+  if (!nodes.length && run.version_id) {
+    // The version is gone or empty: the draft, as before.
+    const { data: draft } = await db.from('workflows').select('nodes').eq('id', run.workflow_id).eq('tenant_id', tenantId).maybeSingle()
+    nodes = Array.isArray(draft?.nodes) ? draft.nodes : []
+  }
   const taskRows = (taskRowsResult.data ?? []) as TimelineTaskRow[]
   const taskIds = taskRows.map((t) => t.id)
 
@@ -951,8 +959,10 @@ async function loadRunTimeline(ctx: ServiceContext, db: any, run: any, tier: 'fu
     configIds('decision_table_id').length ? db.from('decision_tables').select('id, name').eq('tenant_id', tenantId).in('id', configIds('decision_table_id')) : Promise.resolve({ data: [] }),
     configIds('workflow_id').length ? db.from('workflows').select('id, name').eq('tenant_id', tenantId).in('id', configIds('workflow_id')) : Promise.resolve({ data: [] }),
   ])
+  // Object grants: a restricted table the viewer may not see is not named.
+  const hiddenTables = tableIds.length ? await deniedObjectIds(ctx, 'data_table', 'view') : new Set<string>()
   const names: TimelineNames = {
-    tables: new Map(((tables.data ?? []) as any[]).map((t) => [String(t.id), String(t.name)])),
+    tables: new Map(((tables.data ?? []) as any[]).map((t) => [String(t.id), hiddenTables.has(String(t.id)) ? 'a restricted data table' : String(t.name)])),
     decisionTables: new Map(((dts.data ?? []) as any[]).map((t) => [String(t.id), String(t.name)])),
     workflows: new Map(((wfs.data ?? []) as any[]).map((t) => [String(t.id), String(t.name)])),
   }

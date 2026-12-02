@@ -21,6 +21,10 @@ import {
 } from '@/lib/odata'
 import { executeReportPreview } from '@/lib/mcp/tools/reports'
 import { listTenantReportSources } from '@/lib/report-source-registry'
+import { filterReportsForContext, reportSourceAccess, type ReportSourceAccess } from '@/lib/report-object-access'
+import { fromApiAuth } from '@/lib/services/context'
+import { deniedObjectIds, type ObjectCapability } from '@/lib/services/object-access'
+import { scopeReportRead } from '@/lib/reports-access'
 import { hasSystemIdColumn, needsRowNumber, reserveRowNumbers } from '@/lib/data-table-row-numbers'
 import { limitValue } from '@/lib/limits/state'
 
@@ -65,14 +69,18 @@ function getExtraEntitySets() {
   ]
 }
 
-async function fetchSavedReports(supabase: any, tenantId: string) {
-  const { data, error } = await (supabase as any)
+// Report collections: a user key reads its person's own and shared reports
+// (as REST); object grants leave out restricted reports and reports over
+// restricted tables / integrations (lib/report-object-access).
+async function fetchSavedReports(supabase: any, tenantId: string, auth: ApiKeySuccessResult) {
+  const { data, error } = await scopeReportRead((supabase as any)
     .from('reports')
     .select('id, name, description, category, is_shared, is_favorite, config, created_at, updated_at, created_by')
-    .eq('tenant_id', tenantId)
+    .eq('tenant_id', tenantId), auth.actingUserId)
     .order('updated_at', { ascending: false })
   if (error) throw error
-  return (data ?? []).map((report: any) => ({
+  const visible = await filterReportsForContext(fromApiAuth(auth), (data ?? []) as any[])
+  return visible.map((report: any) => ({
     ReportId: String(report.id),
     Name: report.name ?? '',
     Description: report.description ?? null,
@@ -90,8 +98,8 @@ async function fetchSavedReports(supabase: any, tenantId: string) {
   }))
 }
 
-async function fetchReportSources(supabase: any, tenantId: string) {
-  const sources = await listTenantReportSources(supabase, tenantId)
+async function fetchReportSources(supabase: any, tenantId: string, auth: ApiKeySuccessResult) {
+  const sources = await listTenantReportSources(supabase, tenantId, { access: await reportSourceAccess(fromApiAuth(auth)) })
 
   return sources.map((source: any) => ({
     SourceKey: String(source.key),
@@ -115,9 +123,9 @@ async function fetchReportSources(supabase: any, tenantId: string) {
   }))
 }
 
-async function getExtraCollectionRows(supabase: any, tenantId: string, collectionName: string) {
-  if (collectionName === REPORTS_COLLECTION_NAME) return fetchSavedReports(supabase, tenantId)
-  if (collectionName === REPORT_SOURCES_COLLECTION_NAME) return fetchReportSources(supabase, tenantId)
+async function getExtraCollectionRows(supabase: any, tenantId: string, collectionName: string, auth: ApiKeySuccessResult): Promise<Record<string, any>[] | null> {
+  if (collectionName === REPORTS_COLLECTION_NAME) return fetchSavedReports(supabase, tenantId, auth)
+  if (collectionName === REPORT_SOURCES_COLLECTION_NAME) return fetchReportSources(supabase, tenantId, auth)
   return null
 }
 
@@ -128,27 +136,31 @@ function extractReportIdFilter(filter: string | null) {
 }
 
 async function fetchSavedReportResults(supabase: any, tenantId: string, params: {
+  auth: ApiKeySuccessResult
   permissions?: string[] | null
   reportId?: string | null
   maxReports?: number
   maxRowsPerReport?: number
 }) {
-  let query = (supabase as any)
+  let query = scopeReportRead((supabase as any)
     .from('reports')
     .select('id, name, category, config, updated_at')
-    .eq('tenant_id', tenantId)
+    .eq('tenant_id', tenantId), params.auth.actingUserId)
     .order('updated_at', { ascending: false })
     .limit(Math.min(Math.max(params.maxReports ?? 20, 1), 50))
 
   if (params.reportId) query = query.eq('id', params.reportId)
 
-  const { data: reports, error } = await query
+  const { data: found, error } = await query
   if (error) throw error
+  const grantCtx = fromApiAuth(params.auth)
+  const reports = await filterReportsForContext(grantCtx, (found ?? []) as any[])
+  const access: ReportSourceAccess = await reportSourceAccess(grantCtx)
 
   const rows: Record<string, any>[] = []
   for (const report of reports ?? []) {
     try {
-      const preview = await executeReportPreview(supabase, tenantId, report.config ?? {}, undefined, params.permissions ?? null)
+      const preview = await executeReportPreview(supabase, tenantId, report.config ?? {}, params.auth.scopes?.table_ids, params.permissions ?? null, { access })
       const reportRows = Array.isArray(preview.data) ? preview.data : []
       const maxRowsPerReport = Math.min(Math.max(params.maxRowsPerReport ?? 500, 1), 2000)
       reportRows.slice(0, maxRowsPerReport).forEach((row, index) => {
@@ -234,14 +246,31 @@ function odataJson(body: any, init?: ResponseInit) {
   })
 }
 
-async function getTableByCollectionName(supabase: any, tenantId: string, collectionName: string) {
+/**
+ * Object grants on data tables (lib/services/object-access): a restricted
+ * table outside the key's grants (its person's, or a tenant key's explicit
+ * allowlist) is left out of the service document and $metadata and is "not
+ * found" here; writing rows needs an Edit grant (403).
+ */
+async function deniedTables(auth: ApiKeySuccessResult, capability: ObjectCapability = 'view'): Promise<Set<string>> {
+  return deniedObjectIds(fromApiAuth(auth), 'data_table', capability)
+}
+
+async function getTableByCollectionName(supabase: any, tenantId: string, collectionName: string, auth?: ApiKeySuccessResult) {
   const { data: tables, error } = await supabase
     .from('custom_tables')
     .select('id, name, slug, columns, tenant_id')
     .eq('tenant_id', tenantId)
     .order('name')
   if (error) throw error
-  return (tables ?? []).find((table: any) => getODataCollectionName(table) === collectionName) ?? null
+  const denied = auth ? await deniedTables(auth) : new Set<string>()
+  return (tables ?? []).find((table: any) => getODataCollectionName(table) === collectionName && !denied.has(String(table.id))) ?? null
+}
+
+/** 403 unless the key may write rows of this (visible) table. */
+async function forbidRowWrite(auth: ApiKeySuccessResult, tableId: string) {
+  if ((await deniedTables(auth, 'edit')).has(String(tableId))) return err("Forbidden: this data table is restricted, and this key's person has no Edit grant on it", 403)
+  return null
 }
 
 async function fetchRowsForTable(
@@ -302,7 +331,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (hasTableScope(auth)) query = query.in('id', auth.scopes.table_ids)
     const { data: tables, error } = canViewData(auth) ? await query : { data: [], error: null }
     if (error) return err(error.message, 500)
-    return odataJson(buildServiceDocument({ baseUrl, tables: tables ?? [], extras: getExtraEntitySets() }))
+    const hidden = await deniedTables(auth)
+    return odataJson(buildServiceDocument({ baseUrl, tables: (tables ?? []).filter((t: any) => !hidden.has(String(t.id))), extras: getExtraEntitySets() }))
   }
 
   if (parsed.kind === 'metadata') {
@@ -314,10 +344,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (hasTableScope(auth)) query = query.in('id', auth.scopes.table_ids)
     const { data: tables, error } = canViewData(auth) ? await query : { data: [], error: null }
     if (error) return err(error.message, 500)
+    const hiddenTables = await deniedTables(auth)
     const xml = buildMetadataXml({
       namespace: ODATA_NAMESPACE,
       baseUrl,
-      tables: tables ?? [],
+      tables: (tables ?? []).filter((t: any) => !hiddenTables.has(String(t.id))),
       extras: [
         {
           entitySetName: REPORTS_COLLECTION_NAME,
@@ -395,9 +426,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const forbiddenRead = requireApiPermission(auth, REPORT_COLLECTION_NAMES.has(parsed.collectionName) ? 'reports.view' : 'data.view')
   if (forbiddenRead) return forbiddenRead
 
-  let extraRows = await getExtraCollectionRows(supabase, tenantId, parsed.collectionName)
+  let extraRows = await getExtraCollectionRows(supabase, tenantId, parsed.collectionName, auth)
   if (!extraRows && parsed.collectionName === REPORT_RESULTS_COLLECTION_NAME) {
     extraRows = await fetchSavedReportResults(supabase, tenantId, {
+      auth,
       permissions: auth.permissions,
       reportId: extractReportIdFilter(filter),
       maxReports: 20,
@@ -434,7 +466,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     })
   }
 
-  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName)
+  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName, auth)
   if (!table) return err('Table not found', 404)
   if (!canAccessTable(auth, table.id)) return err('This API key is not allowed to access that table', 403)
 
@@ -487,9 +519,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const forbidden = requireApiPermission(auth, 'data.manage_rows')
   if (forbidden) return forbidden
 
-  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName)
+  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName, auth)
   if (!table) return err('Table not found', 404)
   if (!canAccessTable(auth, table.id)) return err('This API key is not allowed to access that table', 403)
+  const writeDenied = await forbidRowWrite(auth, table.id)
+  if (writeDenied) return writeDenied
 
   const body = await request.json().catch(() => ({}))
   const payload = buildCreateOrUpdatePayload({
@@ -554,9 +588,11 @@ async function updateEntity(request: NextRequest, context: RouteContext, replace
   const forbidden = requireApiPermission(auth, 'data.manage_rows')
   if (forbidden) return forbidden
 
-  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName)
+  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName, auth)
   if (!table) return err('Table not found', 404)
   if (!canAccessTable(auth, table.id)) return err('This API key is not allowed to access that table', 403)
+  const writeDenied = await forbidRowWrite(auth, table.id)
+  if (writeDenied) return writeDenied
 
   // A key that is not a row id finds no row (as the lookup this replaced did).
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(parsed.entityId))) return err('Row not found', 404)
@@ -620,9 +656,11 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
   const forbidden = requireApiPermission(auth, 'data.manage_rows')
   if (forbidden) return forbidden
 
-  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName)
+  const table = await getTableByCollectionName(supabase, tenantId, parsed.collectionName, auth)
   if (!table) return err('Table not found', 404)
   if (!canAccessTable(auth, table.id)) return err('This API key is not allowed to access that table', 403)
+  const writeDenied = await forbidRowWrite(auth, table.id)
+  if (writeDenied) return writeDenied
 
   const { data: existingRow, error: fetchError } = await (supabase as any)
     .from('custom_table_rows')

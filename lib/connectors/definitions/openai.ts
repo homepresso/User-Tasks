@@ -60,6 +60,7 @@ export const openaiConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'chat_completion',
+      risk: 'read',
       name: 'Chat Completion',
       description: 'Generate a chat completion response',
       method: 'POST',
@@ -82,6 +83,7 @@ export const openaiConnector: ConnectorDefinition = {
     },
     {
       key: 'create_embedding',
+      risk: 'read',
       name: 'Create Embedding',
       description: 'Generate vector embeddings for text',
       method: 'POST',

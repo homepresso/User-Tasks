@@ -23,6 +23,11 @@
  * end users hold no INSERT / UPDATE / DELETE on api_keys (migration
  * 20270202100000), because a row-level policy cannot express the ceiling.
  * Reads keep the caller's client (RLS).
+ *
+ * Object grants on a key (object_permissions, type api_key) are enforced
+ * (lib/services/object-access): a key with grants is listed, revoked and
+ * deleted only by the people granted (View / Delete), plus owners and admins
+ * (Manage roles). Keys without grants are unchanged.
  */
 
 import bcrypt from 'bcryptjs'
@@ -33,6 +38,7 @@ import { PERMISSION_KEYS, isStorablePermission } from '@/lib/permissions'
 import { rateLimit } from '@/lib/rate-limit'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 import { userRolePermissions } from './roles'
 import { memberPermissions, permissionsBeyond } from './members'
 
@@ -155,6 +161,9 @@ export async function listApiKeys(ctx: ServiceContext, filters: { include_revoke
     .select(COLUMNS, { count: 'exact' }).eq('tenant_id', ctx.tenantId)
     .order('created_at', { ascending: false })
   if (filters.include_revoked === false) query = query.eq('is_revoked', false)
+  // Security trimming: keys with grants the caller isn't named in are not listed (nor counted).
+  const denied = await deniedObjectIds(ctx, 'api_key', 'view')
+  if (denied.size) query = query.not('id', 'in', `(${[...denied].join(',')})`)
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
   const rows = (data ?? []) as ApiKeyRow[]
@@ -253,11 +262,12 @@ export async function createApiKey(ctx: ServiceContext, input: ApiKeyCreateInput
   return { api_key: withStatus(data as ApiKeyRow), key }
 }
 
-async function loadKey(ctx: ServiceContext, keyId: string) {
+async function loadKey(ctx: ServiceContext, keyId: string, capability: ObjectCapability = 'view') {
   const { data, error } = await (ctx.supabase as any).from('api_keys')
     .select('id, name, is_revoked').eq('id', keyId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('API key not found')
+  await requireObjectAccess(ctx, 'api_key', String(data.id), capability)
   return data as { id: string; name: string; is_revoked: boolean }
 }
 
@@ -265,7 +275,7 @@ async function loadKey(ctx: ServiceContext, keyId: string) {
 export async function revokeApiKey(ctx: ServiceContext, keyId: string) {
   requirePerm(ctx, 'settings.manage_api_keys')
   requireKeysWriteScope(ctx)
-  const existing = await loadKey(ctx, keyId)
+  const existing = await loadKey(ctx, keyId, 'delete')
   if (!existing.is_revoked) {
     const db = await serviceRoleClient(ctx)
     const { error } = await (db as any).from('api_keys').update({ is_revoked: true }).eq('id', keyId).eq('tenant_id', ctx.tenantId)
@@ -283,6 +293,12 @@ export async function deleteApiKeys(ctx: ServiceContext, keyIds: string[]) {
   const ids = Array.from(new Set(keyIds.map((id) => String(id ?? '').trim()).filter(Boolean)))
   if (ids.length === 0) return { deleted: 0, ids: [] as string[] }
   if (ids.length > 500) throw ServiceError.validation('Delete at most 500 keys at a time')
+  // Keys with grants the caller has no Delete grant on are skipped (like ids of another workspace).
+  const denied = await deniedObjectIds(ctx, 'api_key', 'delete')
+  if (denied.size) {
+    ids.splice(0, ids.length, ...ids.filter((id) => !denied.has(id)))
+    if (ids.length === 0) return { deleted: 0, ids: [] as string[] }
+  }
   const db = await serviceRoleClient(ctx)
   const { data, error } = await (db as any).from('api_keys')
     .delete().in('id', ids).eq('tenant_id', ctx.tenantId).select('id, name')
@@ -296,7 +312,7 @@ export async function deleteApiKeys(ctx: ServiceContext, keyIds: string[]) {
 export async function deleteApiKey(ctx: ServiceContext, keyId: string) {
   requirePerm(ctx, 'settings.manage_api_keys')
   requireKeysWriteScope(ctx)
-  await loadKey(ctx, keyId)
+  await loadKey(ctx, keyId, 'delete')
   await deleteApiKeys(ctx, [keyId])
   return { deleted: true as const, id: keyId }
 }

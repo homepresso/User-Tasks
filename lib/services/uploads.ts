@@ -23,6 +23,7 @@
 import { getStorageProvider } from '@/lib/providers/storage'
 import { fileRefFields } from '@/lib/storage/persist'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { dbError } from './_shared'
 import { limitValue } from '@/lib/limits/state'
 
@@ -124,6 +125,8 @@ export async function uploadDataTableFile(ctx: ServiceContext, tableId: string, 
   const { data: table, error } = await ctx.supabase.from('custom_tables').select('id').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!table) throw ServiceError.notFound('Table not found')
+  // Object grants: a file cell is a row write — Edit on a restricted table (not found when it can't even be seen).
+  await requireObjectAccess(ctx, 'data_table', tableId, 'edit')
   return store(TASK_FILES, `data-tables/${tableId}/${crypto.randomUUID()}.${fileExtension(file.name, 'bin')}`, file)
 }
 

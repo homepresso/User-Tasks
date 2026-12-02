@@ -71,6 +71,14 @@ function provider(...replies: Array<{ content?: string | null; tool_calls?: any[
 describe('Agent task assignment tools', () => {
   beforeEach(() => { memory.db = seed(); memory.audits = [] })
 
+  it('task_claim: the card never names a task the person can\'t see (security review finding 7)', async () => {
+    // Bob is not involved in Ana's task: no title, no holder on a card.
+    await expect(tool(ctx(BOB), 'task_claim').confirm!({ task_id: REPORT_TASK }, { toolCallId: 'c' })).rejects.toThrow('Task not found')
+    // Ana (the assignee) can see it: the card is built (the claim itself is still refused by the service).
+    const card = await tool(ctx(ANA), 'task_claim').confirm!({ task_id: REPORT_TASK }, { toolCallId: 'c' })
+    expect(card.title).toContain('Expense claim')
+  })
+
   it('every change is a write tool (confirmation first); none completes a task', () => {
     const tools = taskAssignTools({ ctx: ctx(MIA), taskId: null })
     expect(tools.filter((t) => t.mode === 'write').map((t) => t.name)).toEqual(['task_take_ownership', 'task_assign', 'task_claim'])

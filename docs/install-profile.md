@@ -115,6 +115,17 @@ expiry). A re-run whose merged env file already has `PROCESSING_MODE=workers`
 keeps it. Leaving `processing` out (or `mode: web`) is free: the web app
 processes. `apply` installs the licence into the instance.
 
+## Host sizing (Docker Compose)
+
+`sizing: { host: small }` (flag `--set sizing.host=small`) writes the
+small-host values of `docker-compose.yml` into the env file — lower memory
+caps and heaps, `WORKFLOW_CONCURRENCY=2`, `DATABASE_POOL_MAX=5`, smaller
+PostgreSQL buffers (`lib/install/sizing.ts`, the list in
+[Deployment profiles → Running memory](deployment-profiles.md#running-memory-sizing)).
+Installers set it when `docker info --format '{{.MemTotal}}'` is under 6 GB
+(`hostSizeFor`). `standard`, the default, writes nothing: the compose
+defaults apply. Free in every edition.
+
 ## The profile
 
 ```json

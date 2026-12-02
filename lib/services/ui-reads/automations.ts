@@ -9,6 +9,7 @@ import { resolveRuleGroups } from '@/lib/tasks/task-rules-runtime'
 import { normaliseTaskRules } from '@/lib/tasks/task-rules'
 import { normalizeAgentSettings } from '@/lib/assistants/config'
 import { canDesignObject } from '../design-access'
+import { canAccessObject, deniedObjectIds, filterAccessibleObjects } from '../object-access'
 import { getDirectoryCapabilities, searchDirectoryEntraGroups } from '../directory-groups'
 import { applyScope, queueJobInScope, resolveRunScope, runInScope, runScopeFilter } from '../run-visibility'
 import { fetchLiveInstanceCounts } from '@/lib/workflow-live-counts'
@@ -43,6 +44,27 @@ export function closestDurationRun<T extends RunTimes>(run: RunTimes, siblings: 
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
+
+/** Run columns the process view needs every poll (no trace / results / variables / checkpoint). */
+const PROCESS_VIEW_RUN_LIGHT = 'id, workflow_id, tenant_id, task_id, status, started_at, completed_at, error, event_id, paused_at, paused_node_id, version_id, title, trace_id, sla_label, sla_due_at, sla_warning_at, sla_status, sla_warning_triggered_at, sla_breached_triggered_at, sla_last_evaluated_at, sla_metadata, migrated_to_run_id, migrated_from_run_id, started_by, started_via, form_submission_id'
+/** The run's state written when a segment pauses or ends. */
+const PROCESS_VIEW_RUN_HEAVY = 'execution_trace, node_results, variables, pause_variables'
+/** Workflow fields the run page uses; the definition (nodes, edges …) comes from the version. */
+const PROCESS_VIEW_WORKFLOW_COLUMNS = 'id, tenant_id, name, description, trigger_type, is_active, user_variables, swimlanes, sections, updated_at, published_version_id'
+/**
+ * Statuses during which a run's trace, results and variables only change
+ * together with its state key (processViewRunKey): a running segment writes
+ * them when it pauses or ends; a waiting run when it resumes, is cancelled or
+ * moved. (A waiting run's pause_variables can change alone: re-read.)
+ */
+const PROCESS_VIEW_RUNNING: ReadonlySet<string> = new Set(['running', 'pending', 'queued'])
+const PROCESS_VIEW_WAITING: ReadonlySet<string> = new Set(['waiting_for_event', 'waiting', 'paused'])
+
+/** The run's state key: changes whenever the engine writes its trace / results (pause, resume, end). */
+export function processViewRunKey(run: Record<string, any>): string {
+  return JSON.stringify([run.status, run.paused_node_id ?? null, run.event_id ?? null, run.paused_at ?? null, run.completed_at ?? null, run.error ?? null, run.version_id ?? null, run.migrated_to_run_id ?? null])
+}
+
 
 /**
  * Automations: workflow list/builder/runs/queue/schedules, business rules,
@@ -282,6 +304,8 @@ export const reads = {
         customTables: [] as { id: string; name: string }[],
         references: [] as { id: string; name: string }[],
         childWorkflows: [] as { id: string; name: string }[],
+        /** Tables / references the viewer may not see (object grants): counted, never named. */
+        restricted: 0,
       }
       const [{ count: runCount }, { count: taskCount }, { count: whCount }, { data: definition }] = await Promise.all([
         db.from('workflow_runs').select('id', { count: 'exact', head: true }).eq('workflow_id', workflowId),
@@ -308,11 +332,16 @@ export const reads = {
 
       const [tables, refs, children] = await Promise.all([
         tableIds.size > 0 ? db.from('custom_tables').select('id, name').in('id', [...tableIds]) : { data: [] },
-        refIds.size > 0 ? db.from('integration_references').select('id, name').in('id', [...refIds]) : { data: [] },
+        refIds.size > 0 ? db.from('integration_references').select('id, name, integration_id').in('id', [...refIds]) : { data: [] },
         childWfIds.size > 0 ? db.from('workflows').select('id, name').in('id', [...childWfIds]) : { data: [] },
       ])
-      deps.customTables = tables.data ?? []
-      deps.references = refs.data ?? []
+      // Object grants: a restricted table, or a reference of a restricted integration, is not named.
+      const [deniedTables, deniedIntegrations] = await Promise.all([deniedObjectIds(ctx, 'data_table', 'view'), deniedObjectIds(ctx, 'integration', 'view')])
+      const tableRows = (tables.data ?? []) as Array<{ id: string; name: string }>
+      const refRows = (refs.data ?? []) as Array<{ id: string; name: string; integration_id?: string | null }>
+      deps.customTables = tableRows.filter((t) => !deniedTables.has(String(t.id))).map((t) => ({ id: t.id, name: t.name }))
+      deps.references = refRows.filter((r) => !deniedIntegrations.has(String(r.integration_id ?? ''))).map((r) => ({ id: r.id, name: r.name }))
+      deps.restricted = (tableRows.length - deps.customTables.length) + (refRows.length - deps.references.length)
       deps.childWorkflows = children.data ?? []
       return deps
     },
@@ -443,12 +472,27 @@ export const reads = {
    * Run detail (process viewer): the run (or, for a queue job id, the
    * workflow's latest run), the definition of the version it executes, its
    * logs, and the closest-duration completed sibling run for comparison.
+   *
+   * Live polls (lib/automations/process-view-poll) pass `known` — what the
+   * page already has — and get only what changed: the definition is sent
+   * once per version (definitionKey), the run's trace / results / variables
+   * only when its state key changed or it has finished (runKey), logs
+   * after the last one seen (logsAfter, while the run key is unchanged), and
+   * the comparison run is not re-read while the run is live. `unchanged`
+   * lists the parts left out; the page merges them from its previous answer.
    */
   'automations.processView': defineRead({
-    args: z.object({ id }),
+    args: z.object({
+      id,
+      known: z.object({
+        definitionKey: z.string().max(200).optional(),
+        runKey: z.string().max(2000).optional(),
+        logsAfter: z.string().max(64).optional(),
+      }).optional(),
+    }),
     // The run (or queue job) must be in the person's run scope (run-visibility).
     perm: QUEUE,
-    run: async (ctx, { id }) => {
+    run: async (ctx, { id, known }) => {
       const db = getDb(ctx) as any
       const scope = await resolveRunScope(ctx)
       let run: any = null
@@ -456,18 +500,21 @@ export const reads = {
       let logs: any[] = []
       let compareRun: any = null
 
-      const { data: runData } = await db.from('workflow_runs').select('*, workflow:workflows(*)').eq('id', id).maybeSingle()
+      // Explicit columns: never the run's checkpoint (rewritten on every
+      // step of a live run) nor the workflow's draft definition (read below
+      // only for a run without a version).
+      const { data: runData } = await db.from('workflow_runs').select(`${PROCESS_VIEW_RUN_LIGHT}, workflow:workflows(${PROCESS_VIEW_WORKFLOW_COLUMNS})`).eq('id', id).maybeSingle()
       if (runData) {
         if (!runInScope(scope, runData)) return null
         run = runData
         workflow = runData.workflow
       } else {
-        const { data: job } = await db.from('workflow_queue').select('*, workflow:workflows(*)').eq('id', id).maybeSingle()
+        const { data: job } = await db.from('workflow_queue').select(`*, workflow:workflows(${PROCESS_VIEW_WORKFLOW_COLUMNS})`).eq('id', id).maybeSingle()
         if (job && !queueJobInScope(scope, job)) return null
         if (job) {
           workflow = job.workflow
           const { data: jobRun } = await applyScope(db.from('workflow_runs')
-            .select('*')
+            .select(PROCESS_VIEW_RUN_LIGHT)
             .eq('workflow_id', job.workflow_id), runScopeFilter(scope))
             .order('started_at', { ascending: false })
             .limit(1)
@@ -477,28 +524,74 @@ export const reads = {
       }
 
       if (!workflow) return null
+      if (run) delete run.workflow
+      const unchanged: Array<'definition' | 'run' | 'compare'> = []
 
-      // Draw the definition the run executes (its version), not the current draft.
+      // The run's trace, results and variables: only when they can have
+      // changed. A running segment writes them when it pauses or ends —
+      // together with its status — so while the state key is the one the
+      // page has, the page's copy is current.
+      const runKey = run ? processViewRunKey(run) : null
+      const runLive = run ? PROCESS_VIEW_RUNNING.has(String(run.status)) || PROCESS_VIEW_WAITING.has(String(run.status)) : false
+      if (run) {
+        if (known?.runKey && known.runKey === runKey && runLive) {
+          // Waiting: a completed Parallel wait is stored in pause_variables
+          // without a state change — that column is read again.
+          unchanged.push('run')
+          if (PROCESS_VIEW_WAITING.has(String(run.status))) {
+            const { data: waiting } = await db.from('workflow_runs').select('pause_variables').eq('id', run.id).maybeSingle()
+            run.pause_variables = waiting?.pause_variables ?? null
+          }
+        } else {
+          const { data: heavy } = await db.from('workflow_runs').select(PROCESS_VIEW_RUN_HEAVY).eq('id', run.id).maybeSingle()
+          Object.assign(run, heavy ?? {})
+        }
+      }
+
+      // Draw the definition the run executes (its version), not the current
+      // draft; sent once per version (or draft edit).
       let versionNumber: number | null = null
+      const definitionKey = run?.version_id ? `version:${run.version_id}` : `draft:${workflow.id}:${workflow.updated_at ?? ''}`
       if (run?.version_id) {
+        const sameDefinition = known?.definitionKey === definitionKey
         const { data: versionRow } = await db.from('workflow_versions')
-          .select('id, version_number, nodes, edges, swimlanes, sections')
+          .select(sameDefinition ? 'id, version_number' : 'id, version_number, nodes, edges, swimlanes, sections')
           .eq('id', run.version_id)
           .maybeSingle()
         if (versionRow) {
           versionNumber = versionRow.version_number
-          workflow = { ...workflow, nodes: versionRow.nodes ?? [], edges: versionRow.edges ?? [], swimlanes: versionRow.swimlanes ?? workflow.swimlanes, sections: versionRow.sections ?? workflow.sections }
+          if (sameDefinition) unchanged.push('definition')
+          else workflow = { ...workflow, nodes: versionRow.nodes ?? [], edges: versionRow.edges ?? [], swimlanes: versionRow.swimlanes ?? workflow.swimlanes, sections: versionRow.sections ?? workflow.sections }
+        }
+      }
+      if (!versionNumber && !unchanged.includes('definition')) {
+        // No version (or it is gone): the draft.
+        if (known?.definitionKey === definitionKey) unchanged.push('definition')
+        else {
+          const { data: draft } = await db.from('workflows').select('nodes, edges').eq('id', workflow.id).maybeSingle()
+          workflow = { ...workflow, nodes: draft?.nodes ?? workflow.nodes ?? [], edges: draft?.edges ?? workflow.edges ?? [] }
         }
       }
 
+      let logsMode: 'all' | 'after' = 'all'
       if (run) {
+        // Logs: after the page's last one while the run's state is the
+        // same (a segment's logs are written when it pauses or ends); all of
+        // them otherwise.
+        const incremental = Boolean(known?.logsAfter && known.runKey === runKey)
+        logsMode = incremental ? 'after' : 'all'
+        let logQuery = db.from('workflow_logs').select('*').eq('run_id', run.id)
+        if (incremental) logQuery = logQuery.gt('created_at', known!.logsAfter)
         // Completed sibling runs with their times only: the closest in
         // duration is picked here and only that one's trace and results are
         // read. (All 25 used to come with execution_trace and node_results —
         // megabytes per poll of this view, every 2 s while the run is live.)
+        // Not re-read by live polls: the page keeps the one it has.
+        const skipCompare = Boolean(known && runLive)
+        if (skipCompare) unchanged.push('compare')
         const [{ data: logData }, { data: siblingRuns }] = await Promise.all([
-          db.from('workflow_logs').select('*').eq('run_id', run.id).order('created_at', { ascending: true }),
-          applyScope(db.from('workflow_runs')
+          logQuery.order('created_at', { ascending: true }),
+          skipCompare ? Promise.resolve({ data: [] }) : applyScope(db.from('workflow_runs')
             .select('id, started_at, completed_at')
             .eq('workflow_id', run.workflow_id), runScopeFilter(scope))
             .neq('id', run.id)
@@ -509,7 +602,7 @@ export const reads = {
         ])
         logs = logData ?? []
 
-        const closest = closestDurationRun(run, (siblingRuns ?? []) as RunTimes[])
+        const closest = skipCompare ? null : closestDurationRun(run, (siblingRuns ?? []) as RunTimes[])
         if (closest) {
           const { data: compareData } = await applyScope(db.from('workflow_runs')
             .select('id, workflow_id, status, started_at, completed_at, error, title, execution_trace, node_results')
@@ -521,14 +614,18 @@ export const reads = {
       }
 
       // The run's User Tasks: who has each, history, and per task whether
-      // this viewer may open / act on it (lib/services/run-tasks.ts).
+      // this viewer may open / act on it (lib/services/run-tasks.ts). Step
+      // labels from the definition in hand, else read only when the run has tasks.
       let tasks: RunTask[] = []
       if (run) {
-        const { loadRunTasks, labelsOf } = await import('../run-tasks')
-        tasks = await loadRunTasks(ctx, { id: run.id, workflow_id: run.workflow_id ?? null }, { labels: labelsOf(workflow.nodes ?? []) })
+        const { loadRunTasks, labelsOf, runStepLabels } = await import('../run-tasks')
+        const labels = unchanged.includes('definition')
+          ? () => runStepLabels(db, ctx.tenantId, run)
+          : labelsOf(workflow.nodes ?? [])
+        tasks = await loadRunTasks(ctx, { id: run.id, workflow_id: run.workflow_id ?? null }, { labels })
       }
 
-      return { workflow, run, logs, compareRun, versionNumber, tasks }
+      return { workflow, run, logs, compareRun, versionNumber, tasks, definitionKey, runKey, logsMode, unchanged }
     },
   }),
 
@@ -650,7 +747,7 @@ export const reads = {
     args: NO_ARGS,
     run: async (ctx) => {
       const { data } = await (getDb(ctx) as any).from('custom_tables').select('id, name')
-      return (data ?? []) as { id: string; name: string }[]
+      return filterAccessibleObjects(ctx, 'data_table', (data ?? []) as { id: string; name: string }[])
     },
   }),
 
@@ -790,7 +887,8 @@ export const reads = {
     perm: VIEW,
     run: async (ctx) => {
       const { data } = await (getDb(ctx) as any).from('agents').select('id, name, is_active, integration_id, model, output_config, version').order('name')
-      return (data ?? []) as any[]
+      // Binding an agent into a workflow: the designer's own Execute grant on restricted agents.
+      return filterAccessibleObjects(ctx, 'agent', (data ?? []) as any[], 'execute')
     },
   }),
 
@@ -828,6 +926,8 @@ export const reads = {
     perm: VIEW,
     run: async (ctx, args) => {
       let query = (getDb(ctx) as any).from('custom_tables').select(args?.columns ? 'id, name, columns' : 'id, name').order('name')
+      const hidden = await deniedObjectIds(ctx, 'data_table', 'view')
+      if (hidden.size) query = query.not('id', 'in', `(${[...hidden].join(',')})`)
       if (args?.limit) query = query.limit(args.limit)
       const { data } = await query
       return (data ?? []) as any[]
@@ -839,6 +939,7 @@ export const reads = {
     args: z.object({ tableId: id, withCreatedAt: z.boolean().optional(), limit: z.number().int().min(1).max(500) }),
     perm: 'data.view', // table rows are data (was workflows.view)
     run: async (ctx, { tableId, withCreatedAt, limit }) => {
+      if (!(await canAccessObject(ctx, 'data_table', tableId, 'view'))) return []
       const { data } = await (getDb(ctx) as any).from('custom_table_rows')
         .select(withCreatedAt ? 'id, data, created_at' : 'id, data')
         .eq('table_id', tableId)
@@ -852,8 +953,9 @@ export const reads = {
     args: z.object({ id }),
     perm: VIEW,
     run: async (ctx, { id }) => {
-      const { data } = await (getDb(ctx) as any).from('integration_references').select('id, inputs').eq('id', id).maybeSingle()
-      return (data ?? null) as any
+      const { data } = await (getDb(ctx) as any).from('integration_references').select('id, inputs, integration_id').eq('id', id).maybeSingle()
+      if (!data || !(await canAccessObject(ctx, 'integration', data.integration_id, 'view'))) return null
+      return { id: data.id, inputs: data.inputs } as any
     },
   }),
 
@@ -863,11 +965,15 @@ export const reads = {
     perm: VIEW,
     run: async (ctx) => {
       const db = getDb(ctx) as any
-      const [intRes, refRes] = await Promise.all([
+      const [intRes, refRes, hidden] = await Promise.all([
         db.from('integrations').select('id, name, type, is_active').order('name'),
         db.from('integration_references').select('id, name, integration_id, request_config').order('name'),
+        deniedObjectIds(ctx, 'integration', 'execute'),
       ])
-      return { integrations: (intRes.data ?? []) as any[], references: (refRes.data ?? []) as any[] }
+      return {
+        integrations: ((intRes.data ?? []) as any[]).filter((i) => !hidden.has(String(i.id))),
+        references: ((refRes.data ?? []) as any[]).filter((r) => !hidden.has(String(r.integration_id))),
+      }
     },
   }),
 
@@ -882,6 +988,10 @@ export const reads = {
     run: async (ctx, args) => {
       const { loadEsignIntegration } = await import('@/lib/esign/service')
       const { EsignError } = await import('@/lib/esign/types')
+      // Object grants: listing a restricted integration's templates calls it (Execute).
+      if (!(await canAccessObject(ctx, 'integration', args.integration_id, 'execute'))) {
+        return { ok: false as const, error: 'Integration not found', templates: [], next_cursor: null }
+      }
       try {
         const loaded = await loadEsignIntegration(getDb(ctx) as any, ctx.tenantId, args.integration_id, { timeoutMs: 20_000 })
         const page = await loaded.adapter.listTemplates(loaded.ctx, { search: args.search, cursor: args.cursor ?? null, page_size: 50 })
@@ -899,11 +1009,15 @@ export const reads = {
     perm: VIEW,
     run: async (ctx) => {
       const db = getDb(ctx) as any
-      const [intRes, refRes] = await Promise.all([
+      const [intRes, refRes, hidden] = await Promise.all([
         db.from('integrations').select('id, name, type, is_active, config, tags').eq('is_active', true).order('name'),
         db.from('integration_references').select('*').order('name'),
+        deniedObjectIds(ctx, 'integration', 'execute'),
       ])
-      return { integrations: (intRes.data ?? []) as any[], references: (refRes.data ?? []) as any[] }
+      return {
+        integrations: ((intRes.data ?? []) as any[]).filter((i) => !hidden.has(String(i.id))),
+        references: ((refRes.data ?? []) as any[]).filter((r) => !hidden.has(String(r.integration_id))),
+      }
     },
   }),
 

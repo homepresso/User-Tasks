@@ -5,7 +5,10 @@
  * already removed it, or turned drag / editing off, for anyone who may not
  * act — lib/apps/governance.ts presentLayout), then calls the object's own
  * service, which authorises the write as it does everywhere else
- * (tasks.complete, data.manage_rows, agents.test, claiming rules).
+ * (tasks.complete, data.manage_rows, agents.test, claiming rules) — plus
+ * the object grants (lib/services/object-access): row writes go through the
+ * data-tables service (Edit grant on a restricted table); asking an agent
+ * needs an Execute grant.
  */
 
 import type { AppWidget, WidgetConfig } from '@/lib/apps/schema'
@@ -16,6 +19,7 @@ import { claimTask, myTeams } from './home'
 import { completeStandardTask, updateTask } from './tasks'
 import { deleteRows, updateRow } from './data-tables'
 import { enqueueAgentRun, getAgentQueueJob } from './agents'
+import { requireObjectAccess } from './object-access'
 import { widgetBindings } from '@/lib/apps/governance'
 import { gridViewSchema, readViews, upsertView, viewsKey, writeViews, type GridView } from '@/lib/apps/grid-views'
 
@@ -152,6 +156,8 @@ export async function askAgent(ctx: ServiceContext, input: { app: string; page: 
   const widget = await widgetOnPage(ctx, input.app, input.page, input.widget_id, 'agent_chat', input)
   const agentId = (widget.config as WidgetConfig<'agent_chat'>).agent_id
   if (typeof agentId !== 'string' || !UUID_RE.test(agentId)) throw ServiceError.validation('This widget has no agent')
+  // Object grants: a restricted agent runs only for people with an Execute grant (lib/services/object-access).
+  await requireObjectAccess(ctx, 'agent', agentId, 'execute')
   const history = (input.history ?? []).slice(-8).map((h) => `${h.role === 'user' ? 'User' : 'Agent'}: ${String(h.text).slice(0, 2000)}`).join('\n')
   const message = String(input.message ?? '').slice(0, 4000)
   return enqueueAgentRun(ctx, agentId, { message: history ? `${history}\nUser: ${message}` : message })

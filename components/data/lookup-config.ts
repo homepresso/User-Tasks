@@ -31,7 +31,7 @@ export interface DataColumn {
   /** Stable row-data key. Backfilled from a slug of the name for legacy columns. */
   key?: string
   name: string
-  type: 'text' | 'number' | 'date' | 'boolean' | 'select' | 'file' | 'longtext' | 'lookup'
+  type: 'text' | 'number' | 'date' | 'datetime' | 'boolean' | 'select' | 'multiselect' | 'file' | 'longtext' | 'lookup'
   options?: string[]
   required?: boolean
   lookup?: LookupConfig

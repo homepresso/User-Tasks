@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { executeReference } from '@/lib/reference-executor'
-import { getCurrentTenantId, getOwnedReference } from '@/lib/integrations/auth'
+import { getCurrentTenantId, getOwnedIntegration, getOwnedReference } from '@/lib/integrations/auth'
 import { getUserPermissions } from '@/lib/permissions-server'
 import { isWriteReference } from '@/lib/custom-references/types'
 
@@ -27,6 +27,11 @@ export async function POST(request: NextRequest) {
     const { data: integration } = await supabase.from('integrations').select('id, type, tenant_id').eq('id', integrationId).eq('tenant_id', tenantId).maybeSingle()
     if (!integration) return NextResponse.json({ error: 'Reference not found' }, { status: 404 })
     try {
+      await getOwnedIntegration(supabase, tenantId, integrationId, 'id', { userId: user.id, permissions: perms, capability: 'execute' })
+    } catch {
+      return NextResponse.json({ error: 'Reference not found' }, { status: 404 })
+    }
+    try {
       const result = await runExtensionReference(
         { tenantId, actorId: user.id, db: supabase, permissions: perms },
         { referenceId: reference_id, integration, inputs: inputs && typeof inputs === 'object' ? inputs : {}, confirmWrite: confirm_write === true },
@@ -41,7 +46,7 @@ export async function POST(request: NextRequest) {
   // New path: use shared executor with reference_id + inputs
   if (reference_id) {
     try {
-      const owned: any = await getOwnedReference(supabase, tenantId, reference_id, 'id, tenant_id, integration_id, request_config')
+      const owned: any = await getOwnedReference(supabase, tenantId, reference_id, 'id, tenant_id, integration_id, request_config', { userId: user.id, permissions: perms, capability: 'execute' })
       // A write reference changes real data: its Test runs only after an explicit confirmation.
       if (isWriteReference(owned) && confirm_write !== true) {
         return NextResponse.json({ error: 'This reference writes data — confirm to run it for real', code: 'confirm_write' }, { status: 409 })

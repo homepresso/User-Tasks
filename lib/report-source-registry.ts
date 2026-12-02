@@ -9,8 +9,26 @@ import {
 } from '@/lib/report-sources'
 import { scopeReportSourceToWorkflow, workflowIdOfSourceInputs } from '@/lib/report-workflow-variables'
 import { INSTANCE_REPORT_SOURCES, isInstanceReportSourceKey } from '@/lib/instance-admin/report-sources'
+import { getConnectorDefinition } from '@/lib/connectors/registry'
+import { referenceRisk } from '@/lib/connectors/reference-risk'
+import { staticReferenceReadVerdict } from '@/lib/integrations/read-only-reference'
+import { allowedReferenceRows, allowedTableRows, type ReportSourceAccess } from '@/lib/report-object-access'
 
 const STATIC_SOURCE_KEYS = new Set(REPORT_SOURCES.map((source) => source.key))
+/**
+ * A reference may be a report source only when it can only read (a report
+ * runs it read-only, on every open, preview and feed: lib/integrations/read-only-reference).
+ */
+export function isReadOnlyReportReference(reference: { request_config?: any; integration?: { type?: string | null } | null }): boolean {
+  const type = reference.integration?.type ? String(reference.integration.type) : null
+  const risk = reference.request_config?.connector_template && type ? referenceRisk(reference, getConnectorDefinition(type)) : null
+  return staticReferenceReadVerdict(reference, type, risk) === 'read'
+}
+
+/** Why a reference report source is refused. */
+export const WRITE_REFERENCE_SOURCE_MESSAGE =
+  'This API reference can change data in the connected system, so it cannot be a report source (reports run their source every time they are opened). Use a reference that only reads (GET), or run it from a workflow.'
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 async function loadCustomTableSource(supabase: SupabaseClient, tenantId: string, sourceKey: string) {
@@ -38,16 +56,21 @@ async function loadReferenceSource(supabase: SupabaseClient, tenantId: string, s
 
   const { data } = await (supabase as any)
     .from('integration_references')
-    .select('id, name, description, inputs, outputs, integration:integrations(id, name)')
+    .select('id, name, description, inputs, outputs, request_config, integration:integrations(id, name, type)')
     .eq('id', referenceId)
     .eq('tenant_id', tenantId)
     .single()
 
-  return data ? referenceToSource(data) : undefined
+  if (!data) return undefined
+  if (!isReadOnlyReportReference(data)) throw new Error(WRITE_REFERENCE_SOURCE_MESSAGE)
+  return referenceToSource(data)
 }
 
-/** `options.instance`: also the "UserTasks instance" sources (callers pass it for instance admins only). */
-export async function listTenantReportSources(supabase: SupabaseClient, tenantId: string, options: { instance?: boolean } = {}) {
+/**
+ * `options.instance`: also the "UserTasks instance" sources (callers pass it for instance admins only).
+ * `options.access`: the viewer's restricted tables / integrations (object grants) — left out.
+ */
+export async function listTenantReportSources(supabase: SupabaseClient, tenantId: string, options: { instance?: boolean; access?: ReportSourceAccess | null } = {}) {
   const [customTablesResult, referenceResult] = await Promise.all([
     (supabase as any)
       .from('custom_tables')
@@ -56,7 +79,7 @@ export async function listTenantReportSources(supabase: SupabaseClient, tenantId
       .order('name'),
     (supabase as any)
       .from('integration_references')
-      .select('id, name, description, inputs, outputs, integration:integrations(id, name)')
+      .select('id, name, description, inputs, outputs, request_config, integration:integrations(id, name, type)')
       .eq('tenant_id', tenantId)
       .order('name'),
   ])
@@ -64,8 +87,11 @@ export async function listTenantReportSources(supabase: SupabaseClient, tenantId
   if (customTablesResult.error) throw customTablesResult.error
   if (referenceResult.error) throw referenceResult.error
 
-  const dynamicTableSources = (customTablesResult.data ?? []).map((table: any) => customTableToSource(table))
-  const referenceSources = (referenceResult.data ?? []).map((reference: any) => referenceToSource(reference))
+  const dynamicTableSources = allowedTableRows((customTablesResult.data ?? []) as any[], options.access).map((table: any) => customTableToSource(table))
+  // Only references that can only read are offered (write references never become report sources).
+  const referenceSources = allowedReferenceRows((referenceResult.data ?? []) as any[], options.access)
+    .filter((reference: any) => isReadOnlyReportReference(reference))
+    .map((reference: any) => referenceToSource(reference))
 
   return [...REPORT_SOURCES, ...(options.instance ? INSTANCE_REPORT_SOURCES : []), ...dynamicTableSources, ...referenceSources]
 }

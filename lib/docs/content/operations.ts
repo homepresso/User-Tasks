@@ -503,6 +503,8 @@ UserTasks bounds the work one request, job or workspace can do: the largest uplo
 - **\`usertasks-admin limits list | get | set | reset\`** on the server, for scripts and air-gapped installs.
 - **\`/api/v1/instance/limits\`** (\`usertasks instance limits\`, \`limit\`, \`limit-set\`, \`limit-reset\`, \`limits-history\`) with an instance administrator's own API key or sign-in.
 
+::image settings-limits | Settings → Limits: the instance-wide values with a workspace picker, a search box and the uploads limits, each with its key, current value, default, range and environment variable | Settings → Limits for an instance administrator.
+
 A change reaches every server within about 30 seconds (at once with a shared cache store: \`CACHE_PROVIDER=postgres\` or \`redis\`). Until something is changed every limit keeps exactly the value it had before limits were configurable.
 
 ## Which value applies

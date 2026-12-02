@@ -5,11 +5,15 @@
 > deployment per year**. It comes in UserTasks Enterprise, the one image with
 > every paid extension: installing the licence unlocks it, with no reinstall.
 
-Out of the box the web app runs workflow, agent and media processing itself.
+Workflows always run on a server, never in the browser. Out of the box the
+server that hosts the web app also runs workflow, agent and media processing.
 That is right for most installs and needs nothing configured. The add-on moves
-that work onto **separate worker processes** that scale on their own, so a
-heavy document, OCR or media step never competes with the people using the
-app.
+that work onto **remote workers on separate servers**:
+
+- **Scale:** add servers as volume grows, so a heavy document, OCR or media step
+  never competes with the people using the app.
+- **Processing sovereignty:** run workers in the network, region or country
+  your data must stay in; the work is done there, not on the web server.
 
 ## What is free
 

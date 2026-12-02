@@ -8,6 +8,7 @@ import { badgeCounts } from '../app-widgets-more'
 import { compareAppVersions, getAppVersion, listAppVersions } from '../app-versions'
 import { BADGE_SOURCES } from '@/lib/apps/schema'
 import { defineRead, id, type UiRead } from './define'
+import { deniedObjectIds } from '../object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- picker rows */
 
@@ -43,6 +44,10 @@ async function pickerOptions(ctx: ServiceContext, appKey: string) {
     db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', t).eq('is_active', true).limit(1000),
   ])
   const list = (r: any) => ((r.data ?? []) as any[]).map((x) => ({ id: String(x.id), name: String(x.name ?? 'Untitled') }))
+  // Security trimming (object grants): the builder lists only tables / reports they may see.
+  const [hiddenTables, hiddenReports] = await Promise.all([deniedObjectIds(ctx, 'data_table'), deniedObjectIds(ctx, 'report')])
+  tables.data = ((tables.data ?? []) as any[]).filter((x) => !hiddenTables.has(String(x.id)))
+  reports.data = ((reports.data ?? []) as any[]).filter((x) => !hiddenReports.has(String(x.id)))
   return {
     forms: list(forms),
     workflows: list(workflows),
@@ -81,10 +86,12 @@ async function filterOptions(ctx: ServiceContext, appKey: string) {
     people ? db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', t).eq('is_active', true).limit(1000) : none,
   ])
   const list = (r: any) => ((r.data ?? []) as any[]).map((x) => ({ id: String(x.id), name: String(x.name ?? 'Untitled') }))
+  const hiddenTables = await deniedObjectIds(ctx, 'data_table')
+  const visibleTables = { data: ((tables.data ?? []) as any[]).filter((x) => !hiddenTables.has(String(x.id))) }
   return {
     forms: list(forms),
     workflows: list(workflows),
-    tables: list(tables),
+    tables: list(visibleTables),
     teams: people ? list(teams) : ((teams.data ?? []) as any[]).filter((x) => x.team).map((x) => ({ id: String(x.team.id), name: String(x.team.name ?? 'Team') })),
     users: ((members.data ?? []) as any[]).filter((m) => m.user).map((m) => ({
       id: String(m.user_id), name: String(m.user.display_name || (m.user.email ? String(m.user.email).split('@')[0] : 'Someone')),

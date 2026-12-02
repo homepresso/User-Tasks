@@ -57,6 +57,7 @@ export const msTeamsConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'send_message',
+      risk: 'write',
       name: 'Send Channel Message',
       description: 'Post a message (title, optional subtitle, Markdown text) to the channel as an Adaptive Card',
       method: 'POST',
@@ -91,6 +92,7 @@ export const msTeamsConnector: ConnectorDefinition = {
     },
     {
       key: 'send_adaptive_card',
+      risk: 'write',
       name: 'Send Adaptive Card',
       description: 'Post a custom Adaptive Card (the card object itself, version 1.5 or lower) to the channel',
       method: 'POST',

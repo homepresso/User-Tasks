@@ -302,9 +302,29 @@ export function isDisplayColumn(col: Pick<DataTableColumn, 'control'>): boolean 
   return Boolean(col.control && READ_ONLY_CONTROLS.has(col.control))
 }
 
+/**
+ * Other names for the condition operators (symbols, spelled-out names, the
+ * decision-table / workflow vocabularies): stored as the real operator.
+ */
+export const CONDITION_OPERATOR_ALIASES: Readonly<Record<string, DataTableOperator>> = {
+  '=': 'eq', '==': 'eq', '===': 'eq', equals: 'eq', equal: 'eq', is: 'eq',
+  '!=': 'neq', '<>': 'neq', not_equals: 'neq', not_equal: 'neq', ne: 'neq',
+  '>': 'gt', greater_than: 'gt', '>=': 'gte', greater_than_or_equal: 'gte', ge: 'gte',
+  '<': 'lt', less_than: 'lt', '<=': 'lte', less_than_or_equal: 'lte', le: 'lte',
+  not_empty: 'is_set', is_not_empty: 'is_set', empty: 'is_not_set', is_empty: 'is_not_set',
+  one_of: 'in', starts: 'starts_with', ends: 'ends_with',
+}
+
+/** A raw operator as stored (an alias mapped); null = unknown. */
+export function resolveConditionOperator(raw: unknown): DataTableOperator | null {
+  if (DATA_TABLE_OPERATORS.includes(raw as DataTableOperator)) return raw as DataTableOperator
+  const key = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  return Object.prototype.hasOwnProperty.call(CONDITION_OPERATOR_ALIASES, key) ? CONDITION_OPERATOR_ALIASES[key] : null
+}
+
 function normalizeCondition(raw: unknown): DataTableCondition | null {
   if (!isPlainObject(raw) || typeof raw.column !== 'string' || !raw.column) return null
-  const operator = DATA_TABLE_OPERATORS.includes(raw.operator as DataTableOperator) ? raw.operator as DataTableOperator : 'eq'
+  const operator = resolveConditionOperator(raw.operator) ?? 'eq'
   const out: DataTableCondition = { column: raw.column.slice(0, 600), operator }
   if (operator !== 'is_set' && operator !== 'is_not_set') out.value = template(raw.value)
   return out

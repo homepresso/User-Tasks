@@ -178,14 +178,14 @@ export const basetenConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'chat_completion', name: 'Chat Completion', description: 'Generate a chat completion (OpenAI-compatible)', method: 'POST', pathTemplate: '/v1/chat/completions',
+      key: 'chat_completion', risk: 'read', name: 'Chat Completion', description: 'Generate a chat completion (OpenAI-compatible)', method: 'POST', pathTemplate: '/v1/chat/completions',
       headers: { 'Content-Type': 'application/json' },
       bodyTemplate: '{"model":"{{model}}","messages":[{"role":"system","content":"{{system_prompt}}"},{"role":"user","content":"{{user_message}}"}],"max_tokens":{{max_tokens}},"temperature":{{temperature}}}',
       inputs: CHAT_INPUTS,
       outputs: CHAT_OUTPUTS,
     },
     {
-      key: 'json_completion', name: 'JSON Completion', description: 'Generate a JSON object (JSON mode) — parse choices.0.message.content', method: 'POST', pathTemplate: '/v1/chat/completions',
+      key: 'json_completion', risk: 'read', name: 'JSON Completion', description: 'Generate a JSON object (JSON mode) — parse choices.0.message.content', method: 'POST', pathTemplate: '/v1/chat/completions',
       headers: { 'Content-Type': 'application/json' },
       bodyTemplate: '{"model":"{{model}}","messages":[{"role":"system","content":"{{system_prompt}}"},{"role":"user","content":"{{user_message}}"}],"response_format":{"type":"json_object"},"max_tokens":{{max_tokens}},"temperature":{{temperature}}}',
       inputs: [

@@ -57,6 +57,7 @@ import { enrichEventContext, serverControlEntries } from '@/lib/forms/rule-varia
 import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, isAnonymous, rateSubject, requirePerm, ServiceError, type ServiceContext } from './context'
 import { audit, serviceRoleClient } from './_shared'
+import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, taskVouchers } from './object-access-forms'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and forms rows are free-form JSON */
 
@@ -384,6 +385,8 @@ async function runCallReference(ctx: ServiceContext, t: Target, rule: RuleLike, 
     const v = resolveActionTemplate(template, scope, readPath)
     inputs[name] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
   }
+  // Object grants on the reference's integration: the person, else who vouches for the form.
+  await requireDelegatedSourceAccess(ctx, t.db as any, { source: 'reference', reference_id: action.reference_id }, () => ruleVouchers(ctx, t.db, t))
   const call = async () => {
     const { newTraceId } = await import('@/lib/trace')
     return ruleActionDeps.executeReference({
@@ -431,16 +434,27 @@ async function runCallReference(ctx: ServiceContext, t: Target, rule: RuleLike, 
 }
 
 /** The context a table step reads / writes with: the person's own rights, or (opened by the author) the service client for this step. */
-async function tableContext(ctx: ServiceContext, action: FieldButtonAction, write: boolean): Promise<ServiceContext> {
+async function tableContext(ctx: ServiceContext, action: FieldButtonAction, write: boolean, t?: Pick<Target, 'db' | 'taskId' | 'form'>): Promise<ServiceContext> {
   const opened = action.open_access === true || (isAnonymous(ctx) && action.allow_anonymous === true)
   if (opened) {
     const db = await serviceRoleClient(ctx)
+    // Object grants: the person, else who vouches for the form (the workflow's publisher for a task's form, else the form's author).
+    await requireDelegatedSourceAccess(ctx, db, { source: 'table', table_id: action.table_id }, () => ruleVouchers(ctx, db, t), write)
     return { ...ctx, db, supabase: db, permissions: new Set([...(ctx.permissions ?? []), 'data.view', 'data.manage_rows']) } as ServiceContext
   }
   requirePerm(ctx, write ? 'data.manage_rows' : 'data.view')
   const allow = ctx.resourceScopes?.table_ids ?? []
   if (action.table_id && allow.length && !allow.includes(action.table_id)) throw ServiceError.forbidden('Forbidden: this credential is not allowed to access that table')
+  // Object grants: the person's own (View to read, Edit to write).
+  await requireOwnSourceAccess(ctx, getDb(ctx), { source: 'table', table_id: action.table_id }, write)
   return ctx
+}
+
+/** Who vouches for a form's rule steps: the workflow's publisher for a task's form, else the form's author. */
+function ruleVouchers(ctx: ServiceContext, db: any, t: Pick<Target, 'taskId' | 'form'> | undefined): Promise<string[]> {
+  if (!t) return Promise.resolve([])
+  if (t.taskId) return taskVouchers(db, ctx.tenantId, { id: t.taskId })
+  return formAuthors(db, ctx.tenantId, t.form.id)
 }
 
 /** A resolved filter as one PostgREST logic tree (a value that doesn't fit its column matches nothing). */
@@ -480,7 +494,7 @@ async function queryTableRows(db: any, tenantId: string, action: FieldButtonActi
 async function runTableAction(ctx: ServiceContext, t: Target, rule: RuleLike, action: FieldButtonAction, scope: ActionScope, editable: Parameters<typeof mapActionOutputs>[2]): Promise<RuleActionResult> {
   if (!action.table_id) throw ServiceError.validation('The rule step has no data table')
   const write = TABLE_WRITE_ACTIONS.has(action.type)
-  const access = await tableContext(ctx, action, write)
+  const access = await tableContext(ctx, action, write, t)
   const db = access.supabase as any
   const cells = () => {
     const out: Record<string, unknown> = {}
@@ -508,6 +522,7 @@ async function runTableAction(ctx: ServiceContext, t: Target, rule: RuleLike, ac
     case 'table_create': {
       await getDataTable(access, action.table_id)
       const [created] = await upsertRows(access, action.table_id, [{ data: cells() }])
+      if (created.warnings?.length) console.warn(`[forms.ruleAction] ${rule.id} → ${action.table_name ?? action.table_id}: ${created.warnings.slice(0, 5).join('; ')} (stored as given)`)
       auditWrite('create', [created.row_id])
       const row = { ...(isPlainObject(created.row?.data) ? created.row.data : {}), row_id: created.row_id }
       return finish(action, { row_id: created.row_id, row }, t, editable, scope.values)
@@ -577,7 +592,7 @@ async function runRowSave(ctx: ServiceContext, t: Target, rule: RuleLike, action
     if (Object.keys(verified.errors).length) throw ServiceError.validation(Object.values(verified.errors).join('; '))
     changes = verified.values[field.key] as typeof changes
   }
-  const access = await tableContext(ctx, { ...action, table_id: config.table_id }, true)
+  const access = await tableContext(ctx, { ...action, table_id: config.table_id }, true, t)
   const { getDataTable, upsertRows, updateRow, deleteRow } = await import('./data-tables')
   await getDataTable(access, config.table_id)
   const keyColumn = dataTableKeyColumn(config)
@@ -668,6 +683,8 @@ export async function testRuleAction(ctx: ServiceContext, input: { action: unkno
     const db = await serviceRoleClient(ctx)
     const { data: ref } = await (db as any).from('integration_references').select('id, method, request_config').eq('tenant_id', ctx.tenantId).eq('id', action.reference_id).maybeSingle()
     if (!ref) throw ServiceError.notFound('API reference not found')
+    // Designer test: the designer's own grant on the reference's integration.
+    await requireOwnSourceAccess(ctx, db as any, { source: 'reference', reference_id: action.reference_id })
     const { isWriteReference } = await import('@/lib/custom-references/types')
     if (isWriteReference(ref)) throw ServiceError.validation('This reference writes data: test it from Integrations (a test here would run it for real)')
     const inputs: Record<string, string> = {}

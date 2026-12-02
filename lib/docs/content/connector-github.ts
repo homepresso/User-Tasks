@@ -23,6 +23,8 @@ Typical uses:
 4. Choose **Authentication** and fill in the credentials (below).
 5. Click **Test connection**.
 
+::image connector-github | The GitHub connector dialog: Authentication set to a personal access token (masked), an optional webhook secret, the server URL left empty for github.com and the default owner | The GitHub connector with a personal access token. Saved secrets are masked.
+
 ### GitHub App (recommended)
 
 A GitHub App gets short-lived installation tokens, is installed on only the repositories it needs, and its actions show as the App in GitHub's audit log.
@@ -78,6 +80,8 @@ Every action has a **risk**: **Read**, **Write** or **Destructive**. Destructive
 - **Secrets** are encrypted on the server with GitHub's public key for the repository, organization or environment (a libsodium sealed box) before they are sent. The plain value is never stored, never logged and never returned. GitHub itself never returns secret values. Inputs that carry secrets (\`secret_value\`, \`webhook_secret\`) are masked in the integration call log.
 - **Secret scanning alerts** are listed with the leaked values hidden.
 - \`owner\`, \`repo\`, \`org\`, \`team_slug\` and \`username\` must be single names. A value with \`/\` is refused, so an input cannot point a call at another API.
+
+::image agent-connector-tools | An agent's Tools tab with five GitHub references: list issues and get issue, add labels and create an issue comment marked as writing data, and delete branch marked destructive, approved by a person on every call | An agent's GitHub tools. Delete branch is destructive, so a person approves every call.
 
 ## How calls behave
 

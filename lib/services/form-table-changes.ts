@@ -34,6 +34,7 @@ import { emptyChangeSet, isChangeSet, type DataTableChangeSet, type DataTableCol
 import { coerceTaskFieldValues, normalizeTaskFields, type TaskFieldDef } from '@/lib/task-field-schema'
 import { isPlainObject } from '@/lib/utils/guards'
 import { requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, taskVouchers } from './object-access-forms'
 import { audit, serviceRoleClient } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- run rows and table rows are free-form JSON */
@@ -173,6 +174,13 @@ export async function runTableChanges(ctx: ServiceContext, input: RunTableChange
   if (problem) throw ServiceError.validation(problem)
   if (config.target === 'table') requirePerm(ctx, 'data.manage_rows')
   const sys = await serviceRoleClient(ctx)
+  // Object grants: a table target is written with the person's own access (Edit); a reference target
+  // is the form's step — the person, else who vouches for the form (workflow publisher / form author).
+  if (config.target === 'table') await requireOwnSourceAccess(ctx, sys, { source: 'table', table_id: config.table_id }, true)
+  else if (config.target === 'reference') {
+    await requireDelegatedSourceAccess(ctx, sys, { source: 'reference', reference_id: config.reference_id }, () =>
+      input.taskId ? taskVouchers(sys, ctx.tenantId, { id: input.taskId }) : formAuthors(sys, ctx.tenantId, input.form?.id ?? null))
+  }
   const changes = changeSetOf(input.values[config.field])
   const scope: ChangesScope = { values: input.values, user: await userScope(sys, ctx.actorId), now: tableChangesDeps.now() }
   const plan = planTableChanges(config, changes, scope, columnTypes(input.fields, config.field))

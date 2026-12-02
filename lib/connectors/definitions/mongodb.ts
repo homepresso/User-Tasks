@@ -44,6 +44,7 @@ export const mongodbConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'find',
+      risk: 'read',
       name: 'Find Documents',
       description: 'Query documents from a collection with filter, projection, and pagination',
       method: 'POST',
@@ -65,6 +66,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'find_one',
+      risk: 'read',
       name: 'Find One Document',
       description: 'Retrieve a single document by filter or ID',
       method: 'POST',
@@ -81,6 +83,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'insert_one',
+      risk: 'write',
       name: 'Insert Document',
       description: 'Insert a single document into a collection',
       method: 'POST',
@@ -98,6 +101,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'insert_many',
+      risk: 'write',
       name: 'Insert Many Documents',
       description: 'Insert multiple documents into a collection',
       method: 'POST',
@@ -115,6 +119,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'update_one',
+      risk: 'write',
       name: 'Update Document',
       description: 'Update a single document matching a filter',
       method: 'POST',
@@ -133,6 +138,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'update_many',
+      risk: 'write',
       name: 'Update Many Documents',
       description: 'Update all documents matching a filter',
       method: 'POST',
@@ -152,6 +158,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_one',
+      risk: 'destructive',
       name: 'Delete Document',
       description: 'Delete a single document matching a filter',
       method: 'POST',
@@ -168,6 +175,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_many',
+      risk: 'destructive',
       name: 'Delete Many Documents',
       description: 'Delete all documents matching a filter',
       method: 'POST',
@@ -184,6 +192,8 @@ export const mongodbConnector: ConnectorDefinition = {
       ],
     },
     {
+      // No risk on purpose: the statement is the caller's, so the executor classifies each one
+      // (read-only callers get a single read; see __tests__/connector-template-risk.test.ts).
       key: 'aggregate',
       name: 'Run Aggregation',
       description: 'Execute a MongoDB aggregation pipeline',
@@ -202,6 +212,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'list_collections',
+      risk: 'read',
       name: 'List Collections',
       description: 'List all collections in the database',
       method: 'POST',
@@ -216,6 +227,7 @@ export const mongodbConnector: ConnectorDefinition = {
     },
     {
       key: 'count',
+      risk: 'read',
       name: 'Count Documents',
       description: 'Count documents matching a filter',
       method: 'POST',

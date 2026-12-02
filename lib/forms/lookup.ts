@@ -656,3 +656,13 @@ export function recheckedSelection(selected: string[], offered: string[]): strin
   const kept = selected.filter((v) => offered.includes(v))
   return kept.length === selected.length ? null : kept
 }
+
+/**
+ * The designer preview's empty state when the lookup's filters hid every
+ * match (lib/services/form-lookup.ts previewLookup `hidden_by_filters`):
+ * "No matches: 1 row is hidden by this lookup's filter (Active = true)".
+ */
+export function hiddenByFiltersText(hidden: { count: number; more?: boolean; filters: string }): string {
+  const one = hidden.count === 1 && !hidden.more
+  return `No matches: ${hidden.count}${hidden.more ? '+' : ''} ${one ? 'row is' : 'rows are'} hidden by this lookup's filter (${hidden.filters})`
+}

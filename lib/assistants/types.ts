@@ -451,6 +451,11 @@ export interface ConfirmCard {
   warnings: string[]
   /** A table preview (data rows to create / update / delete): the first rows and the total. */
   preview?: { columns: string[]; rows: string[][]; total: number; caption?: string } | null
+  /**
+   * The full change for writes that are live at once (decision-table rules, email bodies, custom-action code, agent
+   * instructions): line diffs, unchanged runs folded (lib/assistants/card-diff.ts).
+   */
+  text_diffs?: CardTextDiff[]
   /** A destructive change: a red button labelled `confirm_label`. */
   danger?: boolean
   confirm_label?: string
@@ -464,6 +469,16 @@ export interface ConfirmCard {
   ticket?: string
   /** A task action (complete / respond / save values): the panel shows it as a task summary (lib/assistants/tools/task-actions.ts). */
   task?: TaskActionCard | null
+}
+
+/** A line diff on a confirmation card. */
+export interface CardTextDiff {
+  label: string
+  lines: Array<{ op: 'add' | 'del' | 'same'; text: string }>
+  added: number
+  removed: number
+  /** Lines left off the card (the diff was longer than the cap). */
+  omitted?: number
 }
 
 /** What a task action's confirmation card shows (the lines carry the same, for older panels and transcripts). */
@@ -488,6 +503,18 @@ export interface TaskActionCard {
 }
 
 /** A compact label → value card in the chat (task_get_form: a task's form at a glance). Every value is data written by people. */
+/**
+ * A deterministic build report (lib/assistants/tools/build-report.ts): what
+ * was built (links), what needs attention (issue + fix), what is not live
+ * yet (with the step that does it) and the test runs. The panel renders it.
+ */
+export interface BuildReport {
+  built: Array<{ kind: string; name: string; href: string | null }>
+  attention: Array<{ item: string; issue: string; fix: string }>
+  not_live: Array<{ item: string; what: string; action: string }>
+  tests: Array<{ item: string; status: string; summary: string }>
+}
+
 export interface InfoCard {
   id: string
   title: string
@@ -512,6 +539,7 @@ export type AssistantEvent =
   | { type: 'draft'; id: string; kind: 'comment' | 'outcome_note'; text: string }
   | { type: 'outcome_suggestion'; id: string; outcome: string; reason: string }
   | ({ type: 'info_card' } & InfoCard)
+  | { type: 'build_report'; id: string; title: string; report: BuildReport }
   | { type: 'confirm'; card: ConfirmCard }
   /** A question shown as answer buttons (ask_user, ask_where_to_build): the click is the person's next message. */
   | { type: 'choice'; id: string; question: string; options: ChoiceOption[]; allow_other?: boolean; multi?: boolean }

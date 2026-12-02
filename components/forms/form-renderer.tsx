@@ -36,7 +36,8 @@ import { OPTIONS_KEY, optionsLoading, ruleOptions } from '@/lib/forms/data-actio
 import { describeDataTableValue } from '@/lib/forms/data-table'
 import { formatCustomValue } from '@/lib/forms/custom-controls/field'
 import { attachmentNames } from '@/lib/forms/attachments'
-import { hiddenFieldKeysForValues, holdsFiles, isDisplayField, isFieldVisible, isRuleMet, optionLabel, type TaskFieldDef } from '@/lib/task-field-schema'
+import { hiddenFieldKeysForValues, holdsFiles, INCOMPLETE_DATE_VALUE, isDisplayField, isFieldVisible, isRuleMet, optionLabel, type TaskFieldDef } from '@/lib/task-field-schema'
+import { dateInputValue, localDateTimeText } from '@/lib/forms/date-input'
 import { estimatePartHeight } from '@/lib/forms/lazy-load'
 import { LazyLoadController, LazyPartPlaceholder, LazyPartsProvider, LazyReveal, useLazyParts, useLazyState } from './lazy-parts'
 import { FORM_STATE_KEY, applyCollapsed, readFormState, sectionRowFieldKeys, stateHiddenFieldKeys, stateRuleFlag, withFormState } from '@/lib/forms/form-state'
@@ -49,7 +50,7 @@ import { resolveHeaderText } from '@/lib/forms/header'
 import { FieldButtonCell } from './field-button'
 import { FormLevelError, FormRulesScope, useFormRules } from './form-rules-runtime'
 import { FormMessagesScope } from './form-messages'
-import { alwaysRuleEffects, ruleHiddenColumns, ruleHiddenFieldKeys, ruleStyles } from '@/lib/forms/form-rules'
+import { addRowRequirements, alwaysRuleEffects, ruleHiddenColumns, ruleHiddenFieldKeys, ruleStyles, type AddRowRequirement } from '@/lib/forms/form-rules'
 import { withHiddenColumns } from '@/lib/forms/repeating-section'
 import { labelStyleProps, valueStyleProps } from '@/lib/forms/text-style'
 import { StyledBox } from './conditional-style'
@@ -150,17 +151,17 @@ function text(value: unknown): string {
 
 function dateValue(value: unknown): string {
   const s = text(value)
+  if (s === INCOMPLETE_DATE_VALUE) return ''
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s
 }
 
-/** ISO → the value a datetime-local input shows (local time, minutes). */
+/** ISO → the value a datetime-local input shows (local time, minutes; a partly typed entry shows nothing). */
 function dateTimeLocalValue(value: unknown): string {
   const s = text(value)
-  if (!s) return ''
+  if (!s || s === INCOMPLETE_DATE_VALUE) return ''
   const d = new Date(s)
   if (Number.isNaN(d.getTime())) return s
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return localDateTimeText(d)
 }
 
 function isChecked(value: unknown): boolean {
@@ -496,11 +497,13 @@ function FieldControl({ field, value, onChange, error, id, people, values, setVa
           className={locked ? READ_ONLY_CONTROL : undefined}
           onChange={(e) => {
             if (locked) return
-            if (field.type === 'datetime') {
-              const d = new Date(e.target.value)
-              onChange(e.target.value && !Number.isNaN(d.getTime()) ? d.toISOString() : e.target.value)
-            } else onChange(e.target.value)
+            if (field.type === 'datetime' || field.type === 'date') onChange(dateInputValue(field.type, e.currentTarget))
+            else onChange(e.target.value)
           }}
+          onBlur={field.type === 'datetime' || field.type === 'date' ? (e) => {
+            // A date picked but no time (or a half-typed year) changes nothing the browser reports: say so on leaving the control.
+            if (!locked && e.currentTarget.validity.badInput && value !== INCOMPLETE_DATE_VALUE) onChange(INCOMPLETE_DATE_VALUE)
+          } : undefined}
         />
       )
       if (field.type !== 'currency') return input
@@ -545,6 +548,15 @@ export function RepeatingSectionValueView({ field, value, formValues = {}, colla
     <RepeatingSectionField field={field} value={value} id={`rs-view-${field.key}`} idPrefix={`rs-view-${field.key}-`} formValues={formValues} readOnly narrow={narrow} compact
       Renderer={ItemFormRenderer} defaultCollapsed={collapsed} />
   )
+}
+
+/** Inputs an "Add row to list" rule needs (lib/forms/form-rules.ts addRowRequirements), per layout: marked like a required input. */
+const addRowNeeds = new WeakMap<object, Map<string, AddRowRequirement[]>>()
+function neededToAdd(layout: FormLayout | null | undefined, fields: TaskFieldDef[], key: string): boolean {
+  if (!layout?.rules?.length) return false
+  let needs = addRowNeeds.get(layout)
+  if (!needs) { needs = addRowRequirements(layout, fields); addRowNeeds.set(layout, needs) }
+  return needs.has(key)
 }
 
 function FieldCell({ field, value, onChange, error, readOnly, labelClass, labelLeft, idPrefix, peopleMap, people, singleColumn, values, fields, fullLayout, locked = false, allErrors, compact }: {
@@ -603,6 +615,9 @@ function FieldCell({ field, value, onChange, error, readOnly, labelClass, labelL
     <label id={`${id}-label`} htmlFor={id} className={cn('block font-medium', labelClass, labelLeft ? 'sm:pt-2.5' : 'mb-1', 'text-fg-muted')} {...labelStyleProps(field)}>
       {field.label}
       {field.required && !readOnly && !locked && <span className="ml-0.5 text-(--status-blocked)" aria-hidden>*</span>}
+      {!field.required && !readOnly && !locked && neededToAdd(fullLayout, fields, field.key) && (
+        <span className="ml-0.5 text-(--status-blocked)" aria-hidden title="Needed to add a row">*</span>
+      )}
     </label>
   )
   const help = field.help_text ? <p id={`${id}-help`} className="mt-1 text-2xs text-fg-muted">{field.help_text}</p> : null

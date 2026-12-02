@@ -4,6 +4,8 @@ import { normalizeReportConfig } from '@/lib/report-config'
 import { reportShareDenied, scopeReportRead } from '@/lib/reports-access'
 import { normalizeTagList, tagFilterValues, TagListError } from '@/lib/tags/normalize'
 import { selectWithTags } from '@/lib/services/tags-column'
+import { fromApiAuth, isServiceError } from '@/lib/services/context'
+import { assertReportSourcesAllowed, filterReportsForContext, reportSourceAccess } from '@/lib/report-object-access'
 
 export async function GET(request: NextRequest) {
   const auth = await validateApiKey(request)
@@ -38,7 +40,10 @@ export async function GET(request: NextRequest) {
   const { data, count, error } = await selectWithTags('id, name, description, category, is_shared, config, created_at, updated_at', run)
   if (error) return err(error.message, 500)
 
-  return ok({ reports: data ?? [], total: count ?? 0 })
+  // Object grants: restricted reports (and reports over restricted tables) are left out for people without a grant.
+  const rows = (data ?? []) as any[]
+  const reports = await filterReportsForContext(fromApiAuth(auth), rows)
+  return ok({ reports, total: Math.max(0, (count ?? 0) - (rows.length - reports.length)) })
 }
 
 export async function POST(request: NextRequest) {
@@ -55,6 +60,9 @@ export async function POST(request: NextRequest) {
   const config = normalizeReportConfig(body.config ?? {})
   let tags: string[]
   try { tags = normalizeTagList(body.tags) } catch (e) { return err(e instanceof TagListError ? e.message : 'Invalid tags') }
+  try {
+    await assertReportSourcesAllowed(supabase, tenantId, config, await reportSourceAccess(fromApiAuth(auth)), auth.scopes?.table_ids)
+  } catch (e) { return err(isServiceError(e) ? e.message : (e as Error).message, isServiceError(e) ? e.status : 400) }
 
   const { data, error } = await (supabase as any)
     .from('reports')

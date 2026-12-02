@@ -206,7 +206,7 @@ function PreviewTaskDetail() {
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
           <label className="text-xs font-medium">Amount</label>
-          <input readOnly value="€ 12,480.00" className="h-9 w-full rounded-lg border px-3 text-sm" style={field} />
+          <input readOnly value="$ 12,480.00" className="h-9 w-full rounded-lg border px-3 text-sm" style={field} />
         </div>
         <div className="space-y-1">
           <label className="text-xs font-medium">Cost centre</label>
@@ -218,7 +218,7 @@ function PreviewTaskDetail() {
         </div>
       </div>
       <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: "color-mix(in srgb, var(--theme-warning) 35%, transparent)", backgroundColor: "var(--status-warning-bg)", color: "var(--theme-warning)" }}>
-        Amount is above the €10,000 approval limit.
+        Amount is above the $10,000 approval limit.
       </div>
       <div className="flex flex-wrap gap-2 pt-1">
         <Button size="sm">Approve</Button>

@@ -265,6 +265,9 @@ export function normalizePageSettings(raw: unknown): FormPageSettings | undefine
   return Object.keys(out).length ? out : undefined
 }
 
+/** Layout keys that only describe the grid (without rows / pages they say nothing). */
+const GRID_ONLY_KEYS: ReadonlySet<string> = new Set(['rows', 'pages', 'mode', 'page_settings'])
+
 /**
  * Clean a stored layout against the field keys: columns 1–4, spans
  * 1..columns, unknown / duplicate keys dropped, a row that overflows wraps
@@ -281,7 +284,10 @@ export function normalizePageSettings(raw: unknown): FormPageSettings | undefine
 export function normalizeFormLayout(raw: unknown, fieldKeys: string[]): FormLayout | null {
   if (!isPlainObject(raw)) return null
   const rawPages = Array.isArray(raw.pages) ? raw.pages.filter(isPlainObject).slice(0, MAX_FORM_PAGES) : []
-  if (!Array.isArray(raw.rows) && !rawPages.length) return null
+  // No grid: the default (one full-width row per field) — but a layout that carries only rules, state,
+  // a success page… ({ rules: [...] }, as the Agent and API clients send) keeps them on the default rows.
+  const noGrid = !Array.isArray(raw.rows) && !rawPages.length
+  if (noGrid && !Object.keys(raw).some((k) => !GRID_ONLY_KEYS.has(k))) return null
   const known = new Set(fieldKeys)
   const placed = new Set<string>()
   const budget = { rows: MAX_FORM_ROWS }
@@ -352,8 +358,11 @@ export function normalizeFormLayout(raw: unknown, fieldKeys: string[]): FormLayo
   const out: FormLayout = { rows }
   const sections = tidySections(out, declared)
   const groups = normalizeChoiceGroups(raw.choice_groups, out, sections, known)
-  return { ...out, ...extras(new Set(), new Set(sections.map((x) => x.key))), ...(sections.length ? { sections } : {}), ...(groups.length ? { choice_groups: groups } : {}) }
+  const result: FormLayout = { ...out, ...extras(new Set(), new Set(sections.map((x) => x.key))), ...(sections.length ? { sections } : {}), ...(groups.length ? { choice_groups: groups } : {}) }
+  // Nothing but the default rows survived (e.g. { rules: [] }): still the default layout.
+  return noGrid && Object.keys(result).length === 1 ? null : result
 }
+
 
 /** A part's stored `load` / `preload` → clean (eager is the default and not stored; preload only on a lazy part). */
 export function normalizePartLoad(raw: Record<string, unknown>): { load?: FormPartLoad; preload?: true } {

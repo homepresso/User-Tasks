@@ -6,6 +6,7 @@
  * clients alike; callers check agents.view.
  */
 import { getDb, type ServiceContext } from '@/lib/services/context'
+import { deniedObjectIds } from '@/lib/services/object-access'
 import { normalizeAgentOutputConfig } from '@/lib/agent-knowledge'
 import { DEFAULT_MODEL_PRICES, PRICES_AS_OF, summarizeUsage, type UsageSummary } from './pricing'
 import { instancePrices, loadCostSettings, priceLayers } from './costs'
@@ -44,6 +45,9 @@ export async function agentUsageView(ctx: ServiceContext, agent: Record<string, 
   }
 }
 
+/** How an agent the viewer may not see (object grants) is named in cost views. */
+export const RESTRICTED_AGENT = 'Restricted agent'
+
 export async function workspaceCostView(ctx: ServiceContext, days = 30) {
   const rows = await usageRows(ctx, null, days)
   const summary = trimDays(summarizeUsage(rows), days)
@@ -53,11 +57,15 @@ export async function workspaceCostView(ctx: ServiceContext, days = 30) {
     if (!byAgent.has(key)) byAgent.set(key, [])
     byAgent.get(key)!.push(r)
   }
-  const { data: agents } = await (getDb(ctx) as any).from('agents').select('id, name, model').eq('tenant_id', ctx.tenantId)
-  const names = new Map(((agents ?? []) as any[]).map((a) => [String(a.id), a]))
+  const [{ data: agents }, hidden] = await Promise.all([
+    (getDb(ctx) as any).from('agents').select('id, name, model').eq('tenant_id', ctx.tenantId),
+    deniedObjectIds(ctx, 'agent', 'view'),
+  ])
+  // Object grants: a restricted agent's spend still counts in the totals, under "Restricted agent".
+  const names = new Map(((agents ?? []) as any[]).map((a) => [String(a.id), hidden.has(String(a.id)) ? { name: RESTRICTED_AGENT, model: null } : a]))
   const perAgent = Array.from(byAgent.entries()).map(([agentId, list]) => {
     const s = summarizeUsage(list)
-    return { agent_id: agentId, name: names.get(agentId)?.name ?? 'Deleted agent', model: names.get(agentId)?.model ?? null, tokens_this_month: s.tokens_this_month, cost_this_month: s.cost_this_month, unpriced_runs: s.unpriced_runs, runs: list.length }
+    return { agent_id: hidden.has(agentId) ? 'restricted' : agentId, name: names.get(agentId)?.name ?? 'Deleted agent', model: names.get(agentId)?.model ?? null, tokens_this_month: s.tokens_this_month, cost_this_month: s.cost_this_month, unpriced_runs: s.unpriced_runs, runs: list.length }
   }).sort((a, b) => b.tokens_this_month - a.tokens_this_month)
   const [settings, instance] = await Promise.all([loadCostSettings(getDb(ctx) as any, ctx.tenantId), instancePrices()])
   return {
@@ -134,6 +142,12 @@ async function loadCube(db: any, tenantId: string, fromIso: string, toIso: strin
 }
 
 /** Agent names and their connection's provider kind (fills the provider of runs recorded without a priced snapshot). */
+/** Restricted agents (object grants) keep their spend but not their name. */
+function maskAgents(agents: NonNullable<BreakdownNames['agents']>, hidden?: ReadonlySet<string>): NonNullable<BreakdownNames['agents']> {
+  if (!hidden?.size) return agents
+  return Object.fromEntries(Object.entries(agents).map(([id, a]) => [id, hidden.has(id) ? { name: RESTRICTED_AGENT, provider: a.provider ?? null } : a]))
+}
+
 export async function agentNames(db: any, tenantId: string): Promise<NonNullable<BreakdownNames['agents']>> {
   const [{ data: agents }, { data: integrations }] = await Promise.all([
     db.from('agents').select('id, name, integration_id').eq('tenant_id', tenantId),
@@ -164,7 +178,7 @@ export async function userNames(db: any, ids: string[]): Promise<Record<string, 
  * `db` must read every row of the workspace (service role): assistant_usage
  * RLS shows non-admins only their own rows.
  */
-export async function workspaceCostBreakdown(db: any, tenantId: string, query: BreakdownQuery, opts: { canSeePeople: boolean; currency?: string; now?: Date }): Promise<CostBreakdown> {
+export async function workspaceCostBreakdown(db: any, tenantId: string, query: BreakdownQuery, opts: { canSeePeople: boolean; currency?: string; now?: Date; hiddenAgentIds?: ReadonlySet<string> }): Promise<CostBreakdown> {
   const period = resolvePeriod({ preset: query.period, from: query.from, to: query.to, days: query.days }, opts.now)
   const groupBy = query.group_by ? parseGroupBy(query.group_by) : (['day', 'model', 'profile', 'agent', 'source'] as CostGroupBy[])
   if ((groupBy.includes('user') || query.user) && !opts.canSeePeople) {
@@ -184,7 +198,7 @@ export async function workspaceCostBreakdown(db: any, tenantId: string, query: B
   return rollupBreakdown({
     cube, period, layers, truncated, aggregatedIn, groupBy,
     currency: opts.currency ?? settings?.budgets.budget_currency ?? 'USD',
-    names: { agents, profiles, users, capabilities: { ...CAPABILITY_LABELS } },
+    names: { agents: maskAgents(agents, opts.hiddenAgentIds), profiles, users, capabilities: { ...CAPABILITY_LABELS } },
     filters: Object.fromEntries(Object.entries({ provider: query.provider, model: query.model, profile: query.agent_profile ?? query.profile, agent: query.agent, source: query.source, user: query.user }).filter(([, v]) => v)) as CostFilters,
   })
 }

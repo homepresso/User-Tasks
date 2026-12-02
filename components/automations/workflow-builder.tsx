@@ -31,7 +31,8 @@ import type { StartFormVariable } from "@/lib/forms/start-form"
 import { insertLoopBefore } from "@/lib/workflow-data-picker"
 import { saveWorkflow, deleteWorkflow, publishWorkflow, getWorkflowPackageBlock } from "@/app/actions/automations"
 import { validateWorkflow } from "@/lib/workflow-validation"
-import { formatWiringWarning, validateWorkflowWiring, type WiringWarning } from "@/lib/workflow-wiring"
+import { formatWiringWarning, type WiringWarning } from "@/lib/workflow-wiring"
+import { checkWorkflowIntegrity } from "@/lib/workflow-integrity"
 import {
   canRedo, canUndo, commit, createHistory, describeChange, historyShortcut, redo as redoHistory, redoLabel,
   sameSnapshot, shortcutHints, undo as undoHistory, undoLabel, type DesignerSnapshot, type HistoryState,
@@ -811,7 +812,12 @@ export function WorkflowBuilder({
     setSaving(true)
     setSaveError(null)
     try {
-      await saveWorkflow(workflowId, { nodes, edges, user_variables: userVariables, swimlanes, trigger_type: effectiveTriggerType })
+      const result = await saveWorkflow(workflowId, { nodes, edges, user_variables: userVariables, swimlanes, trigger_type: effectiveTriggerType })
+      // A refusal (a restricted object without a grant) comes back as a message, never redacted.
+      if (result && 'error' in result) {
+        setSaveError(saveErrorText(result.error))
+        return false
+      }
     } catch (err) {
       setSaveError(saveErrorText(err))
       return false
@@ -838,7 +844,8 @@ export function WorkflowBuilder({
       setSaveError(null)
       // Save draft first (a failed save stops the publish and says so).
       try {
-        await saveWorkflow(workflowId, { nodes, edges, user_variables: userVariables, swimlanes, trigger_type: effectiveTriggerType })
+        const saved = await saveWorkflow(workflowId, { nodes, edges, user_variables: userVariables, swimlanes, trigger_type: effectiveTriggerType })
+        if (saved && 'error' in saved) throw new Error(saved.error)
       } catch (err) {
         setPublishing(false)
         setShowPublishDialog(false)
@@ -1129,7 +1136,9 @@ export function WorkflowBuilder({
     wiringWarnings = cachedWiring.warnings
   } else {
     // Info notes (assigned for testing) show on their step only, not in the warning count.
-    wiringWarnings = validateWorkflowWiring({ nodes, edges, workflowVariables: userVariables, linkedForms }).filter((w) => w.severity !== 'info')
+    // The shared integrity check (lib/workflow-integrity.ts): wiring + flow (outcomes / branches with no path,
+    // edges never followed, steps never reached) + placeholder ids.
+    wiringWarnings = checkWorkflowIntegrity({ nodes, edges, workflowVariables: userVariables, linkedForms, triggerType: effectiveTriggerType }).filter((w) => w.severity !== 'info')
     wiringCache.current = { parts: wiringParts, warnings: wiringWarnings }
   }
 
@@ -1360,7 +1369,8 @@ export function WorkflowBuilder({
               onSelectEdge={selectEdge}
               zoom={zoom}
               connecting={connecting}
-              isActive={isActive}
+              // Behind the test runner the designer's flow animation would only cost frames.
+              isActive={isActive && !showTestRunner}
             />
 
             {/* Section group nodes — container rectangles behind regular nodes */}

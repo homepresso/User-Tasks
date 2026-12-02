@@ -15,7 +15,8 @@ import { validateWorkflow } from '@/lib/workflow-validation'
 import { MCP_BUILD_ORDER_SENTENCE, MCP_CORE_TOOL_DESCRIPTIONS, MCP_WORKFLOW_RECIPES_GUIDANCE } from '@/lib/mcp/descriptions'
 import { normalizeScaffoldWorkflow } from '@/lib/portability/normalize'
 import { isObjectLike } from '@/lib/utils/guards'
-import { workflowWiringWarnings } from '@/lib/services/workflow-wiring'
+import { workflowWiringWarnings, type PlannedItems } from '@/lib/services/workflow-wiring'
+import { collectWorkflowDependencyIds, integrityErrors } from '@/lib/workflow-integrity'
 
 const TRIGGER_TYPES = new Set([
   'task_created',
@@ -59,7 +60,7 @@ const TRIGGER_LABELS: Record<string, string> = {
   manual: 'Manual Trigger',
 }
 
-const WARNINGS_NEXT_STEP = 'The workflow was saved, but warnings lists references that will be blank at run time or config keys the engine ignores. Apply each suggestion (workflows_update) and re-check with workflows_validate.'
+const WARNINGS_NEXT_STEP = 'The workflow was saved, but warnings lists problems: steps or outcomes with no path, ids or columns that do not exist (severity error: it cannot work and will not publish), references that will be blank, config keys the engine ignores. Apply each suggestion (workflows_update) and re-check with workflows_validate.'
 
 function parseJsonArg<T>(value: string | undefined, fieldName: string): T | null | { error: string } {
   if (!value) return null
@@ -155,68 +156,6 @@ function dependencyRemediation(type: string, id: string, source: string) {
     default:
       return `Create or link ${type} ${id} before retrying workflow validation. Referenced from ${source}.`
   }
-}
-
-function collectWorkflowDependencyIds(nodes: any[], triggerType: string, triggerConfig: any) {
-  const refs = {
-    workflows: new Map<string, string[]>(),
-    tables: new Map<string, string[]>(),
-    references: new Map<string, string[]>(),
-    agents: new Map<string, string[]>(),
-    decisionTables: new Map<string, string[]>(),
-    customActivities: new Map<string, string[]>(),
-    retentionPolicies: new Map<string, string[]>(),
-    teams: new Map<string, string[]>(),
-    users: new Map<string, string[]>(),
-    roles: new Map<string, string[]>(),
-  }
-
-  const add = (bucket: Map<string, string[]>, id: unknown, source: string) => {
-    const normalized = String(id ?? '').trim()
-    if (!normalized) return
-    const existing = bucket.get(normalized) ?? []
-    existing.push(source)
-    bucket.set(normalized, existing)
-  }
-
-  for (const node of nodes) {
-    if (!isObjectLike(node)) continue
-    const config = isObjectLike(node.config) ? node.config : {}
-    const nodeSource = `${String(node.label ?? node.type ?? 'node')} (${String(node.id ?? 'unknown')})`
-
-    add(refs.tables, config.table_id, nodeSource)
-    add(refs.tables, config.tableId, nodeSource)
-    add(refs.references, config.reference_id, nodeSource)
-    add(refs.references, config.referenceId, nodeSource)
-    add(refs.workflows, config.sub_workflow_id, nodeSource)
-    add(refs.agents, config.agent_id, nodeSource)
-    add(refs.decisionTables, config.decision_table_id, nodeSource)
-    add(refs.customActivities, config.custom_activity_id, nodeSource)
-    add(refs.retentionPolicies, config.retention_policy_id, nodeSource)
-    add(refs.teams, config.team_id, nodeSource)
-    add(refs.users, config.assignee_id, nodeSource)
-    add(refs.users, config.user_id, nodeSource)
-    add(refs.users, config.assign_to_user_id, nodeSource)
-    add(refs.roles, config.role_id, nodeSource)
-  }
-
-  if (triggerType === 'data_table_event') add(refs.tables, triggerConfig?.table_id, 'Trigger config')
-  if (triggerType === 'retention_policy_review') {
-    if (Array.isArray(triggerConfig?.policy_ids)) {
-      for (const id of triggerConfig.policy_ids) add(refs.retentionPolicies, id, 'Trigger config')
-    } else {
-      add(refs.retentionPolicies, triggerConfig?.retention_policy_id, 'Trigger config')
-    }
-  }
-  if (triggerType === 'workflow_error') {
-    if (Array.isArray(triggerConfig?.workflow_ids)) {
-      for (const id of triggerConfig.workflow_ids) add(refs.workflows, id, 'Trigger config')
-    } else {
-      add(refs.workflows, triggerConfig?.workflow_id, 'Trigger config')
-    }
-  }
-
-  return refs
 }
 
 function deepReplaceWorkflowIds(value: any, replacementsByType: Record<string, Record<string, string>>): any {
@@ -342,6 +281,7 @@ async function checkWorkflowDependencies(params: {
   triggerConfig: any
 }) {
   const { supabase, tenantId, nodes, triggerType, triggerConfig } = params
+  // The shared collector (lib/workflow-integrity.ts) — forms and email templates are checked by workflows_validate.
   const refs = collectWorkflowDependencyIds(nodes, triggerType, triggerConfig)
   const checks: DependencyCheckResult[] = []
 
@@ -373,16 +313,16 @@ async function checkWorkflowDependencies(params: {
     }
   }
 
-  await verifyMap(refs.workflows, 'workflows', 'workflow')
-  await verifyMap(refs.tables, 'custom_tables', 'data_table')
-  await verifyMap(refs.references, 'integration_references', 'reference')
-  await verifyMap(refs.agents, 'agents', 'agent')
-  await verifyMap(refs.decisionTables, 'decision_tables', 'decision_table')
-  await verifyMap(refs.customActivities, 'custom_workflow_activities', 'workflow_activity')
-  await verifyMap(refs.retentionPolicies, 'retention_policies', 'retention_policy')
-  await verifyMap(refs.teams, 'teams', 'team')
-  await verifyMap(refs.users, 'users', 'user')
-  await verifyMap(refs.roles, 'roles', 'role')
+  await verifyMap(refs.workflow, 'workflows', 'workflow')
+  await verifyMap(refs.data_table, 'custom_tables', 'data_table')
+  await verifyMap(refs.reference, 'integration_references', 'reference')
+  await verifyMap(refs.agent, 'agents', 'agent')
+  await verifyMap(refs.decision_table, 'decision_tables', 'decision_table')
+  await verifyMap(refs.workflow_activity, 'custom_workflow_activities', 'workflow_activity')
+  await verifyMap(refs.retention_policy, 'retention_policies', 'retention_policy')
+  await verifyMap(refs.team, 'teams', 'team')
+  await verifyMap(refs.user, 'users', 'user')
+  await verifyMap(refs.role, 'roles', 'role')
 
   return {
     checks,
@@ -490,7 +430,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
       triggerConfig,
     })
 
-    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: existing?.user_variables })
+    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: existing?.user_variables, trigger_type: triggerType, trigger_config: triggerConfig })
     const issues = [
       ...(middlewareViolation ? [middlewareViolation] : []),
       ...triggerChecks,
@@ -533,6 +473,8 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     nodes: z.string().optional().describe('JSON string array of workflow nodes (as for workflows_create); overrides the saved draft\'s'),
     edges: z.string().optional().describe('JSON string array of edges; overrides the saved draft\'s'),
     user_variables: z.string().optional().describe('JSON string array of workflow variables ({ name, type, … }); overrides the saved draft\'s'),
+    trigger_config: z.string().optional().describe('JSON string of the trigger config (data_table_event table, workflow_error workflows…)'),
+    planned: z.string().optional().describe('JSON object of items the same build creates later, by the ids the nodes use for them: { tables: [{ id, name, columns }], forms: [{ id, name, fields, layout }], decision_tables: [{ id, name, inputs, outputs }], workflows: [{ id, name }] } — checked as if they existed'),
   }, async (args) => {
     if (args.workflow_id && !canAccessWorkflow({ ...ctx, success: true } as any, args.workflow_id)) {
       return mcpErr('This API key is not allowed to access that workflow')
@@ -548,7 +490,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     let existing: any = null
     if (args.workflow_id) {
       const { data, error } = await supabase.from('workflows')
-        .select('id, trigger_type, nodes, edges, user_variables')
+        .select('id, trigger_type, trigger_config, nodes, edges, user_variables')
         .eq('id', args.workflow_id)
         .eq('tenant_id', tenantId)
         .single()
@@ -574,12 +516,18 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
       ? (await (await import('@/lib/directory-sync/entra-groups')).entraGroupCapabilities(supabase as any, tenantId).catch(() => null))?.entraGroups
       : undefined
     const validation = validateWorkflow(nodes as any[], triggerType, { entraGroups })
-    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: userVariables })
+    const parsedTriggerConfig = parseJsonArg<any>(args.trigger_config, 'trigger_config')
+    if (parsedTriggerConfig && 'error' in parsedTriggerConfig) return mcpErr(parsedTriggerConfig.error)
+    const planned = parseJsonArg<PlannedItems>(args.planned, 'planned')
+    if (planned && 'error' in planned) return mcpErr(String((planned as { error: string }).error))
+    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: userVariables, trigger_type: triggerType, trigger_config: parsedTriggerConfig ?? existing?.trigger_config ?? {} }, { planned: planned as PlannedItems | null })
+    // severity "error" (no edges, a missing table / form / template, a placeholder id): the workflow cannot work and won't publish.
+    const blocking = integrityErrors(warnings)
     return mcpOk({
-      valid: validation.valid,
+      valid: validation.valid && blocking.length === 0,
       trigger_type: triggerType,
-      error_count: validation.totalErrors,
-      warning_count: warnings.length,
+      error_count: validation.totalErrors + blocking.length,
+      warning_count: warnings.length - blocking.length,
       node_errors: validation.nodeErrors,
       warnings,
     })
@@ -660,15 +608,25 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     if (error) return mcpErr('Workflow not found')
 
     let runs = null
+    let runsNote: string | undefined
     if (args.include_runs) {
-      const { data } = await (supabase as any).from('workflow_runs')
-        .select('id, status, started_at, completed_at, error, title')
-        .eq('workflow_id', args.workflow_id)
-        .eq('tenant_id', tenantId)
-        .order('started_at', { ascending: false }).limit(10)
-      runs = data
+      // Runs carry personal titles and error text: only the runs this caller may see (run visibility:
+      // view_runs = all; view_queue = runs they are involved in or of a workflow they hold a View grant on).
+      let scope: Awaited<ReturnType<typeof resolveRunScope>> | null = null
+      try { scope = await resolveRunScope(fromMcpContext(ctx)) } catch { scope = null }
+      if (scope) {
+        const { data } = await applyScope((supabase as any).from('workflow_runs')
+          .select('id, status, started_at, completed_at, error, title')
+          .eq('workflow_id', args.workflow_id)
+          .eq('tenant_id', tenantId), runScopeFilter(scope))
+          .order('started_at', { ascending: false }).limit(10)
+        runs = data
+      } else {
+        runs = []
+        runsNote = 'Recent runs need permission to view workflow runs (workflows.view_runs or workflows.view_queue)'
+      }
     }
-    return mcpOk({ ...wf, recent_runs: runs })
+    return mcpOk({ ...wf, recent_runs: runs, ...(runsNote ? { recent_runs_note: runsNote } : {}) })
   })
 
   server.tool('workflows_create', `Create a workflow with trigger, nodes, edges, and user variables.
@@ -964,7 +922,7 @@ NODE TYPES AND CONFIGS:
   }, async (args) => {
     try {
       const result = await workflowService.publishWorkflow(fromMcpContext(ctx), args.workflow_id, args.notes)
-      return mcpOk({ published: true, workflow_id: args.workflow_id, version: result.version_number, version_id: result.version_id })
+      return mcpOk({ published: true, workflow_id: args.workflow_id, version: result.version_number, version_id: result.version_id, ...(result.warnings?.length ? { warnings: result.warnings } : {}) })
     } catch (error) {
       return mcpErr((error instanceof Error && error.message) || 'Failed to publish workflow')
     }

@@ -6,14 +6,14 @@ the server enforces the same permissions as for any other API client.
 
 ```bash
 npm install -g @user-tasks/cli    # Node.js 20+
-usertasks login                       # a local install at http://localhost:3000
+usertasks login --url https://yourtenant.usertasks.com
 usertasks whoami
 usertasks workflows list
 ```
 
 ## Logging in
 
-Without `--url`, `USERTASKS_URL` or a saved profile, the CLI talks to `http://localhost:3000` (a local install). Pass `--url https://tasks.example.com` for any other server.
+Without `--url`, `USERTASKS_URL` or a saved profile, the CLI talks to `http://localhost:3000` (a local install). Pass `--url` for any other server, for example `--url https://yourtenant.usertasks.com` (replace `yourtenant` with your workspace) or your own server's address.
 
 | Command | What it does |
 |---|---|

@@ -16,6 +16,12 @@
  *    as `grant` on the form). Recomputed server-side — the browser only
  *    names gaps.
  *
+ * Object grants (lib/services/object-access) on the tables, reports, agents
+ * and references (by their integration) an app binds: a restricted object
+ * is hidden from viewers without a grant, and the access analysis lists
+ * them as `missing: 'grant'` gaps (fixed on the object's Access tab by an
+ * owner or admin).
+ *
  * Service-role reads with explicit tenant filters; callers check app access.
  */
 
@@ -31,6 +37,7 @@ import {
 import type { AppRole, AudienceEntry, PageLayout, AppMenuItem, PrincipalType } from '@/lib/apps/schema'
 import { hasPerm, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError } from './_shared'
+import { bypassesGrants, deniedFromGrants, deniedObjectIds, GRANT_BYPASS_PERMISSION, loadGrants, type GrantRow } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped tables */
 
@@ -97,7 +104,66 @@ async function loadPeople(db: AnySupabaseClient, tenantId: string, userIds: stri
   return out
 }
 
-function factsFor(person: Pick<Person, 'id' | 'roleIds' | 'teamIds'>, can: (p: string) => boolean, objects: Record<ObjectKind, Map<string, ObjectInfo>>, grants: FormGrant[]): ObjectFacts {
+/* ── Object grants on bound tables / reports / agents / references ──── */
+
+type GrantKind = 'data_table' | 'report' | 'agent' | 'reference'
+const GRANT_KINDS: readonly GrantKind[] = ['data_table', 'report', 'agent', 'reference']
+/** The capability a bound object's "use" needs: rows edit (tables), run (agents, references). */
+const USE_CAPABILITY: Record<GrantKind, 'edit' | 'execute' | 'view'> = { data_table: 'edit', report: 'view', agent: 'execute', reference: 'execute' }
+
+interface BoundGrants {
+  /** Grants per kind (references: their integration's grants). */
+  grants: Record<GrantKind, GrantRow[]>
+  /** reference id → integration id. */
+  refIntegration: Map<string, string>
+}
+
+async function referenceIntegrations(db: AnySupabaseClient, tenantId: string, refIds: string[]): Promise<Map<string, string>> {
+  const list = refIds.filter((id) => UUID_RE.test(id))
+  const out = new Map<string, string>()
+  if (!list.length) return out
+  const { data, error } = await (db as any).from('integration_references').select('id, integration_id').eq('tenant_id', tenantId).in('id', list)
+  if (error) throw dbError(error)
+  for (const r of (data ?? []) as any[]) if (r.integration_id) out.set(String(r.id), String(r.integration_id))
+  return out
+}
+
+async function loadBoundGrants(db: AnySupabaseClient, tenantId: string, ids: Record<ObjectKind, string[]>): Promise<BoundGrants> {
+  const refIntegration = await referenceIntegrations(db, tenantId, ids.reference ?? [])
+  const integrationIds = [...new Set(refIntegration.values())]
+  const [data_table, report, agent, integration] = await Promise.all([
+    ids.data_table?.length ? loadGrants(db, tenantId, 'data_table', ids.data_table) : [],
+    ids.report?.length ? loadGrants(db, tenantId, 'report', ids.report) : [],
+    ids.agent?.length ? loadGrants(db, tenantId, 'agent', ids.agent) : [],
+    integrationIds.length ? loadGrants(db, tenantId, 'integration', integrationIds) : [],
+  ])
+  return { grants: { data_table, report, agent, reference: integration }, refIntegration }
+}
+
+/** Integration-level denials mapped onto the references that use those integrations. */
+function onReferences(denied: ReadonlySet<string>, refIntegration: ReadonlyMap<string, string>): Set<string> {
+  const out = new Set<string>()
+  for (const [ref, integration] of refIntegration) if (denied.has(integration)) out.add(ref)
+  return out
+}
+
+/** One audience member's grant denials (null: Manage roles — never restricted). */
+function grantDeniedFor(person: Pick<Person, 'id' | 'roleIds' | 'teamIds'> & { permissions?: Set<string> }, bound: BoundGrants): ObjectFacts['grantDenied'] {
+  if (person.permissions?.has(GRANT_BYPASS_PERMISSION)) return undefined
+  const who = { userId: person.id || null, roleIds: new Set(person.roleIds), teamIds: new Set(person.teamIds) }
+  const out: NonNullable<ObjectFacts['grantDenied']> = {}
+  for (const kind of GRANT_KINDS) {
+    const rows = bound.grants[kind]
+    if (!rows.length) continue
+    const type = kind === 'reference' ? 'integration' : kind
+    const view = deniedFromGrants(type, rows, who, 'view')
+    const use = deniedFromGrants(type, rows, who, USE_CAPABILITY[kind])
+    out[kind] = kind === 'reference' ? { view: new Set(), use: onReferences(new Set([...view, ...use]), bound.refIntegration) } : { view, use }
+  }
+  return out
+}
+
+function factsFor(person: Pick<Person, 'id' | 'roleIds' | 'teamIds'>, can: (p: string) => boolean, objects: Record<ObjectKind, Map<string, ObjectInfo>>, grants: FormGrant[], grantDenied?: ObjectFacts['grantDenied']): ObjectFacts {
   const teams = new Set(person.teamIds)
   const roles = new Set(person.roleIds)
   const formGrants = new Set(grants.filter((g) => g.user_id === person.id || (g.team_id && teams.has(g.team_id)) || (g.role_id && roles.has(g.role_id))).map((g) => g.form))
@@ -108,6 +174,7 @@ function factsFor(person: Pick<Person, 'id' | 'roleIds' | 'teamIds'>, can: (p: s
     exists: Object.fromEntries(OBJECT_KINDS.map((k) => [k, new Set(objects[k].keys())])) as unknown as ObjectFacts['exists'],
     visibleReports,
     names: new Map(OBJECT_KINDS.flatMap((k) => [...objects[k].values()].map((o) => [`${k}:${o.id}`, o.name] as [string, string]))),
+    ...(grantDenied ? { grantDenied } : {}),
   }
 }
 
@@ -116,8 +183,28 @@ function factsFor(person: Pick<Person, 'id' | 'roleIds' | 'teamIds'>, can: (p: s
  * Permissions are the context's (hasPerm); grants are the person's.
  */
 export async function objectFactsFor(ctx: ServiceContext, db: AnySupabaseClient, viewer: { userId: string | null; teamIds: readonly string[]; roleIds: readonly string[] }, ids: Record<ObjectKind, string[]>): Promise<ObjectFacts> {
-  const [objects, grants] = await Promise.all([loadObjects(db, ctx.tenantId, ids), loadFormGrants(db, ctx.tenantId, ids.form)])
-  return factsFor({ id: viewer.userId ?? '', roleIds: [...viewer.roleIds], teamIds: [...viewer.teamIds] }, (p) => hasPerm(ctx, p), objects, grants)
+  const [objects, grants, grantDenied] = await Promise.all([loadObjects(db, ctx.tenantId, ids), loadFormGrants(db, ctx.tenantId, ids.form), viewerGrantDenied(ctx, db, ids)])
+  return factsFor({ id: viewer.userId ?? '', roleIds: [...viewer.roleIds], teamIds: [...viewer.teamIds] }, (p) => hasPerm(ctx, p), objects, grants, grantDenied)
+}
+
+/** The context's own grant denials for the bound objects (cached per request by lib/services/object-access). */
+async function viewerGrantDenied(ctx: ServiceContext, db: AnySupabaseClient, ids: Record<ObjectKind, string[]>): Promise<ObjectFacts['grantDenied']> {
+  if (bypassesGrants(ctx)) return undefined
+  if (!GRANT_KINDS.some((k) => (ids[k] ?? []).length)) return undefined
+  const refIntegration = ids.reference?.length ? await referenceIntegrations(db, ctx.tenantId, ids.reference) : new Map<string, string>()
+  const pair = async (type: 'data_table' | 'report' | 'agent' | 'integration', use: 'edit' | 'execute' | 'view') => {
+    const [view, used] = await Promise.all([deniedObjectIds(ctx, type, 'view'), deniedObjectIds(ctx, type, use)])
+    return { view, use: used }
+  }
+  const out: NonNullable<ObjectFacts['grantDenied']> = {}
+  if (ids.data_table?.length) out.data_table = await pair('data_table', 'edit')
+  if (ids.report?.length) out.report = await pair('report', 'view')
+  if (ids.agent?.length) out.agent = await pair('agent', 'execute')
+  if (refIntegration.size) {
+    const integ = await pair('integration', 'execute')
+    out.reference = { view: new Set(), use: onReferences(new Set([...integ.view, ...integ.use]), refIntegration) }
+  }
+  return out
 }
 
 /* ── Access analysis ─────────────────────────────────────────────────── */
@@ -212,8 +299,8 @@ export async function analyseAppAccess(ctx: ServiceContext, db: AnySupabaseClien
   for (const o of uses.values()) ids[o.kind].push(o.id)
   const memberLists = await Promise.all(input.audience.map((e) => membersOf(db, ctx.tenantId, e)))
   const allMembers = [...new Set(memberLists.flat())]
-  const [objects, grants, people] = await Promise.all([
-    loadObjects(db, ctx.tenantId, ids), loadFormGrants(db, ctx.tenantId, ids.form), loadPeople(db, ctx.tenantId, allMembers),
+  const [objects, grants, people, boundGrants] = await Promise.all([
+    loadObjects(db, ctx.tenantId, ids), loadFormGrants(db, ctx.tenantId, ids.form), loadPeople(db, ctx.tenantId, allMembers), loadBoundGrants(db, ctx.tenantId, ids),
   ])
   const owners = [...new Set((Object.values(objects) as Array<Map<string, ObjectInfo>>).flatMap((m) => [...m.values()].map((o) => o.created_by ?? '')).filter(Boolean))]
   const label = await names(db, ctx.tenantId, input.audience, owners)
@@ -226,7 +313,7 @@ export async function analyseAppAccess(ctx: ServiceContext, db: AnySupabaseClien
     const principalName = label.principal.get(`${entry.type}:${entry.id}`) ?? entry.type
     const principal = { type: entry.type, id: entry.id, name: principalName, role: entry.role }
     const who = (n: number) => (entry.type === 'user' ? principalName : n === members.length ? `${principalName} (${entry.role}s)` : `${n} of ${members.length} in ${principalName} (${entry.role}s)`)
-    const factsOf = (p: Person) => factsFor(p, (perm) => p.permissions.has(perm), objects, grants)
+    const factsOf = (p: Person) => factsFor(p, (perm) => p.permissions.has(perm), objects, grants, grantDeniedFor(p, boundGrants))
 
     for (const use of uses.values()) {
       if (!roleNeedsIt(entry.role, use.action)) continue
@@ -246,7 +333,13 @@ export async function analyseAppAccess(ctx: ServiceContext, db: AnySupabaseClien
         const verb = `can’t ${NEED_LABELS[use.need]} ${KIND_LABEL[use.kind]} “${objName}”`
         let message = `${subject} ${verb}`
         let fix: AccessGap['fix']
-        if (denial.missing === 'grant') {
+        if (denial.missing === 'grant' && use.kind !== 'form') {
+          // Object grants on a table / report / agent / integration: given on the object's Access tab.
+          message += use.kind === 'reference'
+            ? ': its integration is restricted, and they have no Execute grant on it.'
+            : `: it is restricted, and they have no grant to ${NEED_LABELS[use.need]} it.`
+          fix = { kind: 'ask', who: `An owner or admin: give them access on the ${use.kind === 'reference' ? 'integration' : KIND_LABEL[use.kind]}’s Access tab` }
+        } else if (denial.missing === 'grant') {
           message += ': no View or Submit grant on it.'
           fix = { kind: 'grant', can_grant: canGrant, grant: { object_type: 'form', object_id: use.id, principal_type: entry.type, principal_id: entry.id, can_view: true, can_execute: true } }
         } else if (denial.missing === 'permission') {

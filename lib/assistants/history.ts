@@ -20,7 +20,7 @@
  * are never stored (attachments-core attachmentForStorage).
  */
 import { attachmentForStorage } from './attachments-core'
-import type { ChatMessage, ChoiceOption, ConfirmCard, InfoCard, ProposedValue } from './types'
+import type { BuildReport, ChatMessage, ChoiceOption, ConfirmCard, InfoCard, ProposedValue } from './types'
 import type { AgentFailureView, AgentRetrySummary } from '@/lib/agents/errors'
 
 /** What a sent message shows for a file (never its content); `error`: it could not be read. */
@@ -36,6 +36,8 @@ export type ChatItem =
   | { kind: 'outcome'; id: string; outcome: string; reason: string }
   /** A compact label → value card (task_get_form: a task's form at a glance). */
   | ({ kind: 'info' } & InfoCard)
+  /** The build report (what was built, what needs attention, not live yet, tests). */
+  | { kind: 'build_report'; id: string; title: string; report: BuildReport }
   | { kind: 'confirm'; id: string; card: ConfirmCard; state: 'pending' | 'approved' | 'declined' | 'expired'; at?: number }
   /** answered: the label(s) chosen, or '—' when the person moved on without answering (expired). */
   | { kind: 'choice'; id: string; question: string; options: ChoiceOption[]; allow_other?: boolean; multi?: boolean; answered?: string | null }

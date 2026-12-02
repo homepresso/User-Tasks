@@ -103,7 +103,7 @@ describe('workflow self-check', () => {
     const p = provider({ content: null, tool_calls: [call('a1', 'workflows_create', FIXED)] }, { content: null, tool_calls: [call('a2', 'workflows_create', FIXED)] })
     const events: AssistantEvent[] = []
     await runAssistantTurn({ connection: conn, instructions: 'I', context: null, history: [{ role: 'user', content: 'go' }], tools, onEvent: (e) => events.push(e), fetchImpl: p.fetchImpl })
-    expect((events.find((e) => e.type === 'confirm') as any).card.warnings[0]).toMatch(/^2 possible wiring issues/)
+    expect((events.find((e) => e.type === 'confirm') as any).card.warnings[0]).toMatch(/^2 possible issues/)
   })
 
   it('the wiring guide is in the builder instructions (form.<key>, task_data, output_row_id_var, linking forms)', () => {
@@ -119,9 +119,9 @@ describe('workflow self-check', () => {
 const PLAN = [
   { key: 'workflow', kind: 'workflow', name: 'Leave request', summary: '3 steps', args: { trigger_type: 'form_submitted', nodes: [
     { id: 't', type: 'form_submitted', label: 'Submitted', config: { form_id: '{{ref:start_form.id}}', form_name: '{{ref:start_form.name}}' } },
-    { id: 'a', type: 'user_task', label: 'Manager approves', config: { task_title: 'Approve', outcomes: ['Approve'], form_id: '{{ref:approval_form.id}}' } },
+    { id: 'a', type: 'user_task', label: 'Manager approves', config: { task_title: 'Approve', outcomes: ['Approve'], form_id: '{{ref:approval_form.id}}', assignee_variable: '{{submitted_by}}' } },
     { id: 'r', type: 'update_data_table', label: 'HR records', config: { table_id: '{{ref:table.id}}', operation: 'insert', column_values: { status: '{{outcome}}' }, output_row_id_var: 'leave_row' } },
-  ] } },
+  ], edges: [{ source: 't', target: 'a' }, { source: 'a', target: 'r', label: 'Approve' }] } },
   { key: 'approval_form', kind: 'form', name: 'Leave approval', args: { fields: [{ key: 'comment', label: 'Comment', type: 'textarea' }] } },
   { key: 'start_form', kind: 'form', name: 'Leave request', args: { fields: [{ key: 'start', label: 'Start', type: 'date' }] } },
   { key: 'table', kind: 'data_table', name: 'Leave records', args: { columns: [{ name: 'Status', type: 'text' }] } },
@@ -223,7 +223,8 @@ describe('solution builder', () => {
     const events: AssistantEvent[] = []
     const r = await runAssistantTurn({ connection: conn, instructions: 'I', context: null, history: [{ role: 'user', content: 'build it' }] as ChatMessage[], tools, onEvent: (e) => events.push(e), fetchImpl: p.fetchImpl })
     expect(r.status).toBe('awaiting_confirmation')
-    expect(calls).toEqual([])
+    // Only the check before the card (workflows_validate, a read); nothing is created.
+    expect(calls.map((c) => c.tool)).toEqual(['workflows_validate'])
     expect((events.find((e) => e.type === 'confirm') as any).card.preview.caption).toBe('Build plan')
   })
 })

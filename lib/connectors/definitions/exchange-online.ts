@@ -56,6 +56,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     // ─── Mail ───
     {
       key: 'send_mail',
+      risk: 'write',
       name: 'Send Email',
       description: 'Send an email message from a mailbox',
       method: 'POST',
@@ -76,6 +77,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'list_messages',
+      risk: 'read',
       name: 'List Messages',
       description: 'List emails in a mailbox folder. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -94,6 +96,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'get_message',
+      risk: 'read',
       name: 'Get Message',
       description: 'Get a single email by ID (with full body)',
       method: 'GET',
@@ -107,6 +110,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'reply_to_message',
+      risk: 'write',
       name: 'Reply to Message',
       description: 'Reply to an email message',
       method: 'POST',
@@ -122,6 +126,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_message',
+      risk: 'destructive',
       name: 'Delete Message',
       description: 'Delete an email message (moves it to Deleted Items)',
       method: 'DELETE',
@@ -135,6 +140,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     // ─── Calendar ───
     {
       key: 'list_events',
+      risk: 'read',
       name: 'List Calendar Events',
       description: 'List calendar events (including recurring occurrences) within a date range. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -153,6 +159,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'create_event',
+      risk: 'write',
       name: 'Create Calendar Event',
       description: 'Create a new calendar event',
       method: 'POST',
@@ -174,6 +181,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_event',
+      risk: 'destructive',
       name: 'Delete Calendar Event',
       description: 'Delete a calendar event',
       method: 'DELETE',
@@ -187,6 +195,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     // ─── Contacts ───
     {
       key: 'list_contacts',
+      risk: 'read',
       name: 'List Contacts',
       description: 'List contacts for a user. Pass @odata.nextLink back as next_link for the next page.',
       method: 'GET',
@@ -203,6 +212,7 @@ export const exchangeOnlineConnector: ConnectorDefinition = {
     },
     {
       key: 'create_contact',
+      risk: 'write',
       name: 'Create Contact',
       description: 'Create a new contact',
       method: 'POST',

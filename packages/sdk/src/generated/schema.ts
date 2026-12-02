@@ -8903,17 +8903,17 @@ export interface operations {
                             workflow_id: string;
                             name: string;
                             published: boolean;
-                            /** @description Advisory wiring warnings: references that will be blank at run time (e.g. {{full_name}} after a Form submitted trigger — use {{form.full_name}}), config keys the engine ignores, and User Tasks with no assignee (kind unassigned: the task would sit in the queue with nobody assigned). They never block the save. */
+                            /** @description Advisory wiring warnings: references that will be blank at run time (e.g. {{full_name}} after a Form submitted trigger — use {{form.full_name}}), config keys the engine ignores, User Tasks with no assignee (kind unassigned: the task would sit in the queue with nobody assigned), flow problems (an outcome or branch with no edge, an edge label matching no outcome, steps never reached), ids that do not exist, column keys the table lacks, field / column type mismatches and assignees that resolve to nobody. They never block the save; publish refuses severity error. */
                             warnings: ({
                                 node_id: string;
                                 node_label: string;
                                 /** @enum {string} */
-                                kind: "reference" | "config_key" | "syntax" | "prefill" | "unassigned" | "assigned_for_testing";
+                                kind: "reference" | "config_key" | "syntax" | "prefill" | "unassigned" | "assigned_for_testing" | "import_review" | "template_variable" | "flow" | "trigger" | "placeholder" | "column" | "type" | "assignee";
                                 /**
-                                 * @description info: a note that needs no fix (assigned_for_testing); warnings otherwise
+                                 * @description error: it cannot work (a missing table / form / template, a placeholder id, no edges) and publish refuses it; info: a note that needs no fix (assigned_for_testing); warnings otherwise
                                  * @enum {string}
                                  */
-                                severity?: "warning" | "info";
+                                severity?: "error" | "warning" | "info";
                                 message: string;
                                 /** @description What to write instead: an expression such as {{form.full_name}}, or a config key */
                                 suggestion?: string;
@@ -9213,17 +9213,17 @@ export interface operations {
                             changed: boolean;
                             updated_fields: string[];
                             published: boolean;
-                            /** @description Advisory wiring warnings: references that will be blank at run time (e.g. {{full_name}} after a Form submitted trigger — use {{form.full_name}}), config keys the engine ignores, and User Tasks with no assignee (kind unassigned: the task would sit in the queue with nobody assigned). They never block the save. */
+                            /** @description Advisory wiring warnings: references that will be blank at run time (e.g. {{full_name}} after a Form submitted trigger — use {{form.full_name}}), config keys the engine ignores, User Tasks with no assignee (kind unassigned: the task would sit in the queue with nobody assigned), flow problems (an outcome or branch with no edge, an edge label matching no outcome, steps never reached), ids that do not exist, column keys the table lacks, field / column type mismatches and assignees that resolve to nobody. They never block the save; publish refuses severity error. */
                             warnings: ({
                                 node_id: string;
                                 node_label: string;
                                 /** @enum {string} */
-                                kind: "reference" | "config_key" | "syntax" | "prefill" | "unassigned" | "assigned_for_testing";
+                                kind: "reference" | "config_key" | "syntax" | "prefill" | "unassigned" | "assigned_for_testing" | "import_review" | "template_variable" | "flow" | "trigger" | "placeholder" | "column" | "type" | "assignee";
                                 /**
-                                 * @description info: a note that needs no fix (assigned_for_testing); warnings otherwise
+                                 * @description error: it cannot work (a missing table / form / template, a placeholder id, no edges) and publish refuses it; info: a note that needs no fix (assigned_for_testing); warnings otherwise
                                  * @enum {string}
                                  */
-                                severity?: "warning" | "info";
+                                severity?: "error" | "warning" | "info";
                                 message: string;
                                 /** @description What to write instead: an expression such as {{form.full_name}}, or a config key */
                                 suggestion?: string;
@@ -15784,10 +15784,13 @@ export interface operations {
                         key?: string;
                         /** @description Column label */
                         name: string;
-                        /** @enum {string} */
-                        type: "text" | "number" | "date" | "boolean" | "select" | "file" | "longtext" | "lookup";
+                        /**
+                         * @description datetime: an ISO 8601 instant (UTC); multiselect: a list of values
+                         * @enum {string}
+                         */
+                        type: "text" | "number" | "date" | "datetime" | "boolean" | "select" | "multiselect" | "file" | "longtext" | "lookup";
                         required?: boolean;
-                        /** @description Allowed values for select columns */
+                        /** @description Allowed values for select / multiselect columns */
                         options?: string[];
                         /** @description Lookup config: sourceTableId, sourceColumn, filters, distinct, sortBy, sortDir */
                         lookup?: {
@@ -16010,10 +16013,13 @@ export interface operations {
                         key?: string;
                         /** @description Column label */
                         name: string;
-                        /** @enum {string} */
-                        type: "text" | "number" | "date" | "boolean" | "select" | "file" | "longtext" | "lookup";
+                        /**
+                         * @description datetime: an ISO 8601 instant (UTC); multiselect: a list of values
+                         * @enum {string}
+                         */
+                        type: "text" | "number" | "date" | "datetime" | "boolean" | "select" | "multiselect" | "file" | "longtext" | "lookup";
                         required?: boolean;
-                        /** @description Allowed values for select columns */
+                        /** @description Allowed values for select / multiselect columns */
                         options?: string[];
                         /** @description Lookup config: sourceTableId, sourceColumn, filters, distinct, sortBy, sortDir */
                         lookup?: {
@@ -76561,6 +76567,17 @@ export interface operations {
                             } & {
                                 [key: string]: unknown;
                             })[];
+                            /** @description The answering process (the web app): memory, V8 heap limit, container memory limit, event-loop delay and the queue jobs running in it now */
+                            process?: {
+                                rss_mb: number;
+                                heap_used_mb: number;
+                                heap_limit_mb: number;
+                                container_limit_mb: number | null;
+                                queue_jobs_running: number;
+                                workflow_concurrency: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
                             docs_href: string;
                         } & {
                             [key: string]: unknown;

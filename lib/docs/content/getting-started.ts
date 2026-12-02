@@ -58,17 +58,17 @@ Start the workflow from the designer, by calling its webhook, or from the API. O
 
 ## 4. Do the same from a terminal
 
-The CLI needs Node.js 20 or later (22 LTS recommended). \`usertasks login\` opens your browser and logs in to \`http://localhost:3000\`.
+The CLI needs Node.js 20 or later (22 LTS recommended). \`usertasks login\` opens your browser and logs in to the server you name with \`--url\`.
 
 \`\`\`bash
 npm install -g @user-tasks/cli
-usertasks login
+usertasks login --url https://yourtenant.usertasks.com
 usertasks workflows list
 usertasks workflows start --set workflow_id=<id> --set variables:='{"amount": 1200}'
 usertasks logs tail --category workflow
 \`\`\`
 
-Without \`--url\` the CLI talks to a local install at \`http://localhost:3000\`. For another server, add \`--url\`, for example \`usertasks login --url https://tasks.example.com\` or \`--url https://usertasks.com\` for the cloud.
+Replace \`yourtenant\` with your workspace, or use your own server's address. Without \`--url\` the CLI talks to a local install at \`http://localhost:3000\`.
 
 ## Next steps
 
@@ -100,7 +100,7 @@ New to the terminal? [Quick start on your computer (beginner)](/docs/self-hostin
 ## 1. Database and configuration
 
 \`\`\`bash
-git clone <repository-url> usertasks && cd usertasks
+git clone https://github.com/homepresso/User-Tasks.git usertasks && cd usertasks
 npm run setup:local
 \`\`\`
 

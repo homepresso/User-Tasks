@@ -46,7 +46,7 @@ import {
 import { FORM_VARS_KEY, setVariables } from './form-params'
 import { isResultPath, normalizeResultPath } from './result-paths'
 import {
-  LIST_EDIT_KEY, LIST_SELECT_KEY, childListAt, coerceListRow, isBlankListRow, listColumnWritable, listEditingRow, listLabelKey, listRowErrors, listSelection, nestedListKey, nestedRowsIn,
+  LIST_EDIT_KEY, LIST_SELECT_KEY, addRowMissingMessage, addRowNoun, childListAt, coerceListRow, isBlankListRow, listColumnWritable, listEditingRow, listLabelKey, listRowErrors, listSelection, nestedListKey, nestedRowsIn,
   eachItemRows, rawListRows, remapAfterRemoval, withListEditing, withListSelected, withNestedRows, type ListFieldConfig,
 } from './list-field'
 import { stripRowMarkers } from './row-markers'
@@ -1427,8 +1427,13 @@ export async function runFieldButton(config: Pick<FieldButtonConfig, 'actions'> 
           const config = list.list
           const missing = (action.require ?? []).filter((k) => blankValue(values[k]))
           if (missing.length) {
-            for (const k of missing) host.fieldError?.(k, `${host.field?.(k)?.label ?? k} is required`)
-            if (!host.fieldError) host.message(`Fill in ${missing.map((k) => host.field?.(k)?.label ?? k).join(', ')} first`, 'info')
+            // The rule's "Must be filled in" list, not the inputs' Required box: say what it is for ("Fill in Category to add this expense").
+            const event = isPlainObject(extras?.event) ? extras.event : {}
+            const button = typeof event.button === 'string' ? host.field?.(event.button) : undefined
+            const noun = addRowNoun(button?.label, list.label)
+            const labelOf = (k: string) => host.field?.(k)?.label || k
+            for (const k of missing) host.fieldError?.(k, addRowMissingMessage([labelOf(k)], noun))
+            if (!host.fieldError) host.message(addRowMissingMessage(missing.map(labelOf), noun), 'info')
             return stop('row_invalid')
           }
           const draft: Record<string, unknown> = {}

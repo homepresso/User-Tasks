@@ -36,6 +36,7 @@ export const slackConnector: ConnectorDefinition = {
     // ─── Messaging ───
     {
       key: 'send_message',
+      risk: 'write',
       name: 'Send Message',
       description: 'Send a message to a Slack channel',
       method: 'POST',
@@ -52,6 +53,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'send_block_message',
+      risk: 'write',
       name: 'Send Block Message',
       description: 'Send a rich message using Slack Block Kit (buttons, sections, images)',
       method: 'POST',
@@ -68,6 +70,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'update_message',
+      risk: 'write',
       name: 'Update Message',
       description: 'Update an existing message',
       method: 'POST',
@@ -83,6 +86,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_message',
+      risk: 'destructive',
       name: 'Delete Message',
       description: 'Delete a message from a channel',
       method: 'POST',
@@ -97,6 +101,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'get_thread',
+      risk: 'read',
       name: 'Get Thread Replies',
       description: 'Retrieve all replies in a message thread',
       method: 'GET',
@@ -111,6 +116,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'send_dm',
+      risk: 'write',
       name: 'Send Direct Message',
       description: 'Send a direct message to a user',
       method: 'POST',
@@ -126,6 +132,7 @@ export const slackConnector: ConnectorDefinition = {
     // ─── Reactions ───
     {
       key: 'add_reaction',
+      risk: 'write',
       name: 'Add Reaction',
       description: 'Add an emoji reaction to a message',
       method: 'POST',
@@ -142,6 +149,7 @@ export const slackConnector: ConnectorDefinition = {
     // ─── Channels ───
     {
       key: 'list_channels',
+      risk: 'read',
       name: 'List Channels',
       description: 'List public and private channels in the workspace',
       method: 'GET',
@@ -156,6 +164,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'get_channel_history',
+      risk: 'read',
       name: 'Get Channel History',
       description: 'Retrieve recent messages from a channel',
       method: 'GET',
@@ -171,6 +180,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'set_channel_topic',
+      risk: 'write',
       name: 'Set Channel Topic',
       description: 'Set the topic for a channel',
       method: 'POST',
@@ -186,6 +196,7 @@ export const slackConnector: ConnectorDefinition = {
     // ─── Users ───
     {
       key: 'list_users',
+      risk: 'read',
       name: 'List Users',
       description: 'List all users in the workspace',
       method: 'GET',
@@ -198,6 +209,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'get_user_info',
+      risk: 'read',
       name: 'Get User Info',
       description: 'Get detailed profile info for a user',
       method: 'GET',
@@ -209,6 +221,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'lookup_by_email',
+      risk: 'read',
       name: 'Lookup User by Email',
       description: 'Find a Slack user by their email address',
       method: 'GET',
@@ -221,6 +234,7 @@ export const slackConnector: ConnectorDefinition = {
     // ─── Search ───
     {
       key: 'search_messages',
+      risk: 'read',
       name: 'Search Messages',
       description: 'Search for messages across the workspace. Requires a USER token (xoxp-, scope search:read) — bot tokens are rejected with not_allowed_token_type.',
       method: 'GET',
@@ -237,6 +251,7 @@ export const slackConnector: ConnectorDefinition = {
     // ─── Files (upload v2: get URL → upload bytes → complete) ───
     {
       key: 'get_upload_url',
+      risk: 'write',
       name: 'Upload File 1/3: Get Upload URL',
       description: 'Start a file upload: returns upload_url and file_id (files.getUploadURLExternal)',
       method: 'GET',
@@ -249,6 +264,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file_bytes',
+      risk: 'write',
       name: 'Upload File 2/3: Send File Bytes',
       description: 'Send the file content to the upload_url from step 1',
       method: 'POST',
@@ -264,6 +280,7 @@ export const slackConnector: ConnectorDefinition = {
     },
     {
       key: 'complete_upload',
+      risk: 'write',
       name: 'Upload File 3/3: Complete and Share',
       description: 'Finish the upload and share the file in a channel (files.completeUploadExternal)',
       method: 'POST',

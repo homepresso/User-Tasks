@@ -141,7 +141,7 @@ describe('Convert, PDF, Extract, Redact, Inspect nodes', () => {
   it('extracts tables, key values and amounts from a PDF, and writes rows into a data table', async () => {
     const pdf = put(TENANT, 'invoice.pdf', await invoicePdf())
     const db = createMemorySupabase({
-      custom_tables: [{ id: TABLE, tenant_id: TENANT, name: 'Invoice lines', slug: 'invoice_lines', columns: [{ key: 'product', label: 'Product', type: 'text' }, { key: 'quantity', label: 'Qty', type: 'number' }, { key: 'amount', label: 'Amount', type: 'text' }] }],
+      custom_tables: [{ id: TABLE, tenant_id: TENANT, name: 'Invoice lines', slug: 'invoice_lines', columns: [{ key: 'id', name: 'ID', type: 'number' }, { key: 'date_created', name: 'Date Created', type: 'date' }, { key: 'product', label: 'Product', type: 'text' }, { key: 'quantity', label: 'Qty', type: 'number' }, { key: 'amount', label: 'Amount', type: 'number' }] }],
       custom_table_rows: [],
     })
     const { output, vars } = await run('doc_extract', {
@@ -151,12 +151,19 @@ describe('Convert, PDF, Extract, Redact, Inspect nodes', () => {
       to_table: true, table_id: TABLE,
     }, { pdf }, db)
     expect(output).toMatchObject({ tables: 1, rows: 2, inserted: 2, table_columns: ['product', 'quantity', 'amount'] })
+    // "$180.00" fits a number column ($ stripped); nothing reported.
+    expect(output).not.toHaveProperty('cell_warnings')
     expect(vars.extracted.values).toEqual({ invoice_number: 'INV-2026-0042' })
     expect(vars.extracted_invoice_number).toBe('INV-2026-0042')
     expect(vars.extracted.found.emails).toEqual(['accounts@exotic.example'])
     expect(vars.extracted.found.dates).toEqual([{ text: '15 October 2026', date: '2026-10-15' }, { text: '2026-11-14', date: '2026-11-14' }])
     expect(vars.extracted.found.amounts).toEqual(expect.arrayContaining([{ text: 'NZ$275.00', value: 275, currency: 'NZD' }, { text: '$180.00', value: 180, currency: 'USD' }]))
-    expect(db.tables.custom_table_rows.map((r: any) => r.data)).toEqual([{ product: 'Chai', quantity: '10', amount: '$180.00' }, { product: 'Chang', quantity: '5', amount: '$95.00' }])
+    // Typed by column (as the service and workflow steps write rows), ID numbered and Date Created under its key.
+    const today = new Date().toISOString().slice(0, 10)
+    expect(db.tables.custom_table_rows.map((r: any) => r.data)).toEqual([
+      { id: 1, date_created: today, product: 'Chai', quantity: 10, amount: 180 },
+      { id: 2, date_created: today, product: 'Chang', quantity: 5, amount: 95 },
+    ])
     expect(db.tables.custom_table_rows.every((r: any) => r.tenant_id === TENANT && r.table_id === TABLE)).toBe(true)
     expect(enqueued).toHaveLength(1)
   })

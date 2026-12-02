@@ -30,7 +30,7 @@ export const azureAiVisionConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'analyze_image_url', name: 'Analyze Image (URL)', description: 'Image Analysis 4.0 on a public image URL: caption, tags, objects, read (OCR)', method: 'POST',
+      key: 'analyze_image_url', risk: 'read', name: 'Analyze Image (URL)', description: 'Image Analysis 4.0 on a public image URL: caption, tags, objects, read (OCR)', method: 'POST',
       pathTemplate: '/computervision/imageanalysis:analyze?api-version=2024-02-01&features={{features}}',
       headers: { 'Content-Type': 'application/json' },
       bodyTemplate: JSON.stringify({ url: '{{image_url}}' }),

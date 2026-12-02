@@ -79,6 +79,7 @@ export const boxConnector: ConnectorDefinition = {
     // ─── Files ───
     {
       key: 'get_file_info',
+      risk: 'read',
       name: 'Get File Info',
       description: 'Retrieve metadata for a file by ID',
       method: 'GET',
@@ -96,6 +97,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'download_file',
+      risk: 'read',
       name: 'Download File',
       description: 'Download a file as a workflow file',
       method: 'GET',
@@ -112,6 +114,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file',
+      risk: 'write',
       name: 'Upload File',
       description: 'Upload a workflow file (a form attachment, up to 50 MB) as a new file in a folder. Fails with 409 item_name_in_use if the name exists — use Upload New Version.',
       method: 'POST',
@@ -132,6 +135,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'upload_file_version',
+      risk: 'write',
       name: 'Upload New Version',
       description: 'Upload a workflow file (up to 50 MB) as a new version of an existing file',
       method: 'POST',
@@ -150,6 +154,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'update_file',
+      risk: 'write',
       name: 'Update File Info',
       description: 'Update file metadata (rename, move, description, tags)',
       method: 'PUT',
@@ -167,6 +172,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_file',
+      risk: 'destructive',
       name: 'Delete File',
       description: 'Move a file to trash',
       method: 'DELETE',
@@ -178,6 +184,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'copy_file',
+      risk: 'write',
       name: 'Copy File',
       description: 'Copy a file to another folder',
       method: 'POST',
@@ -193,6 +200,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'create_shared_link',
+      risk: 'destructive',
       name: 'Create Shared Link',
       description: 'Create or update a shared link for a file',
       method: 'PUT',
@@ -210,6 +218,7 @@ export const boxConnector: ConnectorDefinition = {
     // ─── Folders ───
     {
       key: 'list_folder',
+      risk: 'read',
       name: 'List Folder Items',
       description: 'List files and subfolders in a folder (marker paging: pass marker = the previous next_marker until it is empty)',
       method: 'GET',
@@ -228,6 +237,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'create_folder',
+      risk: 'write',
       name: 'Create Folder',
       description: 'Create a new folder',
       method: 'POST',
@@ -242,6 +252,7 @@ export const boxConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_folder',
+      risk: 'destructive',
       name: 'Delete Folder',
       description: 'Move a folder to trash (a non-empty folder needs recursive = true)',
       method: 'DELETE',
@@ -255,6 +266,7 @@ export const boxConnector: ConnectorDefinition = {
     // ─── Search ───
     {
       key: 'search',
+      risk: 'read',
       name: 'Search Content',
       description: 'Search for files and folders across Box (offset paging: offset + limit, up to total_count)',
       method: 'GET',
@@ -276,6 +288,7 @@ export const boxConnector: ConnectorDefinition = {
     // ─── Users ───
     {
       key: 'get_current_user',
+      risk: 'read',
       name: 'Get Current User',
       description: 'Get info about the authenticated user',
       method: 'GET',
@@ -290,6 +303,7 @@ export const boxConnector: ConnectorDefinition = {
     // ─── Collaborations ───
     {
       key: 'add_collaborator',
+      risk: 'destructive',
       name: 'Add Collaborator',
       description: 'Invite a user to collaborate on a file or folder',
       method: 'POST',

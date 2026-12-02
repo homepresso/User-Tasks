@@ -51,6 +51,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Payment Intents ───
     {
       key: 'create_payment_intent',
+      risk: 'write',
       name: 'Create Payment Intent',
       description: 'Create a payment intent for a charge',
       method: 'POST',
@@ -70,6 +71,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'get_payment_intent',
+      risk: 'read',
       name: 'Get Payment Intent',
       description: 'Retrieve a payment intent by ID',
       method: 'GET',
@@ -82,6 +84,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Customers ───
     {
       key: 'create_customer',
+      risk: 'write',
       name: 'Create Customer',
       description: 'Create a new Stripe customer',
       method: 'POST',
@@ -100,6 +103,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'get_customer',
+      risk: 'read',
       name: 'Get Customer',
       description: 'Retrieve a Stripe customer by ID',
       method: 'GET',
@@ -109,6 +113,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'update_customer',
+      risk: 'write',
       name: 'Update Customer',
       description: 'Update a customer\'s details',
       method: 'POST',
@@ -124,6 +129,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'list_customers',
+      risk: 'read',
       name: 'List Customers',
       description: 'List customers with optional email filter',
       method: 'GET',
@@ -138,6 +144,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Subscriptions ───
     {
       key: 'create_subscription',
+      risk: 'write',
       name: 'Create Subscription',
       description: 'Create a new subscription for a customer',
       method: 'POST',
@@ -154,6 +161,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'cancel_subscription',
+      risk: 'destructive',
       name: 'Cancel Subscription Now',
       description: 'Cancel a subscription immediately (use "Cancel Subscription at Period End" to let it run out)',
       method: 'DELETE',
@@ -167,6 +175,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'cancel_subscription_at_period_end',
+      risk: 'destructive',
       name: 'Cancel Subscription at Period End',
       description: 'Schedule cancellation at the end of the current billing period (cancel_at_period_end=true; set false to undo)',
       method: 'POST',
@@ -182,6 +191,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'get_subscription',
+      risk: 'read',
       name: 'Get Subscription',
       description: 'Retrieve a subscription by ID',
       method: 'GET',
@@ -192,6 +202,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Invoices ───
     {
       key: 'create_invoice',
+      risk: 'write',
       name: 'Create Invoice',
       description: 'Create a draft invoice for a customer',
       method: 'POST',
@@ -209,6 +220,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'list_invoices',
+      risk: 'read',
       name: 'List Invoices',
       description: 'List invoices for a customer',
       method: 'GET',
@@ -224,6 +236,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Refunds ───
     {
       key: 'create_refund',
+      risk: 'destructive',
       name: 'Create Refund',
       description: 'Refund a payment (full or partial)',
       method: 'POST',
@@ -241,6 +254,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Charges ───
     {
       key: 'list_charges',
+      risk: 'read',
       name: 'List Charges',
       description: 'List recent charges',
       method: 'GET',
@@ -255,6 +269,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Products & Prices ───
     {
       key: 'list_products',
+      risk: 'read',
       name: 'List Products',
       description: 'List products in your Stripe catalog',
       method: 'GET',
@@ -268,6 +283,7 @@ export const stripeConnector: ConnectorDefinition = {
     },
     {
       key: 'list_prices',
+      risk: 'read',
       name: 'List Prices',
       description: 'List prices for a product',
       method: 'GET',
@@ -283,6 +299,7 @@ export const stripeConnector: ConnectorDefinition = {
     // ─── Balance ───
     {
       key: 'get_balance',
+      risk: 'read',
       name: 'Get Balance',
       description: 'Retrieve the current Stripe account balance',
       method: 'GET',

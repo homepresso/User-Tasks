@@ -209,7 +209,7 @@ describe('rule actions: Add row to list, Remove row, Clear list', () => {
   it('a missing required input shows its error and adds nothing; column errors land on the input they came from', async () => {
     const t = host({ line_items_item: '', line_items_qty: '2', line_items: [] })
     expect((await runFieldButton({ actions: [add] }, t.h)).stopped).toBe('row_invalid')
-    expect(t.errors.line_items_item).toMatch(/Item is required/)
+    expect(t.errors.line_items_item).toBe('Fill in Item to add this item')
     expect(t.values.line_items).toEqual([])
     const u = host({ line_items_item: 'Pen', line_items_qty: '0', line_items: [] })
     expect((await runFieldButton({ actions: [add] }, u.h)).stopped).toBe('row_invalid')

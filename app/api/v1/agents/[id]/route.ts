@@ -3,6 +3,7 @@ import { prepareRoundTripBody } from '@/lib/api-schemas/registry'
 import { validateApiKey, requireApiPermission, ok, err } from '@/lib/api-auth'
 import { fromApiAuth, isServiceError } from '@/lib/services/context'
 import { deleteAgent, updateAgent } from '@/lib/services/agents'
+import { canAccessObject } from '@/lib/services/object-access'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await validateApiKey(request)
@@ -16,6 +17,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const { data: agent, error } = await (supabase as any).from('agents').select('*').eq('id', id).eq('tenant_id', tenantId).single()
   if (error || !agent) return err('Agent not found', 404)
+  if (!(await canAccessObject(fromApiAuth(auth), 'agent', id, 'view'))) return err('Agent not found', 404)
 
   const result: any = { agent }
 

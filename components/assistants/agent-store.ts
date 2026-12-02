@@ -394,6 +394,10 @@ function createEventHandler(taskId: string | null, onActivity?: (a: AgentActivit
         setItems((prev) => [...prev, { ...card, kind: 'info', id: `info-${event.id}` }])
         return true
       }
+      case 'build_report':
+        assistantId = null
+        setItems((prev) => [...prev, { kind: 'build_report', id: `report-${event.id}`, title: event.title, report: event.report }])
+        return true
       case 'confirm':
         assistantId = null
         setItems((prev) => [...prev, { kind: 'confirm', id: `confirm-${event.card.tool_call_id}`, card: event.card, state: 'pending', at: Date.now() }])

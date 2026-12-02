@@ -157,3 +157,45 @@ export function removeFromLists(
   const excluded = [...lists.excluded, ...removing.filter((ref) => stillPulledIn.has(itemKey(ref)) && !known.has(itemKey(ref))).map((ref) => ({ type: ref.type, id: ref.id }))]
   return { roots, items, excluded }
 }
+
+/**
+ * Item types a solution usually shares with other solutions rather than owns:
+ * roles, connectors and their integrations, form themes, MCP servers, log
+ * destinations and retention policies. A package pulls them in as
+ * dependencies; deleting "the expense app" leaves them in place, so they do
+ * not keep a package alive (unless the package was made from them — then they
+ * are its own items and count).
+ */
+export const SHARED_DEPENDENCY_TYPES: ReadonlySet<string> = new Set(['role', 'connector', 'integration', 'form_theme', 'mcp_server', 'log_destination', 'retention_policy'])
+
+/** What is left in this workspace of an authored package (lib/services/package-items listPackageItems `remaining`). */
+export interface PackageRemaining {
+  /** Items the package is made from (its roots and added items). */
+  own_items: number
+  /** …of which still exist in this workspace. */
+  own_items_existing: number
+  /** Items of the latest built version, shared dependencies left out (0 when never built). */
+  version_items: number
+  /** …of which still exist in this workspace. */
+  version_items_existing: number
+  /** isPackageEffectivelyDeleted of the counts above. */
+  effectively_deleted: boolean
+}
+
+/**
+ * An authored package is effectively deleted when nothing it is made of is
+ * left in this workspace: none of its own items (roots and added items) and
+ * none of the items of its latest built version still exist — the person
+ * deleted the forms, tables, workflows… it lists (often after uninstalling
+ * its installed copy). Shared dependencies (SHARED_DEPENDENCY_TYPES) are not
+ * counted in version_items. A package that names nothing at all (an empty
+ * draft never built) is not "deleted": there is nothing to judge.
+ *
+ * The Agent reuses the name of an effectively deleted package without asking
+ * and replaces its stale record; a live package gets "Add to / Replace / New
+ * package" (lib/assistants/tools/solution-package.ts).
+ */
+export function isPackageEffectivelyDeleted(counts: Omit<PackageRemaining, 'effectively_deleted'>): boolean {
+  if (counts.own_items <= 0 && counts.version_items <= 0) return false
+  return counts.own_items_existing <= 0 && counts.version_items_existing <= 0
+}

@@ -4,16 +4,19 @@ import type { McpContext } from '../server'
 import { mcpOk, mcpErr } from '../server'
 import { canAccessTable } from '@/lib/api-key-permissions'
 import { fromMcpContext, type ServiceContext } from '@/lib/services/context'
+import { deniedObjectIds } from '@/lib/services/object-access'
 import * as dataTables from '@/lib/services/data-tables'
 import * as dataTableViews from '@/lib/services/data-table-views'
 import * as groupingService from '@/lib/services/data-table-grouping'
 import { decodeBase64, importRowsNow, planImport, type DataImportOptions } from '@/lib/services/data-import'
 import { DATA_IMPORT_LIMITS } from '@/lib/data-import/parse'
 import { messageOf } from './_util'
+import { describeDependents, tableColumnDependents, trimDependents } from '@/lib/services/dependents'
+import { slugifyColumnName } from '@/lib/data-table-cells'
 
 const columnSchema = z.object({
   name: z.string().describe('Column label shown to users'),
-  type: z.enum(['text', 'number', 'date', 'boolean', 'select', 'file', 'longtext', 'lookup']).describe('Column type'),
+  type: z.enum(['text', 'number', 'date', 'datetime', 'boolean', 'select', 'multiselect', 'file', 'longtext', 'lookup']).describe('Column type (datetime: an ISO 8601 instant in UTC; multiselect: a list of values)'),
   key: z.string().optional().describe('Stable column key. Defaults to a slug from the name'),
   required: z.boolean().optional().describe('Whether the column is required'),
   options: z.array(z.string()).optional().describe('Allowed values for select columns'),
@@ -175,8 +178,32 @@ export function registerDataTools(server: McpToolServer, ctx: McpContext) {
     })).max(5).optional().describe('Optional full replacement list of child-record relations (rows of table_id linked to a row of this table by lookup_column)'),
     tags: z.array(z.string()).optional().describe('Optional replacement tags ([] clears)'),
   }, async (args) => run(async () => {
+    // Columns this replacement removes that workflows, forms, reports or lookups still use (reported, not blocked).
+    const before: any = await dataTables.getDataTable(readCtx(), args.table_id).catch(() => null)
+    const nextKeys = new Set(args.columns.map((c: { key?: string; name: string }) => String(c.key || slugifyColumnName(c.name))))
+    const removed = (Array.isArray(before?.columns) ? before.columns : []).map((c: any) => String(c?.key ?? '')).filter((k: string) => k && !nextKeys.has(k) && !['id', 'date_created'].includes(k))
     await dataTables.updateDataTable(writeCtx(), args.table_id, { columns: args.columns, description: args.description, name: args.name, ...(args.child_relations ? { child_relations: args.child_relations } : {}), ...(args.tags ? { tags: args.tags } : {}) })
-    return { updated: true, table_id: args.table_id }
+    const found = removed.length ? await tableColumnDependents(supabase, tenantId, args.table_id, removed).catch(() => []) : []
+    // Reports / tables restricted from the caller (object grants) are counted, never named.
+    const { dependents, restricted } = await trimDependents(readCtx(), found)
+    return {
+      updated: true, table_id: args.table_id,
+      ...(removed.length ? { removed_columns: removed } : {}),
+      ...(dependents.length || restricted ? { warnings: describeDependents(dependents, 20, restricted).map((line) => `Removed column still used: ${line}`), dependents } : {}),
+      ...(restricted ? { restricted_dependents: restricted } : {}),
+    }
+  }))
+
+  server.tool('data_tables_usages', 'Where a data table\'s columns are used: workflow steps that write, match, filter or read them, forms (lookups, option sources, Data table fields), reports on the table and other tables\' lookup columns. Check before removing or renaming columns.', {
+    table_id: z.string().describe('Table ID'),
+    columns: z.array(z.string()).optional().describe('Column keys to check (default: every column)'),
+  }, async (args) => run(async () => {
+    const table: any = await dataTables.getDataTable(readCtx(), args.table_id)
+    const keys = args.columns?.length ? args.columns : (Array.isArray(table?.columns) ? table.columns : []).map((c: any) => String(c?.key ?? '')).filter(Boolean)
+    const all = await tableColumnDependents(supabase, tenantId, String(table?.id ?? args.table_id), keys)
+    // Other tables and reports restricted from the caller (object grants) are counted, never named.
+    const { dependents, restricted } = await trimDependents(readCtx(), all)
+    return { table_id: table?.id ?? args.table_id, dependents, ...(restricted ? { restricted_dependents: restricted } : {}) }
   }))
 
   server.tool('data_tables_delete', 'Delete a custom data table. Its rows are removed by the deletion queue shortly after; workflows, reports and objects that use the table stop working.', {
@@ -221,6 +248,9 @@ export function registerDataTools(server: McpToolServer, ctx: McpContext) {
   }, async (args) => {
     const limit = Math.min(args.limit ?? 20, 100)
     if (args.table_id && !canAccessTable({ ...ctx, success: true } as any, args.table_id)) return mcpErr('This API key is not allowed to access that table')
+    // Object grants: restricted tables outside the caller's grants are not searched (lib/services/object-access).
+    const deniedTables = await deniedObjectIds(readCtx(), 'data_table')
+    if (args.table_id && deniedTables.has(String(args.table_id))) return mcpErr('Table not found')
 
     if (!args.table_id) {
       if (scopedTableIds.length > 0) {
@@ -259,7 +289,7 @@ export function registerDataTools(server: McpToolServer, ctx: McpContext) {
               data: row.data ?? {},
             }
           })
-          .filter(Boolean)
+          .filter((row: any) => row && !deniedTables.has(String(row.table_id)))
           .slice(0, limit)
 
         return mcpOk({ results, count: results.length, scope: 'scoped' })
@@ -268,10 +298,10 @@ export function registerDataTools(server: McpToolServer, ctx: McpContext) {
       // The MCP client is service-role (no RLS): the workspace must be in the
       // query. search_custom_table_rows relies on RLS and would search every
       // workspace's rows; its _in_tenant twin takes the workspace.
-      const { data, error } = await searchRowsInTenant(supabase, tenantId, args.query, limit)
+      const { data, error } = await searchRowsInTenant(supabase, tenantId, args.query, deniedTables.size ? Math.min(limit * 5, 500) : limit)
       if (error) return mcpErr(error.message)
 
-      const results = ((data ?? []) as any[]).map((row) => {
+      const results = ((data ?? []) as any[]).filter((row) => !deniedTables.has(String(row.table_id))).slice(0, limit).map((row) => {
         const rowData = row.data && typeof row.data === 'object' ? row.data as Record<string, any> : {}
         const lowerQuery = args.query.toLowerCase()
         let matched_column: string | null = null

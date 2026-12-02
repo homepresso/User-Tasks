@@ -2,10 +2,18 @@ import { maskSecrets } from '@/lib/services/_shared'
 import { z } from 'zod'
 import { getDb } from '../context'
 import { defineRead, id, NO_ARGS, type UiRead } from './define'
+import { canAccessObject, deniedObjectIds, filterAccessibleObjects } from '../object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
-/** Integrations: catalog page, integration detail, call logs (list/stats/detail/related), objects panel. */
+/**
+ * Integrations: catalog page, integration detail, call logs (list/stats/detail/related), objects panel.
+ * Object grants on integrations (lib/services/object-access) trim the lists
+ * (integrations, their references and connectors, call logs), and an
+ * integration the reader has no grant on reads as missing.
+ */
+
+const canSee = (ctx: Parameters<typeof canAccessObject>[0], integrationId: string | null | undefined) => canAccessObject(ctx, 'integration', integrationId ?? null, 'view')
 
 const CALLS_PAGE_SIZE = 30
 
@@ -16,7 +24,7 @@ export const reads = {
     run: async (ctx) => {
       const { data } = await (getDb(ctx) as any).from('integrations').select('*').order('name')
       // Credentials never reach the browser (edit forms send '__SECRET__' back to keep them).
-      return ((data ?? []) as any[]).map((row) => ({ ...row, config: maskSecrets(row.config ?? {}) }))
+      return (await filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[])).map((row) => ({ ...row, config: maskSecrets(row.config ?? {}) }))
     },
   }),
 
@@ -27,7 +35,7 @@ export const reads = {
       const { data } = await (getDb(ctx) as any).from('integration_references')
         .select('*, integration:integrations(id, name, type)')
         .order('name')
-      return (data ?? []) as any[]
+      return filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[], 'view', (r: any) => r.integration_id)
     },
   }),
 
@@ -36,7 +44,7 @@ export const reads = {
     perm: 'integrations.view',
     run: async (ctx) => {
       const { data } = await (getDb(ctx) as any).from('tenant_connectors').select('*').order('created_at', { ascending: false })
-      return ((data ?? []) as any[]).map((row) => ({ ...row, config: maskSecrets(row.config ?? {}), credentials: maskSecrets(row.credentials ?? {}) }))
+      return (await filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[], 'view', (r: any) => r.integration_id)).map((row) => ({ ...row, config: maskSecrets(row.config ?? {}), credentials: maskSecrets(row.credentials ?? {}) }))
     },
   }),
 
@@ -62,6 +70,7 @@ export const reads = {
     args: z.object({ id }),
     perm: 'integrations.view',
     run: async (ctx, { id }) => {
+      if (!(await canSee(ctx, id))) return null as any
       const { data } = await (getDb(ctx) as any).from('integrations').select('*').eq('id', id).maybeSingle()
       return data as any
     },
@@ -72,6 +81,7 @@ export const reads = {
     args: z.object({ integrationId: id }),
     perm: 'integrations.view',
     run: async (ctx, { integrationId }) => {
+      if (!(await canSee(ctx, integrationId))) return [] as any[]
       const db = getDb(ctx) as any
       const [{ data }, { data: integration }] = await Promise.all([
         db.from('integration_references').select('*').eq('integration_id', integrationId).order('name'),
@@ -120,6 +130,7 @@ export const reads = {
     args: z.object({ id }),
     perm: 'integrations.view',
     run: async (ctx, { id }) => {
+      if (!(await canSee(ctx, id))) return null
       const { data } = await (getDb(ctx) as any).from('integrations').select('id, name, type').eq('id', id).maybeSingle()
       return data as { id: string; name: string; type: string } | null
     },
@@ -134,6 +145,7 @@ export const reads = {
     }),
     perm: 'integrations.view',
     run: async (ctx, { integrationId, method, status, page }) => {
+      if (!(await canSee(ctx, integrationId))) return { rows: [] as any[], total: 0 }
       let query = (getDb(ctx) as any).from('integration_call_logs')
         .select('id, method, url, response_status, duration_ms, caller_type, caller_id, error, started_at, reference_id', { count: 'exact' })
         .eq('integration_id', integrationId)
@@ -152,6 +164,7 @@ export const reads = {
     args: z.object({ integrationId: id }),
     perm: 'integrations.view',
     run: async (ctx, { integrationId }) => {
+      if (!(await canSee(ctx, integrationId))) return { total: 0, success: 0, errors: 0, avgDuration: 0 }
       const { data } = await (getDb(ctx) as any).from('integration_call_logs')
         .select('response_status, duration_ms, error')
         .eq('integration_id', integrationId)
@@ -171,9 +184,10 @@ export const reads = {
     args: z.object({ integrationId: id, callId: id }),
     perm: 'integrations.view',
     run: async (ctx, { integrationId, callId }) => {
+      if (!(await canSee(ctx, integrationId))) return { call: null as any, integration: null as any, reference: null }
       const db = getDb(ctx) as any
       const [{ data: call }, { data: integration }] = await Promise.all([
-        db.from('integration_call_logs').select('*').eq('id', callId).maybeSingle(),
+        db.from('integration_call_logs').select('*').eq('id', callId).eq('integration_id', integrationId).maybeSingle(),
         db.from('integrations').select('id, name, type').eq('id', integrationId).maybeSingle(),
       ])
       let reference: any = null
@@ -211,7 +225,7 @@ export const reads = {
         .eq('trace_id', traceId)
         .neq('id', callId)
         .order('started_at', { ascending: true })
-      return (data ?? []) as any[]
+      return filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[], 'view', (r: any) => r.integration_id)
     },
   }),
 
@@ -223,7 +237,7 @@ export const reads = {
       const { data } = await (getDb(ctx) as any).from('agent_runs')
         .select('id, agent_id, agent:agents(name), status')
         .eq('trace_id', traceId)
-      return (data ?? []) as any[]
+      return filterAccessibleObjects(ctx, 'agent', (data ?? []) as any[], 'view', (r: any) => r.agent_id)
     },
   }),
 
@@ -251,11 +265,16 @@ export const reads = {
 
       const [{ data: tableNames }, { data: refNames }] = await Promise.all([
         tableIds.length ? db.from('custom_tables').select('id, name').in('id', tableIds) : Promise.resolve({ data: [] as any[] }),
-        refIds.length ? db.from('integration_references').select('id, name, request_config').in('id', refIds) : Promise.resolve({ data: [] as any[] }),
+        refIds.length ? db.from('integration_references').select('id, name, request_config, integration_id').in('id', refIds) : Promise.resolve({ data: [] as any[] }),
       ])
 
-      const tableMap = new Map((tableNames ?? []).map((t: any) => [t.id, t]))
-      const refMap = new Map((refNames ?? []).map((r: any) => [r.id, r]))
+      // Security trimming: names of restricted tables / references of restricted integrations stay hidden.
+      const [visibleTables, deniedIntegrations] = await Promise.all([
+        filterAccessibleObjects(ctx, 'data_table', (tableNames ?? []) as any[]),
+        deniedObjectIds(ctx, 'integration', 'view'),
+      ])
+      const tableMap = new Map(visibleTables.map((t: any) => [t.id, t]))
+      const refMap = new Map(((refNames ?? []) as any[]).filter((r: any) => !deniedIntegrations.has(String(r.integration_id ?? ''))).map((r: any) => [r.id, r]))
 
       return objs.map((obj: any) => ({
         ...obj,
@@ -276,7 +295,7 @@ export const reads = {
     perm: 'integrations.view',
     run: async (ctx) => {
       const { data } = await (getDb(ctx) as any).from('custom_tables').select('id, name, columns').order('name')
-      return (data ?? []) as any[]
+      return filterAccessibleObjects(ctx, 'data_table', (data ?? []) as any[])
     },
   }),
 } satisfies Record<string, UiRead<any, any>>

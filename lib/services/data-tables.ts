@@ -17,9 +17,11 @@
  */
 
 import { columnKey, normalizeRowData, slugifyColumnName, type CellColumn } from '@/lib/data-table-cells'
+import { coerceRowCells } from '@/lib/data-table-coerce'
 import { enqueueDataTableEvents, type DataTableEvent } from '@/lib/data-table-workflow-triggers'
 import { initiatorFromContext } from '@/lib/workflow-initiator'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 import { childRelationsUnavailable, isMissingObject, queryFilteredRowsExact, validateChildRelations } from './data-table-grouping'
 import { cachedTableTotal, forgetTableTotal, rememberTableTotal } from './data-table-guard'
 import { auditUnavailable, isAuditMissing } from './data-table-audit'
@@ -66,8 +68,15 @@ function requireTableScope(ctx: ServiceContext, tableId: string) {
   }
 }
 
-async function loadTable(ctx: ServiceContext, tableId: string, columns = TABLE_COLUMNS) {
+/**
+ * The table, after the credential's table allowlist and the table's object
+ * grants (lib/services/object-access: a restricted table is "not found" for
+ * people outside its grants; changing rows / schema needs an Edit grant,
+ * deleting it a Delete grant).
+ */
+async function loadTable(ctx: ServiceContext, tableId: string, columns = TABLE_COLUMNS, capability: ObjectCapability = 'view') {
   requireTableScope(ctx, tableId)
+  await requireObjectAccess(ctx, 'data_table', tableId, capability)
   const { data, error } = await (ctx.supabase as any).from('custom_tables')
     .select(columns).eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
@@ -87,6 +96,8 @@ function conflictOr(error: any, fallback: string): Error {
 export async function listDataTables(ctx: ServiceContext, filters: { search?: string; tag?: string } = {}, page: Page) {
   requirePerm(ctx, 'data.view')
   const tagValues = tagFilterValues(filters.tag)
+  // Security trimming: restricted tables the caller has no grant on are neither listed nor counted.
+  const denied = [...await deniedObjectIds(ctx, 'data_table')]
   const { data, count, error } = await selectWithTags('id, name, slug, description, columns, created_at, updated_at', (columns) => {
     let query = (ctx.supabase as any).from('custom_tables')
       .select(columns, { count: 'exact' })
@@ -94,6 +105,7 @@ export async function listDataTables(ctx: ServiceContext, filters: { search?: st
       .order('name')
     const allow = tableScope(ctx)
     if (allow.length) query = query.in('id', allow)
+    if (denied.length) query = query.not('id', 'in', `(${denied.join(',')})`)
     if (filters.search?.trim()) query = query.ilike('name', `%${ilikeTerm(filters.search)}%`)
     if (tagValues.length) query = query.overlaps('tags', tagValues)
     return applyPage(query, page)
@@ -173,7 +185,7 @@ export interface DataTableUpdateInput { name?: string; description?: string | nu
 /** Rename / describe / replace the custom columns (the system ID and Date Created columns are kept). */
 export async function updateDataTable(ctx: ServiceContext, tableId: string, input: DataTableUpdateInput) {
   requirePerm(ctx, 'data.edit_schema')
-  const existing = await loadTable(ctx, tableId)
+  const existing = await loadTable(ctx, tableId, TABLE_COLUMNS, 'edit')
   const updates: Record<string, unknown> = {}
   if (input.name !== undefined) {
     const name = input.name.trim()
@@ -192,8 +204,9 @@ export async function updateDataTable(ctx: ServiceContext, tableId: string, inpu
   }
   if (input.child_relations !== undefined) {
     // Child records (lib/grid/grouping.ts): checked against the child tables — a same-table relation against the columns being saved.
+    const deniedChildren = await deniedObjectIds(ctx, 'data_table')
     updates.child_relations = await validateChildRelations(ctx.supabase as any, tableId, input.child_relations, {
-      tenantId: ctx.tenantId, parentColumns: updates.columns ?? existing.columns, allowTable: (id) => !tableScope(ctx).length || tableScope(ctx).includes(id),
+      tenantId: ctx.tenantId, parentColumns: updates.columns ?? existing.columns, allowTable: (id) => (!tableScope(ctx).length || tableScope(ctx).includes(id)) && !deniedChildren.has(id),
     })
   }
   if (input.audit_changes !== undefined) updates.audit_changes = !!input.audit_changes
@@ -218,7 +231,7 @@ export async function updateDataTable(ctx: ServiceContext, tableId: string, inpu
 /** Queue the table (and every row and stored file) for deletion. */
 export async function deleteDataTable(ctx: ServiceContext, tableId: string) {
   requirePerm(ctx, 'data.delete')
-  const table = await loadTable(ctx, tableId, 'id, name')
+  const table = await loadTable(ctx, tableId, 'id, name', 'delete')
   await queueDeletion(ctx, 'data_table', tableId, { name: table.name ?? null })
   await audit(ctx, { objectType: 'data_table', objectId: tableId, action: 'delete', summary: `Queued deletion for data table "${table.name}"` })
   await syncChange(ctx, 'data_table', table, 'delete')
@@ -454,6 +467,15 @@ function prepareCells(columns: any[], data: Record<string, unknown>): Record<str
   return normalizeRowData(data as Record<string, any>, cellColumns)
 }
 
+/**
+ * Cells typed by their column (lib/data-table-coerce.ts): "42" → 42, "yes" → true, a date-time → UTC ISO.
+ * A value that does not fit is stored as given and reported (never replaced by null).
+ */
+function typeCells(columns: any[], cells: Record<string, any>): { data: Record<string, any>; warnings: string[] } {
+  const typed = coerceRowCells(cells, columns.filter((col) => col && (col.key || col.name)))
+  return { data: typed.data, warnings: typed.warnings.map((w) => `${w.column}: ${w.message}`) }
+}
+
 async function fireTriggers(ctx: ServiceContext, tableId: string, events: DataTableEvent[]) {
   if (events.length) await enqueueDataTableEvents({ supabase: ctx.supabase as any, tenantId: ctx.tenantId, tableId, events, initiator: initiatorFromContext(ctx) })
 }
@@ -464,7 +486,7 @@ export interface RowUpsertInput {
   data: Record<string, unknown>
 }
 
-export interface RowWriteResult { row_id: string; action: 'created' | 'updated'; row: any }
+export interface RowWriteResult { row_id: string; action: 'created' | 'updated'; row: any; /** Cells that did not fit their column's type (stored as given). */ warnings?: string[] }
 
 /**
  * Insert rows, or replace the data of existing ones (`row_id`), up to
@@ -475,11 +497,12 @@ export async function upsertRows(ctx: ServiceContext, tableId: string, rows: Row
   requirePerm(ctx, 'data.manage_rows')
   if (!rows.length) throw ServiceError.validation('No rows given')
   if (rows.length > DATA_ROW_LIMITS.bulk) throw ServiceError.validation(`At most ${DATA_ROW_LIMITS.bulk} rows per request`)
-  const table = await loadTable(ctx, tableId, 'id, columns')
+  const table = await loadTable(ctx, tableId, 'id, columns', 'edit')
   const columns = Array.isArray(table.columns) ? table.columns : []
   const prepared = rows.map((row, index) => {
     try {
-      return { row_id: row.row_id, data: prepareCells(columns, row.data) }
+      const typed = typeCells(columns, prepareCells(columns, row.data))
+      return { row_id: row.row_id, data: typed.data, warnings: typed.warnings }
     } catch (error) {
       if (rows.length > 1 && error instanceof ServiceError) throw ServiceError.validation(`rows[${index}]: ${error.message}`, error.details)
       throw error
@@ -522,7 +545,7 @@ export async function upsertRows(ctx: ServiceContext, tableId: string, rows: Row
           .select(ROW_COLUMNS).single()
         if (error || !updated) throw dbError(error, 'Failed to update row')
         events.push({ rowId: row.row_id, rowData: data, eventType: 'updated' })
-        results.push({ row_id: row.row_id, action: 'updated', row: updated })
+        results.push({ row_id: row.row_id, action: 'updated', row: updated, ...(row.warnings.length ? { warnings: row.warnings } : {}) })
         continue
       }
       const data: Record<string, any> = { ...row.data }
@@ -537,7 +560,7 @@ export async function upsertRows(ctx: ServiceContext, tableId: string, rows: Row
       }).select(ROW_COLUMNS).single()
       if (error || !inserted) throw dbError(error, 'Failed to insert row')
       events.push({ rowId: inserted.id, rowData: data, eventType: 'created' })
-      results.push({ row_id: inserted.id, action: 'created', row: inserted })
+      results.push({ row_id: inserted.id, action: 'created', row: inserted, ...(row.warnings.length ? { warnings: row.warnings } : {}) })
     }
   } finally {
     await fireTriggers(ctx, tableId, events)
@@ -549,8 +572,10 @@ export async function upsertRows(ctx: ServiceContext, tableId: string, rows: Row
 /** Merge cells into one row (other cells are kept). */
 export async function updateRow(ctx: ServiceContext, tableId: string, rowId: string, cells: Record<string, unknown>) {
   requirePerm(ctx, 'data.manage_rows')
-  const table = await loadTable(ctx, tableId, 'id, columns')
-  const prepared = prepareCells(Array.isArray(table.columns) ? table.columns : [], cells)
+  const table = await loadTable(ctx, tableId, 'id, columns', 'edit')
+  const typed = typeCells(Array.isArray(table.columns) ? table.columns : [], prepareCells(Array.isArray(table.columns) ? table.columns : [], cells))
+  const prepared = typed.data
+  if (typed.warnings.length) console.warn(`[data.updateRow] ${tableId}: ${typed.warnings.slice(0, 5).join('; ')} (stored as given)`)
   // Not found / not this table's row: refused before anything is written.
   await loadRow(ctx, tableId, rowId)
   const columns: CellColumn[] = (Array.isArray(table.columns) ? table.columns : []).filter((col: any) => col && (col.key || col.name)).map((col: any) => ({ key: col.key, name: String(col.name ?? col.key) }))
@@ -582,7 +607,7 @@ export async function updateRow(ctx: ServiceContext, tableId: string, rowId: str
  */
 export async function deleteRows(ctx: ServiceContext, tableId: string, rowIds: string[]) {
   requirePerm(ctx, 'data.manage_rows')
-  await loadTable(ctx, tableId, 'id')
+  await loadTable(ctx, tableId, 'id', 'edit')
   const unique = [...new Set(rowIds.map((id) => String(id).trim()).filter(Boolean))]
   if (unique.length > DATA_ROW_LIMITS.bulk) throw ServiceError.validation(`At most ${DATA_ROW_LIMITS.bulk} rows per request`)
   if (!unique.length) return { deleted: 0, ids: [] as string[] }

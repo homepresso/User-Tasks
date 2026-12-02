@@ -11,7 +11,7 @@
  */
 
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
-import { evaluateDecisionTable } from '@/lib/decision-table-engine'
+import { decisionRuleProblems, evaluateDecisionTable, resolveDecisionOperator } from '@/lib/decision-table-engine'
 import { diffValues } from '@/lib/portability/plan'
 import { applyPage, audit, dbError, ilikeTerm, queueDeletion, syncChange, type Page } from './_shared'
 import { isMissingTagsColumn, selectWithTags, tagsNotApplied, tagsSafeWrite, validTags } from './tags-column'
@@ -43,6 +43,14 @@ function normalizeField(field: any) {
   }
 }
 
+export { decisionRuleProblems }
+
+function assertRules(rules: unknown[] | undefined, inputs: unknown[]) {
+  if (rules === undefined) return
+  const problems = decisionRuleProblems(rules, inputs)
+  if (problems.length) throw ServiceError.validation(problems.length === 1 ? problems[0] : `${problems.length} problems: ${problems.slice(0, 8).join('; ')}${problems.length > 8 ? '; …' : ''}`, { problems })
+}
+
 function normalizeRule(rule: any) {
   return {
     id: rule?.id ?? crypto.randomUUID(),
@@ -51,7 +59,7 @@ function normalizeRule(rule: any) {
     conditions: (Array.isArray(rule?.conditions) ? rule.conditions : []).map((condition: any) => ({
       id: condition?.id ?? crypto.randomUUID(),
       inputKey: condition?.inputKey,
-      operator: condition?.operator,
+      operator: resolveDecisionOperator(condition?.operator ?? 'equals') ?? condition?.operator,
       value: condition?.value == null ? '' : String(condition.value),
       // Compare with another input (lib/decision-table-engine.ts): kept only when it names one.
       ...(typeof condition?.valueInputKey === 'string' && condition.valueInputKey.trim() ? { valueInputKey: condition.valueInputKey.trim() } : {}),
@@ -208,6 +216,7 @@ export async function createDecisionTable(ctx: ServiceContext, input: DecisionTa
   validateFields('inputs', input.inputs)
   validateFields('outputs', input.outputs)
   if (input.rules !== undefined && !Array.isArray(input.rules)) throw ServiceError.validation('rules must be an array')
+  assertRules(input.rules, input.inputs ?? [])
   const { data, error } = await tagsSafeWrite('business rules', {
     tenant_id: ctx.tenantId,
     name,
@@ -238,6 +247,8 @@ export async function updateDecisionTable(ctx: ServiceContext, tableId: string, 
   validateFields('inputs', input.inputs)
   validateFields('outputs', input.outputs)
   if (input.rules !== undefined && !Array.isArray(input.rules)) throw ServiceError.validation('rules must be an array')
+  // New rules against the inputs they will sit with; new inputs must still carry the stored rules' keys.
+  assertRules(input.rules ?? (input.inputs !== undefined ? existing.rules ?? [] : undefined), input.inputs ?? existing.inputs ?? [])
 
   const next: Record<string, unknown> = {}
   if (input.name !== undefined) {

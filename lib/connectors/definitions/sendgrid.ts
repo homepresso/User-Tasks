@@ -48,6 +48,7 @@ export const sendgridConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'send_email',
+      risk: 'write',
       name: 'Send Email',
       description: 'Send a single email to a recipient (HTTP 202 = accepted; the message id is in the X-Message-Id response header)',
       method: 'POST',
@@ -74,6 +75,7 @@ export const sendgridConnector: ConnectorDefinition = {
     },
     {
       key: 'send_template_email',
+      risk: 'write',
       name: 'Send Template Email',
       description: 'Send email using a SendGrid dynamic template',
       method: 'POST',

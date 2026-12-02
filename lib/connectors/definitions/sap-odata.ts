@@ -89,6 +89,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Discovery ───
     {
       key: 'get_metadata',
+      risk: 'read',
       name: 'Get Service Metadata',
       description: 'Retrieve the $metadata document describing all entity sets, types, and associations',
       method: 'GET',
@@ -99,6 +100,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'get_service_document',
+      risk: 'read',
       name: 'Get Entity Sets',
       description: 'List all available entity sets in the service',
       method: 'GET',
@@ -110,6 +112,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Read ───
     {
       key: 'query_entity_set',
+      risk: 'read',
       name: 'Query Entity Set',
       description: 'OData v2: query an entity set ($filter, $select, $expand, $orderby, $top, $skip, $inlinecount). Server paging: pass d.__next to "Get Next Page".',
       method: 'GET',
@@ -128,6 +131,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'query_entity_set_v4',
+      risk: 'read',
       name: 'Query Entity Set (OData v4)',
       description: 'OData v4: query an entity set ($filter, $select, $expand, $orderby, $top, $skip, $count). Server paging: pass @odata.nextLink to "Get Next Page".',
       method: 'GET',
@@ -147,6 +151,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'get_next_page',
+      risk: 'read',
       name: 'Get Next Page',
       description: 'Follow server-driven paging: the d.__next (v2) or @odata.nextLink (v4) URL from the previous response',
       method: 'GET',
@@ -159,6 +164,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'get_entity',
+      risk: 'read',
       name: 'Get Entity by Key',
       description: "Retrieve a single entity by its key (e.g. A_BusinessPartner('1000001'))",
       method: 'GET',
@@ -173,6 +179,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'count_entities',
+      risk: 'read',
       name: 'Count Entities',
       description: 'Get the count of entities in a set',
       method: 'GET',
@@ -185,6 +192,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'query_navigation',
+      risk: 'read',
       name: 'Query Navigation Property',
       description: 'Query related entities through a navigation property',
       method: 'GET',
@@ -202,6 +210,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Create ───
     {
       key: 'create_entity',
+      risk: 'write',
       name: 'Create Entity',
       description: 'Create a new entity (POST). CSRF token fetched automatically if enabled.',
       method: 'POST',
@@ -216,6 +225,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'deep_insert',
+      risk: 'write',
       name: 'Deep Insert',
       description: 'Create an entity with nested related entities in a single request',
       method: 'POST',
@@ -231,6 +241,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Update ───
     {
       key: 'update_entity',
+      risk: 'write',
       name: 'Update Entity (PATCH)',
       description: 'Partially update an entity — only specified properties are modified (merge semantics)',
       method: 'PATCH',
@@ -247,6 +258,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'replace_entity',
+      risk: 'write',
       name: 'Replace Entity (PUT)',
       description: 'Fully replace an entity — all properties overwritten',
       method: 'PUT',
@@ -264,6 +276,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Delete ───
     {
       key: 'delete_entity',
+      risk: 'destructive',
       name: 'Delete Entity',
       description: 'Delete an entity by key',
       method: 'DELETE',
@@ -279,6 +292,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Function Imports ───
     {
       key: 'call_function_import',
+      risk: 'write',
       name: 'Call Function Import (GET)',
       description: 'Invoke a SAP function import (side-effect free, GET)',
       method: 'GET',
@@ -291,6 +305,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     },
     {
       key: 'call_action_import',
+      risk: 'write',
       name: 'Call Action Import (POST)',
       description: 'Invoke a SAP function import with side effects (POST)',
       method: 'POST',
@@ -306,6 +321,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Batch ───
     {
       key: 'batch_request',
+      risk: 'destructive',
       name: 'Batch Request',
       description: 'Execute multiple operations in a single $batch request',
       method: 'POST',
@@ -321,6 +337,7 @@ export const sapOdataConnector: ConnectorDefinition = {
     // ─── Raw ───
     {
       key: 'raw_request',
+      risk: 'destructive',
       name: 'Raw OData Request',
       description: 'Send a custom request to any path on the SAP OData service (writes get a CSRF token automatically when enabled)',
       method: '{{method}}',

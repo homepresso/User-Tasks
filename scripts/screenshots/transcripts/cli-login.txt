@@ -1,17 +1,24 @@
-$ echo "$USERTASKS_API_KEY" | usertasks login --url http://localhost:3100 --api-key -
-Logged in to http://localhost:3100 as tenant key @ Northwind Trading (profile "default").
+$ echo "$USERTASKS_API_KEY" | usertasks login --url https://yourtenant.usertasks.com --api-key -
+Logged in to https://yourtenant.usertasks.com as tenant key @ Northwind Trading (profile "default").
 $ usertasks whoami
 profile      default
-url          http://localhost:3100
+url          https://yourtenant.usertasks.com
 tenant       Northwind Trading (northwind-trading)
-tenant_id    6102d958-00c9-4ec2-9808-89c87139cdb5
+tenant_id    099cf393-718b-45c0-8467-e1d164854523
 user
 auth         api_key (tenant)
 scopes
 expires_at
 permissions  agents.create, agents.delete, agents.edit, agents.test, age…
 $ usertasks workflows list
-ID                                    NAME                  IS_ACTIVE  CREATED_AT                        UPDATED_AT                        TRIGGER_TYPE
-490c3c87-8a6a-4bed-9b0e-e67c9c3841a2  Invoice approval      true       2026-10-24T23:47:26.217727+00:00  2026-10-25T00:15:48.320968+00:00  webhook_received
-477a0c24-06f2-4894-969b-39816ee4dd0e  Nightly payment sync  true       2026-10-24T23:47:26.303339+00:00  2026-10-24T23:57:51.003471+00:00  schedule
-be0ec86c-51ca-4082-8ee3-730b195444e3  Vendor onboarding     true       2026-10-24T23:47:26.261694+00:00  2026-10-24T23:57:50.955672+00:00  webhook_received
+ID                                    NAME                                IS_ACTIVE  CREATED_AT                        UPDATED_AT                        TRIGGER_TYPE
+070fa661-8930-4fd4-a2c1-01b8acc7e342  Capital expenditure approval        true       2026-12-02T12:52:52.459149+00:00  2026-12-02T12:52:52.812692+00:00  webhook_received
+ee81b09c-aaeb-49dc-99de-e52fe37cc8de  Purchase request                    true       2026-12-02T12:51:57.382737+00:00  2026-12-02T12:52:34.451155+00:00  webhook_received
+25e42d1c-9325-42eb-b40d-7414ad03ad65  Vendor onboarding                   true       2026-12-02T12:51:36.277114+00:00  2026-12-02T12:52:34.325328+00:00  webhook_received
+5e7c3c69-1606-401a-a8b9-b7f45637b34a  Invoice approval                    true       2026-12-02T12:51:35.976265+00:00  2026-12-02T12:52:00.399164+00:00  webhook_received
+0a740eec-fceb-4c59-a5ef-38389b14e003  Support call recording              true       2026-12-02T12:51:57.631737+00:00  2026-12-02T12:51:57.674492+00:00  webhook_received
+5ade0f5d-9447-404f-8827-b53b7d8f479b  ID photo check                      true       2026-12-02T12:51:57.579651+00:00  2026-12-02T12:51:57.616558+00:00  webhook_received
+f3aaa12c-9f9b-4722-b308-2e6427ea99e4  Contract review — compare versions  true       2026-12-02T12:51:57.511488+00:00  2026-12-02T12:51:57.551523+00:00  webhook_received
+7ccd3f4d-1097-41ca-866b-42751d2209e7  Orders import                       true       2026-12-02T12:51:57.457382+00:00  2026-12-02T12:51:57.498188+00:00  webhook_received
+5f1fb324-9cc4-4728-8ce9-545f150eb4bd  Customer welcome pack               true       2026-12-02T12:51:57.064864+00:00  2026-12-02T12:51:57.10642+00:00   webhook_received
+c25aaa64-4fe4-4bbd-825e-c14f67f15163  Nightly payment sync                true       2026-12-02T12:51:36.44602+00:00   2026-12-02T12:51:57.046343+00:00  schedule

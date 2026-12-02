@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Card } from "@/components/ui/card"
 import { InlineNotice } from "@/components/ui/inline-notice"
-import { validateWorkflowWiring } from "@/lib/workflow-wiring"
+import { checkWorkflowIntegrity } from "@/lib/workflow-integrity"
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow-schema"
 import { nodeCatalogEntry, nodeColorCategory, nodeColorVar } from "@/lib/workflow-schema"
@@ -381,9 +381,10 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
   // Data paths this step can read, forms first (email template auto-mapping).
   const templateCandidates = useMemo(() => (dataPicker?.groups ?? []).flatMap((g) => g.roots.map((r) => r.path)), [dataPicker])
 
-  // This step's wiring warnings: references that will be blank, config keys the engine ignores.
+  // This step's warnings (lib/workflow-integrity.ts): references that will be blank, config keys the engine
+  // ignores, outcomes / branches with no path, edges that are never followed, placeholder ids.
   const allWiring = useMemo(() => (node
-    ? validateWorkflowWiring({ nodes: allNodes ?? [node], edges: allEdges ?? [], workflowVariables, linkedForms, onlyNodeIds: [node.id] })
+    ? checkWorkflowIntegrity({ nodes: allNodes ?? [node], edges: allEdges ?? [], workflowVariables, linkedForms, onlyNodeIds: [node.id] })
     : []), [allNodes, allEdges, node, workflowVariables, linkedForms])
   // Info notes (e.g. "assigned to the workflow's creator for testing") need no fix.
   const wiringWarnings = allWiring.filter((w) => w.severity !== 'info')

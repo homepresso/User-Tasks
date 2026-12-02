@@ -56,7 +56,7 @@ node --version
 This makes a folder called \`usertasks\` inside the folder the terminal is in (your home folder):
 
 \`\`\`bash
-git clone <repository-url> usertasks
+git clone https://github.com/homepresso/User-Tasks.git usertasks
 \`\`\`
 
 Then go into it (\`cd\` means "change folder"):
@@ -233,6 +233,14 @@ Building compiles UserTasks inside Docker. That needs about **${DOCKER_BUILD_MEM
 - Running the finished stack needs far less, about 2 GB.
 - On a laptop with little memory, run [from source](/docs/self-hosting/quick-start) instead (\`npm run setup:local\`): nothing is compiled inside Docker.
 
+## Memory for running it
+
+A running stack (the published image: app, worker, PostgreSQL, MinIO, Valkey, Mailpit) is capped at about **4.1 GB** for Docker with 6 GB or more, and about **2.8 GB** on a smaller host: \`docker-compose.yml\` limits each container and each Node process, so a heavy workflow slows down instead of starving the computer. The installers pick the small-host values when Docker has under 6 GB; the values and how to change them are in [Deployment profiles → Running memory](https://github.com/homepresso/User-Tasks/blob/main/docs/deployment-profiles.md#running-memory-sizing).
+
+- **Windows PC with 8 GB (Docker Desktop on WSL 2):** set \`%UserProfile%\\.wslconfig\` to \`[wsl2]\`, \`memory=5GB\`, \`swap=2GB\`, run \`wsl --shutdown\`, then start Docker Desktop again. Docker gets ~4.8 GB and Windows keeps the rest. Without it, WSL 2 can take half the PC's memory and keep it.
+- **16 GB or more:** \`memory=8GB\` (or Docker Desktop's default) and the standard values.
+- Heavy workflows run inside the web app: \`WORKFLOW_CONCURRENCY\` (5; 2 on a small host) is how many run at once.
+
 ## Ports
 
 | Port | What uses it | Change it with |
@@ -290,7 +298,7 @@ For other antivirus products, exclude the same folders. The PostgreSQL project a
     body: `
 Pick the section for [how you're running it](/docs/self-hosting/choose) and check the [requirements](/docs/self-hosting/requirements) first. Each section ends with the app running. Then open it in a browser and [create your admin account](/docs/self-hosting/admin-account).
 
-The commands use \`<repository-url>\` for the UserTasks Git repository and \`admin@example.com\` / \`Acme Inc\` as examples.
+The commands use \`admin@example.com\` / \`Acme Inc\` as examples.
 
 ## One-line installer
 
@@ -376,7 +384,7 @@ The install folder holds \`.env\` (the secrets: keep a copy, especially \`ENCRYP
 Everything runs in Docker on your machine: PostgreSQL, MinIO for files, Valkey, Mailpit for email, the worker and the app. No Supabase account is needed.
 
 \`\`\`bash
-git clone <repository-url> usertasks && cd usertasks
+git clone https://github.com/homepresso/User-Tasks.git usertasks && cd usertasks
 npm install
 npm run stack -- up
 \`\`\`
@@ -423,7 +431,7 @@ Only the app runs in Docker. The database, sign-in, files and live updates are i
 1. Apply the database migrations to your project:
 
    \`\`\`bash
-   git clone <repository-url> usertasks && cd usertasks
+   git clone https://github.com/homepresso/User-Tasks.git usertasks && cd usertasks
    npx supabase link --project-ref <your-project-ref>
    npx supabase db push --linked
    \`\`\`
@@ -450,7 +458,7 @@ Only the app runs in Docker. The database, sign-in, files and live updates are i
 No Supabase. PostgreSQL 16, MinIO, Valkey, Mailpit, the worker and the app all run in Docker. It's the laptop trial, set up for a server:
 
 \`\`\`bash
-git clone <repository-url> usertasks && cd usertasks
+git clone https://github.com/homepresso/User-Tasks.git usertasks && cd usertasks
 cp deploy/compose/standalone.env.example .env
 docker compose --profile standalone up -d --build --wait
 docker compose logs app | grep "setup code"
@@ -574,7 +582,7 @@ The setup code is printed in the terminal running \`npm start\`. If you put PgBo
 The quickest way to work on UserTasks itself, with a local Supabase in Docker. New to the terminal? [Quick start on your computer](/docs/self-hosting/quick-start) walks through it step by step.
 
 \`\`\`bash
-git clone <repository-url> usertasks && cd usertasks
+git clone https://github.com/homepresso/User-Tasks.git usertasks && cd usertasks
 npm run setup:local
 npm run dev
 \`\`\`
@@ -957,15 +965,16 @@ npm install -g --offline ./npm/user-tasks-cli-<version>.tgz
 
 ## Log in to your server
 
-If the server runs on this machine at the default address, just run \`usertasks login\`. With no \`--url\`, no \`USERTASKS_URL\` and no saved profile, it uses http://localhost:3000 and says so. For any other host or port, pass the address people open in the browser (\`APP_URL\`) with \`--url\`:
+Pass the address people open in the browser with \`--url\`: a workspace on usertasks.com, or your own server's \`APP_URL\`:
 
 \`\`\`bash
-usertasks login
+usertasks login --url https://yourtenant.usertasks.com
 usertasks login --url https://tasks.example.com
+usertasks login
 usertasks whoami
 \`\`\`
 
-The first line logs in to http://localhost:3000 (the laptop trial, or \`npm run dev\`); the second to your domain, or another port.
+The first line logs in to a cloud workspace (replace \`yourtenant\` with yours); the second to your own domain, or another port. If the server runs on this machine at the default address, just run \`usertasks login\`: with no \`--url\`, no \`USERTASKS_URL\` and no saved profile, it logs in to http://localhost:3000 (the laptop trial, or \`npm run dev\`) and says so.
 
 The localhost default arrived in CLI 0.1.2. Older versions always need \`--url\`; \`usertasks --version\` shows which one you have.
 
@@ -978,8 +987,8 @@ The server and your credentials are saved as a profile in \`~/.config/usertasks/
 Create an API key in **Settings → API keys**, then either store it in a profile:
 
 \`\`\`bash
-usertasks login --url https://tasks.example.com --api-key -  < key.txt
-usertasks login --url https://tasks.example.com --api-key
+usertasks login --url https://yourtenant.usertasks.com --api-key -  < key.txt
+usertasks login --url https://yourtenant.usertasks.com --api-key
 \`\`\`
 
 With \`-\`, the key is read from stdin; without a value, \`login\` prompts for it.
@@ -987,7 +996,7 @@ With \`-\`, the key is read from stdin; without a value, \`login\` prompts for i
 or skip the profile and use environment variables (handy in CI):
 
 \`\`\`bash
-export USERTASKS_URL=https://tasks.example.com
+export USERTASKS_URL=https://yourtenant.usertasks.com
 export USERTASKS_API_KEY=<the key>
 usertasks workflows list
 \`\`\`
@@ -999,7 +1008,7 @@ usertasks workflows list
 Give each login a profile name, then switch between them:
 
 \`\`\`bash
-usertasks login --url https://dev.example.com --profile dev
+usertasks login --url https://yourtenant.usertasks.com --profile cloud
 usertasks login --url https://tasks.example.com --profile prod
 usertasks profiles use prod
 usertasks profiles list
@@ -1958,7 +1967,7 @@ error: can't reach UserTasks at http://localhost:3000. Is it running?
 The CLI knows the address but nothing answered there (CLI 0.1.3 or later).
 
 - **Start UserTasks** on that machine: \`npm run dev\` (or \`npm run start\` after a build) from the UserTasks folder, or \`docker compose up -d\`. Wait until it's ready, then try again.
-- **A different port or host:** pass it with \`--url\`, for example \`usertasks login --url http://localhost:3100\` or \`--url https://tasks.example.com\`.
+- **A different port or host:** pass it with \`--url\`, for example \`usertasks login --url https://yourtenant.usertasks.com\` or \`--url http://localhost:3100\`.
 - **From another machine or a container:** \`localhost\` means the machine the CLI runs on. Use the server's real address.
 
 ## The CLI says "No server URL" (older CLIs)
@@ -1973,11 +1982,11 @@ The CLI doesn't know which server to talk to.
 - **Older CLIs** have no default, so always pass \`--url\` (or update with \`npm install -g @user-tasks/cli\`).
 
 \`\`\`bash
+usertasks login --url https://yourtenant.usertasks.com
 usertasks login
-usertasks login --url https://tasks.example.com
 \`\`\`
 
-The first is for the server on this machine (port 3000), the second for any other host or port.
+The first is for any other server (replace the address with yours), the second for the server on this machine (port 3000).
 
 The address is saved in the profile, so later commands don't need it. For one-off commands, add \`--url <server>\`. In CI, set \`USERTASKS_URL\` (and \`USERTASKS_API_KEY\`). If you use several profiles, check that you're on the right one with \`usertasks profiles list\`. See [Use the CLI with your server](/docs/self-hosting/cli).
 

@@ -81,6 +81,8 @@ export const oracleConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
+      // No risk on purpose: the statement is the caller's, so the executor classifies each one
+      // (read-only callers get a single read; see __tests__/connector-template-risk.test.ts).
       key: 'query',
       name: 'Run Query',
       description: 'Execute a custom SQL SELECT query and return results',
@@ -99,6 +101,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'list_records',
+      risk: 'read',
       name: 'List Records',
       description: 'List records from a table or view with filtering and pagination',
       method: 'POST',
@@ -120,6 +123,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'get_record',
+      risk: 'read',
       name: 'Get Record',
       description: 'Retrieve a single record by primary key',
       method: 'POST',
@@ -138,6 +142,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'insert_record',
+      risk: 'write',
       name: 'Insert Record',
       description: 'Insert a new record into a table',
       method: 'POST',
@@ -156,6 +161,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'update_record',
+      risk: 'write',
       name: 'Update Record',
       description: 'Update existing records in a table',
       method: 'POST',
@@ -174,6 +180,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_record',
+      risk: 'destructive',
       name: 'Delete Record',
       description: 'Delete records from a table',
       method: 'POST',
@@ -191,6 +198,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'execute',
+      risk: 'destructive',
       name: 'Execute SQL',
       description: 'Execute any custom SQL or PL/SQL statement',
       method: 'POST',
@@ -207,6 +215,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'list_tables',
+      risk: 'read',
       name: 'List Tables',
       description: 'List all tables accessible to the user',
       method: 'POST',
@@ -223,6 +232,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'list_views',
+      risk: 'read',
       name: 'List Views',
       description: 'List all views accessible to the user',
       method: 'POST',
@@ -239,6 +249,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'call_procedure',
+      risk: 'write',
       name: 'Call Stored Procedure',
       description: 'Execute an Oracle PL/SQL stored procedure',
       method: 'POST',
@@ -257,6 +268,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'call_function',
+      risk: 'write',
       name: 'Call Function',
       description: 'Execute an Oracle PL/SQL function and return its result',
       method: 'POST',
@@ -275,6 +287,7 @@ export const oracleConnector: ConnectorDefinition = {
     },
     {
       key: 'plsql_block',
+      risk: 'destructive',
       name: 'Execute PL/SQL Block',
       description: 'Execute an anonymous PL/SQL block',
       method: 'POST',

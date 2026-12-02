@@ -28,6 +28,7 @@
  * with the list of usages.
  */
 
+import { formReferenceProblems } from './form-integrity'
 import { normalizeFormDefinition, linkedFormIds, pinFormVersions, FORM_NODE_TYPES, type FormDefinition } from '@/lib/forms/definition'
 import { keysetAll } from '@/lib/jobs/keyset-pages'
 import {
@@ -36,10 +37,11 @@ import {
 } from '@/lib/forms/form-theme'
 import { compactLayoutForSave } from '@/lib/forms/layout'
 import { layoutDataTarget } from '@/lib/forms/data-target'
-import { fieldDefinitionProblems, normalizeTaskFields, reservedFieldKeyProblems } from '@/lib/task-field-schema'
+import { fieldDefinitionProblems, fieldInputProblems, normalizeTaskFields, reservedFieldKeyProblems } from '@/lib/task-field-schema'
 import { tableChangesProblem, tableChangesTargets, type TableChangesConfig } from '@/lib/forms/table-changes'
-import { layoutFormRules } from '@/lib/forms/form-rules'
+import { formRuleInputProblems, layoutFormRules } from '@/lib/forms/form-rules'
 import { allActions } from '@/lib/forms/field-buttons'
+import { describeAutoWired, wireListButtons } from '@/lib/forms/button-wiring'
 import { buttonProblems, normalizeFormButtons, redirectAllowlistFromEnv, safeRedirectUrl, startedWorkflowIds, type RedirectPolicy } from '@/lib/forms/buttons'
 import { appUrlOrLocalhost } from '@/lib/config/bootstrap'
 import { formPageOf, withoutFormPageLinks } from '@/lib/forms/form-page'
@@ -47,6 +49,7 @@ import { sortAvailableForms, type AvailableForm } from '@/lib/forms/available-fo
 import { requiredParamsWithoutDefault, reservedFormContextNames } from '@/lib/forms/form-params'
 import { getDb, hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { applyPage, audit, dbError, ilikeTerm, serviceRoleClient, syncChange, type Page } from './_shared'
+import { assertFormObjectsBindable } from './object-bindings'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables are not in the generated Database types */
 
@@ -159,6 +162,48 @@ export interface FormWriteOptions {
   skipAccessibilityGate?: boolean
   /** Publishing a draft: the note stored on the new version (form_versions.note). */
   versionNote?: string | null
+  /**
+   * Agents (MCP): a Button field that does nothing and sits next to a List
+   * whose inputs match its columns (`<list>_<column>`) gets its "Add row to
+   * list" rule (lib/forms/button-wiring.ts). Other dead buttons are reported
+   * in `checks` either way.
+   */
+  wireButtons?: boolean
+}
+
+/**
+ * Button fields that did nothing: those wired automatically (wireButtons)
+ * and those left for the author to fix (no actions, no click rule).
+ */
+export interface FormWriteCheck {
+  auto_wired: string[]
+  issues: string[]
+  /** Names stored under their real name (select → choice, ">=" → gte…). */
+  warnings: string[]
+}
+
+/** A check with the content warnings added (null when there is nothing to report). */
+export function withContentWarnings(check: FormWriteCheck | null, warnings: string[]): FormWriteCheck | null {
+  if (!warnings.length) return check
+  return { auto_wired: check?.auto_wired ?? [], issues: check?.issues ?? [], warnings: [...(check?.warnings ?? []), ...warnings] }
+}
+
+/** The layout to store (rules added when `wire`) and what was found; null check = nothing to report. */
+export function checkFormButtons(fields: unknown, layout: unknown, wire: boolean): { layout: unknown; check: FormWriteCheck | null } {
+  if (!Array.isArray(fields)) return { layout, check: null }
+  const result = wireListButtons(fields, layout, { wire })
+  const check: FormWriteCheck = { auto_wired: result.auto_wired.map(describeAutoWired), issues: result.unwired.map((u) => u.message), warnings: [] }
+  return { layout: result.layout, check: check.auto_wired.length || check.issues.length ? check : null }
+}
+
+/** A write tool's result fields for a button check (an agent must resolve `issues` before it finishes). */
+export function buttonCheckResult(check: FormWriteCheck | null | undefined): Record<string, unknown> {
+  if (!check) return {}
+  return {
+    ...(check.warnings.length ? { warnings: check.warnings } : {}),
+    ...(check.auto_wired.length ? { auto_wired: check.auto_wired } : {}),
+    ...(check.issues.length ? { issues: check.issues, note: 'Resolve every issue before you finish: each Button field needs button.actions or a button_click rule in layout.rules (forms_update with the corrected layout), or remove the button.' } : {}),
+  }
 }
 
 // ── validation ──────────────────────────────────────────────────────────────
@@ -210,8 +255,11 @@ export function validateThemeOverrides(raw: unknown): FormThemeOverrides {
  * value-holding or display element, no definition problems), layout cleaned
  * against the keys, theme reference checked.
  */
-export function validateFormContent(input: { fields: unknown; layout?: unknown; theme?: unknown; buttons?: unknown; header?: unknown }, options: { tenantId?: string } = {}): { def: FormDefinition; stored: { fields: unknown[]; layout: unknown | null; theme: FormThemeRef; buttons: unknown[] | null; header: unknown | null } } {
+export function validateFormContent(input: { fields: unknown; layout?: unknown; theme?: unknown; buttons?: unknown; header?: unknown }, options: { tenantId?: string } = {}): { def: FormDefinition; stored: { fields: unknown[]; layout: unknown | null; theme: FormThemeRef; buttons: unknown[] | null; header: unknown | null }; warnings: string[] } {
   if (!Array.isArray(input.fields)) throw ServiceError.validation('fields must be an array')
+  // What normalizing would silently change: unknown types / events / actions / operators and duplicate keys are refused;
+  // aliases (select → choice, ">=" → gte…) are stored as the real names and reported.
+  const sent = sentContentProblems(input.fields, input.layout)
   if (input.fields.length > FORM_LIMITS.fields) throw ServiceError.validation(`A form can have at most ${FORM_LIMITS.fields} fields`)
   if (input.buttons !== undefined && input.buttons !== null && !Array.isArray(input.buttons)) throw ServiceError.validation('buttons must be an array')
   const theme = validateThemeRef(input.theme)
@@ -245,7 +293,16 @@ export function validateFormContent(input: { fields: unknown; layout?: unknown; 
   const layout = def.layout ? compactLayoutForSave(def.layout, def.fields.map((f) => f.key)) : null
   const stored = { fields: def.fields as unknown[], layout, theme: def.theme, buttons: (def.buttons ?? null) as unknown[] | null, header: def.header ?? null }
   if (JSON.stringify(stored).length > FORM_LIMITS.bytes) throw ServiceError.validation('Form is too large')
-  return { def, stored }
+  return { def, stored, warnings: sent.warnings }
+}
+
+/** Unknown field types, duplicate keys, unknown rule events / actions / operators (thrown); aliases (returned as warnings). */
+export function sentContentProblems(fields: unknown, layout: unknown): { warnings: string[] } {
+  const f = fieldInputProblems(fields)
+  const r = formRuleInputProblems(layout, fields)
+  const errors = [...f.errors, ...r.errors]
+  if (errors.length) throw ServiceError.validation(errors.length === 1 ? errors[0] : `${errors.length} problems: ${errors.slice(0, 8).join('; ')}${errors.length > 8 ? '; …' : ''}`, { problems: errors })
+  return { warnings: [...f.warnings, ...r.warnings] }
 }
 
 /** Redirects from form buttons: app pages, the app's origin, FORM_REDIRECT_ALLOWLIST hosts. */
@@ -589,14 +646,21 @@ async function insertVersion(db: AnySupabaseClient, ctx: ServiceContext, form: F
   if (error) throw dbError(error, 'Failed to store the form version')
 }
 
-export async function createForm(ctx: ServiceContext, input: FormInput, options: FormWriteOptions = {}): Promise<FormRow> {
+export async function createForm(ctx: ServiceContext, input: FormInput, options: FormWriteOptions = {}): Promise<FormRow & { checks?: FormWriteCheck }> {
   requirePerm(ctx, 'forms.edit')
   const db = await serviceRoleClient(ctx)
   const name = cleanName(input.name)
-  const { def, stored } = validateFormContent(input, { tenantId: ctx.tenantId })
+  const buttons = checkFormButtons(input.fields, input.layout, options.wireButtons === true)
+  const { def, stored, warnings } = validateFormContent({ ...input, layout: buttons.layout }, { tenantId: ctx.tenantId })
+  const contentCheck = withContentWarnings(buttons.check, warnings)
   await assertSavedThemeExists(db, ctx.tenantId, stored.theme)
   await assertStartableWorkflows(ctx, db, stored.buttons, null)
   await assertDataTargets(ctx, db, stored, null)
+  // Restricted tables / references / reports the form binds: only someone holding the grant binds them (lib/services/object-bindings).
+  await assertFormObjectsBindable(ctx, stored)
+  const refs = await formReferenceProblems(db, ctx.tenantId, stored, null)
+  if (refs.errors.length) throw ServiceError.validation(refs.errors.join('; '))
+  const check = withContentWarnings(contentCheck, refs.warnings)
   await (await import('./form-targets')).assertTargetBinding(ctx, stored.layout, null)
   if (!options.skipAccessibilityGate) await (await import('./form-accessibility')).assertFormAccessibility(db, ctx.tenantId, def)
   const retention = cleanRetention(input.submission_retention_days)
@@ -629,7 +693,7 @@ export async function createForm(ctx: ServiceContext, input: FormInput, options:
     await syncChange(ctx, 'form', form)
   }
   await targetSaved(ctx, form, null)
-  return form
+  return check ? { ...form, checks: check } : form
 }
 
 /** A form bound to a data target (lib/forms/data-target.ts) was saved: the provider records what it uses. */
@@ -641,7 +705,7 @@ async function targetSaved(ctx: ServiceContext, form: FormRow, previousLayout: u
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-export async function updateForm(ctx: ServiceContext, formId: string, input: FormUpdateInput, options: FormWriteOptions = {}): Promise<FormRow & { version_changed: boolean }> {
+export async function updateForm(ctx: ServiceContext, formId: string, input: FormUpdateInput, options: FormWriteOptions = {}): Promise<FormRow & { version_changed: boolean; checks?: FormWriteCheck }> {
   requirePerm(ctx, 'forms.edit')
   const db = await serviceRoleClient(ctx)
   const existing = await loadForm(db, ctx.tenantId, formId)
@@ -657,17 +721,26 @@ export async function updateForm(ctx: ServiceContext, formId: string, input: For
     updates.system_name = await (await import('./form-links')).assertSystemName(db, ctx.tenantId, formId, input.system_name)
   }
   let versionChanged = false
+  let buttonCheck: FormWriteCheck | null = null
   if (input.fields !== undefined || input.layout !== undefined || input.theme !== undefined || input.buttons !== undefined || input.header !== undefined) {
-    const { def, stored } = validateFormContent({
+    // Dead buttons: checked when the fields or the layout change (wired for agents).
+    const contentLayout = input.layout !== undefined ? input.layout : existing.layout
+    const buttons = input.fields !== undefined || input.layout !== undefined ? checkFormButtons(input.fields ?? existing.fields, contentLayout, options.wireButtons === true) : { layout: contentLayout, check: null }
+    const { def, stored, warnings } = validateFormContent({
       fields: input.fields ?? existing.fields,
-      layout: input.layout !== undefined ? input.layout : existing.layout,
+      layout: buttons.layout,
       theme: input.theme !== undefined ? input.theme : existing.theme,
       buttons: input.buttons !== undefined ? input.buttons : existing.buttons,
       header: input.header !== undefined ? input.header : existing.header,
     }, { tenantId: ctx.tenantId })
+    buttonCheck = withContentWarnings(buttons.check, warnings)
     await assertSavedThemeExists(db, ctx.tenantId, stored.theme)
     await assertStartableWorkflows(ctx, db, stored.buttons, existing.buttons)
     await assertDataTargets(ctx, db, stored, { fields: existing.fields, buttons: existing.buttons, layout: existing.layout })
+    await assertFormObjectsBindable(ctx, stored, existing)
+    const refs = await formReferenceProblems(db, ctx.tenantId, stored, { fields: existing.fields })
+    if (refs.errors.length) throw ServiceError.validation(refs.errors.join('; '))
+    buttonCheck = withContentWarnings(buttonCheck, refs.warnings)
     await (await import('./form-targets')).assertTargetBinding(ctx, stored.layout, existing.layout)
     if (!sameJson(stored.fields, existing.fields) || !sameJson(stored.layout, existing.layout) || !sameJson(stored.theme, existing.theme)
       || !sameJson(stored.buttons, existing.buttons) || !sameJson(stored.header, existing.header)) {
@@ -678,7 +751,7 @@ export async function updateForm(ctx: ServiceContext, formId: string, input: For
     }
   }
   const changed = Object.entries(updates).filter(([k, v]) => !sameJson(v, (existing as any)[k])).map(([k]) => k)
-  if (changed.length === 0) return { ...existing, version_changed: false }
+  if (changed.length === 0) return { ...existing, version_changed: false, ...(buttonCheck ? { checks: buttonCheck } : {}) }
   updates.updated_by = ctx.actorId
   const { data, error } = await (db as any).from('forms').update(updates).eq('id', formId).eq('tenant_id', ctx.tenantId).eq('version', existing.version).select(COLUMNS).maybeSingle()
   if ((error as { code?: string } | null)?.code === '23505' && String(error?.message ?? '').includes('system_name')) {
@@ -704,7 +777,7 @@ export async function updateForm(ctx: ServiceContext, formId: string, input: For
     await syncChange(ctx, 'form', form)
   }
   if (versionChanged) await targetSaved(ctx, form, existing.layout)
-  return { ...form, version_changed: versionChanged }
+  return { ...form, version_changed: versionChanged, ...(buttonCheck ? { checks: buttonCheck } : {}) }
 }
 
 /** A copy is an ordinary form: a form page's link to its workflow's start form is not copied. */
@@ -713,7 +786,8 @@ export async function duplicateForm(ctx: ServiceContext, formId: string, name?: 
   const db = await serviceRoleClient(ctx)
   const source = await loadForm(db, ctx.tenantId, formId)
   const copyName = String(name ?? '').trim() || `${source.name} (copy)`.slice(0, FORM_LIMITS.name)
-  const form = await createForm(ctx, { name: copyName, description: source.description, tags: source.tags, fields: source.fields, layout: source.layout, theme: source.theme, buttons: (withoutFormPageLinks(source.buttons) ?? null) as unknown[] | null, header: source.header ?? null, submission_retention_days: source.submission_retention_days ?? null }, { capture: false })
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- a copy reports nothing new
+  const { checks: _check, ...form } = await createForm(ctx, { name: copyName, description: source.description, tags: source.tags, fields: source.fields, layout: source.layout, theme: source.theme, buttons: (withoutFormPageLinks(source.buttons) ?? null) as unknown[] | null, header: source.header ?? null, submission_retention_days: source.submission_retention_days ?? null }, { capture: false })
   await audit(ctx, { objectType: 'form', objectId: form.id, action: 'duplicate', summary: `Duplicated form "${source.name}" as "${form.name}"`, metadata: { source_id: formId } })
   await syncChange(ctx, 'form', form)
   return form

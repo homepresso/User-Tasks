@@ -61,6 +61,7 @@ npx tsx scripts/bench/run.ts --label baseline --suites queue,api --app-dir ../pe
 | `--reps N` | engine repetitions after one warm-up (default 3) |
 | `--requests N` | API requests per endpoint (default 100) |
 | `--secret <s>` | processor secret of an already-running server (default `bench-processor-secret`) |
+| `--runs N` / `--concurrent K` / `--human` | kitchen-sink: N runs one after another, K at once (default 3 / 3); `--human` includes the Human step (completed by the harness) |
 
 A server started by the runner gets the local stack's URL/keys,
 `NEXT_PUBLIC_APP_URL=<app-url>` and `CRON_SECRET`/`WORKFLOW_PROCESSOR_SECRET`
@@ -91,6 +92,22 @@ A server started by the runner gets the local stack's URL/keys,
   event_stream cursor read. Counts user-function calls with
   `pg_stat_xact_user_functions` (connects as the local `supabase_admin`
   superuser for `track_functions`; override with `BENCH_ADMIN_DB_URL`).
+- **kitchen-sink** (opt-in: `--suites kitchen-sink`) — the self-test
+  workflow (lib/kitchen-sink/build.ts, 344 steps) installed into the bench
+  tenant through the config import, then run in-process (N sequential, K
+  concurrent). Records wall time, steps/s, peak RSS / heap of this process
+  (it plays the Next.js server), event-loop lag, DB round trips and request
+  bytes, WAL bytes (a `CHECKPOINT` first when `BENCH_ADMIN_DB_URL` is set),
+  rows written per table, the run row's size by column and the checkpoint's
+  peak size, and the run page's poll (`automations.processView`, every 2 s
+  while a run is live, following the client's incremental protocol), plus 10
+  polls of a run waiting on its Human step.
+- **UI (separate script, `scripts/bench/ui-measure.mjs`)** — the designer's
+  Save & test run and the run page of a live / waiting run of the kitchen
+  sink in a production build, in system Chrome (playwright-core) with the CPU
+  throttled ×4–6: React commits, long tasks, main-thread lag and the
+  round-trip of a page call (what a click waits for). Results:
+  `results/ui-before.json` / `ui-after.json`.
 - **size** — client JS chunks (total, gzip, largest), CSS, `.next/server`,
   `.next/standalone`, `node_modules`, and the Docker image with `--docker`.
 

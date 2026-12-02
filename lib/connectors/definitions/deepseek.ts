@@ -25,7 +25,7 @@ export const deepseekConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'chat_completion', name: 'Chat Completion', description: 'Generate a chat completion', method: 'POST', pathTemplate: '/chat/completions',
+      key: 'chat_completion', risk: 'read', name: 'Chat Completion', description: 'Generate a chat completion', method: 'POST', pathTemplate: '/chat/completions',
       headers: { 'Content-Type': 'application/json' },
       bodyTemplate: '{"model":"{{model}}","messages":[{"role":"system","content":"{{system_prompt}}"},{"role":"user","content":"{{user_message}}"}],"max_tokens":{{max_tokens}},"temperature":{{temperature}}}',
       inputs: [

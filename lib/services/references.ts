@@ -16,6 +16,7 @@ import { EgressBlockedError } from '@/lib/egress-guard'
 import { unwrapExecutorResult } from '@/lib/response-collections'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, ilikeTerm, maskSecrets, syncChange, type Page } from './_shared'
+import { canAccessObject, deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- reference inputs/outputs/request_config are free-form JSON */
 
@@ -103,20 +104,44 @@ function presentReference<T extends Record<string, any>>(row: T): T & { response
   return { ...row, request_config: maskSecrets(requestConfig), response_schema }
 }
 
-async function requireOwnedIntegration(ctx: ServiceContext, integrationId: string) {
+/**
+ * The integration, in the caller's workspace, that the caller may use for
+ * `capability` (object grants on the integration — lib/services/object-access:
+ * a restricted integration is not found for people outside its grants).
+ */
+async function requireOwnedIntegration(ctx: ServiceContext, integrationId: string, capability: ObjectCapability = 'view') {
   const { data, error } = await ctx.supabase.from('integrations')
     .select('id, name').eq('id', integrationId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Integration not found')
+  await requireObjectAccess(ctx, 'integration', String((data as any).id), capability)
   return data as { id: string; name: string }
 }
 
-async function requireOwnedReference(ctx: ServiceContext, referenceId: string, select = 'id, name, integration_id, request_config') {
+/**
+ * A reference of the caller's workspace. Its integration's grants govern it:
+ * a reference of a restricted integration is not found for people outside
+ * the grants; `capability` (edit / execute) must be granted too.
+ */
+async function requireOwnedReference(ctx: ServiceContext, referenceId: string, select = 'id, name, integration_id, request_config', capability: ObjectCapability = 'view') {
+  const columns = /\bintegration_id\b/.test(select) ? select : `${select}, integration_id`
   const { data, error } = await ctx.supabase.from('integration_references')
-    .select(select).eq('id', referenceId).eq('tenant_id', ctx.tenantId).maybeSingle()
+    .select(columns).eq('id', referenceId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Reference not found')
+  try {
+    await requireObjectAccess(ctx, 'integration', (data as any).integration_id ? String((data as any).integration_id) : null, capability)
+  } catch (e) {
+    if (e instanceof ServiceError && e.code === 'not_found') throw ServiceError.notFound('Reference not found')
+    throw e
+  }
   return data as any
+}
+
+/** References of the rows whose integration the caller may see (security trimming). */
+async function trimReferences<T extends { integration_id?: unknown }>(ctx: ServiceContext, rows: T[]): Promise<T[]> {
+  const denied = await deniedObjectIds(ctx, 'integration', 'view')
+  return denied.size ? rows.filter((r) => !denied.has(String(r.integration_id ?? ''))) : rows
 }
 
 export async function listReferences(
@@ -131,6 +156,9 @@ export async function listReferences(
     .eq('tenant_id', ctx.tenantId)
     .order('name')
   if (filters.integrationId) query = query.eq('integration_id', filters.integrationId)
+  // Security trimming: references of restricted integrations the caller has no grant on are not listed (nor counted).
+  const denied = await deniedObjectIds(ctx, 'integration', 'view')
+  if (denied.size) query = query.not('integration_id', 'in', `(${[...denied].join(',')})`)
   if (filters.search?.trim()) {
     const term = ilikeTerm(filters.search)
     query = query.or(`name.ilike.%${term}%,description.ilike.%${term}%`)
@@ -149,6 +177,7 @@ export async function getReference(ctx: ServiceContext, referenceId: string) {
     .maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Reference not found')
+  if ((await trimReferences(ctx, [data as any])).length === 0) throw ServiceError.notFound('Reference not found')
   return presentReference(data as any)
 }
 
@@ -170,7 +199,7 @@ async function buildCustom(ctx: ServiceContext, integrationId: string, input: Re
 export async function createReference(ctx: ServiceContext, integrationId: string, input: ReferenceInput, options: { prebuilt?: boolean } = {}) {
   requirePerm(ctx, 'integrations.manage_references')
   if (!String(input.name ?? '').trim()) throw ServiceError.validation('Reference name is required')
-  await requireOwnedIntegration(ctx, integrationId)
+  await requireOwnedIntegration(ctx, integrationId, 'edit')
   if (isCustomReferenceInput(input) && !options.prebuilt) {
     const built = await buildCustom(ctx, integrationId, input, null)
     input = { name: input.name, description: input.description, tags: input.tags, request_config: built.request_config, inputs: built.inputs, outputs: built.outputs }
@@ -203,9 +232,9 @@ export interface ReferenceUpdateInput {
 
 export async function updateReference(ctx: ServiceContext, referenceId: string, input: ReferenceUpdateInput) {
   requirePerm(ctx, 'integrations.manage_references')
-  let existing = await requireOwnedReference(ctx, referenceId)
+  let existing = await requireOwnedReference(ctx, referenceId, undefined, 'edit')
   if (isCustomReferenceInput(input)) {
-    existing = await requireOwnedReference(ctx, referenceId, 'id, name, integration_id, request_config, inputs, outputs')
+    existing = await requireOwnedReference(ctx, referenceId, 'id, name, integration_id, request_config, inputs, outputs', 'edit')
     const built = await buildCustom(ctx, existing.integration_id, input, existing)
     // Fixed values, shaping and the source live in request_config; the public
     // inputs and outputs follow it (callers never see Fixed inputs).
@@ -260,7 +289,7 @@ export async function updateReference(ctx: ServiceContext, referenceId: string, 
 
 export async function deleteReference(ctx: ServiceContext, referenceId: string) {
   requirePerm(ctx, 'integrations.manage_references')
-  const existing = await requireOwnedReference(ctx, referenceId, 'id, name')
+  const existing = await requireOwnedReference(ctx, referenceId, 'id, name', 'edit')
   const { error } = await ctx.supabase.from('integration_references')
     .delete().eq('id', referenceId).eq('tenant_id', ctx.tenantId)
   if (error) throw dbError(error)
@@ -279,9 +308,11 @@ export async function bulkDeleteReferences(ctx: ServiceContext, referenceIds: st
   if (uniqueIds.length === 0) return { deleted: 0, ids: [] as string[] }
 
   const { data: owned, error: ownedError } = await ctx.supabase.from('integration_references')
-    .select('id, name').eq('tenant_id', ctx.tenantId).in('id', uniqueIds)
+    .select('id, name, integration_id').eq('tenant_id', ctx.tenantId).in('id', uniqueIds)
   if (ownedError) throw dbError(ownedError)
-  const rows = (owned ?? []) as Array<{ id: string; name: string }>
+  // References of integrations the caller may not edit are skipped (like ids of another workspace).
+  const deniedEdit = await deniedObjectIds(ctx, 'integration', 'edit')
+  const rows = ((owned ?? []) as Array<{ id: string; name: string; integration_id?: string }>).filter((r) => !deniedEdit.has(String(r.integration_id ?? '')))
   if (rows.length === 0) return { deleted: 0, ids: [] as string[] }
 
   const ids = rows.map((row) => row.id)
@@ -313,7 +344,9 @@ export async function executeReference(
 ) {
   requirePerm(ctx, 'integrations.test')
   if (options.captureSchema) requirePerm(ctx, 'integrations.manage_references')
-  const owned = await requireOwnedReference(ctx, referenceId, 'id, request_config, integration:integrations(type)')
+  const owned = await requireOwnedReference(ctx, referenceId, 'id, request_config, integration_id, integration:integrations(type)', 'execute')
+  // Saving the captured model changes the reference: the Edit grant too (checked before the call runs).
+  if (options.captureSchema) await requireObjectAccess(ctx, 'integration', owned.integration_id ? String(owned.integration_id) : null, 'edit')
   if (options.requireConfirmationForDestructive && options.confirm !== true) {
     const type = owned?.integration?.type
     const risk = referenceRisk(owned, type ? getConnectorDefinition(String(type)) : null)
@@ -353,10 +386,12 @@ export async function addTagToReferences(ctx: ServiceContext, referenceIds: stri
   if (ids.length === 0) return { updated: 0 }
 
   const { data, error } = await ctx.supabase.from('integration_references')
-    .select('id, name, tags').eq('tenant_id', ctx.tenantId).in('id', ids)
+    .select('id, name, tags, integration_id').eq('tenant_id', ctx.tenantId).in('id', ids)
   if (error) throw dbError(error)
+  const deniedEdit = await deniedObjectIds(ctx, 'integration', 'edit')
   let updated = 0
-  for (const row of (data ?? []) as Array<{ id: string; name: string; tags: string[] | null }>) {
+  for (const row of (data ?? []) as Array<{ id: string; name: string; tags: string[] | null; integration_id?: string }>) {
+    if (deniedEdit.has(String(row.integration_id ?? ''))) continue
     const current = row.tags ?? []
     if (current.includes(tag)) continue
     const { error: updateError } = await ctx.supabase.from('integration_references')
@@ -380,7 +415,7 @@ export async function captureReferenceSchema(
   options: { onlyIfInferred?: boolean } = {},
 ) {
   requirePerm(ctx, 'integrations.manage_references')
-  const existing = await requireOwnedReference(ctx, referenceId, 'id, name, request_config, outputs')
+  const existing = await requireOwnedReference(ctx, referenceId, 'id, name, request_config, outputs', 'edit')
   const prior = referenceResponseSchema(existing)
   // "auto" capture (every builder test) never touches a spec/manual/database model.
   // Connector catalogue models only name the top-level fields, so a real response fills them in too.
@@ -406,7 +441,7 @@ export async function captureReferenceSchema(
  */
 export async function loadReferenceSample(ctx: ServiceContext, referenceId: string, inputs: Record<string, unknown> = {}) {
   if (!hasPerm(ctx, 'integrations.test') && !hasPerm(ctx, 'integrations.edit')) requirePerm(ctx, 'integrations.test')
-  const existing = await requireOwnedReference(ctx, referenceId, 'id, name, request_config, outputs')
+  const existing = await requireOwnedReference(ctx, referenceId, 'id, name, request_config, outputs', 'execute')
   // A sample would run the write for real: write references keep the model built from their columns.
   if (isWriteReference(existing as any)) throw ServiceError.validation('This reference writes data — its model comes from its columns; there is no sample to load')
   const cleanInputs: Record<string, string> = {}
@@ -438,7 +473,7 @@ export async function loadReferenceSample(ctx: ServiceContext, referenceId: stri
   if (body === undefined || body === null || (typeof body === 'string' && !body.trim())) {
     throw ServiceError.validation('The API returned an empty response — there is nothing to build a model from')
   }
-  if (hasPerm(ctx, 'integrations.manage_references')) {
+  if (hasPerm(ctx, 'integrations.manage_references') && await canAccessObject(ctx, 'integration', existing.integration_id ? String(existing.integration_id) : null, 'edit')) {
     const response_schema = await captureReferenceSchema(ctx, referenceId, body)
     return { status, response_schema, saved: true }
   }
@@ -455,7 +490,7 @@ export const referenceSampleDeps = { execute: runReference }
  */
 export async function duplicateAsCustom(ctx: ServiceContext, referenceId: string, name?: string) {
   requirePerm(ctx, 'integrations.manage_references')
-  const ref = await requireOwnedReference(ctx, referenceId, 'id, name, description, integration_id, inputs, outputs, request_config')
+  const ref = await requireOwnedReference(ctx, referenceId, 'id, name, description, integration_id, inputs, outputs, request_config', 'edit')
   const { customConfigFromReference, materializeCustomReference } = await import('./custom-references')
   if (ref.request_config?.origin === 'custom') throw ServiceError.validation('This is already a custom reference')
   const custom = customConfigFromReference(ref)

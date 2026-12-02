@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionDetailPage, detailAction } from '@/components/marketing/extension-detail-page'
 import { subjectFromSearch } from '@/components/marketing/contact-form'
-import { EXTENSION_DETAILS, extensionDetail } from '@/lib/seo/extension-details'
+import { EXTENSION_DETAILS, detailFaqs, extensionDetail } from '@/lib/seo/extension-details'
 import { EXTENSION_DETAIL_IDS, extensionById, type Extension } from '@/lib/seo/extensions'
 
 vi.mock('next/image', () => ({ default: ({ src, alt }: { src: unknown; alt: string }) => createElement('img', { src: String((src as { src?: string })?.src ?? src), alt }) }))
@@ -26,7 +26,7 @@ function jsonLd(html: string): Array<Record<string, any>> {
 
 const text = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/\s+/g, ' ')
 
-describe('extension product pages (early access)', () => {
+describe('extension product pages', () => {
   beforeEach(() => {
     vi.stubEnv('DEPLOYMENT_MODE', 'cloud')
     vi.stubEnv('NEXT_PUBLIC_APP_URL', '')
@@ -34,7 +34,7 @@ describe('extension product pages (early access)', () => {
   afterEach(() => vi.unstubAllEnvs())
 
   for (const id of EXTENSION_DETAIL_IDS) {
-    it(`${id}: every section, the early-access call to action and self-hosted only`, () => {
+    it(`${id}: every section, the call to action for its status and self-hosted only`, () => {
       const extension = extensionById(id)
       const detail = extensionDetail(id)
       const html = renderToStaticMarkup(createElement(ExtensionDetailPage, { extension }))
@@ -42,17 +42,26 @@ describe('extension product pages (early access)', () => {
       const body = text(main)
       for (const anchor of ['who-title', 'how-it-works', 'setup', 'free-title', 'security-title', 'pricing']) expect(main, anchor).toContain(`id="${anchor}"`)
       expect(body).toContain(extension.price.amount)
-      expect(body).toContain('Early access')
-      // Call to action: early access, at /contact with the subject the form pre-fills.
-      const href = `/contact?subject=${encodeURIComponent(detail.contactSubject)}`
-      expect(detailAction(extension, detail.contactSubject)).toEqual({ href, label: 'Request early access' })
-      for (const testId of ['status-cta', 'pricing-cta']) {
-        const tag = new RegExp(`<a [^>]*data-testid="${testId}"[^>]*>Request early access`).exec(main)?.[0] ?? ''
-        expect(tag, testId).toContain(`href="${href}"`)
+      if (extension.status === 'available') {
+        // Released: the purchase path, no early-access copy.
+        expect(body).toContain('Available')
+        const buy = `/contact?subject=${encodeURIComponent(`${extension.name} add-on: buy`)}`
+        expect(detailAction(extension, detail.contactSubject)).toEqual({ href: buy, label: 'Buy or ask a question' })
+        expect(body).not.toContain('Request early access')
+        expect(body).not.toMatch(/can't be bought or downloaded yet/)
+      } else {
+        expect(body).toContain('Early access')
+        // Call to action: early access, at /contact with the subject the form pre-fills.
+        const href = `/contact?subject=${encodeURIComponent(detail.contactSubject)}`
+        expect(detailAction(extension, detail.contactSubject)).toEqual({ href, label: 'Request early access' })
+        for (const testId of ['status-cta', 'pricing-cta']) {
+          const tag = new RegExp(`<a [^>]*data-testid="${testId}"[^>]*>Request early access`).exec(main)?.[0] ?? ''
+          expect(tag, testId).toContain(`href="${href}"`)
+        }
+        // Never sold or downloadable while in early access.
+        expect(body).not.toMatch(/\bbuy now\b|\bdownload (it|the add-on) (now|today)\b|available (now|today)/i)
+        expect(body).toMatch(/can't be bought or downloaded yet/)
       }
-      // Never sold or downloadable while in early access.
-      expect(body).not.toMatch(/\bbuy now\b|\bdownload (it|the add-on) (now|today)\b|available (now|today)/i)
-      expect(body).toMatch(/can't be bought or downloaded yet/)
       // Self-hosted only, through the Enterprise edition; setup with the licence.
       expect(body).toContain('For self-hosted UserTasks only')
       expect(body).toContain('not offered for usertasks.com cloud workspaces')
@@ -68,10 +77,10 @@ describe('extension product pages (early access)', () => {
       // Structured data: a PreOrder product, the setup HowTo, the FAQ, the breadcrumb.
       const graph = jsonLd(html)
       const product = graph.find((n) => Array.isArray(n['@type']) && n['@type'].includes('Product'))!
-      expect(product.offers).toMatchObject({ availability: 'https://schema.org/PreOrder', priceCurrency: 'USD', price: extension.price.value })
-      expect(product.offers.description).toMatch(/Early access: not yet available to buy or download/)
+      expect(product.offers).toMatchObject({ availability: extension.status === 'available' ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder', priceCurrency: 'USD', price: extension.price.value })
+      if (extension.status !== 'available') expect(product.offers.description).toMatch(/Early access: not yet available to buy or download/)
       expect(graph.find((n) => n['@type'] === 'HowTo')!.step).toHaveLength(detail.setup.length)
-      expect(graph.find((n) => n['@type'] === 'FAQPage')!.mainEntity).toHaveLength(detail.faqs.length)
+      expect(graph.find((n) => n['@type'] === 'FAQPage')!.mainEntity).toHaveLength(detailFaqs(detail, extension.status === 'available').length)
       expect(graph.map((n) => n['@type'])).toContain('BreadcrumbList')
     })
   }

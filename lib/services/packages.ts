@@ -37,6 +37,7 @@ import { getSigningKey, instanceFingerprint, signerTrust, type SignerTrust } fro
 import { toUrlSlug } from '@/lib/utils/slug'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
+import { deniedObjectIds, isEnforcedObjectType } from './object-access'
 import { isMissingTagsColumn, rowTags, selectWithTags, tagsNotApplied, tagsSafeWrite, validTags } from './tags-column'
 import { tagFilterValues } from '@/lib/tags/normalize'
 import { limitValue } from '@/lib/limits/state'
@@ -346,6 +347,21 @@ export interface PackageContentsPreview {
   warnings: string[]
 }
 
+/**
+ * Object grants: the package items (data tables, agents, integrations,
+ * reports) the caller may not see. A preview names them "Restricted item"
+ * (no row count); a build that includes one is refused — it would export it.
+ */
+async function restrictedItemKeys(ctx: ServiceContext, items: ReadonlyArray<{ type: string; id: string }>): Promise<Set<string>> {
+  const out = new Set<string>()
+  const types = [...new Set(items.map((item) => item.type))].filter(isEnforcedObjectType)
+  for (const type of types) {
+    const denied = await deniedObjectIds(ctx, type, 'view')
+    for (const item of items) if (item.type === type && denied.has(String(item.id))) out.add(`${item.type}:${item.id}`)
+  }
+  return out
+}
+
 async function resolveContents(ctx: ServiceContext, db: AnySupabaseClient, pkg: PackageRow): Promise<{ preview: PackageContentsPreview; closure: Awaited<ReturnType<typeof resolveDependencyClosure>> }> {
   const excludedKeys = new Set(pkg.excluded.map(refKey))
   const manualKeys = new Set(pkg.items.map(refKey))
@@ -385,6 +401,15 @@ async function resolveContents(ctx: ServiceContext, db: AnySupabaseClient, pkg: 
     const column = item.type === 'connector' ? 'display_name' : 'name'
     const { data } = await (db as any).from(table).select(`id, ${column}`).eq('tenant_id', ctx.tenantId).eq('id', item.id).maybeSingle()
     excludedNames.push({ ...item, name: data ? String(data[column] ?? '') : null })
+  }
+  // Restricted items (object grants) are not named to people outside their grants.
+  const restricted = await restrictedItemKeys(ctx, [...items, ...excludedNames])
+  if (restricted.size) {
+    const hide = <T extends { type: string; id: string; name: string | null }>(item: T): T => (restricted.has(`${item.type}:${item.id}`) ? { ...item, name: 'Restricted item', ...('row_count' in item ? { row_count: undefined } : {}) } : item)
+    const shown = items.map(hide)
+    const hiddenItems = items.filter((item) => restricted.has(`${item.type}:${item.id}`)).length
+    if (hiddenItems) warnings.push(`${hiddenItems} restricted item${hiddenItems === 1 ? '' : 's'} you don't have access to: only an owner, an admin or someone granted access can build this package`)
+    return { preview: { items: shown, excluded: excludedNames.map(hide), missing: closure.missing as any, requirements, warnings: warnings.filter((w) => !items.some((item) => restricted.has(`${item.type}:${item.id}`) && w.startsWith(`${item.name}:`))) }, closure }
   }
   return { preview: { items, excluded: excludedNames, missing: closure.missing as any, requirements, warnings }, closure }
 }
@@ -452,6 +477,9 @@ export async function buildPackageVersion(ctx: ServiceContext, packageId: string
   // Exporting a section needs its view permission (as config export).
   const missingView = [...new Set(preview.items.map((item) => PACKAGE_ASSET_TYPES[item.type].view))].filter((perm) => !hasPerm(ctx, perm))
   if (missingView.length) throw ServiceError.forbidden(`Forbidden: building this package needs ${missingView.map((p) => `'${p}'`).join(', ')}`)
+  // …and, for restricted items (object grants), a grant on each: a build exports them (rows included).
+  const restricted = await restrictedItemKeys(ctx, preview.items)
+  if (restricted.size) throw ServiceError.forbidden(`Forbidden: this package includes ${restricted.size} restricted item${restricted.size === 1 ? '' : 's'} you don't have a grant on. Ask an owner or admin to build it.`)
 
   const version = input.version?.trim() || bumpSemver(pkg.latest_version, input.bump ?? 'patch')
   if (!isSemver(version)) throw ServiceError.validation(`"${version}" is not a semantic version (e.g. 1.2.0)`)

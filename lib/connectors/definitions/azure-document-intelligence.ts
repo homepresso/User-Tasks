@@ -44,7 +44,7 @@ export const azureDocumentIntelligenceConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'resource_info', name: 'Get Resource Info', description: 'Custom model count and limit of the Document Intelligence resource (a free call: checks the endpoint and key)', method: 'GET',
+      key: 'resource_info', risk: 'read', name: 'Get Resource Info', description: 'Custom model count and limit of the Document Intelligence resource (a free call: checks the endpoint and key)', method: 'GET',
       pathTemplate: '/documentintelligence/info?api-version=2024-11-30',
       inputs: [],
       outputs: [{ name: 'customDocumentModels', type: 'object' }],

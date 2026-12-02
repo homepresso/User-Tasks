@@ -131,8 +131,8 @@ const FEATURES: Feature[] = [
     id: "workflows", zoom: { scale: 1.9, origin: "50% 28%" }, insetZoom: { scale: 1.6, origin: "45% 40%" }, eyebrow: "Workflows", title: <>Processes you can <span className="mkt-gradient-text-ink">actually see.</span></>,
     body: "Draw the process on a canvas, or let the Agent draw it. Every run shows the path it took, who has it now and what happens next, so nobody has to ask where things are.",
     points: ["Branches, parallel paths, loops, sub-workflows, timers and error paths", "Decision tables your analysts change without touching the flow", "Save & Test with the real forms; versions and live migration"],
-    href: "/workflows", cta: "Explore workflows", shot: "workflows-process-viewer", alt: "The process view of a completed supplier invoice run: the path through the approval policy, the finance manager approval and both parallel branches, with steps that did not run greyed out",
-    inset: "workflows-designer", insetAlt: "The workflow designer with a supplier invoice workflow and the Branch by Value settings open", stat: { value: String(WORKFLOW_NODE_COUNT), label: "kinds of workflow step" },
+    href: "/workflows", cta: "Explore workflows", shot: "workflows-process-viewer", alt: "The process view of a completed purchase request run in swimlanes: the path through the approval policy, the manager and finance approvals and both parallel branches, with steps that did not run greyed out",
+    inset: "workflows-designer", insetAlt: "The workflow designer with a purchase request workflow in swimlanes and the Finance approval User Task settings open", stat: { value: String(WORKFLOW_NODE_COUNT), label: "kinds of workflow step" },
   },
   {
     id: "forms", eyebrow: "Forms", title: <>Forms that do <span className="mkt-gradient-text-ink">the typing for you.</span></>,
@@ -453,7 +453,7 @@ export function LandingPage() {
                   <Eyebrow light>Open source</Eyebrow>
                   <h2 className="mt-3 font-display text-4xl font-bold tracking-tight text-white">Yours to read, run and change.</h2>
                   <p className="mt-4 text-[17px] leading-8 text-[#D9D0BF]">The whole platform is Apache-2.0: forms, workflows, apps, agents and reports. Read every line, run it on your own servers and keep your processes if you ever leave the cloud.</p>
-                  <p className="mt-3 text-sm leading-6 text-[#C9BFAE]">Need more on top? Paid <Link href="/extensions" className="font-semibold text-[#F0C27B] hover:text-white">extensions</Link> add SharePoint Server integration, infrastructure you choose for each service, and processing on separate runners.</p>
+                  <p className="mt-3 text-sm leading-6 text-[#C9BFAE]">Need more on top? Paid <Link href="/extensions" className="font-semibold text-[#F0C27B] hover:text-white">extensions</Link> add SharePoint Server integration, infrastructure you choose for each service, and remote processing workers on separate servers.</p>
                   <div className="mt-7 flex flex-wrap gap-3">
                     <Link href="/open-source" className="mkt-btn-ember inline-flex items-center gap-2 rounded-xl px-5 py-3 font-semibold">Why open source <ArrowRight size={16} aria-hidden="true" /></Link>
                     {repoUrl && <a href={repoUrl} className="inline-flex items-center gap-2 rounded-xl border border-white/15 px-5 py-3 font-semibold text-[#F4EFE4] hover:border-white/35"><GitFork size={16} aria-hidden="true" />GitHub</a>}
@@ -461,8 +461,8 @@ export function LandingPage() {
                   {!repoUrl && <p className="mt-5 text-sm text-[#C9BFAE]">{SOURCE_RELEASE_NOTE}</p>}
                 </div>
                 <div className="space-y-3">
-                  <Snippet code={`npm install -g ${CLI_PACKAGE}\nusertasks login\nusertasks workflows list`} />
-                  <p className="text-sm text-[#C9BFAE]"><code className="font-mono">usertasks login</code> connects to your local install at http://localhost:3000. Then the <Link href="/docs/cli" className="font-semibold text-[#F0C27B] hover:text-white">CLI guide</Link>, the <Link href="/docs/api" className="font-semibold text-[#F0C27B] hover:text-white">REST API</Link> and <Link href="/docs/config-as-code" className="font-semibold text-[#F0C27B] hover:text-white">config as code</Link>.</p>
+                  <Snippet code={`npm install -g ${CLI_PACKAGE}\nusertasks login --url https://yourtenant.usertasks.com\nusertasks workflows list`} />
+                  <p className="text-sm text-[#C9BFAE]">Use your own workspace address with <code className="font-mono">--url</code>; without it, the CLI connects to a local install at http://localhost:3000. Then the <Link href="/docs/cli" className="font-semibold text-[#F0C27B] hover:text-white">CLI guide</Link>, the <Link href="/docs/api" className="font-semibold text-[#F0C27B] hover:text-white">REST API</Link> and <Link href="/docs/config-as-code" className="font-semibold text-[#F0C27B] hover:text-white">config as code</Link>.</p>
                 </div>
               </div>
             </div>

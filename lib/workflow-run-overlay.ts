@@ -157,6 +157,29 @@ export function computeRunOverlay(input: RunOverlayInput): RunOverlay {
   return { nodes: overlay, edges: edgeTones, traversed }
 }
 
+/**
+ * Same overlay for one step? computeRunOverlay builds new objects on every
+ * render; the canvas cards compare these fields so only a step whose state
+ * changed re-renders (a test run's flush touches a handful of 344 cards).
+ */
+export function sameNodeRunOverlay(a: NodeRunOverlay | undefined, b: NodeRunOverlay | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.status === b.status && a.durationMs === b.durationMs && a.visits === b.visits && a.error === b.error
+    && Boolean(a.current) === Boolean(b.current)
+    && (a.takenBranches ?? []).join('\u0000') === (b.takenBranches ?? []).join('\u0000')
+    && JSON.stringify(a.joinWaiting ?? null) === JSON.stringify(b.joinWaiting ?? null)
+}
+
+/** `next` when its entries differ from `prev`, else `prev` (keeps memoised children from re-rendering). */
+export function stableRecord<T>(prev: Record<string, T> | null, next: Record<string, T>): Record<string, T> {
+  if (!prev) return next
+  const keys = Object.keys(next)
+  if (keys.length !== Object.keys(prev).length) return next
+  for (const k of keys) if (prev[k] !== next[k]) return next
+  return prev
+}
+
 export const RUN_STATUS_LABEL: Record<NodeRunStatus, string> = {
   running: 'Running',
   completed: 'Completed',

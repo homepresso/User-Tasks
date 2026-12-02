@@ -10,6 +10,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
 import { configureProcessingSettings, recoverProcessingJob, refreshProcessingStatus } from '@/app/actions/processing'
 import type { ProcessingStatusView, StuckJob } from '@/lib/admin/processing-status'
+import type { ProcessSnapshot } from '@/lib/processing/process-stats'
 import type { ProcessingSettingsView, ProcessingWorkerSummary } from '@/lib/extensions/sdk'
 import { AddonUpsellCard } from './addon-upsell-card'
 
@@ -112,6 +113,20 @@ function age(seconds: number): string {
   return `${Math.round(seconds / 3600)} h`
 }
 
+/** The web process that answered: memory against its limits, and the queue jobs it runs now. */
+function ProcessMemory({ snapshot: p }: { snapshot: ProcessSnapshot }) {
+  const limit = p.container_limit_mb ? `${p.container_used_mb ?? '?'} / ${p.container_limit_mb} MB` : 'no limit'
+  return (
+    <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-sm" data-process-memory>
+      <div><dt className="text-xs" style={muted}>Web process memory</dt><dd>{p.rss_mb} MB</dd></div>
+      <div><dt className="text-xs" style={muted}>Heap / limit</dt><dd>{p.heap_used_mb} / {p.heap_limit_mb} MB</dd></div>
+      <div><dt className="text-xs" style={muted}>Container memory</dt><dd>{limit}</dd></div>
+      <div><dt className="text-xs" style={muted}>Jobs running here</dt><dd>{p.queue_jobs_running} of {p.workflow_concurrency}</dd></div>
+      <div><dt className="text-xs" style={muted}>Event-loop delay p99</dt><dd>{p.event_loop_delay_ms ? `${p.event_loop_delay_ms.p99} ms` : '—'}</dd></div>
+    </dl>
+  )
+}
+
 export function ProcessingCard({ initial }: { initial: ProcessingStatusView }) {
   const [status, setStatus] = useState(initial)
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
@@ -202,6 +217,7 @@ export function ProcessingCard({ initial }: { initial: ProcessingStatusView }) {
       ) : (
         <p className="text-xs" style={muted}>Queue health needs migration 20270124090000_queue_leases.sql.</p>
       )}
+      {status.process && <ProcessMemory snapshot={status.process} />}
       {status.jobs.length > 0 && (
         <ul className="divide-y text-sm" style={{ borderColor: 'var(--theme-surface-border)' }} data-processing-jobs>
           {status.jobs.map((job) => (

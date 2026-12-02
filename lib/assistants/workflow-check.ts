@@ -24,7 +24,8 @@
  * in without changes here.
  */
 import { validateWorkflow } from '@/lib/workflow-validation'
-import { formatWiringWarning, validateWorkflowWiring } from '@/lib/workflow-wiring'
+import { formatWiringWarning, type WiringWarning } from '@/lib/workflow-wiring'
+import { checkWorkflowIntegrity, withCatalogFacts, type IntegrityCatalog } from '@/lib/workflow-integrity'
 import type { LinkedFormLike } from '@/lib/workflow-data-picker'
 import type { WorkflowNode } from '@/lib/workflow-schema'
 
@@ -82,6 +83,17 @@ export interface DraftWorkflow {
   /** Linked reusable forms by id (so {{form.<key>}} / task fields can be checked without cached copies). */
   linkedForms?: Record<string, LinkedFormLike> | null
   rawUserVariables?: unknown[]
+  triggerConfig?: unknown
+  /** What the ids the nodes name are (lib/workflow-integrity.ts): tables, forms, decision tables… */
+  catalog?: IntegrityCatalog | null
+}
+
+/** A blocking problem's prefix (severity error: it cannot work): the Agent never shows a card while one remains. */
+export const BLOCKING_PREFIX = 'BLOCKING — '
+
+/** One line per integrity warning (blocking ones marked). */
+export function formatIntegrityWarning(w: WiringWarning): string {
+  return `${w.severity === 'error' ? BLOCKING_PREFIX : ''}${formatWiringWarning(w)}`
 }
 
 /** The workflow a workflows_create / workflows_update call would save (null when it sends no nodes). */
@@ -96,23 +108,30 @@ export function draftFromArgs(args: Record<string, any>): DraftWorkflow | null {
     edges: Array.isArray(edges) ? edges : [],
     rawUserVariables: Array.isArray(vars) ? vars : [],
     triggerType: String(args.trigger_type ?? def.trigger_type ?? nodes.find((n: any) => n?.type === 'form_submitted' || n?.type === 'start')?.type ?? '') || null,
+    triggerConfig: parse(args.trigger_config) ?? def.trigger_config ?? {},
     userVariables: Array.isArray(vars) ? vars.map((v: any) => String(v?.name ?? v ?? '')).filter(Boolean) : [],
   }
 }
 
 /** Possible wiring issues of a draft workflow, as short sentences (validator first). */
-export function workflowWarnings(draft: DraftWorkflow, validate: typeof validateWorkflow = validateWorkflow, wiring: typeof validateWorkflowWiring | null = validateWorkflowWiring): string[] {
+/** The shared integrity check (wiring + flow + references) for a draft. */
+function integrity(draft: DraftWorkflow): WiringWarning[] {
+  return checkWorkflowIntegrity({ nodes: draft.nodes, edges: draft.edges ?? [], workflowVariables: (draft.rawUserVariables ?? []) as never, linkedForms: draft.linkedForms ?? null, triggerType: draft.triggerType, triggerConfig: draft.triggerConfig, catalog: draft.catalog ?? null })
+}
+
+export function workflowWarnings(draft: DraftWorkflow, validate: typeof validateWorkflow = validateWorkflow, wiring: ((d: DraftWorkflow) => WiringWarning[]) | null = integrity): string[] {
   const warnings: string[] = []
   // The wiring validator (references, config keys, prefills): steps it flags skip the local checks.
   const wiredNodes = new Set<string>()
   if (wiring) {
     try {
-      for (const w of wiring({ nodes: draft.nodes, edges: draft.edges ?? [], workflowVariables: (draft.rawUserVariables ?? []) as never, linkedForms: draft.linkedForms ?? null })) {
+      for (const w of wiring(draft)) {
         // Info notes (assigned to the creator for testing) are not issues to fix.
         if (w.severity === 'info') continue
         // No assignee: never guessed — the Agent asks the person (ask_user) or assigns "@me" when told to just build it.
-        warnings.push(w.kind === 'unassigned' ? `${formatWiringWarning(w)}. If the person didn't say who, ask them with ask_user (Assign to me for testing / The submitter's manager / A team… / A specific person… / Leave unassigned) — don't guess` : formatWiringWarning(w))
-        wiredNodes.add(w.node_id)
+        warnings.push(w.kind === 'unassigned' ? `${formatWiringWarning(w)}. If the person didn't say who, ask them with ask_user (Assign to me for testing / The submitter's manager / A team… / A specific person… / Leave unassigned) — don't guess` : formatIntegrityWarning(w))
+        // Flow / id problems don't replace the step's own reference checks below.
+        if (!['flow', 'trigger', 'assignee'].includes(w.kind)) wiredNodes.add(w.node_id)
       }
     } catch { /* fall back to the local checks */ }
   }
@@ -122,7 +141,8 @@ export function workflowWarnings(draft: DraftWorkflow, validate: typeof validate
     if (Array.isArray(result.warnings)) for (const w of result.warnings) warnings.push(typeof w === 'string' ? w : String((w as any)?.message ?? JSON.stringify(w)))
   } catch { /* a malformed draft: the save itself reports it */ }
 
-  const nodes = draft.nodes as any[]
+  // A decision step's outputs from the catalog are variables it sets (not form fields).
+  const nodes = withCatalogFacts(draft.nodes, draft.catalog) as any[]
   const trigger = nodes.find((n) => n?.type === 'form_submitted')
   const formKeys = new Set<string>((parse(trigger?.config?.fields) ?? []).map((f: any) => String(f?.key ?? '')).filter(Boolean))
   const taskKeys = new Set<string>()
@@ -158,5 +178,7 @@ export function workflowWarnings(draft: DraftWorkflow, validate: typeof validate
       warnings.push(`${label}: {{${ref}}} is not set by any step`)
     }
   }
-  return [...new Set(warnings)].slice(0, 20)
+  // Blocking problems first; the list is capped (the model gets the most serious ones).
+  const unique = [...new Set(warnings)]
+  return [...unique.filter((w) => w.startsWith(BLOCKING_PREFIX)), ...unique.filter((w) => !w.startsWith(BLOCKING_PREFIX))].slice(0, 30)
 }

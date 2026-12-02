@@ -28,7 +28,7 @@ export const elevenlabsConnector: ConnectorDefinition = {
   ],
   referenceTemplates: [
     {
-      key: 'list_voices', name: 'List Voices', description: 'Voices available to this account (ids for Text to Speech)', method: 'GET',
+      key: 'list_voices', risk: 'read', name: 'List Voices', description: 'Voices available to this account (ids for Text to Speech)', method: 'GET',
       pathTemplate: '/v2/voices?page_size={{page_size}}',
       inputs: [{ name: 'page_size', type: 'number', required: false, description: 'Voices per page', defaultValue: '30' }],
       outputs: [{ name: 'voices', type: 'array' }, { name: 'has_more', type: 'boolean' }],

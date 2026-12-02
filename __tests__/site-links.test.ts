@@ -25,7 +25,7 @@ import TasksMarketingPage from '@/app/(marketing)/tasks-and-approvals/page'
 import DataReportsMarketingPage from '@/app/(marketing)/data-and-reports/page'
 import { ALL_DOC_PAGES, getDocPage } from '@/lib/docs/registry'
 import { pageBlocks } from '@/lib/docs/render'
-import { repositoryUrl, SOURCE_RELEASE_NOTE } from '@/lib/site-links'
+import { REPOSITORY_URL, repositoryUrl, SOURCE_RELEASE_NOTE } from '@/lib/site-links'
 
 const PRIVATE_REPO = /github\.com\/homepresso\/UserTasks(?![-\w])/i
 const PUBLIC_REPO = 'https://github.com/usertasks-example/usertasks'
@@ -55,34 +55,26 @@ describe('repository link', { timeout: 30_000 }, () => {
     vi.unstubAllEnvs()
   })
 
-  it('is null unless NEXT_PUBLIC_REPOSITORY_URL is a valid http(s) URL', () => {
-    vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '')
-    expect(repositoryUrl()).toBeNull()
-    vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '   ')
-    expect(repositoryUrl()).toBeNull()
-    vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', 'javascript:alert(1)')
-    expect(repositoryUrl()).toBeNull()
-    vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', 'not a url')
-    expect(repositoryUrl()).toBeNull()
+  it('defaults to the public repository unless NEXT_PUBLIC_REPOSITORY_URL is a valid http(s) URL', () => {
+    for (const value of ['', '   ', 'javascript:alert(1)', 'not a url']) {
+      vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', value)
+      expect(repositoryUrl()).toBe(REPOSITORY_URL)
+    }
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', `${PUBLIC_REPO}/`)
     expect(repositoryUrl()).toBe(PUBLIC_REPO)
   })
 
-  it('is omitted from the landing page, structured data and docs while unset', async () => {
+  it('shows the public repository on the landing page, open-source page and docs when unset', async () => {
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '')
     const home = await renderHome()
-    expect(home).not.toMatch(/github\.com/i)
-    // The repository button (icon + "GitHub" link); the GitHub connector chip may still appear.
-    expect(home).not.toMatch(/<\/svg>GitHub<\/a>/)
-    expect(home).toContain(SOURCE_RELEASE_NOTE)
+    expect(home).toContain(`href="${REPOSITORY_URL}"`)
     const graph = jsonLd(home)['@graph']
-    expect(graph.some((node) => 'sameAs' in node || 'codeRepository' in node)).toBe(false)
-    expect(graph.some((node) => node['@type'] === 'SoftwareSourceCode')).toBe(false)
-
-    expect(renderToStaticMarkup(DocsHome())).not.toMatch(PRIVATE_REPO)
-    expect(renderToStaticMarkup(OpenSourcePage())).not.toMatch(/github\.com/i)
-    for (const page of ALL_DOC_PAGES) expect(await renderDoc(page.slug), page.slug).not.toMatch(PRIVATE_REPO)
-    for (const slug of DOC_SAMPLE) expect(await renderDoc(slug), slug).not.toContain(PUBLIC_REPO)
+    expect(graph.find((node) => node['@type'] === 'SoftwareSourceCode')?.codeRepository).toBe(REPOSITORY_URL)
+    const openSource = renderToStaticMarkup(OpenSourcePage())
+    expect(openSource).toContain(`git clone ${REPOSITORY_URL}.git usertasks`)
+    expect(openSource).not.toContain('repository-url')
+    for (const slug of DOC_SAMPLE) expect(await renderDoc(slug), slug).not.toMatch(/repository-url|&lt;repo/)
+    expect(await renderDoc('quickstart/self-host')).toContain(`${REPOSITORY_URL}.git`)
   })
 
   it('renders the configured repository on the landing page and in structured data', async () => {

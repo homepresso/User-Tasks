@@ -39,7 +39,10 @@ import { layoutDataBinding } from './data-binding'
 import { normalizeDataTarget } from './data-target'
 import type { FormVariable } from './form-params'
 import { FORM_RULE_LIMITS } from './form-rules'
-import { addableColumns, type DataTableColumnType, type DataTableFieldConfig } from './data-table'
+import { addableColumns, type DataTableFieldConfig } from './data-table'
+import { columnForField, fieldColumnFit, fitFieldType, GRID_COLUMN_FIELD } from './field-column-types'
+import { lookupLabelKey } from './lookup'
+import { isPeopleList } from './people-field'
 
 /* ── Detection ──────────────────────────────────────────────────────── */
 
@@ -159,6 +162,10 @@ export interface DataEventField {
   type: string
   required: boolean
   options?: string[]
+  /** Holds several values (a multiple lookup, a people list, a multi-pick picture choice) — lib/forms/field-column-types.ts. */
+  multiple?: boolean
+  /** A custom control's declared value type. */
+  value_type?: string
 }
 
 export interface DataEventSource {
@@ -176,15 +183,27 @@ export interface DataEventSource {
   depth: number
 }
 
-/** Types that hold no writable value. */
-const SKIPPED_TYPES = new Set(['data_table', 'custom', 'list', 'repeating_section', 'button', 'heading', 'divider', 'display_image', 'matrix'])
+/** Types that hold no writable value of their own (their rows / items are sources). */
+const SKIPPED_TYPES = new Set(['data_table', 'list', 'repeating_section', 'button', 'heading', 'divider', 'display_image'])
 
-function fieldOf(f: { key: string; label?: string; type: string; required?: boolean; options?: string[] }): DataEventField {
-  return { key: f.key, label: f.label || f.key, type: f.type, required: f.required === true, ...(f.options?.length ? { options: f.options.slice(0, 200) } : {}) }
+type FieldLike = { key: string; label?: string; type: string; required?: boolean; options?: string[]; lookup?: { multiple?: boolean }; user_config?: TaskFieldDef['user_config']; survey?: { multiple?: boolean }; custom?: { value_type?: string } }
+
+function fieldOf(f: FieldLike): DataEventField {
+  const multiple = (f.type === 'lookup' && f.lookup?.multiple === true) || (f.type === 'user' && isPeopleList(f as Parameters<typeof isPeopleList>[0])) || (f.type === 'image_choice' && f.survey?.multiple === true)
+  return {
+    key: f.key, label: f.label || f.key, type: f.type, required: f.required === true,
+    ...(f.options?.length ? { options: f.options.slice(0, 200) } : {}),
+    ...(multiple ? { multiple: true } : {}),
+    ...(f.type === 'custom' && f.custom?.value_type ? { value_type: f.custom.value_type } : {}),
+  }
 }
 
-/** A Data table column's type as the form field type it fits like (choice → choice, the rest by name). */
-const GRID_COLUMN_FIELD: Record<DataTableColumnType, string> = { text: 'text', number: 'number', date: 'date', datetime: 'datetime', choice: 'choice', boolean: 'boolean' }
+/** A form field and what it stores beside its value: a lookup's display label(s) (`<key>_label`). */
+function fieldsOf(f: FieldLike): DataEventField[] {
+  const own = fieldOf(f)
+  if (f.type !== 'lookup') return [own]
+  return [own, { key: lookupLabelKey(f.key), label: `${own.label} (label)`, type: own.multiple ? 'text_list' : 'text', required: false }]
+}
 
 /** The fields a grid's rows carry: the columns a person fills in when adding a row (edit), or every fetched column (select). */
 function gridFields(config: DataTableFieldConfig): DataEventField[] {
@@ -202,7 +221,7 @@ export function isGridSource(f: Pick<TaskFieldDef, 'type' | 'data_table' | 'read
 export function dataEventSources(fields: TaskFieldDef[], formLabel = 'The form'): DataEventSource[] {
   const out: DataEventSource[] = []
   const top = valueFields(Array.isArray(fields) ? fields : [])
-  out.push({ key: '', label: formLabel, kind: 'form', parent: null, depth: 0, fields: top.filter((f) => !SKIPPED_TYPES.has(f.type)).map(fieldOf) })
+  out.push({ key: '', label: formLabel, kind: 'form', parent: null, depth: 0, fields: top.filter((f) => !SKIPPED_TYPES.has(f.type)).flatMap(fieldsOf) })
   const listSource = (key: string, label: string, columns: Array<{ key: string; label: string; type: string; required?: boolean; options?: string[]; list?: { columns?: unknown[] } }>, parent: string, depth: number) => {
     out.push({ key, label, kind: 'list', parent, depth, fields: columns.filter((c) => c.type !== 'list').map((c) => fieldOf(c)) })
     for (const c of columns) if (c.type === 'list' && c.list && Array.isArray(c.list.columns)) listSource(c.key, c.label || c.key, c.list.columns as typeof columns, key, depth + 1)
@@ -213,7 +232,7 @@ export function dataEventSources(fields: TaskFieldDef[], formLabel = 'The form')
       if (isGridSource(f)) out.push({ key: f.key, label: f.label || f.key, kind: 'grid', rows: f.data_table!.mode === 'select' ? 'selected' : 'added', parent, depth, fields: gridFields(f.data_table!) })
       if (f.type === 'repeating_section' && f.repeating_section) {
         const inner = valueFields(f.repeating_section.fields ?? [])
-        out.push({ key: f.key, label: f.label || f.key, kind: 'repeating_section', parent, depth, fields: inner.filter((x) => !SKIPPED_TYPES.has(x.type)).map(fieldOf) })
+        out.push({ key: f.key, label: f.label || f.key, kind: 'repeating_section', parent, depth, fields: inner.filter((x) => !SKIPPED_TYPES.has(x.type)).flatMap(fieldsOf) })
         walk(inner, f.key, depth + 1)
       }
     }
@@ -263,63 +282,10 @@ export interface DataEventTarget {
   new_table?: boolean
 }
 
-export type FitLevel = 'ok' | 'warn' | 'bad'
-export interface Fit { level: FitLevel; note?: string }
-
-const NUMERIC_FIELDS = new Set(['number', 'currency', 'calculated', 'rating', 'nps', 'slider', 'csat'])
-const TEXT_FIELDS = new Set(['text', 'textarea', 'email', 'phone', 'url', 'rich_text', 'label', 'lookup', 'user', 'choice', 'likert', 'yes_no_maybe', 'image_choice'])
-const DATE_FIELDS = new Set(['date', 'datetime'])
-const FILE_FIELDS = new Set(['attachments', 'image', 'signature'])
-const MULTI_FIELDS = new Set(['multi_choice', 'text_list', 'ranking'])
+export { fieldColumnFit, fitFieldType, columnTypeFor, type Fit, type FitLevel } from './field-column-types'
 
 /** System columns a write never sets. */
 export const SYSTEM_COLUMNS: ReadonlySet<string> = new Set(['id', 'date_created', 'row_id', 'created_at', 'updated_at', 'created_by'])
-
-/** How well a form field's value fits a column (or a reference input). */
-export function fieldColumnFit(fieldType: string, columnType: string): Fit {
-  const col = columnType.toLowerCase()
-  switch (col) {
-    case 'number': case 'integer': case 'float': case 'decimal':
-      if (NUMERIC_FIELDS.has(fieldType)) return { level: 'ok' }
-      if (fieldType === 'text' || fieldType === 'choice' || fieldType === 'label') return { level: 'warn', note: 'Must hold a number' }
-      return { level: 'bad', note: 'A number column cannot hold this value' }
-    case 'date': case 'datetime':
-      if (DATE_FIELDS.has(fieldType)) return { level: 'ok' }
-      if (fieldType === 'text' || fieldType === 'label') return { level: 'warn', note: 'Must hold a date' }
-      return { level: 'bad', note: 'A date column cannot hold this value' }
-    case 'boolean':
-      if (fieldType === 'boolean') return { level: 'ok' }
-      if (fieldType === 'choice' || fieldType === 'yes_no_maybe' || fieldType === 'text') return { level: 'warn', note: 'Must hold yes / no' }
-      return { level: 'bad', note: 'A yes / no column cannot hold this value' }
-    case 'select':
-      if (fieldType === 'choice' || fieldType === 'likert' || fieldType === 'yes_no_maybe' || fieldType === 'image_choice') return { level: 'ok' }
-      if (fieldType === 'text' || MULTI_FIELDS.has(fieldType) || fieldType === 'label') return { level: 'warn', note: 'Must be one of the column\'s options' }
-      return { level: 'bad', note: 'A choice column cannot hold this value' }
-    case 'file':
-      if (FILE_FIELDS.has(fieldType)) return { level: 'ok' }
-      return { level: 'bad', note: 'A file column holds files only' }
-    case 'lookup':
-      if (fieldType === 'lookup') return { level: 'ok' }
-      return { level: 'warn', note: 'Must hold the value of the looked-up row' }
-    case 'text': case 'longtext': case 'string':
-    default:
-      if (TEXT_FIELDS.has(fieldType) || NUMERIC_FIELDS.has(fieldType) || DATE_FIELDS.has(fieldType) || fieldType === 'boolean') return { level: 'ok' }
-      if (MULTI_FIELDS.has(fieldType)) return { level: 'warn', note: 'Several values are stored as one text' }
-      if (FILE_FIELDS.has(fieldType)) return { level: 'warn', note: 'The file details are stored as text' }
-      return { level: 'warn', note: 'Stored as text' }
-  }
-}
-
-/** The column type a new table gets for a form field (user → text, file fields → file …). */
-export function columnTypeFor(fieldType: string): string {
-  if (NUMERIC_FIELDS.has(fieldType)) return 'number'
-  if (DATE_FIELDS.has(fieldType)) return 'date'
-  if (fieldType === 'boolean') return 'boolean'
-  if (fieldType === 'choice') return 'select'
-  if (FILE_FIELDS.has(fieldType)) return 'file'
-  if (fieldType === 'textarea' || fieldType === 'rich_text') return 'longtext'
-  return 'text'
-}
 
 /* ── The plan ───────────────────────────────────────────────────────── */
 
@@ -482,9 +448,9 @@ export function autoMap(fields: DataEventField[], columns: DataEventColumn[], ex
     if (SYSTEM_COLUMNS.has(column.key) || column.key in out) continue
     for (const field of fields) {
       const score = matchScore(field, column)
-      const fit = fieldColumnFit(field.type, column.type).level
+      const fit = fieldColumnFit(fitFieldType(field), column.type).level
       // A lookup column links a row: only a lookup field is suggested for it (the parent link is set apart).
-      if (score && fit !== 'bad' && (column.type !== 'lookup' || fit === 'ok')) pairs.push({ field, column, score: score + (fieldColumnFit(field.type, column.type).level === 'ok' ? 0.1 : 0) })
+      if (score && fit !== 'bad' && (column.type !== 'lookup' || fit === 'ok')) pairs.push({ field, column, score: score + (fit === 'ok' ? 0.1 : 0) })
     }
   }
   pairs.sort((a, b) => b.score - a.score)
@@ -626,7 +592,7 @@ export function planProblems(plan: DataEventPlan, sources: DataEventSource[], ta
         const field = allowed.get(v.key)
         if (!field) { err(`${name}: "${v.key}" is not a field of ${source.depth ? `"${source.label}" or ` : ''}the form`, step.id, col); continue }
         if (column) {
-          const fit = fieldColumnFit(field.type, column.type)
+          const fit = fieldColumnFit(fitFieldType(field), column.type)
           if (fit.level === 'bad') err(`${name}: ${field.label} → ${column.label}: ${fit.note}`, step.id, col)
           else if (fit.level === 'warn') warn(`${name}: ${field.label} → ${column.label}: ${fit.note}`, step.id, col)
         }
@@ -780,8 +746,9 @@ export function proposeTable(source: DataEventSource, formName: string): Propose
     let name = f.label.slice(0, 90) || f.key
     for (let i = 2; names.has(name.toLowerCase()); i++) name = `${f.label.slice(0, 85)} (${i})`
     names.add(name.toLowerCase())
-    const type = columnTypeFor(f.type)
-    columns.push({ key: f.key, name, type, ...(type === 'select' && f.options?.length ? { options: f.options } : {}) })
+    const column = columnForField(f)
+    if (!column) continue
+    columns.push({ key: f.key, name, type: column.type, ...(column.options && f.options?.length ? { options: f.options } : {}) })
   }
   return { source: source.key, name: (source.depth ? `${formName} — ${source.label}` : `${formName} submissions`).slice(0, 120), columns }
 }

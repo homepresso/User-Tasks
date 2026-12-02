@@ -40,6 +40,7 @@ export const googleTasksConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'list_tasklists',
+      risk: 'read',
       name: 'List Task Lists',
       description: 'Get the task lists of the impersonated user. Page with page_token = the previous nextPageToken.',
       method: 'GET',
@@ -52,6 +53,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'get_tasklist',
+      risk: 'read',
       name: 'Get Task List',
       description: 'Get a task list by ID',
       method: 'GET',
@@ -63,6 +65,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'create_tasklist',
+      risk: 'write',
       name: 'Create Task List',
       description: 'Create a new task list',
       method: 'POST',
@@ -76,6 +79,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_tasklist',
+      risk: 'destructive',
       name: 'Delete Task List',
       description: 'Delete a task list',
       method: 'DELETE',
@@ -87,6 +91,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'list_tasks',
+      risk: 'read',
       name: 'List Tasks',
       description: 'Get the tasks in a task list. Page with page_token = the previous nextPageToken.',
       method: 'GET',
@@ -106,6 +111,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'get_task',
+      risk: 'read',
       name: 'Get Task',
       description: 'Get a single task by ID',
       method: 'GET',
@@ -118,6 +124,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'create_task',
+      risk: 'write',
       name: 'Create Task',
       description: 'Create a new task in a task list',
       method: 'POST',
@@ -137,6 +144,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'update_task',
+      risk: 'write',
       name: 'Update Task',
       description: 'Update a task (title, notes, due date, status)',
       method: 'PATCH',
@@ -152,6 +160,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'complete_task',
+      risk: 'write',
       name: 'Complete Task',
       description: 'Mark a task as completed',
       method: 'PATCH',
@@ -166,6 +175,7 @@ export const googleTasksConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_task',
+      risk: 'destructive',
       name: 'Delete Task',
       description: 'Delete a task',
       method: 'DELETE',

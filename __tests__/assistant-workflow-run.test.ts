@@ -187,7 +187,8 @@ describe('the transcript: "send a task to everyone in my team" ends with the tas
     expect(asked.result.status).toBe('awaiting_confirmation')
     const card = (asked.events.find((e) => e.type === 'confirm') as any).card
     expect(card).toMatchObject({ tool: 'workflows_create', tool_call_id: 'c1', title: 'Create, publish and run workflow “Security training confirmation” now', confirm_label: 'Create, publish and run' })
-    expect(card.ticket).toMatch(/^v1\.\d+\.[0-9a-f]{64}$/)
+    // The tool's own ticket, with the engine's binding of the exact arguments appended (lib/assistants/card-binding).
+    expect(card.ticket).toMatch(/^v1\.\d+\.[0-9a-f]{64}~b1\.\d+\.[0-9a-f]{64}$/)
     expect(card.lines).toEqual([
       'Trigger: manual',
       '5 steps',
@@ -575,10 +576,10 @@ describe('the ticket: a confirmation is good for exactly the action its card sho
     nothing(s, await run.run({ workflow_id: SEQUENTIAL }, env()))
     nothing(s, await run.run({ workflow_id: SEQUENTIAL }, env([], `v1.${Date.now() + 60_000}.${'a'.repeat(64)}`)))
     nothing(s, await run.run({ workflow_id: SEQUENTIAL }, { ...env([], card.ticket!), toolCallId: 'another-call' }))
-    // The engine path: a decision without the card's ticket.
+    // The engine path: a decision without the card's ticket — refused by the engine's card binding before the tool runs.
     const asked = await turn([run], [{ role: 'user', content: 'run it' }], provider({ tool_calls: [call('r1', WORKFLOW_RUN_TOOL, { workflow_id: SEQUENTIAL })] }))
     const bare = await turn([run], asked.history, provider({ content: 'x' }), { tool_call_id: 'r1', approved: true })
-    expect(replyJson(toolReply(bare.history, 'r1'))).toMatchObject({ failed_at: 'confirmation', started: false })
+    expect(replyJson(toolReply(bare.history, 'r1'))).toMatchObject({ error: expect.stringMatching(/does not match the change that was shown/) })
     expect(s.start).not.toHaveBeenCalled()
   })
 
@@ -602,7 +603,7 @@ describe('the ticket: a confirmation is good for exactly the action its card sho
     const before = wf.nodes
     wf.nodes = before.map((n: any) => (n.id === 'second' ? { ...n, config: { ...n.config, assignee_id: DANA } } : n))
     nothing(s, await run.run({ workflow_id: SEQUENTIAL }, env([], card.ticket!)))
-    wf.nodes = [...before, { id: 'mail', type: 'send_email', label: 'Tell everyone', config: { to: 'all@example.test' } }]
+    wf.nodes = [...before, { id: 'mail', type: 'send_email', label: 'Tell everyone', config: { to: 'all@example.test', subject: 'News' } }]
     nothing(s, await run.run({ workflow_id: SEQUENTIAL }, env([], card.ticket!)))
     // Back to what the card showed: the same ticket is good again.
     wf.nodes = before
@@ -635,7 +636,7 @@ describe('the ticket: a confirmation is good for exactly the action its card sho
     const args = { ...TRAINING, run_now: true }
     const card = await create.confirm!(args, { toolCallId: 'call' })
     const swapped = { ...args, nodes: args.nodes.map((n: any) => (n.id === 'marcus' ? task('marcus', DANA, 'Marcus') : n)) }
-    for (const tampered of [swapped, { ...args, name: 'Something else' }, { ...args, nodes: [...args.nodes, { id: 'mail', type: 'send_email', config: { to: 'all@example.test' } }] }]) {
+    for (const tampered of [swapped, { ...args, name: 'Something else' }, { ...args, nodes: [...args.nodes, { id: 'mail', type: 'send_email', config: { to: 'all@example.test', subject: 'News' } }] }]) {
       const out: any = await create.run(tampered, env([], card.ticket!))
       expect(out).toMatchObject({ ok: false, result: { created: false, error: TICKET_REFUSED } })
     }

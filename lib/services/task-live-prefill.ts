@@ -26,6 +26,7 @@ import { pickRecordValues, planLiveRefresh, readLivePrefill, LIVE_PREFILL_KEY, t
 import { isPlainObject } from '@/lib/utils/guards'
 import { resolveWorkflowTokens, WORKFLOW_TEMPLATES_KEY } from '@/lib/forms/workflow-tokens'
 import type { ServiceContext } from './context'
+import { requireDelegatedSourceAccess, taskVouchers } from './object-access-forms'
 
 const RECENT = new Map<string, number>()
 const THROTTLE_MS = 30_000
@@ -35,8 +36,11 @@ export function clearLivePrefillThrottle() {
   RECENT.clear()
 }
 
-async function readRecord(ctx: ServiceContext, sys: any, tenantId: string, live: LivePrefill): Promise<Record<string, unknown> | null> {
+async function readRecord(ctx: ServiceContext, sys: any, tenantId: string, live: LivePrefill, task?: Record<string, any>): Promise<Record<string, unknown> | null> {
   if (live.source.kind === 'table') {
+    // Object grants: the person, else the workflow's publisher (the task authorises the read). Refused → no refresh.
+    const allowed = await requireDelegatedSourceAccess({ ...ctx, tenantId }, sys, { source: 'table', table_id: live.source.table_id }, () => taskVouchers(sys, tenantId, task ?? null)).then(() => true, () => false)
+    if (!allowed) return null
     const { data } = await sys.from('custom_table_rows').select('data').eq('tenant_id', tenantId).eq('table_id', live.source.table_id).eq('id', live.source.row_id).maybeSingle()
     return data && isPlainObject(data.data) ? data.data as Record<string, unknown> : null
   }
@@ -84,7 +88,7 @@ export async function refreshTaskLivePrefill<T extends Record<string, any>>(ctx:
     }
 
     if (live) {
-      const record = await readRecord(ctx, sys, tenantId, live)
+      const record = await readRecord(ctx, sys, tenantId, live, task)
       if (record) {
         const fields = normalizeTaskFields(patch.fields ?? metadata.fields).filter((f) => Object.prototype.hasOwnProperty.call(live.fields, f.key))
         let raw = pickRecordValues(live.fields, record)

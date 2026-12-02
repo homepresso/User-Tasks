@@ -1692,6 +1692,28 @@ export function listEntryKit(listKey: string, listLabel: string, config: ListFie
   return { fields, rule, editRules: [editRule, cancelRule], flag, listPatch }
 }
 
+/**
+ * What an "Add row to list" adds, in the person's words: the clicked button's
+ * label after "Add" ("Add expense" → "expense", "Add an item" → "item"), else
+ * the List's label singular ("Line items" → "item"), else "row".
+ */
+export function addRowNoun(buttonLabel: string | null | undefined, listLabel: string | null | undefined): string {
+  const fromButton = /^\s*add\s+(?:(?:a|an|another|new|a new)\s+)?(.+?)\s*(?:to\s+(?:the\s+)?(?:list|table)\s*)?$/i.exec(buttonLabel ?? '')?.[1]?.trim()
+  if (fromButton && fromButton.length <= 40 && !/^(row|to list)$/i.test(fromButton)) return fromButton.toLowerCase()
+  const one = listLabel?.trim() ? singular(listLabel).toLowerCase() : ''
+  return one || 'row'
+}
+
+/**
+ * The message for inputs an "Add row to list" rule needs (its `require`
+ * list): "Fill in Category to add this expense" — not "is required", which
+ * reads like the field's own Required box (the form still submits without it).
+ */
+export function addRowMissingMessage(labels: string[], noun: string): string {
+  const names = labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+  return `Fill in ${names || 'the row'} to add this ${noun || 'row'}`
+}
+
 function singular(label: string): string {
   const words = label.trim().split(/\s+/)
   const last = words.pop() ?? ''

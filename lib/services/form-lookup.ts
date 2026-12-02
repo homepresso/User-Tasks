@@ -43,6 +43,7 @@ import type { DataTableColumn } from '@/lib/forms/data-table'
 import { isPlainObject } from '@/lib/utils/guards'
 import { hasPerm, isAnonymous, rateSubject, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { serviceRoleClient } from './_shared'
+import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, RESTRICTED_SOURCE_MESSAGE, taskVouchers, type SourceGate } from './object-access-forms'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and table rows are free-form JSON */
 
@@ -93,6 +94,12 @@ export interface LookupResult {
   cached?: boolean
   /** Fewer characters than the field's minimum: nothing was queried. */
   too_short?: boolean
+  /**
+   * Designer preview only, when nothing matched: rows that match the typed
+   * text but the lookup's filters hide (`count` capped; `more` when there are
+   * more), and the filters in words — "Active = true".
+   */
+  hidden_by_filters?: { count: number; more?: boolean; filters: string }
 }
 
 /* ── Typed text ──────────────────────────────────────────────────────── */
@@ -579,6 +586,8 @@ export async function lookupTaskField(ctx: ServiceContext, taskId: string, input
   const fields = normalizeTaskFields(meta.fields)
   const field = lookupTargetField(fields, input.field_key)
   if (!field?.lookup) throw ServiceError.notFound(`The task's form has no lookup field "${String(input.field_key).slice(0, 64)}"`)
+  // Object grants on the source: the person, else the workflow's publisher (the task authorises the read).
+  await requireDelegatedSourceAccess(ctx, db, field.lookup, () => taskVouchers(db, ctx.tenantId, task))
   await rateLimited(ctx)
   const stored = isPlainObject(meta.template_values) ? meta.template_values : {}
   const values = { ...lookupScopeValues(fields, stored, isPlainObject(input.values) ? input.values : undefined), ...await contextScope(meta.form_layout, input, isPlainObject(meta.form_params) ? meta.form_params : {}, fields), ...rowScope(fields, field.key, input.values) }
@@ -613,6 +622,8 @@ export async function lookupFormField(ctx: ServiceContext, formId: string, input
     const { ANONYMOUS_LIMITS } = await import('@/lib/forms/anonymous')
     lookup = { ...lookup, max_results: Math.min(lookup.max_results ?? LOOKUP_LIMITS.defaultMaxResults, ANONYMOUS_LIMITS.maxLookupResults) }
   }
+  // Object grants on the source: the person (never for anonymous visitors), else the form's author.
+  await requireDelegatedSourceAccess(ctx, db, lookup, () => formAuthors(db, ctx.tenantId, formId))
   await rateLimited(ctx)
   const values = { ...lookupScopeValues(fields, {}, isPlainObject(input.values) ? input.values : undefined), ...await contextScope(form.layout, input, undefined, fields), ...rowScope(fields, field.key, input.values) }
   const scope = formLookupScope(formId, lookupSubject(ctx))
@@ -684,26 +695,37 @@ function rowScope(fields: TaskFieldDef[], key: string, values: unknown): Record<
  * (`<column>_label`) taken from the source — never as sent. A value the
  * source doesn't offer is an error (unless free text is allowed).
  */
-export async function verifyListLookups(db: AnySupabaseClient, tenantId: string, fields: TaskFieldDef[], values: Record<string, unknown>, options: { strict: boolean; taskId?: string | null; task?: Record<string, unknown> | null; keys?: string[] }): Promise<{ errors: Record<string, string>; values: Record<string, unknown> }> {
+export async function verifyListLookups(db: AnySupabaseClient, tenantId: string, fields: TaskFieldDef[], values: Record<string, unknown>, options: { strict: boolean; taskId?: string | null; task?: Record<string, unknown> | null; keys?: string[]; mayUse: SourceGate; layout?: unknown }): Promise<{ errors: Record<string, string>; values: Record<string, unknown> }> {
   const errors: Record<string, string> = {}
   const out: Record<string, unknown> = {}
   const { childListColumns, listLabelKey } = await import('@/lib/forms/list-field')
+  // Columns filled by an "Add row to list" rule from an autocomplete input that allows free text take free text too (`<list>.<column>`).
+  const freeTextColumns = options.layout ? (await import('@/lib/forms/form-rules')).freeTextListColumns(options.layout, fields) : new Set<string>()
   // One List level's rows (nested Lists too: their lookup columns are keyed `<list>.<nested path>.<column>`).
   const verifyRows = async (config: ListFieldConfig, rowsValue: unknown, lookupBase: string, where: string, list: TaskFieldDef): Promise<{ rows: Array<Record<string, unknown>>; error: string | null }> => {
     const rows = Array.isArray(rowsValue) ? (rowsValue as unknown[]).filter(isPlainObject).map((r) => ({ ...r })) : []
     for (const column of config.columns.filter((c) => c.type === 'lookup' && c.lookup)) {
       const field: TaskFieldDef = { key: `${lookupBase}.${column.key}`, label: column.label, type: 'lookup', lookup: column.lookup }
       const lookup = normalizeLookupConfig(column.lookup)
+      // Object grants: the column's source, under the same delegated rule as the search that offered its values.
+      const allowed = await options.mayUse(lookup)
       for (const [i, row] of rows.entries()) {
         const value = row[column.key]
         if (value === null || value === undefined || value === '') continue
+        if (!allowed) {
+          if (options.strict && !lookup.allow_free_text) return { rows, error: `${list.label}: ${where}row ${i + 1}: ${column.label} can't be checked — ${RESTRICTED_SOURCE_MESSAGE}` }
+          continue
+        }
         let found = new Map<string, LookupItem>()
         try {
           found = await findByValues(db, tenantId, field, lookup, [String(value)], { ...values, [LOOKUP_ROW_KEY]: row }, options)
         } catch { /* judged below as not found */ }
         const item = found.get(String(value))
+        const freeText = lookup.allow_free_text === true || freeTextColumns.has(field.key)
         if (item) row[listLabelKey(column.key)] = item.label
-        else if (options.strict && !lookup.allow_free_text) return { rows, error: `${list.label}: ${where}row ${i + 1}: ${column.label} must be one of the suggestions` }
+        // Free text: the typed value is its own label (never a label sent beside it).
+        else if (freeText) row[listLabelKey(column.key)] = String(value).slice(0, 1000)
+        else if (options.strict) return { rows, error: `${list.label}: ${where}row ${i + 1}: ${column.label} must be one of the suggestions` }
       }
     }
     for (const column of childListColumns(config)) {
@@ -749,10 +771,33 @@ export async function previewLookup(ctx: ServiceContext, input: { field: unknown
   if (!field || !answersLookups(field) || !field.lookup) throw ServiceError.validation('Not a lookup field')
   await rateLimited(ctx)
   const db = await serviceRoleClient(ctx)
+  // Designer preview: the designer's own grant on the source.
+  await requireOwnSourceAccess(ctx, db, field.lookup)
   const values = isPlainObject(input.values) ? input.values : {}
   const resolve = resolveRequestValues(input.resolve)
   if (resolve) return resolveItems(db, ctx.tenantId, field, field.lookup, resolve, values, { taskId: null, task: null })
-  return runLookup(db, ctx.tenantId, field.lookup, { search: lookupSearchTerm(input.query), values, task: null }, null)
+  const search = lookupSearchTerm(input.query)
+  const result = await runLookup(db, ctx.tenantId, field.lookup, { search, values, task: null }, null)
+  // Nothing matched on a filtered table: say whether the filters hid rows ("1 row is hidden by this lookup's filter (Active = true)").
+  if (!result.items.length && !result.too_short && field.lookup.source === 'table' && field.lookup.filters?.length) {
+    try {
+      const unfiltered = await runTable(db, ctx.tenantId, { ...field.lookup, filters: [], max_results: HIDDEN_PREVIEW_MAX }, { search, values, task: null })
+      if (unfiltered.items.length) return { ...result, hidden_by_filters: { count: unfiltered.items.length, ...(unfiltered.truncated ? { more: true } : {}), filters: describeLookupFilters(field.lookup.filters) } }
+    } catch { /* the plain empty result stands */ }
+  }
+  return result
+}
+
+const HIDDEN_PREVIEW_MAX = 20
+const FILTER_WORDS: Record<LookupFilter['operator'], string> = { eq: '=', neq: '≠', gt: '>', gte: '≥', lt: '<', lte: '≤', contains: 'contains', is_set: 'is set', is_not_set: 'is empty' }
+
+/** A lookup's filters in words: "Active = true, Region = {{task_data.region}}" (column names capitalised, values as configured). */
+export function describeLookupFilters(filters: LookupFilter[]): string {
+  return filters.map((f) => {
+    const column = f.column === LOOKUP_ROW_ID ? 'Row id' : f.column.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+    const op = FILTER_WORDS[f.operator] ?? f.operator
+    return f.operator === 'is_set' || f.operator === 'is_not_set' ? `${column} ${op}` : `${column} ${op} ${f.value ?? ''}`.trim()
+  }).join(', ')
 }
 
 /* ── Completion: confirm selections, compute `<key>_item` ───────────── */
@@ -790,7 +835,7 @@ export async function resolveLookupSelections(
   tenantId: string,
   fields: TaskFieldDef[],
   values: Record<string, unknown>,
-  options: { strict: boolean; taskId?: string | null; previous?: Record<string, unknown>; task?: Record<string, unknown> | null; keys?: string[] },
+  options: { strict: boolean; taskId?: string | null; previous?: Record<string, unknown>; task?: Record<string, unknown> | null; keys?: string[]; mayUse: SourceGate },
 ): Promise<LookupSelectionResult> {
   const errors: Record<string, string> = {}
   const items: Record<string, unknown> = {}
@@ -815,6 +860,8 @@ export async function resolveLookupSelections(
     }
     let found = new Map<string, LookupItem>()
     try {
+      // Object grants: the lookup's source, under the same delegated rule as the search that offered the value.
+      if (!(await options.mayUse(config))) throw ServiceError.forbidden(`the value can't be checked — ${RESTRICTED_SOURCE_MESSAGE}`)
       found = await findByValues(db, tenantId, field, config, selected, values, options)
     } catch (error) {
       if (options.strict && !config.allow_free_text) {

@@ -60,6 +60,7 @@ export const dropboxConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'list_folder',
+      risk: 'read',
       name: 'List Folder',
       description: 'List files and folders in a path ("" = root). While has_more is true, call List Folder Continue with cursor.',
       method: 'POST',
@@ -75,6 +76,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'list_folder_continue',
+      risk: 'read',
       name: 'List Folder Continue',
       description: 'Next page of a folder listing (cursor from List Folder or the previous page)',
       method: 'POST',
@@ -88,6 +90,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'get_metadata',
+      risk: 'read',
       name: 'Get File/Folder Metadata',
       description: 'Get metadata for a file or folder',
       method: 'POST',
@@ -101,6 +104,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'download',
+      risk: 'read',
       name: 'Download File',
       description: 'Download a file as a workflow file',
       method: 'POST',
@@ -115,6 +119,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'upload',
+      risk: 'write',
       name: 'Upload File',
       description: 'Upload a file (up to 50 MB through workflows). mode add + autorename false fails (409) instead of overwriting.',
       method: 'POST',
@@ -132,6 +137,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'delete',
+      risk: 'destructive',
       name: 'Delete File/Folder',
       description: 'Delete a file or folder (recoverable for the account\'s version-history period)',
       method: 'POST',
@@ -146,6 +152,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'move',
+      risk: 'write',
       name: 'Move File/Folder',
       description: 'Move or rename a file or folder',
       method: 'POST',
@@ -161,6 +168,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'copy',
+      risk: 'write',
       name: 'Copy File/Folder',
       description: 'Copy a file or folder',
       method: 'POST',
@@ -176,6 +184,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'create_folder',
+      risk: 'write',
       name: 'Create Folder',
       description: 'Create a new folder (409 path/conflict if it exists)',
       method: 'POST',
@@ -189,6 +198,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'search',
+      risk: 'read',
       name: 'Search Files',
       description: 'Search for files and folders. While has_more is true, call Search Continue with cursor.',
       method: 'POST',
@@ -205,6 +215,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'search_continue',
+      risk: 'read',
       name: 'Search Continue',
       description: 'Next page of search results',
       method: 'POST',
@@ -218,6 +229,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'create_shared_link',
+      risk: 'destructive',
       name: 'Create Shared Link',
       description: 'Create a shared link for a file or folder (409 shared_link_already_exists if one exists — use List Shared Links)',
       method: 'POST',
@@ -233,6 +245,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'list_shared_links',
+      risk: 'read',
       name: 'List Shared Links',
       description: 'Existing shared links for a path (direct_only)',
       method: 'POST',
@@ -246,6 +259,7 @@ export const dropboxConnector: ConnectorDefinition = {
     },
     {
       key: 'get_account',
+      risk: 'read',
       name: 'Get Current Account',
       description: 'Get info about the authenticated user',
       method: 'POST',

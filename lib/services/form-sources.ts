@@ -23,6 +23,7 @@ import type { FormTargetDescription } from '@/lib/extensions/sdk'
 import type { TaskFieldDef } from '@/lib/task-field-schema'
 import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { bindFormTarget, describeFormTarget, type TargetForm } from './form-targets'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- table / reference rows are free-form JSON */
@@ -62,10 +63,14 @@ export async function loadCoreSource(ctx: ServiceContext, binding: FormDataBindi
   if (binding.kind === 'table') {
     const table = await formSourceDeps.table(ctx, binding.source_id)
     if (!table) throw ServiceError.notFound(`The data table this form is bound to${binding.label ? ` ("${binding.label}")` : ''} no longer exists`)
+    // Object grants: the designer's own access to the table (Edit when submissions save to it).
+    await requireObjectAccess(ctx, 'data_table', String(table.id), binding.save ? 'edit' : 'view')
     return tableSource(table)
   }
   const ref = await formSourceDeps.reference(ctx, binding.source_id)
   if (!ref) throw ServiceError.notFound(`The API reference this form is bound to${binding.label ? ` ("${binding.label}")` : ''} no longer exists`)
+  // Object grants: the designer's own access to the reference's integration.
+  if (ref.integration_id) await requireObjectAccess(ctx, 'integration', String(ref.integration_id), 'view')
   return referenceSource(ref as never)
 }
 

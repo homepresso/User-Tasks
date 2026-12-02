@@ -64,10 +64,15 @@ export interface WiringWarning {
    * e.g. a column the connected list does not have) until marked reviewed;
    * `template_variable`: an email template variable the step does not map
    * and the run has no same-named value for (it renders blank).
+   * lib/workflow-integrity.ts adds: `flow` (edges, outcomes, branches,
+   * reachability), `trigger`, `placeholder` (an example id left in),
+   * `column` (a column the table lacks), `type` (field / column / option
+   * mismatch), `assignee` (resolves to nobody; no reporting lines).
    */
   kind: 'reference' | 'config_key' | 'syntax' | 'prefill' | 'unassigned' | 'assigned_for_testing' | 'import_review' | 'template_variable'
-  /** `info` for notes that need no fix (assigned_for_testing); warnings otherwise. */
-  severity?: 'warning' | 'info'
+    | 'flow' | 'trigger' | 'placeholder' | 'column' | 'type' | 'assignee'
+  /** `info` for notes that need no fix (assigned_for_testing); `error` for what cannot work (integrity); warnings otherwise. */
+  severity?: 'error' | 'warning' | 'info'
   message: string
   /** What to write instead: an expression (`{{form.full_name}}`) or a config key (`output_row_id_var`). */
   suggestion?: string

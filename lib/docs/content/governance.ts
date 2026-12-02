@@ -78,6 +78,22 @@ Roles decide what someone can do across the workspace. **Grants** give a role, a
 | Data tables, reports, API keys | View, Edit, Delete |
 | Forms | View, **Submit** (\`can_execute\`) |
 
+### Restricting data tables, agents, integrations, reports and API keys
+
+For these five types a grant **restricts** the object (security trimming):
+
+- **No grants: unrestricted.** Anyone whose role allows the object type can use it, as before (for example \`data.view\` to read a table, \`data.manage_rows\` to change its rows). The Access panel shows *Unrestricted — anyone with access to tables*.
+- **With grants: only the people granted.** Only the people, teams and roles listed can use the object, and only for what they are granted, on top of their role permission. View lets them see and read it; Edit lets them change it (a table's rows and columns, a report's definition, an integration's API references); Delete lets them delete it; Execute lets them run an agent or call an integration and its references. Everyone else stops seeing the object anywhere — lists, counts, global search, OData feeds, MCP tools and the Agent — and opening it answers *not found*.
+- **Owners and admins always can.** Whoever holds \`team.change_roles\` (Owner and Admin by default, the people who manage grants) keeps full access, so nobody is locked out.
+- **What sits on top follows the grant underneath.** A report over a restricted table, a form field or app widget bound to it, and an agent's data tools all need access to that table; references need access to their integration.
+- **Workflows act as the workflow.** A published workflow's Update Data Table, Call Reference, Live Reference and Run Agent steps use the access of the person who **published** the running version; test runs use the person testing. If that person has no grant, the step fails with an error the workflow's error handling can catch — publish again as someone who has access.
+- **Forms that authorise reads themselves** (open access, *Allow anonymous read*, lookups on a task) use the access of the person filling in the form, or else the form's author (or, for a task, the publisher of its workflow).
+- **Tenant-wide API keys** are not a person: they reach a restricted object only if they hold \`team.change_roles\`, or — for a data table — their table allowlist names that table.
+
+For example, give the **Finance** team View and Edit on the *Payroll* table: Finance members read and change its rows, owners and admins still see it, and everyone else — including the Agent acting for them and every report built on it — no longer does.
+
+::image data-table-access | The Access tab of the Vendors data table, marked Restricted: Accounts payable can view and edit, Procurement can view, with Remove restriction and Add permission | A data table restricted to two teams on its Access tab.
+
 For forms, a grant does not lock anyone out: with the form in **Available forms**, it lists the form in the Forms menu of the people it names (who also need **Submit forms**). Editing and deleting forms is governed by the \`forms.edit\` and \`forms.delete\` role permissions, so forms have no Edit or Delete columns.
 
 **Edit on a workflow** also opens its design to the people it names, even without \`workflows.edit\`: signed in, they can save the workflow's draft in the designer, restore an older version into it and test-run it. Publishing still needs \`workflows.activate\`, deleting \`workflows.delete\`, and API keys keep exactly their own permissions. Integrations use this to hand one workflow to its owner elsewhere — for example a SharePoint list manager for the workflows of their list.

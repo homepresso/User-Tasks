@@ -13,9 +13,12 @@
 #   -NonInteractive     USERTASKS_NONINTERACTIVE=1
 #   -Build              build the image locally if it can't be downloaded
 #   -NoBrowser          USERTASKS_NO_BROWSER=1
+#   -Upgrade            USERTASKS_UPGRADE=1     on an existing install: upgrade it to the newest
+#                       release (or to -Version), run by that release's `usertasks upgrade`.
+#                       Without it a re-run re-checks the install and offers a newer release.
 #
 # UserTasks Enterprise (one licence-gated image with every paid extension: SharePoint
-# Server, the Infrastructure add-on…; each unlocked by its own licence):
+# Server, the Infrastructure add-on...; each unlocked by its own licence):
 #   -Licence <file>     USERTASKS_LICENCE_FILE   your .licence file (checked with usertasks.com):
 #                                                installs UserTasks Enterprise (any paid licence)
 #   -Edition <name>     USERTASKS_EDITION        enterprise (the default with a licence), core (the
@@ -64,13 +67,40 @@ function Invoke-UserTasksInstall {
     [switch]$BundleDownload,
     [string]$Platform,
     [string]$Out,
-    [string]$From
+    [string]$From,
+    [switch]$Upgrade
   )
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
+  # Windows PowerShell 5.1 turns anything a native program writes to stderr into a
+  # TERMINATING error when $ErrorActionPreference is 'Stop' and the call redirects
+  # its output (*> $null, 2>&1, 2>$null) - even normal output such as "No such
+  # image" from a probe or "Wrote /work/.env.profile". PowerShell 7 does not.
+  # Every `& docker ...` call goes through this function (a function wins over the
+  # program of the same name): docker runs with 'Continue', and success or failure
+  # is decided by $LASTEXITCODE as before.
+  $script:DockerExe = (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  function docker {
+    if (-not $script:DockerExe) { $script:DockerExe = (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+    if (-not $script:DockerExe) { throw 'docker was not found on PATH: install Docker Desktop and open a new PowerShell window' }
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      if ($MyInvocation.ExpectingInput) { $input | & $script:DockerExe @args } else { & $script:DockerExe @args }
+    } finally { $ErrorActionPreference = $eap }
+  }
+  # tar: Windows' own bsdtar (System32\tar.exe), not a GNU tar that Git for Windows or MSYS
+  # put first on PATH (GNU tar reads C:\... as host:path). Every `& tar ...` comes here.
+  function tar {
+    $exe = Get-UtTarExe
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $exe @args } finally { $ErrorActionPreference = $eap }
+  }
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   if ($NonInteractive) { $env:USERTASKS_NONINTERACTIVE = '1' }
   if ($NoBrowser) { $env:USERTASKS_NO_BROWSER = '1' }
+  if ($env:USERTASKS_UPGRADE -eq '1') { $Upgrade = $true }
   $releaseBase = $env:USERTASKS_RELEASE_BASE
   if (-not $releaseBase) { $releaseBase = 'https://github.com/homepresso/User-Tasks/releases' }
   $editionApi = $env:USERTASKS_EDITION_API
@@ -135,9 +165,24 @@ function Invoke-UserTasksInstall {
     $bundleDir = $bj.DirectoryName
     $Version = [string](Get-Content -Raw $bj.FullName | ConvertFrom-Json).core_version
   }
-  if (-not $Version -and (Test-Path (Join-Path $Dir 'state.env'))) {
-    $line = Get-Content (Join-Path $Dir 'state.env') | Where-Object { $_ -like 'USERTASKS_VERSION=*' } | Select-Object -Last 1
-    if ($line) { $Version = $line.Substring(18) }
+  # An existing install: the same version is re-checked; a newer one (-Version, -Upgrade, or
+  # yes to the offer) is upgraded by the NEW release's `usertasks upgrade` (backup, verify,
+  # migrations, health check, rollback), not by the wrapper installed with the old release.
+  $stateFile = Join-Path $Dir 'state.env'
+  $installed = ''
+  if (-not $BundleDownload -and (Test-Path $stateFile)) { $installed = Get-UtStateValue $stateFile 'USERTASKS_VERSION' }
+  if (-not $Version -and $installed -and -not $Upgrade) {
+    $latest = Get-UtLatestVersion $releaseBase $editionApi (Get-UtInstalledEdition $Edition $stateFile)
+    if ($latest -and (Compare-UtVersion $latest $installed) -gt 0) {
+      Write-Host "UserTasks $installed is installed in $Dir; $latest is available."
+      if ((Test-UtInteractive) -and ((Read-UtAnswer 'Upgrade now (it backs up first and rolls back by itself if needed)? y/n' 'y') -match '^[Yy]')) { $Version = $latest; $Upgrade = $true }
+      else { Write-Host "  (to upgrade later: usertasks upgrade, or run this installer again with -Upgrade)" }
+    }
+    if (-not $Version) { $Version = $installed }
+  }
+  if (-not $Version -and $installed -and $Upgrade) {
+    $ie = Get-UtInstalledEdition $Edition $stateFile
+    if ($ie) { try { $Version = [string](Invoke-RestMethod -UseBasicParsing "$editionApi/$ie").latest_core_version } catch { $Version = '' } }
   }
   if (-not $Version -and $Edition) {
     # The newest UserTasks release that has an edition build (it follows a release within hours).
@@ -165,6 +210,20 @@ function Invoke-UserTasksInstall {
     return
   }
 
+  if ($installed -and (Compare-UtVersion $Version $installed) -gt 0) {
+    Write-UtStep "Upgrading UserTasks $installed -> $Version (usertasks upgrade of release $Version)"
+    $a = @('upgrade', '-To', $Version)
+    if ($Bundle) { $a += @('-Bundle', $Bundle) } elseif ($Edition -and -not $implicit) { $a += @('-Edition', $Edition) } elseif ($coreChosen) { $a += @('-Edition', 'core') }
+    if ($Licence) { $a += @('-Licence', $Licence) }
+    if ($Build) { $a += '-Build' }
+    if ($Upgrade -and (Test-UtInteractive)) { $a += '-Yes' }
+    $env:USERTASKS_DIR = $Dir
+    & $shell -NoProfile -ExecutionPolicy Bypass -File $wrapper @a
+    if ($LASTEXITCODE -ne 0) { throw "the upgrade did not finish (exit code $LASTEXITCODE); what happened is shown above" }
+    return
+  }
+  if ($installed -and $Upgrade -and (Compare-UtVersion $Version $installed) -eq 0) { Write-UtOk "UserTasks $installed is the newest release: re-checking the install" }
+
   $a = @('install', '-Dir', $Dir, '-Version', $Version)
   if ($bundleDir) { $a += @('-Bundle', $bundleDir) } elseif ($Edition -and -not $implicit) { $a += @('-Edition', $Edition) } elseif ($coreChosen) { $a += @('-Edition', 'core') }
   if ($Licence) { $a += @('-Licence', $Licence) }
@@ -175,6 +234,51 @@ function Invoke-UserTasksInstall {
   if ($Build) { $a += '-Build' }
   & $shell -NoProfile -ExecutionPolicy Bypass -File $wrapper @a
   if ($LASTEXITCODE -ne 0) { throw "the install did not finish (exit code $LASTEXITCODE); it is safe to run the installer again" }
+}
+
+# Get-UtStateValue <state.env> <key>: the last KEY=value of an install's state file ('' when none).
+function Get-UtStateValue([string]$file, [string]$key) {
+  if (-not (Test-Path -LiteralPath $file)) { return '' }
+  $v = ''
+  foreach ($l in [IO.File]::ReadAllLines($file)) { $l = $l.TrimEnd("`r"); if ($l.StartsWith("$key=")) { $v = $l.Substring($key.Length + 1) } }
+  return $v.Trim('"')
+}
+# The edition an upgrade looks up builds for: -Edition (core: none), else the installed one.
+function Get-UtInstalledEdition([string]$edition, [string]$stateFile) {
+  if ($edition -eq 'core') { return '' }
+  if ($edition) { return $edition }
+  $e = Get-UtStateValue $stateFile 'USERTASKS_EDITION'
+  if ($e -in @('enterprise', 'sharepoint')) { return $e }
+  return ''
+}
+# Get-UtLatestVersion: the newest release (or edition build); '' when it can't be looked up.
+function Get-UtLatestVersion([string]$releaseBase, [string]$editionApi, [string]$edition) {
+  $v = ''
+  try {
+    if ($edition) { $v = [string](Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 "$editionApi/$edition").latest_core_version }
+    else { $v = [string](Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 "$releaseBase/latest/download/release.json").version }
+  } catch { return '' }
+  $v = $v.TrimStart('v')
+  if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { return '' }
+  return $v
+}
+# Compare-UtVersion a b: -1, 0 or 1 (x.y.z, a pre-release sorts before its release).
+function Compare-UtVersion([string]$a, [string]$b) {
+  $pa = ($a -replace '-.*$', '').Split('.'); $pb = ($b -replace '-.*$', '').Split('.')
+  for ($i = 0; $i -lt 3; $i++) { if ([int]$pa[$i] -lt [int]$pb[$i]) { return -1 }; if ([int]$pa[$i] -gt [int]$pb[$i]) { return 1 } }
+  $ra = $a.Contains('-'); $rb = $b.Contains('-')
+  if ($ra -and -not $rb) { return -1 }; if ($rb -and -not $ra) { return 1 }
+  return [math]::Sign([string]::CompareOrdinal($a, $b))
+}
+
+function Get-UtTarExe {
+  if ($env:OS -eq 'Windows_NT' -and $env:SystemRoot) {
+    $sys = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path -LiteralPath $sys) { return $sys }
+  }
+  $t = Get-Command tar -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($t) { return $t.Source }
+  return 'tar.exe'
 }
 
 function Write-UtStep([string]$m) { Write-Host "==> $m" -ForegroundColor Cyan }
@@ -213,7 +317,8 @@ function Test-UtDisk([string]$dir) {
 }
 
 function Test-UtDocker {
-  if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+  # -CommandType Application: the docker function in Invoke-UserTasksInstall would always be found.
+  if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {
     Write-Host ''
     Write-Host 'Docker is not installed. UserTasks runs in Docker containers.'
     Write-Host 'Install Docker Desktop for Windows (WSL 2 backend): https://docs.docker.com/desktop/setup/install/windows-install/'
@@ -251,6 +356,9 @@ function Set-UtTrustKey([string]$dir) {
 
 # Ed25519 over the raw file: OpenSSL 3 (PATH or Git for Windows), else Node.js, else a pinned node image in Docker.
 function Test-UtSignature([string]$data, [string]$sig, [string]$key) {
+  # openssl and node report a failed check on stderr: under 'Stop', Windows PowerShell 5.1
+  # would turn that into an error instead of $false (the docker function does this for docker).
+  $ErrorActionPreference = 'Continue'
   $candidates = @('openssl', "$env:ProgramFiles\Git\usr\bin\openssl.exe", "$env:ProgramFiles\Git\mingw64\bin\openssl.exe")
   foreach ($o in $candidates) {
     $cmd = Get-Command $o -ErrorAction SilentlyContinue
@@ -268,7 +376,21 @@ function Test-UtSignature([string]$data, [string]$sig, [string]$key) {
     if (Get-Command node -ErrorAction SilentlyContinue) {
       & node (Join-Path $vd 'verify.js') (Join-Path $vd 'd') (Join-Path $vd 's') (Join-Path $vd 'k')
     } else {
-      & docker run --rm --network none -v "${vd}:/v:ro" 'node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a' node /v/verify.js /v/d /v/s /v/k
+      # No OpenSSL 3 or Node on this machine (a fresh Windows PC): check with a throwaway Node container.
+      # A private Docker config without a credential store: pulling the public image needs no login,
+      # and the desktop credential helper fails outside a desktop sign-in (SSH, remote management).
+      $cfg = Join-Path $vd 'docker-config'; New-Item -ItemType Directory -Path $cfg | Out-Null
+      [IO.File]::WriteAllText((Join-Path $cfg 'config.json'), '{}')
+      # Keep talking to the same engine: the active context lives in the user's Docker config.
+      $dockerHost = $env:DOCKER_HOST
+      if (-not $dockerHost) { $dockerHost = (& docker context inspect --format '{{.Endpoints.docker.Host}}' 2>$null | Select-Object -First 1) }
+      $prevCfg = $env:DOCKER_CONFIG; $prevHost = $env:DOCKER_HOST
+      $env:DOCKER_CONFIG = $cfg; if ($dockerHost) { $env:DOCKER_HOST = "$dockerHost".Trim() }
+      $a = @('run', '--rm', '--network', 'none', '-v', "${vd}:/v:ro", 'node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a', 'node', '/v/verify.js', '/v/d', '/v/s', '/v/k')
+      try { $out = & docker @a 2>&1 }
+      finally { $env:DOCKER_CONFIG = $prevCfg; $env:DOCKER_HOST = $prevHost }
+      # node exits 0 (valid) or 1 (not signed by this key); anything else means Docker could not run the check.
+      if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1) { throw "could not check the release signature: no OpenSSL 3 or Node.js on this machine, and Docker could not run the checker: $((($out | ForEach-Object { "$_" }) -join ' ').Trim()). Install OpenSSL 3 or Node.js 18+, or make sure Docker can pull public images, then run the installer again." }
     }
     return ($LASTEXITCODE -eq 0)
   } finally { Remove-Item -Recurse -Force $vd -ErrorAction SilentlyContinue }
@@ -316,8 +438,8 @@ function Get-UtRelease([string]$Base, [string]$Version, [string]$Dir, [string]$K
   Remove-Item -Recurse -Force $dl
 }
 
-# ── split bundles (parts; the same format as install.sh) ───────────────────
-# A bundle over GitHub's 2 GiB release-asset limit comes in parts: <name>.tar.part-001 …,
+# -- split bundles (parts; the same format as install.sh) -------------------
+# A bundle over GitHub's 2 GiB release-asset limit comes in parts: <name>.tar.part-001 ...,
 # <name>.tar.parts.json (size + sha256 of the whole and of each part, in order) and
 # <name>.tar.parts.json.sig (its ed25519 signature by the release key). The signature,
 # then every part, then the joined file are checked before anything is unpacked.

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { OPTION_ENV, parseFieldValue, providerFields, type ProviderField } from '@/lib/config/provider-forms'
 import { PROVIDER_ENV, PROVIDER_IDS, type ProviderArea } from '@/lib/config/schema'
 import { SsoIdpSchema } from '@/lib/providers/auth/sso/schema'
+import { HOST_SIZES, sizingEnv } from '@/lib/install/sizing'
 
 /**
  * Install profile: the customer's infrastructure choices in one document,
@@ -174,6 +175,15 @@ export const ProfileSchema = z.object({
     mode: z.enum(['web', 'workers']).default('web'),
     testRunsOnWorkers: z.boolean().optional(),
   }).strict().optional(),
+  /**
+   * Docker Compose memory sizing (lib/install/sizing.ts): `small` for a
+   * host whose Docker has under 6 GB writes lower memory caps, 2 workflow
+   * jobs at a time and a smaller database pool; `standard` (default) keeps
+   * the compose defaults. The installers pick it from `docker info`.
+   */
+  sizing: z.object({
+    host: z.enum(HOST_SIZES).default('standard'),
+  }).strict().optional(),
 }).strict()
 
 export type ProfileInput = z.input<typeof ProfileSchema>
@@ -330,6 +340,7 @@ export function flagsLayer(sets: Record<string, string>, providers: Record<strin
     const parts = path.split('.')
     const head: string = PROFILE_AREA_ALIASES[parts[0]] ?? parts[0]
     if (head === 'placement' || head === 'preset') { layer[head] = raw; continue }
+    if (head === 'sizing' && parts.length === 2 && parts[1] === 'host') { section('sizing').host = raw.trim().toLowerCase(); continue }
     if (parts.length < 2) throw new ProfileInputError(`--set ${path}: use <section>.<field>=<value> (e.g. app.url=https://tasks.example.com)`)
     if (head === 'app' || head === 'supabase') {
       const field = parts.slice(1).join('.')
@@ -646,6 +657,11 @@ export function profileToConfig(profile: Profile): ProfileConfig {
     putEnv('PROCESSING_MODE', 'workers')
     if (profile.processing.testRunsOnWorkers !== undefined) putEnv('PROCESSING_TEST_RUNS_ON_WORKERS', profile.processing.testRunsOnWorkers ? 'true' : 'false')
     notes.push('Processing runs on separate workers (Processing add-on): start at least one processor — `node worker.cjs --processor` with this environment (Docker Compose: docker-compose.processing.yml --profile processing; Kubernetes: the usertasks-processing chart). Until one runs, queued work waits.')
+  }
+
+  if (profile.sizing?.host === 'small') {
+    for (const [name, value] of Object.entries(sizingEnv('small'))) putEnv(name, value)
+    notes.push('Small host (Docker has under 6 GB): lower memory caps, 2 workflow jobs at a time and a smaller database pool (docs/deployment-profiles.md → Sizing).')
   }
 
   const db = profile.database

@@ -49,6 +49,7 @@ export const gmailConnector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'send_email',
+      risk: 'write',
       name: 'Send Email (raw MIME)',
       description: 'Send a complete RFC 2822 message that you build yourself (headers included), base64url-encoded. This operation never composes headers from separate inputs.',
       method: 'POST',
@@ -63,6 +64,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'list_messages',
+      risk: 'read',
       name: 'List Messages',
       description: 'List message IDs matching a Gmail search query (fetch each with Get Message). Page with page_token = the previous nextPageToken.',
       method: 'GET',
@@ -78,6 +80,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'get_message',
+      risk: 'read',
       name: 'Get Message',
       description: 'Get a single email by ID',
       method: 'GET',
@@ -90,6 +93,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'get_attachment',
+      risk: 'read',
       name: 'Get Attachment',
       description: 'Get a message attachment (data is base64url-encoded)',
       method: 'GET',
@@ -102,6 +106,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'modify_labels',
+      risk: 'write',
       name: 'Modify Message Labels',
       description: 'Add or remove labels (mark read/unread, archive, star, etc.)',
       method: 'POST',
@@ -117,6 +122,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'trash_message',
+      risk: 'write',
       name: 'Trash Message',
       description: 'Move a message to trash (Gmail deletes it permanently after 30 days)',
       method: 'POST',
@@ -128,6 +134,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'untrash_message',
+      risk: 'write',
       name: 'Untrash Message',
       description: 'Restore a message from trash',
       method: 'POST',
@@ -139,6 +146,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'list_labels',
+      risk: 'read',
       name: 'List Labels',
       description: 'List all labels in the mailbox',
       method: 'GET',
@@ -148,6 +156,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'create_label',
+      risk: 'write',
       name: 'Create Label',
       description: 'Create a new label (fails with 409 if the name exists)',
       method: 'POST',
@@ -161,6 +170,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'create_draft',
+      risk: 'write',
       name: 'Create Draft (raw MIME)',
       description: 'Create a draft from a complete RFC 2822 message that you build yourself, base64url-encoded',
       method: 'POST',
@@ -175,6 +185,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'send_draft',
+      risk: 'write',
       name: 'Send Draft',
       description: 'Send an existing draft',
       method: 'POST',
@@ -188,6 +199,7 @@ export const gmailConnector: ConnectorDefinition = {
     },
     {
       key: 'get_profile',
+      risk: 'read',
       name: 'Get Mailbox Profile',
       description: 'Get the impersonated mailbox profile',
       method: 'GET',

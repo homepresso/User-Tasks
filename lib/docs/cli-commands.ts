@@ -63,7 +63,7 @@ export const CLI_HANDWRITTEN_COMMANDS: CliCommandGroup[] = [
           { flags: '--scopes <scopes>', description: 'OAuth scopes to request, comma or space separated (default: every scope except keys:write)' },
           { flags: '--no-browser', description: 'Print the login URL instead of opening a browser' },
         ],
-        example: 'usertasks login --url https://tasks.example.com --profile prod',
+        example: 'usertasks login --url https://yourtenant.usertasks.com --profile prod',
       },
       { command: 'logout', description: 'Remove the stored credential from a profile; browser logins are revoked on the server.', example: 'usertasks logout --profile prod' },
       { command: 'whoami', description: 'Show the workspace, user, auth kind, permissions, scopes and expiry of the active credential.', example: 'usertasks whoami -o yaml' },

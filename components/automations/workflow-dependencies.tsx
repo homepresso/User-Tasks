@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { serverQuery } from '@/lib/server-read'
-import { FileText, Globe, Table2, Link2, Workflow, Clock, Zap } from 'lucide-react'
+import { FileText, Globe, Table2, Link2, Workflow, Clock, Zap, Lock } from 'lucide-react'
 
 interface WorkflowDependencyMap {
   runs: number
@@ -11,6 +11,8 @@ interface WorkflowDependencyMap {
   references: { id: string; name: string }[]
   webhooks: number
   childWorkflows: { id: string; name: string }[]
+  /** Tables / references the viewer may not see (object grants): counted, never named. */
+  restricted?: number
 }
 
 /** Counts and named assets are resolved server-side from the workflow's definition. */
@@ -27,7 +29,8 @@ export function WorkflowDependencyMapView({ deps, loading }: { deps?: WorkflowDe
   if (loading) return <p className="py-2 text-center text-xs text-fg-muted">Scanning dependencies…</p>
   if (!deps) return null
 
-  const totalDeps = deps.runs + deps.tasks + deps.customTables.length + deps.references.length + deps.webhooks + deps.childWorkflows.length
+  const restricted = deps.restricted ?? 0
+  const totalDeps = deps.runs + deps.tasks + deps.customTables.length + deps.references.length + deps.webhooks + deps.childWorkflows.length + restricted
   if (totalDeps === 0) return <p className="py-2 text-center text-xs text-fg-muted">No linked assets found.</p>
 
   return (
@@ -38,6 +41,7 @@ export function WorkflowDependencyMapView({ deps, loading }: { deps?: WorkflowDe
       {deps.customTables.map(t => <DepRow key={t.id} icon={<Table2 size={14} />} label="Data table" value={t.name} href={`/data/${t.id}`} />)}
       {deps.references.map(r => <DepRow key={r.id} icon={<Link2 size={14} />} label="API reference" value={r.name} />)}
       {deps.childWorkflows.map(w => <DepRow key={w.id} icon={<Zap size={14} />} label="Child workflow" value={w.name} href={`/automations/${w.id}`} />)}
+      {restricted > 0 && <DepRow icon={<Lock size={14} />} label="Restricted" value={`${restricted} restricted item${restricted === 1 ? '' : 's'}`} />}
     </div>
   )
 }
@@ -61,6 +65,7 @@ export function getWorkflowDependencyWarning(deps?: WorkflowDependencyMap): stri
   if (deps.tasks > 0) parts.push(`${deps.tasks} task${deps.tasks !== 1 ? 's' : ''}`)
   if (deps.customTables.length > 0) parts.push(`${deps.customTables.length} data table${deps.customTables.length !== 1 ? 's' : ''}`)
   if (deps.webhooks > 0) parts.push(`${deps.webhooks} webhook${deps.webhooks !== 1 ? 's' : ''}`)
+  if ((deps.restricted ?? 0) > 0) parts.push(`${deps.restricted} restricted item${deps.restricted !== 1 ? 's' : ''}`)
   if (parts.length === 0) return null
   return `This workflow is linked to ${parts.join(', ')}. Deleting it may affect these assets.`
 }

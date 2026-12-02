@@ -7,9 +7,9 @@ export const dataColumnSchema = z.looseObject({
   id: z.string().optional().describe('Stable column id (kept when given; matched by key otherwise)'),
   key: z.string().optional().describe('Canonical row-data key (default: slug of the name; never changes once set)'),
   name: z.string().min(1).describe('Column label'),
-  type: z.enum(['text', 'number', 'date', 'boolean', 'select', 'file', 'longtext', 'lookup']),
+  type: z.enum(['text', 'number', 'date', 'datetime', 'boolean', 'select', 'multiselect', 'file', 'longtext', 'lookup']).describe('datetime: an ISO 8601 instant (UTC); multiselect: a list of values'),
   required: z.boolean().optional(),
-  options: z.array(z.string()).optional().describe('Allowed values for select columns'),
+  options: z.array(z.string()).optional().describe('Allowed values for select / multiselect columns'),
   lookup: looseObject.optional().describe('Lookup config: sourceTableId, sourceColumn, filters, distinct, sortBy, sortDir'),
 })
 

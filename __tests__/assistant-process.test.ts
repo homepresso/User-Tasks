@@ -108,12 +108,15 @@ const tables = () => ({
   workflows: [{ id: 'w1', tenant_id: T, name: 'Purchase request', nodes: [{ id: 'mgr', type: 'user_task', label: 'DRAFT ONLY' }], edges: [], published_version_id: 'v4' }],
   workflow_versions: [{ id: 'v3', version_number: 3, nodes: NODES, edges: EDGES }, { id: 'v4', version_number: 4, nodes: [], edges: [] }],
   users: [{ id: ANDY, display_name: 'Andy Hayes' }, { id: PRIYA, display_name: 'Priya Shah' }],
+  // Names come from this workspace's members only (security review finding 9).
+  user_memberships: [{ tenant_id: T, user_id: ANDY }, { tenant_id: T, user_id: PRIYA }],
   teams: [{ id: FIN, tenant_id: T, name: 'Finance' }], custom_tables: [], decision_tables: [],
 })
 
 describe('process context loading', () => {
   it('uses the version the run executes (not the draft or a later published version) and the run\'s history', async () => {
-    const out: any = await processContext({ db: db(tables()), tenantId: T, userId: 'me', permissions: new Set() }, { kind: 'task', taskId: 'task1' })
+    // Full run access (view_runs): run values resolve names; progress-only viewers get placeholders (assistant-process-visibility.test.ts).
+    const out: any = await processContext({ db: db(tables()), tenantId: T, userId: 'me', permissions: new Set(['workflows.view_runs']) }, { kind: 'task', taskId: 'task1' })
     expect(out.process.workflow).toBe('Purchase request (version 3)')
     expect(out.process.now).toContain("Andy Hayes (the submitter's manager)")
     expect(out.process.history[0]).toContain('Submitted → Submit by Andy Hayes')

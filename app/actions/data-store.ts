@@ -11,6 +11,24 @@ import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
 import { recordAssetChange } from '@/lib/github-sync/enqueue'
 import { findRecentDuplicate } from '@/lib/recent-duplicate'
 import { reserveRowNumbers } from '@/lib/data-table-row-numbers'
+import { requireUsableTableForUser, trimTablesForUser } from '@/lib/services/data-table-access'
+import type { ObjectCapability } from '@/lib/services/object-access'
+import { hasServiceDb } from '@/lib/providers/db'
+import { createServiceClient } from '@/lib/cron-auth'
+
+/**
+ * Object grants on the table (lib/services/object-access): a restricted table
+ * is "not found" outside its grants; rows and columns need an Edit grant,
+ * deleting the table a Delete grant. Checked in the table's own workspace.
+ */
+async function requireTableGrant(supabase: any, userId: string, tableId: string, capability: ObjectCapability) {
+  await requireUsableTableForUser(supabase, grantsDb(supabase), userId, tableId, capability)
+}
+
+/** Where grants are read: the service client when configured (any workspace), else the cookie client (RLS: the current one). */
+function grantsDb(supabase: any) {
+  return hasServiceDb() ? createServiceClient() : supabase
+}
 
 async function requireAuth() {
   const supabase = await createClient()
@@ -98,7 +116,8 @@ function nextFreeTableName(name: string, taken: Set<string>): string {
 
 export async function updateTableColumns(tableId: string, columns: any[]) {
   await requirePermission('data.edit_schema')
-  const { supabase } = await requireAuth()
+  const { supabase, user } = await requireAuth()
+  await requireTableGrant(supabase, user.id, tableId, 'edit')
   // Every column needs a stable `key` — it is the canonical row-data key used
   // by the grid, workflow engine, MCP tools, and agents. Backfill missing keys
   // from the name (once assigned, a key never changes even if the name does).
@@ -117,6 +136,7 @@ export async function updateTableColumns(tableId: string, columns: any[]) {
 export async function deleteCustomTable(tableId: string) {
   await requirePermission('data.delete')
   const { supabase, user } = await requireAuth()
+  await requireTableGrant(supabase, user.id, tableId, 'delete')
   const { data: table, error } = await supabase.from('custom_tables').select('id, name, tenant_id').eq('id', tableId).single()
   if (error) throw error
   if (!table) throw new Error('Table not found')
@@ -145,8 +165,10 @@ export async function bulkDeleteCustomTables(tableIds: string[]) {
     .in('id', uniqueIds)
 
   if (error) throw error
+  // Restricted tables without a Delete grant are skipped (as if not found).
+  const deletable = await trimTablesForUser(grantsDb(supabase), user.id, (tables ?? []) as any[], 'delete')
 
-  for (const table of tables ?? []) {
+  for (const table of deletable) {
     await enqueueDeletionJob(supabase, {
       tenantId: (table as any).tenant_id,
       createdBy: user.id,
@@ -159,12 +181,13 @@ export async function bulkDeleteCustomTables(tableIds: string[]) {
 
   kickDeletionProcessor()
   revalidatePath('/data')
-  return { queued: (tables ?? []).length }
+  return { queued: deletable.length }
 }
 
 export async function insertRow(tableId: string, _clientTenantId: string, data: Record<string, any>) {
   await requirePermission('data.manage_rows')
   const { supabase, user } = await requireAuth()
+  await requireTableGrant(supabase, user.id, tableId, 'edit')
 
   // The row belongs to the table's workspace — never a tenant id the client
   // sent (the parameter stays for the existing callers and is ignored). The
@@ -227,6 +250,7 @@ export async function updateRow(rowId: string, changes: Record<string, any>) {
     .eq('id', rowId)
     .maybeSingle()
   if (!existingRow?.table_id || !existingRow?.tenant_id) throw new Error('Row not found')
+  await requireTableGrant(supabase, user.id, String(existingRow.table_id), 'edit')
   const { data: table } = await supabase.from('custom_tables').select('columns').eq('id', existingRow.table_id).maybeSingle()
   const columns: CellColumn[] = (Array.isArray(table?.columns) ? table.columns : [])
     .filter((col: any) => col && (col.key || col.name))
@@ -264,6 +288,7 @@ export async function deleteRow(rowId: string) {
 
   const { data: row } = await supabase.from('custom_table_rows').select('table_id, tenant_id, data').eq('id', rowId).single()
   if (!row) throw new Error('Row not found')
+  await requireTableGrant(supabase, user.id, String(row.table_id), 'edit')
 
   await enqueueDeletionJob(supabase, {
     tenantId: row.tenant_id,
@@ -291,8 +316,12 @@ export async function bulkDeleteRows(rowIds: string[]) {
     .in('id', uniqueIds)
 
   if (error) throw error
+  // Rows of restricted tables without an Edit grant are skipped.
+  const tableRefs = [...new Map(((rows ?? []) as any[]).map((r) => [`${r.tenant_id}:${r.table_id}`, { id: String(r.table_id), tenant_id: r.tenant_id }])).values()]
+  const editable = new Set((await trimTablesForUser(grantsDb(supabase), user.id, tableRefs, 'edit')).map((t) => `${t.tenant_id}:${t.id}`))
+  const deletable = ((rows ?? []) as any[]).filter((r) => editable.has(`${r.tenant_id}:${r.table_id}`))
 
-  for (const row of rows ?? []) {
+  for (const row of deletable) {
     await enqueueDeletionJob(supabase, {
       tenantId: (row as any).tenant_id,
       createdBy: user.id,
@@ -306,5 +335,5 @@ export async function bulkDeleteRows(rowIds: string[]) {
   }
 
   kickDeletionProcessor()
-  return { queued: (rows ?? []).length }
+  return { queued: deletable.length }
 }

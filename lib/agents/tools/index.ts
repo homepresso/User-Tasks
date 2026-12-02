@@ -15,6 +15,7 @@
 import type { AgentTool } from '@/lib/agent-tool-defs'
 import { safeEval } from '@/lib/expression-resolver'
 import { AgentToolError, type AgentToolRuntime, type ToolResult } from './runtime'
+import { userMayAccess } from '@/lib/services/object-access'
 import { MAX_RUN_FACTS, type RunBlackboard } from '../blackboard'
 import type { FactWriter } from '../shared-context'
 
@@ -281,7 +282,23 @@ export async function executeAgentTool(tool: AgentTool, args: Record<string, any
       const { getOwnedReference } = await import('@/lib/integrations/auth')
       const { executeReference } = await import('@/lib/reference-executor')
       const db = runtime.db()
-      try { await getOwnedReference(db as any, runtime.tenantId, tool.referenceId) } catch { throw new AgentToolError('Reference not found', 404) }
+      let ref: { integration_id?: string | null }
+      try { ref = (await getOwnedReference(db as any, runtime.tenantId, tool.referenceId)) as any } catch { throw new AgentToolError('Reference not found', 404) }
+      // Object grants: calling a reference needs Execute on its integration, for the
+      // acting person or (no person) the agent's creator — as the data tools (./data.ts).
+      if (ref?.integration_id) {
+        let who = runtime.actingUserId
+        let known: { permissions?: Set<string> | null } | undefined
+        if (who) {
+          const perms = await runtime.permissions()
+          known = perms ? { permissions: new Set(perms) } : undefined
+        } else {
+          const { data: agent } = await (db as any).from('agents').select('created_by').eq('id', runtime.agentId).eq('tenant_id', runtime.tenantId).maybeSingle()
+          who = agent?.created_by ?? null
+        }
+        const access = await userMayAccess(db as any, runtime.tenantId, who, 'integration', String(ref.integration_id), 'execute', known)
+        if (!access.ok) throw new AgentToolError('Reference not found', 404)
+      }
       const inputs: Record<string, string> = {}
       for (const [k, v] of Object.entries(args ?? {})) inputs[k] = typeof v === 'string' ? v : JSON.stringify(v)
       const result = await executeReference({

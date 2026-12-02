@@ -35,6 +35,36 @@ const OBJECT_LABELS: Record<string, string> = {
   agent: 'Agent', integration: 'Integration', api_key: 'API Key', report: 'Report', form: 'Form',
 }
 
+/**
+ * Wording for the types whose grants are ENFORCED everywhere
+ * (lib/services/object-access.ts): with grants, only the people granted can
+ * use the object; owners and admins (Manage roles) always can. Without
+ * grants, the role permission alone decides.
+ */
+const ENFORCED_COPY: Record<string, { noun: string; plural: string; can: string; execute?: string }> = {
+  data_table: { noun: 'table', plural: 'tables', can: 'see, read and change' },
+  agent: { noun: 'agent', plural: 'agents', can: 'see, run and change', execute: 'run it' },
+  integration: { noun: 'integration', plural: 'integrations', can: 'see, call and change', execute: 'call it and its API references' },
+  report: { noun: 'report', plural: 'reports', can: 'see, run and change' },
+  api_key: { noun: 'API key', plural: 'API keys', can: 'see, revoke and delete' },
+}
+
+/** The panel's wording for an enforced type (exported for tests). */
+export function enforcedGrantCopy(objectType: string): { noun: string; plural: string; openBadge: string; restrictedBadge: string; open: string; restricted: string; capabilities: string; addWarning: string } | null {
+  const c = ENFORCED_COPY[objectType]
+  if (!c) return null
+  return {
+    noun: c.noun,
+    plural: c.plural,
+    openBadge: 'Unrestricted',
+    restrictedBadge: 'Restricted',
+    open: `Unrestricted — anyone with access to ${c.plural} (their role's permissions) can use this ${c.noun}. Add a role, team or person to restrict it.`,
+    restricted: `Only these people can use this ${c.noun}. Owners and admins always can. Everyone else no longer sees it in lists, search, reports or the Agent.`,
+    capabilities: `View: see and read it. Edit: change it${objectType === 'data_table' ? ' (rows and columns)' : ''}. Delete: delete it.${c.execute ? ` Execute: ${c.execute}.` : ''}`,
+    addWarning: `Adding the first person, team or role restricts this ${c.noun}: everyone else loses access to it (owners and admins keep it).`,
+  }
+}
+
 export function ObjectPermissions({ objectType, objectId, objectName, showExecute = true, executeLabel = 'Execute', showEditDelete = true, copy }: ObjectPermissionsProps) {
   const { can } = usePermissions()
   const { profile } = useDashboardAuth()
@@ -48,6 +78,8 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
   const [resetOpen, setResetOpen] = useState(false)
 
   const canManage = can('team.change_roles')
+  const enforced = enforcedGrantCopy(objectType)
+  const panelCopy = copy ?? enforced ?? undefined
 
   // Fetch current permissions
   const { data: permissions = [], isLoading } = useQuery({
@@ -144,7 +176,7 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
     try {
       await removeAllObjectPermissions(objectType, objectId)
       void invalidate()
-      setNotice({ tone: 'success', message: 'Permissions reset. This item is now open to everyone.' })
+      setNotice({ tone: 'success', message: enforced ? `Permissions reset. This ${enforced.noun} is unrestricted again.` : 'Permissions reset. This item is now open to everyone.' })
     } catch (e: any) {
       setNotice({ tone: 'error', message: e?.message ?? 'Failed to reset permissions' })
     }
@@ -176,27 +208,30 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
           </h3>
           {isRestricted ? (
             <span className="flex items-center gap-1 text-2xs font-medium px-2 py-0.5 rounded-full bg-warning-wash text-warning">
-              <Lock size={9} /> {copy?.restrictedBadge ?? 'Restricted'}
+              <Lock size={9} /> {panelCopy?.restrictedBadge ?? 'Restricted'}
             </span>
           ) : (
             <span className="flex items-center gap-1 text-2xs font-medium px-2 py-0.5 rounded-full bg-success-wash text-success">
-              <Unlock size={9} /> {copy?.openBadge ?? 'Open to all'}
+              <Unlock size={9} /> {panelCopy?.openBadge ?? 'Open to all'}
             </span>
           )}
         </div>
         {canManage && isRestricted && (
           <Button variant="outline" size="sm" onClick={() => setResetOpen(true)} className="!h-7 !text-2xs">
-            <Unlock size={10} className="mr-1" /> Reset to open
+            <Unlock size={10} className="mr-1" /> {enforced ? 'Remove restriction' : 'Reset to open'}
           </Button>
         )}
       </div>
 
       <p className="text-xs text-fg-muted">
-        {copy ? (isRestricted ? copy.restricted : copy.open) : isRestricted
+        {panelCopy ? (isRestricted ? panelCopy.restricted : panelCopy.open) : isRestricted
           ? `Only the roles and users listed below have access to this ${OBJECT_LABELS[objectType].toLowerCase()}.`
           : `Everyone in your organization can access this ${OBJECT_LABELS[objectType].toLowerCase()}. Add roles or users below to restrict access.`
         }
       </p>
+      {enforced && isRestricted && (
+        <p className="text-2xs text-fg-muted" data-grant-capabilities>{enforced.capabilities}</p>
+      )}
 
       {/* Permissions table */}
       {permissions.length > 0 && (
@@ -288,7 +323,7 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
                 </Button>
               </div>
               <p className="text-2xs text-fg-muted">
-                Adding a permission will restrict this {OBJECT_LABELS[objectType].toLowerCase()} to only the listed roles/users. Default grants: {showEditDelete ? `View + Edit + ${executeLabel}` : `View + ${executeLabel}`}.
+                {enforced ? (isRestricted ? '' : `${enforced.addWarning} `) : `Adding a permission will restrict this ${OBJECT_LABELS[objectType].toLowerCase()} to only the listed roles/users. `}Default grants: {showEditDelete ? `View + Edit${showExecute ? ` + ${executeLabel}` : ''}` : `View + ${executeLabel}`}.
               </p>
             </div>
           ) : (
@@ -309,7 +344,7 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
         open={resetOpen}
         onOpenChange={setResetOpen}
         title="Reset Permissions"
-        description="Remove all permissions and make this item accessible to everyone?"
+        description={enforced ? `Remove every grant? The ${enforced.noun} becomes unrestricted: anyone whose role allows ${enforced.plural} can use it again.` : 'Remove all permissions and make this item accessible to everyone?'}
         confirmLabel="Reset"
         onConfirm={async () => {
           await handleResetToOpen()

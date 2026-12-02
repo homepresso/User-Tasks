@@ -33,16 +33,19 @@
  */
 import { formDesignerHref } from '@/lib/forms/designer-links'
 import type { AssistantToolDef, ToolEnv } from '../engine'
-import { draftFromArgs, workflowWarnings } from '../workflow-check'
+import { BLOCKING_PREFIX, draftFromArgs, formatIntegrityWarning, workflowWarnings } from '../workflow-check'
 import { normalizeTaskFields, fieldDefinitionProblems, isDisplayField, type TaskFieldDef } from '@/lib/task-field-schema'
 import { formRuleProblem, layoutFormRules, type RuleKnown } from '@/lib/forms/form-rules'
-import { allActions, listSourceField } from '@/lib/forms/field-buttons'
+import { allActions, listClearFields, listSourceField } from '@/lib/forms/field-buttons'
+import { describeAutoWired, wireListButtons } from '@/lib/forms/button-wiring'
 import { topOneNotice } from '@/lib/forms/data-actions'
 import { outputProblems } from '@/lib/forms/action-outputs'
 import { normalizeFormButtons, buttonProblems } from '@/lib/forms/buttons'
 import { reportChartIssues } from '@/lib/report-charts'
+import { decisionRuleProblems } from '@/lib/decision-table-engine'
 import { slugifyColumnName } from '@/lib/data-table-cells'
-import { checkPackageOption, normalizePackageOption, packageItems, packagingCardParts, packagingNote, type PackageOption, type PackagingAccess, type PackagingResult } from './solution-package'
+import { renderBuildReport, type BuildReport } from './build-report'
+import { checkPackageOption, normalizePackageOption, packageItems, packagingCardParts, packagingNote, resolvedOption, type PackageOption, type PackagingAccess, type PackagingResult } from './solution-package'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tool arguments are JSON */
 
@@ -272,13 +275,17 @@ export function itemProblems(it: PlanItem, items: PlanItem[]): string[] {
       const missing = used.filter((k: string) => k && !keys.has(k))
       if (missing.length) out.push(`field "${f.key}": “${target!.name}” has no column ${missing.map((k: string) => `"${k}"`).join(', ')}`)
     }
-    // Form rules (layout.rules): each passes the designer's rule checks; List fields have a way to get rows.
-    for (const problem of formRulesProblems(fields, json(placeholderArgs.layout))) out.push(problem)
+    // Buttons do something (the List entry pattern is wired as forms_create will); form rules pass the designer's checks; Lists get rows.
+    for (const problem of formSelfCheck(json(placeholderArgs.fields), json(placeholderArgs.layout)).problems) out.push(problem)
     if (placeholderArgs.buttons !== undefined && placeholderArgs.buttons !== null) {
       const buttons = normalizeFormButtons(json(placeholderArgs.buttons))
       const editable = new Set(fields.filter((f) => f.type === 'data_table' && f.data_table?.mode === 'edit').map((f) => f.key))
       for (const [id, problem] of Object.entries(buttonProblems(buttons, { editableTables: editable }))) out.push(`button "${id}": ${problem}`)
     }
+  }
+  if (it.kind === 'decision_table') {
+    // Rules that could never match (unknown operator, undeclared input) — the service refuses them too.
+    for (const p of decisionRuleProblems(Array.isArray(json(args.rules)) ? json(args.rules) : [], Array.isArray(json(args.inputs)) ? json(args.inputs) : [])) out.push(p)
   }
   if (it.kind === 'report') {
     const cfg = json(args.config)
@@ -301,6 +308,22 @@ export function itemProblems(it: PlanItem, items: PlanItem[]): string[] {
     }
   }
   return out
+}
+
+/**
+ * The Agent's check of a form it is about to create / change: dead Button
+ * fields (lib/forms/button-wiring.ts — the unambiguous List entry pattern is
+ * wired, as the form service does for agents; the rest are problems) and
+ * the form rules (formRulesProblems) on the wired layout.
+ */
+export function formSelfCheck(rawFields: unknown, rawLayout: unknown): { auto_wired: string[]; problems: string[]; layout: unknown } {
+  const wired = wireListButtons(Array.isArray(rawFields) ? rawFields : [], rawLayout)
+  const fields = normalizeTaskFields(Array.isArray(rawFields) ? rawFields : [])
+  return {
+    auto_wired: wired.auto_wired.map(describeAutoWired),
+    problems: [...wired.unwired.map((u) => u.message), ...formRulesProblems(fields, wired.layout)],
+    layout: wired.layout,
+  }
 }
 
 /**
@@ -360,6 +383,10 @@ export function formRulesProblems(fields: TaskFieldDef[], layout: unknown): stri
       if (badColumn) out.push(`rule "${rule.name ?? rule.id}": the List "${a.list_field}" has no column "${badColumn}" (columns: ${[...columns].join(', ')})`)
       const badInput = Object.values(a.values ?? {}).map(listSourceField).find((k) => k && !byKey.has(k))
       if (badInput) out.push(`rule "${rule.name ?? rule.id}": "{{${badInput}}}" is not a field of this form (add an input field for it)`)
+      // An input the rule clears after adding can't be Required: the form could never be submitted. The List column's required + the rule's require do that job.
+      const clears = new Set(listClearFields(a))
+      const requiredInput = Object.values(a.values ?? {}).map(listSourceField).find((k) => k && clears.has(k) && byKey.get(k)?.required === true)
+      if (requiredInput) out.push(`field "${requiredInput}": it only stages rows for "${a.list_field}" (the rule clears it after adding), so required: true would block submitting the form — drop required on the input; mark the List column required instead (the rule's require then checks the input before adding)`)
     }
   }
   for (const f of fields) {
@@ -382,13 +409,62 @@ export interface PlanToolDeps {
   /** What packaging the person may do (none: packaging is skipped and the card says why). */
   packaging?: PackagingAccess
   now?: () => number
+  /** The build report (build-report.ts): created items read back and checked; absent: no report. */
+  report?: (items: CreatedItem[], sent: Record<string, Record<string, any>>) => Promise<BuildReport>
+  /** Correction rounds per plan (set by buildPlanTools). */
+  rounds?: Map<string, { count: number; rounds: number }>
 }
 
 const NO_PACKAGING: PackagingAccess = { manage: false, install: false, share: false }
 
-/** Every item checked before the card: its create tool's schema and the platform checks. Throws one error listing the problems. */
-async function checkPlan(items: PlanItem[], deps: PlanToolDeps, created: Record<string, CreatedItem> = {}) {
+/**
+ * The plan's items that are not created yet, by their stand-in ids, as
+ * workflows_validate's `planned` (so a workflow is checked against the
+ * plan's tables, forms and decision tables before anything exists).
+ */
+export function plannedItems(items: PlanItem[], created: Record<string, CreatedItem> = {}) {
+  const idOf = (it: PlanItem) => created[it.key]?.id ?? placeholderId(items.indexOf(it))
+  const notCreated = items.filter((it) => !created[it.key])
+  return {
+    tables: notCreated.filter((it) => it.kind === 'data_table').map((it) => ({ id: idOf(it), name: it.name, columns: (Array.isArray(json(it.args.columns)) ? json(it.args.columns) : []).map((c: any) => ({ ...c, key: String(c?.key || slugifyColumnName(String(c?.name ?? ''))) })) })),
+    forms: notCreated.filter((it) => it.kind === 'form').map((it) => { const a = withPlaceholders(it, items); return { id: idOf(it), name: it.name, fields: json(a.fields) ?? [], layout: json(a.layout) ?? null } }),
+    decision_tables: notCreated.filter((it) => it.kind === 'decision_table').map((it) => ({ id: idOf(it), name: it.name, inputs: json(it.args.inputs) ?? [], outputs: json(it.args.outputs) ?? [] })),
+    workflows: notCreated.filter((it) => it.kind === 'workflow').map((it) => ({ id: idOf(it), name: it.name })),
+  }
+}
+
+/**
+ * A workflow item checked before the card with the platform's integrity
+ * check (workflows_validate: wiring, flow, ids, columns, types, assignees),
+ * the plan's forms / tables / decision tables standing in for what is not
+ * created yet. Lines marked BLOCKING cannot work.
+ */
+async function workflowItemProblems(it: PlanItem, items: PlanItem[], deps: PlanToolDeps, created: Record<string, CreatedItem>): Promise<string[]> {
+  // Stand-in ids for what is not created yet; decision steps on a plan table carry its inputs / outputs (as at build time).
+  const standIns: Record<string, CreatedItem> = Object.fromEntries(items.map((x, i) => [x.key, created[x.key] ?? { key: x.key, kind: x.kind, id: placeholderId(i), name: x.name, href: '' }]))
+  const args = withDecisionFields(withPlaceholders(it, items), items, standIns)
+  const draft = draftFromArgs(args)
+  if (!draft) return []
+  const forms = plannedItems(items, created).forms
+  const linkedForms = Object.fromEntries(forms.map((f) => [f.id, { fields: f.fields, layout: f.layout, name: f.name }]))
+  const local = workflowWarnings({ ...draft, linkedForms })
+  const res = await Promise.resolve().then(() => deps.call('workflows_validate', {
+    nodes: JSON.stringify(draft.nodes), edges: JSON.stringify(draft.edges ?? []), trigger_type: draft.triggerType ?? undefined,
+    trigger_config: JSON.stringify(draft.triggerConfig ?? {}), user_variables: JSON.stringify(draft.rawUserVariables ?? []),
+    planned: JSON.stringify(plannedItems(items, created)),
+  })).catch(() => null)
+  const remote = Array.isArray(res?.warnings) ? res.warnings.filter((w: any) => w?.severity !== 'info').map(formatIntegrityWarning) : []
+  const all = [...new Set([...remote, ...local])]
+  return [...all.filter((w) => w.startsWith(BLOCKING_PREFIX)), ...all.filter((w) => !w.startsWith(BLOCKING_PREFIX))]
+}
+
+/** Correction rounds a plan gets for non-blocking workflow warnings while their count falls. */
+export const PLAN_CHECK_ROUNDS = 3
+
+/** Every item checked before the card: its create tool's schema and the platform checks. Throws one error listing the problems; returns the warnings left for the card. */
+async function checkPlan(items: PlanItem[], deps: PlanToolDeps, created: Record<string, CreatedItem> = {}, rounds?: Map<string, { count: number; rounds: number }>): Promise<string[]> {
   const problems: string[] = []
+  const advisory: string[] = []
   for (const it of items) {
     if (created[it.key]) continue
     const found = itemProblems(it, items)
@@ -397,8 +473,19 @@ async function checkPlan(items: PlanItem[], deps: PlanToolDeps, created: Record<
       if (err) found.push(err)
     }
     for (const p of found.slice(0, 6)) problems.push(`${it.name} (${it.key}): ${p}`)
+    if (it.kind === 'workflow' && !found.length) {
+      for (const w of (await workflowItemProblems(it, items, deps, created)).slice(0, 12)) (w.startsWith(BLOCKING_PREFIX) ? problems : advisory).push(`${it.name} (${it.key}): ${w}`)
+    }
   }
-  if (problems.length) throw new Error(`Check the plan before showing it to the person — fix these and call again with the whole plan:\n- ${problems.slice(0, 20).join('\n- ')}`)
+  // Non-blocking workflow warnings: back to the model while the count keeps falling, then on the card.
+  const key = items.map((i) => i.key).join(',')
+  const last = rounds?.get(key)
+  const again = advisory.length > 0 && (!last || (advisory.length < last.count && last.rounds < PLAN_CHECK_ROUNDS))
+  if (problems.length || again) {
+    rounds?.set(key, { count: advisory.length, rounds: (last?.rounds ?? 0) + 1 })
+    throw new Error(`Check the plan before showing it to the person — fix these and call again with the whole plan${problems.length ? '' : ' (if a warning is intended, call again unchanged)'}:\n- ${[...problems, ...advisory].slice(0, 24).join('\n- ')}`)
+  }
+  return advisory
 }
 
 async function planCard(items: PlanItem[], deps: PlanToolDeps, title: string, created: Record<string, CreatedItem> = {}, pkg: PackageOption | null = null) {
@@ -407,10 +494,12 @@ async function planCard(items: PlanItem[], deps: PlanToolDeps, title: string, cr
   const skipped = skippedItems(items, allowed)
   const todo = ordered.filter((i) => !skipped.has(i.key) && !created[i.key])
   if (!todo.length && !(pkg && Object.keys(created).length)) throw new Error(skipped.size ? `Nothing in this plan can be built with your permissions (${[...skipped.values()][0]})` : 'Everything in this plan is already built')
-  await checkPlan(items, deps, created)
+  const advisory = await checkPlan(items, deps, created, deps.rounds)
   const access = deps.packaging ?? NO_PACKAGING
-  const existing = pkg && access.manage ? await checkPackageOption(pkg, deps.call) : null
-  const packaging = pkg ? packagingCardParts(pkg, access, existing) : null
+  const target = pkg && access.manage ? await checkPackageOption(pkg, deps.call) : null
+  const adding = target?.mode === 'add' ? target.existing : null
+  const replacing = target?.mode === 'replace' ? target.existing : null
+  const packaging = pkg ? packagingCardParts(pkg, access, target) : null
   // Rows grouped by section; # is the build order.
   const position = new Map(ordered.map((it, i) => [it.key, i + 1]))
   const bySection = [...ordered].sort((a, b) => PLAN_SECTIONS.indexOf(SECTION[a.kind]) - PLAN_SECTIONS.indexOf(SECTION[b.kind]) || position.get(a.key)! - position.get(b.key)!)
@@ -418,7 +507,7 @@ async function planCard(items: PlanItem[], deps: PlanToolDeps, title: string, cr
     String(position.get(it.key)), SECTION[it.kind], it.role ? `${NOUN[it.kind]} · ${PLAN_ROLES[it.role]}` : NOUN[it.kind], it.name,
     created[it.key] ? '✓ already built' : skipped.has(it.key) ? `Skipped: ${skipped.get(it.key)}` : [it.summary, linksOf(it, items)].filter(Boolean).join(' · '),
   ])
-  if (pkg && access.manage) rows.push([String(ordered.length + 1), 'Package', 'Package', existing ? existing.name : pkg.name, existing ? `adds every item above (new version)` : `every item above · version ${pkg.version ?? '1.0.0'}${pkg.share ? ' · then share to the gallery' : ''}`])
+  if (pkg && access.manage) rows.push([String(ordered.length + 1), 'Package', 'Package', adding ? adding.name : pkg.name, adding ? `adds every item above (new version)` : `every item above · version ${pkg.version ?? '1.0.0'}${replacing ? ` · replaces the old “${replacing.name}” package${target?.stale ? ' (its items were deleted)' : ''}` : ''}${pkg.share ? ' · then share to the gallery' : ''}`])
   const counts = PLAN_SECTIONS.map((s) => [s, bySection.filter((it) => SECTION[it.kind] === s && !skipped.has(it.key)).length] as const).filter(([, n]) => n > 0)
   return {
     title,
@@ -427,9 +516,10 @@ async function planCard(items: PlanItem[], deps: PlanToolDeps, title: string, cr
       'Workflows are saved as inactive drafts; forms, tables and rules as new items — nothing existing is changed',
       ...(packaging?.lines ?? []),
     ],
-    warnings: [...[...skipped.entries()].map(([k, why]) => `“${items.find((i) => i.key === k)?.name}” is skipped: ${why}`), ...(packaging?.warnings ?? [])],
+    warnings: [...[...skipped.entries()].map(([k, why]) => `“${items.find((i) => i.key === k)?.name}” is skipped: ${why}`), ...(packaging?.warnings ?? []), ...advisory.slice(0, 8)],
     preview: { columns: ['#', 'Section', 'Kind', 'Name', 'Details'], rows, total: rows.length, caption: 'Build plan' },
-    confirm_label: todo.length === 1 && !pkg ? 'Build it' : 'Build all',
+    ...(packaging?.danger ? { danger: true } : {}),
+    confirm_label: packaging?.danger ? 'Build all and replace package' : todo.length === 1 && !pkg ? 'Build it' : 'Build all',
   }
 }
 
@@ -455,6 +545,7 @@ const PACKAGE_SCHEMA = {
     description: { type: 'string' },
     version: { type: 'string', description: 'Default 1.0.0' },
     add_to: { type: 'string', description: 'An existing package id: add the new items to it instead ("Add to package <name>")' },
+    replace: { type: 'string', description: 'An existing package id: delete that authored package and make this one in its place ("Replace package <name>" — only when the person chose it)' },
     share: { type: 'boolean', description: 'They also chose to share it to the gallery (you call package_share_to_gallery afterwards; they confirm the listing)' },
   },
 }
@@ -480,18 +571,14 @@ async function execute(items: PlanItem[], created: Record<string, CreatedItem>, 
     const unresolved = [...planRefs(args)]
     let payload: any
     if (unresolved.length) payload = { error: `refers to items that were not created: ${unresolved.join(', ')}` }
-    else {
-      if (it.kind === 'workflow') {
-        const draft = draftFromArgs(args)
-        if (draft) for (const w of workflowWarnings(draft)) warnings.push(`${it.name}: ${w}`)
-      }
-      payload = await deps.call(tool, args)
-    }
+    else payload = await deps.call(tool, args)
     const obj = payload?.form ?? payload?.workflow ?? payload?.table ?? payload?.decision_table ?? payload?.report ?? payload
     const newId = obj?.id ?? payload?.id ?? null
     if (payload?.error || !newId) {
       env.emit({ type: 'tool_end', id, name: tool, ok: false, label })
+      const partial = await reportOf(Object.values(done).filter((c) => !created[c.key]), items, deps, env, 'Built so far')
       return {
+        ...partial,
         status: 'failed',
         failed: { key: it.key, name: it.name, error: payload?.error ?? 'The create tool returned no id' },
         created: Object.values(done),
@@ -502,6 +589,14 @@ async function execute(items: PlanItem[], created: Record<string, CreatedItem>, 
     }
     const item: CreatedItem = { key: it.key, kind: it.kind, id: String(newId), name: String(obj?.name ?? it.name), href: HREF[it.kind](String(newId)) }
     done[it.key] = item
+    // The form service's button check: rules it added, and buttons that still do nothing (resolve before finishing).
+    for (const w of Array.isArray(payload?.auto_wired) ? payload.auto_wired : []) warnings.push(`${it.name}: ${w}`)
+    for (const issue of Array.isArray(payload?.issues) ? payload.issues : []) warnings.push(`${it.name}: ISSUE — ${issue}`)
+    // The service's integrity warnings for what was saved (real ids, real forms): kept, not thrown away.
+    for (const w of Array.isArray(payload?.warnings) ? payload.warnings : []) {
+      if (w && typeof w === 'object' && w.severity === 'info') continue
+      warnings.push(`${it.name}: ${typeof w === 'string' ? w : `${w.severity === 'error' ? 'ISSUE — ' : ''}${formatIntegrityWarning({ ...w, severity: undefined })}`}`)
+    }
     env.emit({ type: 'tool_end', id, name: tool, ok: true, label })
     env.emit({ type: 'changed', kind: it.kind, id: item.id, title: item.name, href: item.href, action: 'created' })
   }
@@ -509,20 +604,37 @@ async function execute(items: PlanItem[], created: Record<string, CreatedItem>, 
   let packaging: (PackagingResult & { note: string }) | null = null
   if (pkg) {
     const access = deps.packaging ?? NO_PACKAGING
-    const r = await packageItems(all.map((c) => ({ kind: c.kind, id: c.id, name: c.name })), pkg, { call: deps.call, access, env })
+    // The card's package check again (a stale package of that name is replaced; a live clash fails packaging only).
+    const resolved = access.manage ? await resolvedOption(pkg, deps.call) : { option: pkg }
+    const r: PackagingResult = 'error' in resolved ? { status: 'failed', error: resolved.error } : await packageItems(all.map((c) => ({ kind: c.kind, id: c.id, name: c.name })), resolved.option, { call: deps.call, access, env })
     packaging = { ...r, note: packagingNote(r, access, pkg.share === true) }
   }
+  const reported = await reportOf(all.filter((c) => !created[c.key]), items, deps, env, 'Build report')
   return {
+    ...reported,
     status: 'completed',
     created: all,
     skipped: [...skipped.entries()].map(([key, why]) => ({ key, why })),
     warnings,
     ...(packaging ? { package: packaging } : {}),
-    note: `Summarise what was built with links, grouped by section, and list any warnings.${packaging ? ` Packaging: ${packaging.note}` : ''} Ask ONCE whether to open the workflow. Everything is a draft: the person reviews and publishes the workflow in the editor.`,
+    note: reported.report_text
+      ? `${warnings.some((w) => w.includes('ISSUE — ')) ? 'First fix every ISSUE in warnings, then r' : 'R'}elay report_text to the person as it is (What I built / What needs your attention / Not live yet) — do not write your own summary.${packaging ? ` Packaging: ${packaging.note}` : ''} Fix what needs attention when you can; offer the "Not live yet" steps (workflows_publish, forms_access_grant, agents_activate) only when the person wants it live.`
+      : `${warnings.some((w) => w.includes('ISSUE — ')) ? 'First fix every ISSUE in warnings (forms_update), then s' : 'S'}ummarise what was built with links, grouped by section, and list any warnings.${packaging ? ` Packaging: ${packaging.note}` : ''} Ask ONCE whether to open the workflow. Everything is a draft: the person reviews and publishes the workflow in the editor.`,
   }
 }
 
-export function buildPlanTools(deps: PlanToolDeps): AssistantToolDef[] {
+/** The build report of what this run created (read back and checked), emitted for the panel. */
+async function reportOf(createdNow: CreatedItem[], items: PlanItem[], deps: PlanToolDeps, env: ToolEnv, title: string): Promise<{ report?: BuildReport; report_text?: string }> {
+  if (!deps.report || !createdNow.length) return {}
+  const sent = Object.fromEntries(items.map((it) => [it.key, it.args]))
+  const report = await deps.report(createdNow, sent).catch(() => null)
+  if (!report) return {}
+  env.emit({ type: 'build_report', id: `${env.toolCallId}-report`, title, report })
+  return { report, report_text: renderBuildReport(report) }
+}
+
+export function buildPlanTools(input: PlanToolDeps): AssistantToolDef[] {
+  const deps: PlanToolDeps = { ...input, rounds: input.rounds ?? new Map() }
   const createdArg = (raw: unknown): Record<string, CreatedItem> => {
     const out: Record<string, CreatedItem> = {}
     for (const c of Array.isArray(raw) ? raw : []) if (c?.key && c?.id && (PLAN_KINDS as readonly string[]).includes(c.kind)) out[String(c.key)] = { key: String(c.key), kind: c.kind, id: String(c.id), name: String(c.name ?? ''), href: HREF[c.kind as PlanKind](String(c.id)) }

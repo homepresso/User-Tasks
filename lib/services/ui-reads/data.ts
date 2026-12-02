@@ -8,6 +8,7 @@ import { GROUPING_LIMITS, type GroupRowFilter } from '@/lib/grid/grouping'
 import { listRowChanges } from '../data-table-audit'
 import { cachedTableTotal, rememberTableTotal } from '../data-table-guard'
 import { keysetAll } from '@/lib/jobs/keyset-pages'
+import { canUseTable, requireUsableTable, tableOfRow, trimTables } from '../data-table-access'
 
 /** Rows read for one lookup column's options. */
 const LOOKUP_OPTION_SCAN = 20_000
@@ -90,7 +91,8 @@ export const reads = {
       const { data } = await (getDb(ctx) as any).from('custom_tables')
         .select('*, row_count:custom_table_rows(count), creator:users!custom_tables_created_by_fkey(id, display_name, email, avatar_url)')
         .order('updated_at', { ascending: false })
-      return (data ?? []) as any[]
+      // Security trimming: restricted tables outside the person's grants are not listed.
+      return trimTables(ctx, (data ?? []) as any[])
     },
   }),
 
@@ -102,6 +104,7 @@ export const reads = {
         .select(`*, retention_policy:retention_policies(${RETENTION_POLICY_COLUMNS}), creator:users!custom_tables_created_by_fkey(id, display_name, email, avatar_url)`)
         .eq('id', id)
         .maybeSingle()
+      if (data && !(await canUseTable(ctx, id))) return null
       return (data ?? null) as any
     },
   }),
@@ -115,6 +118,7 @@ export const reads = {
     args: z.object({ tableId: id }),
     perm: 'data.view',
     run: async (ctx, { tableId }) => {
+      if (!(await canUseTable(ctx, tableId))) return [] as any[]
       const db = getDb(ctx) as any
       const { data: rawRows, error: rowsError } = await db.from('custom_table_rows')
         .select('*')
@@ -180,6 +184,7 @@ export const reads = {
     }),
     perm: 'data.view',
     run: async (ctx, { tableId, limit, offset, search, sort, dir, filters }) => {
+      await requireUsableTable(ctx, tableId)
       const db = getDb(ctx) as any
       const direction = dir ?? 'desc'
       if (filters?.length) {
@@ -238,6 +243,7 @@ export const reads = {
     }),
     perm: 'data.view',
     run: async (ctx, { tableId, groupBy, search, sum, direction, filters }) => {
+      await requireUsableTable(ctx, tableId)
       // The grid knows its group_by: it is not echoed back.
       const { group_by: _groupBy, ...result } = await computeRowGroups(getDb(ctx) as any, tableId, { group_by: groupBy, search, sum, direction, filters: filters as GroupRowFilter[] | undefined, workspace: ctx.tenantId })
       return result
@@ -249,8 +255,11 @@ export const reads = {
     args: z.object({ tableId: id }),
     perm: 'data.view',
     run: async (ctx, { tableId }) => {
+      if (!(await canUseTable(ctx, tableId))) return { relations: [], available: true }
       const { relations, available } = await loadChildRelations(getDb(ctx) as any, tableId)
-      return { relations, available }
+      // Child tables the person can't use are not offered.
+      const ok = await Promise.all(relations.map((r) => canUseTable(ctx, r.table_id)))
+      return { relations: relations.filter((_, i) => ok[i]), available }
     },
   }),
 
@@ -261,8 +270,11 @@ export const reads = {
     run: async (ctx, { tableId, rowIds }) => {
       const db = getDb(ctx) as any
       if (!rowIds.length) return { relations: [], counts: {}, exact: true }
+      await requireUsableTable(ctx, tableId)
       const parents = check(await db.from('custom_table_rows').select('id, data').eq('table_id', tableId).in('id', rowIds)) as Array<{ id: string; data: any }> | null
-      return computeChildCounts(db, tableId, parents ?? [])
+      const result = await computeChildCounts(db, tableId, parents ?? [])
+      const ok = await Promise.all(result.relations.map((r) => canUseTable(ctx, r.table_id)))
+      return { ...result, relations: result.relations.filter((_, i) => ok[i]) }
     },
   }),
 
@@ -278,7 +290,9 @@ export const reads = {
     perm: 'data.view',
     run: async (ctx, { tableId, rowId, relationId, limit, offset }) => {
       const db = getDb(ctx) as any
+      await requireUsableTable(ctx, tableId)
       const result = await loadChildRows(db, tableId, rowId, relationId, { limit, offset })
+      await requireUsableTable(ctx, result.table?.id ?? result.relation?.table_id)
       return { ...result, rows: await hydrateRows(db, result.rows) }
     },
   }),
@@ -288,8 +302,8 @@ export const reads = {
     args: NO_ARGS,
     perm: 'data.view',
     run: async (ctx) => {
-      const { data } = await (getDb(ctx) as any).from('custom_tables').select('id, name, columns').order('name')
-      return (data ?? []) as { id: string; name: string; columns: { id: string; name: string; type: string }[] }[]
+      const { data } = await (getDb(ctx) as any).from('custom_tables').select('id, tenant_id, name, columns').order('name')
+      return (await trimTables(ctx, (data ?? []) as any[])).map(({ tenant_id: _t, ...t }: any) => t) as { id: string; name: string; columns: { id: string; name: string; type: string }[] }[]
     },
   }),
 
@@ -298,6 +312,7 @@ export const reads = {
     args: z.object({ id }),
     perm: 'data.view',
     run: async (ctx, { id }) => {
+      if (!(await canUseTable(ctx, await tableOfRow(ctx, id)))) return null
       const { data } = await (getDb(ctx) as any).from('custom_table_rows').select('data').eq('id', id).maybeSingle()
       return (data?.data ?? null) as Record<string, unknown> | null
     },
@@ -318,6 +333,7 @@ export const reads = {
     }),
     perm: 'data.view',
     run: async (ctx, lookup): Promise<LookupOption[]> => {
+      if (!(await canUseTable(ctx, lookup.sourceTableId))) return []
       // Every row of the source table, in keyset pages (one select stopped at
       // the data API's 1,000 rows: options past the cut were missing), up to
       // LOOKUP_OPTION_SCAN rows.
@@ -368,6 +384,7 @@ export const reads = {
     args: z.object({ tableId: id }),
     perm: 'data.view',
     run: async (ctx, { tableId }) => {
+      if (!(await canUseTable(ctx, tableId))) return { available: false, audited: false }
       const { data } = await (getDb(ctx) as any).from('custom_tables').select('*').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
       return { available: !!data && 'audit_changes' in data, audited: !!data?.audit_changes }
     },

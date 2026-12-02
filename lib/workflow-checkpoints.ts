@@ -30,6 +30,18 @@
  *
  * WORKFLOW_CHECKPOINTS: `side_effects` (default: record side-effecting steps
  * only; pure ones are recomputed on replay), `all`, or `off`.
+ *
+ * Batching (WORKFLOW_CHECKPOINT_FLUSH_MS, default 0 = one write per step,
+ * as before; e.g. 200 batches — off until the owner approves it): completed-step records are collected for up to that long
+ * and written together — and always together with, and before, the next
+ * "started" mark, which stays awaited before its step runs. Each write
+ * rewrites the run row's checkpoint, so a run of many quick side-effecting
+ * steps wrote it once per step (the kitchen sink: ~80 rewrites per run, half
+ * of its database round trips and ~60 % of its WAL). What a lost worker can
+ * miss is only the last window's completions: those steps run again on
+ * replay when idempotent, and a non-idempotent one — always marked started
+ * before it ran — fails as "outcome unknown"; nothing is repeated that was
+ * not repeatable before. Records are snapshots taken when the step ends.
  */
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { truncateForStorage } from "@/lib/truncate"
@@ -94,7 +106,7 @@ export type CheckpointBase =
       test: boolean
       test_form_drafts?: boolean
       variables: Record<string, unknown>
-      initiator?: { userId: string | null; via: string } | null
+      initiator?: { userId: string | null; via: string; rootVia?: string } | null
     }
   | {
       kind: "resume"
@@ -141,6 +153,14 @@ const MAX_BASE_BYTES = 1024 * 1024
  * reports outcome unknown, exactly as for a single oversized step.
  */
 export const MAX_COMPLETED_BYTES = 2 * 1024 * 1024
+
+/** How long completed-step records may wait to be written together (ms; 0, the default, = every step at once). */
+export function checkpointFlushMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.WORKFLOW_CHECKPOINT_FLUSH_MS
+  if (raw === undefined || raw.trim() === "") return 0
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.min(5_000, Math.floor(n)) : 0
+}
 
 export function newCheckpoint(base: CheckpointBase): RunCheckpoint {
   const segment = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -202,6 +222,10 @@ export type StepReplay =
 export class CheckpointRuntime {
   private readonly visits = new Map<string, number>()
   private writes: Promise<unknown> = Promise.resolve()
+  /** Completed records waiting for the next write (batching), and its timer. */
+  private pending: Record<string, CompletedStep> | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly flushMs = checkpointFlushMs()
 
   constructor(
     private readonly supabase: SupabaseClient,
@@ -274,7 +298,46 @@ export class CheckpointRuntime {
     const key = this.key(node.id, visit)
     const at = new Date().toISOString()
     this.checkpoint.started[key] = at
-    await this.write({ p_started: { [key]: at } })
+    // Completions collected so far go first, in the same write.
+    await this.write({ p_completed: this.takePending() ?? undefined, p_started: { [key]: at } })
+  }
+
+  /** Write the completed records still waiting (batching). */
+  async flush(): Promise<void> {
+    const pending = this.takePending()
+    if (pending) await this.write({ p_completed: pending })
+  }
+
+  private takePending(): Record<string, CompletedStep> | null {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    const pending = this.pending
+    this.pending = null
+    return pending
+  }
+
+  /** Record a completed / failed step: written now, or batched (a snapshot: later changes to its values don't leak in). */
+  private async complete(key: string, step: CompletedStep): Promise<void> {
+    if (this.flushMs <= 0) {
+      await this.write({ p_completed: { [key]: step } })
+      return
+    }
+    let snapshot: CompletedStep
+    try {
+      snapshot = JSON.parse(JSON.stringify(step)) as CompletedStep
+    } catch {
+      snapshot = { o: null, d: {}, t: true, ...(step.e ? { e: step.e } : {}), at: step.at }
+    }
+    ;(this.pending ??= {})[key] = snapshot
+    if (!this.timer) {
+      this.timer = setTimeout(() => {
+        this.timer = null
+        void this.flush().catch(() => undefined)
+      }, this.flushMs)
+      ;(this.timer as { unref?: () => void }).unref?.()
+    }
   }
 
   /** After a step failed: record the error, so a replay fails it the same way instead of guessing. */
@@ -285,7 +348,7 @@ export class CheckpointRuntime {
     if (safeSize(step) > MAX_STEP_BYTES) step = { o: null, d: {}, t: true, e: step.e, at: step.at }
     step = this.withinBudget(step)
     this.checkpoint.completed[key] = step
-    await this.write({ p_completed: { [key]: step } })
+    await this.complete(key, step)
   }
 
   /** After a step completed: record its output and variable changes. */
@@ -298,7 +361,7 @@ export class CheckpointRuntime {
     }
     step = this.withinBudget(step)
     this.checkpoint.completed[key] = step
-    await this.write({ p_completed: { [key]: step } })
+    await this.complete(key, step)
   }
 
   private async write(patch: { p_completed?: Record<string, unknown>; p_started?: Record<string, unknown> }): Promise<void> {

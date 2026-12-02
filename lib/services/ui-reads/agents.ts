@@ -6,11 +6,19 @@ import { discoverModels } from '@/lib/agents/model-discovery'
 import { agentProviderKind } from '@/lib/agents/provider'
 import { decryptSensitiveFields } from '@/lib/secret-fields'
 import { agentTrialView } from '../agent-trial'
+import { canAccessObject, deniedObjectIds, filterAccessibleObjects } from '../object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
 
-/** AI agents: list, designer (agent + its pickers), runs list/stats/detail. */
+/**
+ * AI agents: list, designer (agent + its pickers), runs list/stats/detail.
+ * Object grants on agents (lib/services/object-access) trim the list, and an
+ * agent the reader has no grant on reads as missing (no runs, versions, tests
+ * or usage either).
+ */
+
+const canSee = (ctx: Parameters<typeof canAccessObject>[0], agentId: string) => canAccessObject(ctx, 'agent', agentId, 'view')
 
 const RUNS_PAGE_SIZE = 25
 
@@ -18,15 +26,16 @@ export const reads = {
   'agents.list': defineRead({
     args: NO_ARGS,
     perm: 'agents.view',
-    run: async (ctx) => check(await (getDb(ctx) as any).from('agents')
+    run: async (ctx) => filterAccessibleObjects(ctx, 'agent', (check(await (getDb(ctx) as any).from('agents')
       .select('*, integration:integrations(id, name, type)')
-      .order('updated_at', { ascending: false })) ?? [],
+      .order('updated_at', { ascending: false })) ?? []) as any[]),
   }),
 
   'agents.get': defineRead({
     args: z.object({ id }),
     perm: 'agents.view',
     run: async (ctx, { id }) => {
+      if (!(await canSee(ctx, id))) return null
       const { data } = await (getDb(ctx) as any).from('agents').select('*').eq('id', id).maybeSingle()
       return data
     },
@@ -36,6 +45,7 @@ export const reads = {
     args: z.object({ id }),
     perm: 'agents.view',
     run: async (ctx, { id }) => {
+      if (!(await canSee(ctx, id))) return null
       const { data } = await (getDb(ctx) as any).from('agents').select('id, name, model').eq('id', id).maybeSingle()
       return data as { id: string; name: string; model: string | null } | null
     },
@@ -57,11 +67,18 @@ export const reads = {
         db.from('mcp_servers').select('id, name, url, is_active, tools_cache').order('name'),
         db.from('user_memberships').select('user_id, user:users!user_memberships_user_id_fkey(id, display_name, email)').eq('tenant_id', ctx.tenantId).eq('is_active', true).limit(500),
       ])
+      // Security trimming: restricted integrations (and their references) and tables the reader has no grant on.
+      const [deniedIntegrations, visibleTables] = await Promise.all([
+        deniedObjectIds(ctx, 'integration', 'view'),
+        filterAccessibleObjects(ctx, 'data_table', (dataTables.data ?? []) as any[]),
+      ])
+      const integrationRows = ((integrations.data ?? []) as any[]).filter((i) => !deniedIntegrations.has(String(i.id)))
+      const referenceRows = ((references.data ?? []) as any[]).filter((r) => !deniedIntegrations.has(String(r.integration?.id ?? '')))
       const { isAiProviderIntegration, agentProviderKind } = await import('@/lib/agents/provider')
       const { getConnectorDefinition } = await import('@/lib/connectors/registry')
       return {
         // Only what the pickers need: never the (encrypted) credentials.
-        integrations: ((integrations.data ?? []) as any[]).map((i) => {
+        integrations: integrationRows.map((i) => {
           const def = getConnectorDefinition(String(i.type ?? ''))
           const modelField = def?.fields?.find((f: any) => f.key === 'default_model') as any
           return {
@@ -79,9 +96,9 @@ export const reads = {
         }),
         mcpServers: (mcpServers.data ?? []) as any[],
         members: ((members.data ?? []) as any[]).map((m) => ({ id: m.user_id, name: m.user?.display_name || m.user?.email || m.user_id })),
-        references: ((references.data ?? []) as Array<{ request_config?: { method?: string } | null }>)
+        references: (referenceRows as Array<{ request_config?: { method?: string } | null }>)
           .map((r) => ({ ...r, method: r.request_config?.method ?? 'GET' })) as any[],
-        dataTables: (dataTables.data ?? []) as any[],
+        dataTables: visibleTables,
         workflows: (workflows.data ?? []) as any[],
         teams: (teams.data ?? []) as any[],
       }
@@ -101,6 +118,7 @@ export const reads = {
       let query = (getDb(ctx) as any).from('integrations').select('id, type, config, is_active').eq('id', integrationId)
       if (ctx.tenantId) query = query.eq('tenant_id', ctx.tenantId)
       const { data } = await query.maybeSingle()
+      if (data && !(await canAccessObject(ctx, 'integration', String(data.id), 'view'))) return { ok: false, models: [] as string[], message: 'Connection not found' }
       if (!data?.config || data.is_active === false) return { ok: false, models: [] as string[], message: 'Connection not found' }
       const kind = agentProviderKind(data.type, data.config?.base_url)
       if (kind !== 'ollama' && kind !== 'other') return { ok: true, models: [] as string[], message: '' }
@@ -113,6 +131,7 @@ export const reads = {
     args: z.object({ agentId: id, status: z.string().max(50).optional(), page: z.number().int().min(0).max(10_000) }),
     perm: 'agents.view',
     run: async (ctx, { agentId, status, page }) => {
+      if (!(await canSee(ctx, agentId))) return { rows: [] as any[], total: 0 }
       let query = (getDb(ctx) as any).from('agent_runs')
         .select('id, status, model, input_message, iterations, total_tokens, cost_amount, cost_currency, cost_status, duration_ms, caller_type, started_at, created_at, error', { count: 'exact' })
         .eq('agent_id', agentId)
@@ -129,6 +148,7 @@ export const reads = {
     args: z.object({ agentId: id }),
     perm: 'agents.view',
     run: async (ctx, { agentId }) => {
+      if (!(await canSee(ctx, agentId))) return { total: 0, completed: 0, failed: 0, awaitingApproval: 0, totalTokens: 0, avgDuration: 0 }
       const { data } = await (getDb(ctx) as any).from('agent_runs')
         .select('status, total_tokens, duration_ms')
         .eq('agent_id', agentId)
@@ -153,6 +173,7 @@ export const reads = {
   'agents.run': defineRead({
     args: z.object({ agentId: id, runId: id }),
     run: async (ctx, { agentId, runId }) => {
+      if (!(await canSee(ctx, agentId))) return { run: null as any, agent: null as any }
       const db = getDb(ctx) as any
       const [{ data: run }, { data: agent }] = await Promise.all([
         db.from('agent_runs').select('*').eq('id', runId).eq('agent_id', agentId).maybeSingle(),
@@ -170,6 +191,7 @@ export const reads = {
     args: z.object({ agentId: id }),
     perm: 'agents.view',
     run: async (ctx, { agentId }) => {
+      if (!(await canSee(ctx, agentId))) return [] as any[]
       const { data } = await (getDb(ctx) as any).from('agent_versions')
         .select('id, version, note, created_by, created_at, snapshot')
         .eq('agent_id', agentId)
@@ -184,6 +206,7 @@ export const reads = {
     args: z.object({ agentId: id }),
     perm: 'agents.view',
     run: async (ctx, { agentId }) => {
+      if (!(await canSee(ctx, agentId))) return { cases: [] as any[], runs: [] as any[] }
       const db = getDb(ctx) as any
       const [cases, runs] = await Promise.all([
         db.from('agent_eval_cases').select('*').eq('agent_id', agentId).order('created_at'),
@@ -200,7 +223,7 @@ export const reads = {
     run: async (ctx, { agentId }) => {
       const { summarizeUsage } = await import('@/lib/agents/pricing')
       const { usageWindowStart } = await import('@/lib/agents/usage')
-      const { data } = await (getDb(ctx) as any).from('agent_runs')
+      const { data } = !(await canSee(ctx, agentId)) ? { data: [] } : await (getDb(ctx) as any).from('agent_runs')
         .select('started_at, total_tokens, status, cost_amount, cost_currency, cost_status')
         .eq('agent_id', agentId)
         .gte('started_at', usageWindowStart(30))

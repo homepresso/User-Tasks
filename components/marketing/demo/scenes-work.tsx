@@ -16,7 +16,7 @@ export function InboxScene({ onAct }: SceneProps) {
   const rows = [
     { task: "Review contract: Harbour Freight renewal", process: "Contract review", due: "Tomorrow", priority: "High", status: <span className="ut-chip ut-chip-blue">In progress</span> },
     { task: "Onboard: Priya Shah — laptop and access", process: "Employee onboarding", due: "Fri 14 Nov", priority: "Medium", status: <span className="ut-chip ut-chip-amber">Queued</span> },
-    { task: "Expense claim: Wellington offsite", process: "Expense claims", due: "Mon 17 Nov", priority: "Low", status: <span className="ut-chip ut-chip-grey">Todo</span> },
+    { task: "Expense claim: Denver offsite", process: "Expense claims", due: "Mon 17 Nov", priority: "Low", status: <span className="ut-chip ut-chip-grey">Todo</span> },
     { task: "Access request: Finance shared drive", process: "Access requests", due: "Tue 18 Nov", priority: "Medium", status: <span className="ut-chip ut-chip-grey">Todo</span> },
     { task: "Timesheet: week 46, Mere Tane", process: "Timesheet approval", due: "Fri 21 Nov", priority: "Low", status: <span className="ut-chip ut-chip-grey">Todo</span> },
   ]

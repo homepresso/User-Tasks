@@ -306,8 +306,9 @@ describe('initiator helpers', () => {
 
   it('strips and builds the engine-owned variables', () => {
     expect(stripInitiatorVariables({ a: 1, workflow_started_by: 'x', workflow_started_via: 'y', workflow_owner_id: 'z' })).toEqual({ a: 1 })
-    expect(initiatorVariables({ userId: null, via: 'schedule' }, OWNER)).toEqual({ workflow_started_by: OWNER, workflow_started_via: 'schedule', workflow_owner_id: OWNER, workflow_initiator_user_id: '' })
-    expect(initiatorVariables({ userId: ALICE, via: 'bogus' as any }, null)).toEqual({ workflow_started_by: ALICE, workflow_started_via: 'system', workflow_owner_id: '', workflow_initiator_user_id: ALICE })
+    // workflow_root_*: the chain's root channel, signed only once the run id is known (lib/workflow-initiator rootViaOfRun).
+    expect(initiatorVariables({ userId: null, via: 'schedule' }, OWNER)).toEqual({ workflow_started_by: OWNER, workflow_started_via: 'schedule', workflow_owner_id: OWNER, workflow_initiator_user_id: '', workflow_root_started_via: 'schedule', workflow_root_sig: '' })
+    expect(initiatorVariables({ userId: ALICE, via: 'bogus' as any }, null)).toEqual({ workflow_started_by: ALICE, workflow_started_via: 'system', workflow_owner_id: '', workflow_initiator_user_id: ALICE, workflow_root_started_via: 'system', workflow_root_sig: '' })
   })
 
   it('signs over sorted JSON and expires after 7 days', () => {

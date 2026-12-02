@@ -87,6 +87,7 @@ export const servicenowConnector: ConnectorDefinition = {
     // ─── Generic Table API ───
     {
       key: 'query_table',
+      risk: 'read',
       name: 'Query Table',
       description: 'Query any ServiceNow table with filters, ordering, and pagination',
       method: 'GET',
@@ -104,6 +105,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'get_record',
+      risk: 'read',
       name: 'Get Record',
       description: 'Get a single record by sys_id from any table',
       method: 'GET',
@@ -118,6 +120,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'create_record',
+      risk: 'write',
       name: 'Create Record',
       description: 'Create a new record in any table',
       method: 'POST',
@@ -132,6 +135,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'update_record',
+      risk: 'write',
       name: 'Update Record',
       description: 'Update an existing record (PATCH — only specified fields)',
       method: 'PATCH',
@@ -147,6 +151,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'delete_record',
+      risk: 'destructive',
       name: 'Delete Record',
       description: 'Delete a record by sys_id',
       method: 'DELETE',
@@ -160,6 +165,7 @@ export const servicenowConnector: ConnectorDefinition = {
     // ─── Incident shortcuts ───
     {
       key: 'create_incident',
+      risk: 'write',
       name: 'Create Incident',
       description: 'Create a new incident',
       method: 'POST',
@@ -180,6 +186,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'resolve_incident',
+      risk: 'write',
       name: 'Resolve Incident',
       description: 'Resolve an incident with resolution notes',
       method: 'PATCH',
@@ -195,6 +202,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'add_work_note',
+      risk: 'write',
       name: 'Add Work Note',
       description: 'Add an internal work note to a record (use Add Comment for customer-visible comments)',
       method: 'PATCH',
@@ -210,6 +218,7 @@ export const servicenowConnector: ConnectorDefinition = {
     },
     {
       key: 'add_comment',
+      risk: 'write',
       name: 'Add Comment',
       description: 'Add a customer-visible comment (additional comments) to a record',
       method: 'PATCH',
@@ -226,6 +235,7 @@ export const servicenowConnector: ConnectorDefinition = {
     // ─── Attachment ───
     {
       key: 'upload_attachment',
+      risk: 'write',
       name: 'Upload Attachment',
       description: 'Attach a file to a record',
       method: 'POST',
@@ -244,6 +254,7 @@ export const servicenowConnector: ConnectorDefinition = {
     // ─── Aggregate ───
     {
       key: 'aggregate',
+      risk: 'read',
       name: 'Aggregate Query',
       description: 'Run aggregate queries (COUNT, SUM, AVG, MIN, MAX) on a table',
       method: 'GET',

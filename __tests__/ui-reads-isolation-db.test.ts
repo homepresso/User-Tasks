@@ -22,6 +22,8 @@ import type { z } from 'zod'
 import { createPgQuery } from '@user-tasks/pg-query'
 import { runUiRead, UI_READS } from '@/lib/services/ui-reads'
 import type { ServiceContext } from '@/lib/services/context'
+import { SYSTEM_ROLES } from '@/lib/tenant-provisioning'
+import { expandPermissions } from '@/lib/permissions'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- fixture rows and zod shapes */
 
@@ -42,6 +44,26 @@ const USER: Record<K, string> = { A: uid('user:a'), B: uid('user:b') }
 const TRACE: Record<K, string> = { A: uid('trace:A'), B: uid('trace:B') }
 const MARK: Record<K, string> = { A: 'ISO-MARK-A', B: 'ISO-MARK-B' }
 const id = (table: string, k: K) => uid(`${table}:${k}`)
+
+/**
+ * Object grants (lib/services/object-access.ts, 20270206120000): workspace A
+ * also holds RESTRICTED objects — granted to `a` only — and a second member
+ * `c` of A (Manager permissions, no team.change_roles) outside those grants.
+ */
+const USER_C = uid('user:c')
+const ROLE_C = uid('role:c')
+const MARK_R = 'ISO-RESTRICTED'
+const rid = (table: string) => uid(`restricted:${table}`)
+const RESTRICTED: Array<{ table: string; type?: string; make: () => Record<string, unknown> }> = [
+  { table: 'custom_tables', type: 'data_table', make: () => ({ tenant_id: TENANT.A, name: `${MARK_R} table`, slug: 'iso-restricted' }) },
+  { table: 'custom_table_rows', make: () => ({ tenant_id: TENANT.A, table_id: rid('custom_tables'), data: { note: MARK_R } }) },
+  { table: 'agents', type: 'agent', make: () => ({ tenant_id: TENANT.A, name: `${MARK_R} agent` }) },
+  { table: 'integrations', type: 'integration', make: () => ({ tenant_id: TENANT.A, name: `${MARK_R} int`, type: 'http', is_active: true }) },
+  { table: 'integration_references', make: () => ({ integration_id: rid('integrations'), tenant_id: TENANT.A, name: `${MARK_R} ref` }) },
+  { table: 'reports', type: 'report', make: () => ({ tenant_id: TENANT.A, name: `${MARK_R} report`, created_by: USER.A, is_shared: true }) },
+  { table: 'api_keys', type: 'api_key', make: () => ({ tenant_id: TENANT.A, name: `${MARK_R} key`, key_prefix: 'p', key_hash: 'iso-restricted' }) },
+]
+const GRANT_POLICIES = ['custom_tables', 'custom_table_rows', 'agents', 'integrations', 'integration_references', 'reports', 'api_keys']
 
 /** One row per tenant (uuid `id` added from the table name). */
 const SPECS: Array<{ table: string; make: (k: K) => Record<string, unknown>; noId?: boolean }> = [
@@ -124,6 +146,8 @@ function savepointPool(client: Client): Pool {
 describe.skipIf(!DB_URL)('dashboard reads: tenant isolation (local DB)', () => {
   const db = new Client({ connectionString: DB_URL })
   let ctx: ServiceContext
+  let ctxC: ServiceContext
+  const restrictedIds = new Set<string>()
   const bIds = new Set<string>()
   const aIds = new Set<string>()
 
@@ -166,9 +190,29 @@ describe.skipIf(!DB_URL)('dashboard reads: tenant isolation (local DB)', () => {
     bIds.add(TENANT.B).add(USER.B).add(TRACE.B)
     aIds.add(TENANT.A).add(TRACE.A)
 
+    // Restricted objects in A (granted to `a` only) and `c`, a Manager of A outside the grants.
+    const managerPerms = SYSTEM_ROLES.find((r) => r.slug === 'manager')!.permissions as string[]
+    await db.query(`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES ($1, 'iso-c@iso.test', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`, [USER_C])
+    await db.query('DELETE FROM public.user_memberships WHERE user_id = $1', [USER_C])
+    await db.query('UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1', [USER_C, TENANT.A])
+    await db.query(`INSERT INTO public.user_memberships (user_id, tenant_id, role, is_home) VALUES ($1, $2, 'member', true)`, [USER_C, TENANT.A])
+    await db.query(`INSERT INTO public.roles (id, tenant_id, name, slug, permissions) VALUES ($1, $2, 'iso manager', 'iso-manager', $3)`, [ROLE_C, TENANT.A, managerPerms])
+    await db.query('INSERT INTO public.user_roles (tenant_id, user_id, role_id) VALUES ($1, $2, $3)', [TENANT.A, USER_C, ROLE_C])
+    for (const spec of RESTRICTED) {
+      const values: Record<string, unknown> = { id: rid(spec.table), ...spec.make() }
+      const cols = Object.keys(values)
+      await db.query(`INSERT INTO public.${spec.table} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(values))
+      restrictedIds.add(rid(spec.table))
+      if (spec.type) {
+        await db.query(`INSERT INTO public.object_permissions (tenant_id, object_type, object_id, user_id, can_view, can_edit, can_delete, can_execute) VALUES ($1, $2, $3, $4, true, true, true, true)`, [TENANT.A, spec.type, rid(spec.table), USER.A])
+      }
+    }
+
     const pgq = createPgQuery({ pool: savepointPool(db), maxRows: 1000 })
     const client = pgq.client({ role: 'authenticated', claims: { sub: USER.A, role: 'authenticated', aud: 'authenticated' } })
     ctx = { db: client as any, supabase: client as any, tenantId: TENANT.A, actorId: USER.A, permissions: null, authKind: 'session', source: 'ui' }
+    const clientC = pgq.client({ role: 'authenticated', claims: { sub: USER_C, role: 'authenticated', aud: 'authenticated' } })
+    ctxC = { db: clientC as any, supabase: clientC as any, tenantId: TENANT.A, actorId: USER_C, permissions: new Set(expandPermissions(managerPerms)), authKind: 'session', source: 'ui' }
   }, 60_000)
 
   afterAll(async () => {
@@ -198,11 +242,11 @@ describe.skipIf(!DB_URL)('dashboard reads: tenant isolation (local DB)', () => {
     return out
   }
 
-  async function runAll(ids: Set<string>) {
+  async function runAll(ids: Set<string>, as: ServiceContext = ctx) {
     const results: Array<{ name: string; args: unknown; json: string }> = []
     for (const [name, def] of Object.entries(UI_READS)) {
       for (const args of argSets((def as any).args, [...ids])) {
-        const result = await runUiRead(ctx, { name, args })
+        const result = await runUiRead(as, { name, args })
         results.push({ name, args, json: JSON.stringify(result.ok ? result.data : null) ?? 'null' })
       }
     }
@@ -228,4 +272,35 @@ describe.skipIf(!DB_URL)('dashboard reads: tenant isolation (local DB)', () => {
     // Task tracker → Following: the caller's followed task through RLS.
     expect(found, 'tasks.following').toContain('tasks.following')
   }, 300_000)
+
+  it('restricted objects are trimmed from every read for a member outside their grants: by the app layer alone, and with RLS', async () => {
+    // Grants are read through the service client when one is configured; here
+    // that would be another connection that can't see this transaction's
+    // fixture, so the grants are read through the caller's own client (RLS: this workspace).
+    vi.stubEnv('DATABASE_URL', '')
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '')
+    try {
+      for (const withRls of [false, true]) {
+        await db.query('SAVEPOINT grants_rls')
+        try {
+          // App layer alone: the database policies of 20270206120000 are removed (rolled back below).
+          if (!withRls) for (const t of GRANT_POLICIES) await db.query(`DROP POLICY IF EXISTS ${t}_object_grants ON public.${t}`)
+          const leaks = (await runAll(new Set([...restrictedIds, ...aIds]), ctxC))
+            .filter(({ name, json }) => json.includes(MARK_R) || (!ECHO_READS.has(name) && [...restrictedIds].some((r) => json.includes(r))))
+            .map(({ name, args }) => `${name} ${JSON.stringify(args)}`)
+          expect(leaks, withRls ? 'with RLS' : 'app layer alone').toEqual([])
+          // Not vacuous: the same member still sees A's unrestricted objects.
+          const found = new Set((await runAll(aIds, ctxC)).filter(({ json }) => json.includes(MARK.A)).map(({ name }) => name))
+          for (const name of ['data.tables', 'agents.list', 'integrations.list', 'reports.list']) expect(found, `${name} (${withRls ? 'RLS' : 'app'})`).toContain(name)
+        } finally {
+          await db.query('ROLLBACK TO SAVEPOINT grants_rls')
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', API_URL)
+      vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', SERVICE_KEY)
+    }
+  }, 600_000)
 })

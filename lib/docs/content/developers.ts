@@ -168,14 +168,14 @@ usertasks --version
 ## Log in
 
 \`\`\`bash
+usertasks login --url https://yourtenant.usertasks.com
+usertasks login --url https://yourtenant.usertasks.com --api-key -  < key.txt
 usertasks login
-usertasks login --url https://tasks.example.com
-usertasks login --url https://tasks.example.com --api-key -  < key.txt
 usertasks whoami
 \`\`\`
 
-- \`usertasks login\` logs in to a local install at \`http://localhost:3000\`. It opens your browser (OAuth + PKCE, loopback redirect).
-- \`--url\` logs in to any other server.
+- \`usertasks login --url https://yourtenant.usertasks.com\` logs in to your workspace (replace \`yourtenant\` with yours, or use your own server's address). It opens your browser (OAuth + PKCE, loopback redirect).
+- \`usertasks login\` with no \`--url\` logs in to a local install at \`http://localhost:3000\`.
 - \`--api-key -\` stores an API key read from stdin instead.
 
 Without \`--url\` (or \`USERTASKS_URL\`, or a saved profile) the CLI uses \`http://localhost:3000\`, a local install.
@@ -184,15 +184,15 @@ Without \`--url\` (or \`USERTASKS_URL\`, or a saved profile) the CLI uses \`http
 
 Browser logins refresh automatically and request every scope except \`keys:write\`; add it with \`--scopes …,keys:write\` if the CLI must create API keys (those keys must expire within 90 days). \`usertasks logout\` revokes the tokens.
 
-**CI:** set \`USERTASKS_URL\` and \`USERTASKS_API_KEY\` — no login or profile needed. \`USERTASKS_API_KEY\` always overrides a stored credential.
+**CI:** set \`USERTASKS_URL\` (for example \`USERTASKS_URL=https://yourtenant.usertasks.com\`) and \`USERTASKS_API_KEY\` — no login or profile needed. \`USERTASKS_API_KEY\` always overrides a stored credential.
 
 ## Profiles
 
 Each login is saved as a profile (server URL and credential). Profiles live in \`$XDG_CONFIG_HOME/usertasks/config.json\` (\`~/.config/usertasks\`, or \`%APPDATA%\\usertasks\` on Windows); the folder is created with mode 0700 and the file 0600.
 
 \`\`\`bash
-usertasks login --url https://dev.example.com --profile dev
-usertasks login --url https://tasks.example.com --profile prod
+usertasks login --url https://yourtenant-dev.usertasks.com --profile dev
+usertasks login --url https://yourtenant.usertasks.com --profile prod
 usertasks --profile dev workflows list
 usertasks profiles use prod
 usertasks profiles list

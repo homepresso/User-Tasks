@@ -178,6 +178,59 @@ their first request is slower.
   which never preloads (`next-server.js` skips it when `minimalMode` is
   set), so cold starts are unchanged whatever the setting.
 
+#### Running memory (sizing)
+
+`docker-compose.yml` caps each container's memory (`mem_limit`) and each
+Node process's V8 heap (`NODE_OPTIONS=--max-old-space-size`, below the cap),
+and starts PostgreSQL with sized settings instead of the stock ones. Without
+caps, a heavy workflow (the kitchen sink self-test: 344 steps, documents,
+Excel, PDF, a QuickJS action) on an 8 GB Windows PC running Docker Desktop
+pushed the WSL 2 VM into swap and the whole machine stopped responding. With
+caps, a busy process slows down (garbage collection) or, at worst, its
+container restarts (`restart: unless-stopped`; an interrupted queued run
+continues from its checkpoint when its lease expires).
+
+| Variable (.env) | standard (default) | small host |
+|---|---|---|
+| `APP_HEAP_MB` / `APP_MEM_LIMIT` (web app: pages, API, runs workflows) | 768 / 1536m | 512 / 1024m |
+| `WORKER_HEAP_MB` / `WORKER_MEM_LIMIT` (scheduler worker) | 512 / 768m | 320 / 512m |
+| `POSTGRES_MEM_LIMIT` | 1g | 640m |
+| `POSTGRES_SHARED_BUFFERS` / `POSTGRES_EFFECTIVE_CACHE_SIZE` | 256MB / 768MB | 128MB / 384MB |
+| `POSTGRES_WORK_MEM` / `POSTGRES_MAINTENANCE_WORK_MEM` | 8MB / 64MB | 4MB / 32MB |
+| `POSTGRES_MAX_CONNECTIONS` | 60 | 40 |
+| `POSTGRES_MAX_WAL_SIZE` (`min_wal_size` 80MB, `checkpoint_timeout` 10min, `wal_compression=on`) | 1GB | 512MB |
+| `MINIO_MEM_LIMIT` / `VALKEY_MEM_LIMIT` / `MAILPIT_MEM_LIMIT` | 512m / 192m / 128m | 384m / 160m / 96m |
+| `WORKFLOW_CONCURRENCY` (workflow jobs at once) | 5 | 2 |
+| `DATABASE_POOL_MAX` (app's database connections) | 10 | 5 |
+| All containers at their caps | ~4.1 GB | ~2.8 GB |
+
+- **standard** suits Docker with 6 GB or more. **small** is for less: the
+  installers read `docker info --format '{{.MemTotal}}'` and, below 6 GB,
+  put `"sizing": { "host": "small" }` in the install profile
+  (`--set sizing.host=small`), which writes the small-host values into
+  `.env` (`lib/install/sizing.ts`). By hand: append
+  `deploy/compose/small-host.env` to `.env`.
+- Any value can be set in `.env` on its own; `*_MEM_LIMIT=0` removes that
+  cap. `NODE_EXTRA_OPTIONS` adds flags to both Node processes. Compose reads
+  these from the `.env` next to `docker-compose.yml` (or `--env-file`), not
+  from `USERTASKS_ENV_FILE`.
+- Settings → Infrastructure → Processing (and `GET /api/v1/admin/processing`)
+  shows the web process's memory, heap limit, container limit, event-loop
+  delay and the workflow jobs running in it, for instance admins.
+- **Windows (Docker Desktop on WSL 2):** the WSL 2 VM takes up to half the
+  PC's memory and gives it back slowly. On an 8 GB PC set
+  `%UserProfile%\.wslconfig` to
+
+  ```ini
+  [wsl2]
+  memory=5GB
+  swap=2GB
+  ```
+
+  then `wsl --shutdown` and start Docker Desktop again: Docker then has
+  ~4.8 GB (the small-host values) and Windows keeps 3 GB. With 16 GB or
+  more, `memory=8GB` and the standard values.
+
 Other `npm run stack` commands:
 
 | Command | What it does |

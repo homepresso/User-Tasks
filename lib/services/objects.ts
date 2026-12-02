@@ -23,6 +23,7 @@ import { runObject } from '@/lib/objects/run'
 import { loadObjectReferenceShape } from '@/lib/objects/shape'
 import { requireAny, requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, syncChange, type Page } from './_shared'
+import { bypassesGrants, deniedObjectIds } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- object/source rows are untyped tables */
 
@@ -78,6 +79,11 @@ async function assertSourcesOwned(ctx: ServiceContext, sources: ObjectSource[]) 
     const nested = referenceIds.map((id) => found.get(id)).find((row: any) => isObjectReference(row))
     if (nested) throw ServiceError.validation(`"${(nested as any).name}" belongs to an object: use its sources directly (objects cannot be nested)`)
   }
+  // Object grants: building or testing over a restricted table / integration needs a grant on it (as reading it would).
+  const rows = sources.map((src) => ({ source_type: src.sourceType, table_id: src.tableId ?? null, reference_id: src.referenceId ?? null }))
+  if (!(await trimObjectsBySourceGrants(ctx, [{ sources: rows }])).length) {
+    throw ServiceError.forbidden('Forbidden: a source of this object is restricted, and you don\'t have a grant to use it. Ask an owner or admin.')
+  }
 }
 
 /** Inputs / outputs / request_config of the object's own reference, for these sources. */
@@ -107,6 +113,13 @@ async function loadOwned(ctx: ServiceContext, objectId: string) {
     .select('*').eq('id', objectId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Object not found')
+  // Object grants: an object over a restricted source is not found for people outside its grants
+  // (as in lists) — get, update, delete, generate references and test all load it here.
+  if (!bypassesGrants(ctx)) {
+    const { data: sources, error: sourceError } = await ctx.supabase.from('integration_object_sources').select('source_type, table_id, reference_id').eq('object_id', objectId)
+    if (sourceError) throw dbError(sourceError)
+    if (!(await trimObjectsBySourceGrants(ctx, [{ sources: (sources ?? []) as any[] }])).length) throw ServiceError.notFound('Object not found')
+  }
   return data as any
 }
 
@@ -125,10 +138,32 @@ export async function listObjects(ctx: ServiceContext, page: Page) {
   const { data: sources, error: sourcesError } = await ctx.supabase.from('integration_object_sources')
     .select('*').in('object_id', objects.map((obj: any) => obj.id)).order('sort_order')
   if (sourcesError) throw dbError(sourcesError)
+  const listed = objects.map((obj: any) => ({ ...obj, sources: (sources ?? []).filter((source: any) => source.object_id === obj.id) }))
+  const visible = await trimObjectsBySourceGrants(ctx, listed)
   return {
-    objects: objects.map((obj: any) => ({ ...obj, sources: (sources ?? []).filter((source: any) => source.object_id === obj.id) })),
-    total: count ?? objects.length,
+    objects: visible,
+    total: Math.max(0, (count ?? objects.length) - (listed.length - visible.length)),
   }
+}
+
+/**
+ * Security trimming (object grants): an object built over a restricted table
+ * or a reference of a restricted integration the caller holds no View grant
+ * on is left out of lists (it would expose that source).
+ */
+async function trimObjectsBySourceGrants<T extends { sources: any[] }>(ctx: ServiceContext, objects: T[]): Promise<T[]> {
+  if (!objects.length || bypassesGrants(ctx)) return objects
+  const [hiddenTables, hiddenIntegrations] = await Promise.all([deniedObjectIds(ctx, 'data_table'), deniedObjectIds(ctx, 'integration')])
+  if (!hiddenTables.size && !hiddenIntegrations.size) return objects
+  const refIds = [...new Set(objects.flatMap((o) => o.sources.filter((s: any) => s.source_type === 'reference' && s.reference_id).map((s: any) => String(s.reference_id))))]
+  const integrationOf = new Map<string, string>()
+  if (refIds.length && hiddenIntegrations.size) {
+    const { data, error } = await ctx.supabase.from('integration_references').select('id, integration_id').eq('tenant_id', ctx.tenantId).in('id', refIds)
+    if (error) throw dbError(error)
+    for (const r of (data ?? []) as any[]) integrationOf.set(String(r.id), String(r.integration_id))
+  }
+  return objects.filter((o) => !o.sources.some((s: any) => (s.source_type === 'table' && hiddenTables.has(String(s.table_id)))
+    || (s.source_type === 'reference' && hiddenIntegrations.has(integrationOf.get(String(s.reference_id)) ?? ''))))
 }
 
 export async function getObject(ctx: ServiceContext, objectId: string) {

@@ -186,9 +186,21 @@ load_state() {
   APP_URL=$(env_get APP_URL "$ENV_FILE"); APP_URL=${APP_URL:-http://localhost:$PORT}
 }
 
+# The lock: a .lock folder with an owner file (pid=, started=). A command that was killed
+# (kill -9, power cut) leaves it behind: stale when its process is gone, or (no owner
+# file: an older wrapper's lock) when it is more than 2 hours old.
 lock() {
-  mkdir "$DIR/.lock" 2>/dev/null || die "another usertasks command is running (remove $DIR/.lock if not)"
-  trap 'rmdir "$DIR/.lock" 2>/dev/null || true' EXIT INT TERM
+  if ! mkdir "$DIR/.lock" 2>/dev/null; then
+    _lp=$(sed -n 's/^pid=//p' "$DIR/.lock/owner" 2>/dev/null || true); _stale=""
+    if [ -n "$_lp" ]; then ps -p "$_lp" >/dev/null 2>&1 || _stale="the command that took it (process $_lp) is no longer running"
+    elif [ -n "$(find "$DIR/.lock" -maxdepth 0 -mmin +120 2>/dev/null)" ]; then _stale="it is more than 2 hours old"; fi
+    [ -n "$_stale" ] || die "another usertasks command is running${_lp:+ (process $_lp)}. If none is (it was killed or the machine restarted), remove $DIR/.lock and run this again."
+    warn "removing a stale lock ($DIR/.lock): $_stale"
+    rm -rf "$DIR/.lock"
+    mkdir "$DIR/.lock" 2>/dev/null || die "another usertasks command is running (remove $DIR/.lock if not)"
+  fi
+  printf 'pid=%s\nstarted=%s\n' "$$" "$(now_stamp)" > "$DIR/.lock/owner"
+  trap 'rm -rf "$DIR/.lock" 2>/dev/null || true' EXIT INT TERM
 }
 
 # ── docker compose ──────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import { RETENTION_APPLIES_TO } from '@/lib/retention-policy-api'
 import { OBJECT_PERMISSION_META, type ObjectPermissionType } from '@/lib/object-permission-types'
 import { getFormGovernance, listFormGovernance } from '../form-governance'
 import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
+import { canAccessObject } from '../object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
@@ -147,6 +148,8 @@ export const reads = {
     run: async (ctx, { integrationId }) => {
       const db = getDb(ctx) as any
       const deps = emptyDeps()
+      // Restricted integrations the caller can't see: nothing (security trimming).
+      if (!(await canAccessObject(ctx, 'integration', integrationId))) return deps
       const { data: refs } = await db.from('integration_references').select('id, name').eq('integration_id', integrationId)
       deps.references = ((refs ?? []) as Dep[]).map(({ id, name }) => ({ id, name }))
       const refIds = deps.references.map((r) => r.id)
@@ -163,6 +166,8 @@ export const reads = {
     perm: 'integrations.view',
     run: async (ctx, { referenceId }) => {
       const deps = emptyDeps()
+      const { data: ref } = await (getDb(ctx) as any).from('integration_references').select('integration_id').eq('id', referenceId).maybeSingle()
+      if (!ref || !(await canAccessObject(ctx, 'integration', ref.integration_id))) return deps
       deps.workflows = await workflowsUsing(getDb(ctx), (c) => (c?.referenceId ?? c?.reference_id) === referenceId)
       return deps
     },
@@ -175,6 +180,7 @@ export const reads = {
     run: async (ctx, { tableId }) => {
       const db = getDb(ctx) as any
       const deps = emptyDeps()
+      if (!(await canAccessObject(ctx, 'data_table', tableId))) return deps
       const [{ count }, workflows] = await Promise.all([
         db.from('custom_table_rows').select('id', { count: 'exact', head: true }).eq('table_id', tableId),
         workflowsUsing(db, (c) => (c?.tableId ?? c?.table_id) === tableId),

@@ -32,8 +32,10 @@ const TYPE_OPTIONS: Array<{ value: DataColumn['type']; label: string }> = [
   { value: 'longtext', label: 'Long text' },
   { value: 'number', label: 'Number' },
   { value: 'date', label: 'Date' },
+  { value: 'datetime', label: 'Date & time' },
   { value: 'boolean', label: 'Boolean' },
   { value: 'select', label: 'Select' },
+  { value: 'multiselect', label: 'Multi-select' },
   { value: 'lookup', label: 'Lookup' },
   { value: 'file', label: 'File' },
 ]

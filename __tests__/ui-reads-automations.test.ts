@@ -167,6 +167,62 @@ describe('automations reads: queries', () => {
     expect(data.compareRun).toMatchObject({ id: 'r1' })
   })
 
+  it('process view: live polls get only what changed (definition once, run state on change, logs after the last, no comparison)', async () => {
+    const memory = db()
+    const r3 = memory.tables.workflow_runs.find((r: any) => r.id === 'r3')
+    Object.assign(r3, { workflow: { id: 'wf1', name: 'Onboard', updated_at: '2026-10-02' }, execution_trace: [{ node_id: 'a' }], node_results: { a: { status: 'success' } }, checkpoint: { big: 'x'.repeat(100) } })
+    memory.tables.workflow_logs.push({ id: 'l4', run_id: 'r3', created_at: '2026-10-03T00:00:01Z' })
+    const reads: Array<{ table: string; columns: string }> = []
+    const from = memory.from.bind(memory)
+    memory.from = (table: string) => {
+      const q: any = from(table)
+      const select = q.select.bind(q)
+      q.select = (columns?: string, options?: unknown) => { reads.push({ table, columns: String(columns ?? '*') }); return select(columns, options) }
+      return q
+    }
+    const read = async (args: unknown) => {
+      const r = await runUiRead(ctx(memory, [...VIEW, 'workflows.view_runs']), { name: 'automations.processView', args })
+      expect(r).toMatchObject({ ok: true })
+      return (r as any).data
+    }
+    const first = await read({ id: 'r3' })
+    expect(first.workflow.nodes).toEqual([{ id: 'new' }])
+    expect(first.run.execution_trace).toEqual([{ node_id: 'a' }])
+    expect(first.logs.map((l: any) => l.id)).toEqual(['l4'])
+    expect(first.definitionKey).toBe('version:v2')
+    expect(first.unchanged).toEqual([])
+    // Never the checkpoint, never a whole run row or the workflow draft.
+    for (const r of reads.filter((x) => x.table === 'workflow_runs')) expect(r.columns).not.toMatch(/checkpoint|^\*|workflows\(\*\)/)
+
+    reads.length = 0
+    memory.tables.workflow_logs.push({ id: 'l5', run_id: 'r3', created_at: '2026-10-03T00:00:02Z' })
+    const next = await read({ id: 'r3', known: { definitionKey: first.definitionKey, runKey: first.runKey, logsAfter: '2026-10-03T00:00:01Z' } })
+    expect(next.unchanged).toEqual(['run', 'definition', 'compare'])
+    expect(next.workflow.nodes).toBeUndefined()
+    expect(next.versionNumber).toBe(2)
+    expect(next.logsMode).toBe('after')
+    expect(next.logs.map((l: any) => l.id)).toEqual(['l5'])
+    expect(next.compareRun).toBeNull()
+    expect(reads.some((r) => r.table === 'workflow_versions' && /nodes/.test(r.columns))).toBe(false)
+    expect(reads.some((r) => r.table === 'workflow_runs' && /execution_trace/.test(r.columns))).toBe(false)
+
+    // The run paused: its state key changed — trace, results and all logs again.
+    Object.assign(r3, { status: 'waiting_for_event', paused_node_id: 'b', execution_trace: [{ node_id: 'a' }, { node_id: 'b' }] })
+    const paused = await read({ id: 'r3', known: { definitionKey: first.definitionKey, runKey: first.runKey, logsAfter: '2026-10-03T00:00:02Z' } })
+    expect(paused.unchanged).toEqual(['definition', 'compare'])
+    expect(paused.run.execution_trace).toHaveLength(2)
+    expect(paused.logsMode).toBe('all')
+    expect(paused.logs.map((l: any) => l.id)).toEqual(['l4', 'l5'])
+
+    // Still waiting: only pause_variables of the run are read again.
+    reads.length = 0
+    r3.pause_variables = { parallel: 1 }
+    const waiting = await read({ id: 'r3', known: { definitionKey: first.definitionKey, runKey: paused.runKey, logsAfter: '2026-10-03T00:00:02Z' } })
+    expect(waiting.unchanged).toEqual(['run', 'definition', 'compare'])
+    expect(waiting.run.pause_variables).toEqual({ parallel: 1 })
+    expect(reads.filter((r) => r.table === 'workflow_runs').map((r) => r.columns).filter((c) => /execution_trace|node_results/.test(c))).toEqual([])
+  })
+
   it('process view: sibling runs are read without their trace and results; only the chosen comparison run carries them', async () => {
     const memory = db()
     // Three more completed siblings with large results; s2's duration is closest to r2's.

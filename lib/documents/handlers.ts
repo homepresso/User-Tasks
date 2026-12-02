@@ -21,6 +21,7 @@ import { resolveFileInput, resolveFileInputs, fileInputValues, type ResolvedFile
 import { DOCUMENT_LIMITS, withTimeout } from './limits'
 import { MIME, outputFileName, storeDocumentFile, type DocumentFileObject } from './store'
 import type { ReadOptions } from './read'
+import { cellWarningsOutput, prepareNewRows } from '@/lib/data-table-new-rows'
 
 export interface DocumentNodeContext {
   type: string
@@ -431,7 +432,7 @@ async function pdfNode(ctx: DocumentNodeContext) {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
 
-async function writeRowsToTable(ctx: DocumentNodeContext, tableId: string, rows: Record<string, unknown>[], mapping: Array<{ column: string; field: string }>): Promise<{ inserted: number; columns: string[] }> {
+async function writeRowsToTable(ctx: DocumentNodeContext, tableId: string, rows: Record<string, unknown>[], mapping: Array<{ column: string; field: string }>): Promise<{ inserted: number; columns: string[]; cell_warnings?: Array<{ row?: number; column: string; message: string }> }> {
   const { data: table, error } = await (ctx.supabase as any).from('custom_tables').select('id, name, slug, columns').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error || !table) throw new Error('Data table not found')
   const { normalizeTableColumns } = await import('@/lib/data-table-columns')
@@ -451,7 +452,10 @@ async function writeRowsToTable(ctx: DocumentNodeContext, tableId: string, rows:
   if (unknown.length) throw new Error(`The data table has no column ${unknown.map((c) => `"${c}"`).join(', ')}`)
   const capped = rows.slice(0, DOCUMENT_LIMITS.maxTableRows)
   if (rows.length > capped.length) ctx.warn(`Only the first ${DOCUMENT_LIMITS.maxTableRows} rows were written to the data table`)
-  const payload = capped.map((r) => ({ table_id: tableId, tenant_id: ctx.tenantId, data: Object.fromEntries(map.map((m) => [m.column, r[m.field] ?? null])) }))
+  // Typed by column, ID and Date Created filled in — as the data table service and workflow steps write rows.
+  const prepared = await prepareNewRows(ctx.supabase, table, ctx.tenantId, capped.map((r) => Object.fromEntries(map.map((m) => [m.column, r[m.field] ?? null]))))
+  if (prepared.warnings.length) ctx.warn(`${prepared.warnings.length} cell(s) did not fit their column and were stored as given: ${prepared.warnings.slice(0, 3).map((w) => `row ${w.row + 1} "${w.column}": ${w.message}`).join('; ')}`)
+  const payload = prepared.rows.map((data) => ({ table_id: tableId, tenant_id: ctx.tenantId, data }))
   const events: Array<{ rowId: string; rowData: Record<string, unknown>; eventType: 'created' }> = []
   for (let k = 0; k < payload.length; k += 500) {
     const chunk = payload.slice(k, k + 500)
@@ -463,7 +467,7 @@ async function writeRowsToTable(ctx: DocumentNodeContext, tableId: string, rows:
     const { enqueueDataTableEvents } = await import('@/lib/data-table-workflow-triggers')
     await enqueueDataTableEvents({ supabase: ctx.supabase, tenantId: ctx.tenantId, tableId, events, table, initiator: ctx.initiator as never })
   }
-  return { inserted: events.length, columns: map.map((m) => m.column) }
+  return { inserted: events.length, columns: map.map((m) => m.column), ...(prepared.warnings.length ? { cell_warnings: cellWarningsOutput(prepared.warnings, true) } : {}) }
 }
 
 async function extractNode(ctx: DocumentNodeContext) {
@@ -492,7 +496,7 @@ async function extractNode(ctx: DocumentNodeContext) {
   const finders = listOf(ctx.config.finders).filter((f): f is import('./extract').FinderName => (ex.FINDERS as string[]).includes(f))
   if (finders.length) out.found = ex.runFinders(doc.text, finders, { dateOrder: opt(ctx, 'date_order') === 'MDY' ? 'MDY' : 'DMY' })
   // Rows → data table.
-  let written: { inserted: number; columns: string[] } | null = null
+  let written: Awaited<ReturnType<typeof writeRowsToTable>> | null = null
   if (bool(ctx.config.to_table)) {
     const tableId = str(ctx.config.table_id)
     if (!tableId) throw new Error('Choose the data table to write rows to')
@@ -510,7 +514,7 @@ async function extractNode(ctx: DocumentNodeContext) {
     rows: out.rows.length,
     ...(out.values ? { values: Object.keys(out.values).length } : {}),
     ...(out.found ? { found: Object.fromEntries(Object.entries(out.found).map(([k, v]) => [k, (v as unknown[]).length])) } : {}),
-    ...(written ? { inserted: written.inserted, table_columns: written.columns } : {}),
+    ...(written ? { inserted: written.inserted, table_columns: written.columns, ...(written.cell_warnings ? { cell_warnings: written.cell_warnings } : {}) } : {}),
   }
 }
 

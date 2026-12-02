@@ -42,6 +42,7 @@ import { z } from 'zod'
 import * as apps from './apps'
 import { loadObjects } from './app-access'
 import { hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { audit, dbError, serviceRoleClient } from './_shared'
 import { appDraftsAvailable } from './app-published'
 import { publishApp } from './app-versions'
@@ -266,6 +267,8 @@ async function prepare(ctx: ServiceContext, input: unknown): Promise<{ plan: App
   const { errors, names } = await governance(ctx, db, result.compiled, existing)
   if (errors.length) return fail([...new Set(errors)].slice(0, 40), result.compiled.mode, appRef)
   const summary = summariseSpec(result.compiled, { appName, name: (_k, id) => names.objects.get(id) ?? null, principal: (type, id) => names.principals.get(`${type}:${id}`) ?? null })
+  // Buttons / rules that start a workflow which is not active: they fail until it is published and turned on.
+  for (const w of await inactiveWorkflowStarts(db, ctx.tenantId, result.compiled.doc as AppDocument)) summary.warnings.push(w)
   const drafts = await appDraftsAvailable(db)
   const saveAs: AppSpecPlan['save_as'] = !drafts ? 'live' : choice.publish ? 'publish' : 'draft'
   if (saveAs === 'draft') summary.lines.push(existing ? 'Saved as a draft — the app’s audience keeps seeing the published version until you publish' : 'Saved as a draft — only the app’s editors see it until you publish it')
@@ -275,6 +278,19 @@ async function prepare(ctx: ServiceContext, input: unknown): Promise<{ plan: App
     plan: { valid: true, errors: [], warnings: result.compiled.warnings, mode: result.compiled.mode, app: appRef, summary, save_as: saveAs },
     prepared: { compiled: result.compiled, existing, summary, appName },
   }
+}
+
+/**
+ * Places in the app that START a workflow (a button's or rule's action) whose
+ * workflow is not active: "Not live yet" — they fail until it is published.
+ */
+export async function inactiveWorkflowStarts(db: AnySupabaseClient, tenantId: string, doc: AppDocument): Promise<string[]> {
+  const starts = collectAppReferences(doc).filter((r) => r.kind === 'workflow' && r.path.some((p) => p === 'then' || p === 'else' || p === 'actions' || p === 'action' || p === 'buttons' || p === 'on_click'))
+  const ids = [...new Set(starts.map((r) => r.id).filter((id) => UUID_RE.test(id)))]
+  if (!ids.length) return []
+  const { data } = await (db as any).from('workflows').select('id, name, is_active').eq('tenant_id', tenantId).in('id', ids)
+  const inactive = new Map(((data ?? []) as any[]).filter((w) => w.is_active !== true).map((w) => [String(w.id), String(w.name)]))
+  return starts.filter((r) => inactive.has(r.id)).map((r) => `${r.where}: starts the workflow “${inactive.get(r.id)}”, which is not active — it fails until the workflow is published and turned on (workflows_publish)`)
 }
 
 /** Check a spec and describe it (read-only; never throws for a bad spec — errors come back as plain lines). */
@@ -449,6 +465,7 @@ export async function describeAppObject(ctx: ServiceContext, input: { kind: 'for
   }
   if (input.kind === 'table') {
     if (!hasPerm(ctx, 'data.view')) throw ServiceError.forbidden('Forbidden: you lack the \'data.view\' permission')
+    await requireObjectAccess(ctx, 'data_table', input.id)
     const { data, error } = await (db as any).from('custom_tables').select('id, name, columns, views').eq('tenant_id', ctx.tenantId).eq('id', input.id).maybeSingle()
     if (error) throw dbError(error)
     if (!data) throw ServiceError.notFound('Data table not found')

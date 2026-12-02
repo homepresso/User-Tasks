@@ -123,7 +123,8 @@ describe('the import job takes the upload', () => {
     const target = await uploaded(bytes)
     const from = await uploads.resolveImportUpload(ctx(), target.token)
     const supabase = createMemorySupabase({ user_jobs: [] }) as any
-    const job = await enqueueUserJob(ctx(), 'data.import', { table_id: '0b100000-0000-4000-8000-0000000000d1', file_name: 'orders.csv' }, { supabase, start: false, inputFrom: { key: from.key, size: from.size } })
+    // The job checks object grants on the table (none here: unrestricted).
+    const job = await enqueueUserJob({ ...ctx(), db: supabase, supabase }, 'data.import', { table_id: '0b100000-0000-4000-8000-0000000000d1', file_name: 'orders.csv' }, { supabase, start: false, inputFrom: { key: from.key, size: from.size } })
     expect(await readJobObject(`storage://job-results/${A}/${job.id}/input`)).toEqual(bytes)
     expect(await provider.head(JOB_RESULTS_BUCKET, from.key)).toBeNull()
   })

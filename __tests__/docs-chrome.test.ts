@@ -33,6 +33,7 @@ import { ALL_DOC_PAGES, DOC_SECTIONS, docHref, getDocPage, neighbours } from '@/
 import { expandBlocks, pageBlocks, tableOfContents } from '@/lib/docs/render'
 import { highlightParts, searchDocs } from '@/lib/docs/search'
 import type { SearchEntry } from '@/lib/docs/render'
+import { REPOSITORY_URL } from '@/lib/site-links'
 
 const REPO = 'https://github.com/usertasks-example/usertasks'
 
@@ -126,11 +127,12 @@ describe('header tabs and section metadata', () => {
 })
 
 describe('header links per deployment mode', () => {
-  it('cloud: website, contact and sign-in; GitHub only when a repository is configured', () => {
+  it('cloud: website, contact and sign-in; GitHub links to the public repository (or a configured fork)', () => {
+    vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '')
     const html = renderToStaticMarkup(createElement(DocsHeader, { links: docsNavLinks() }))
     expect(html).toContain('href="/login"')
     expect(html).toMatch(/href="\/"[^>]*>Website/)
-    expect(html).not.toMatch(/github/i)
+    expect(html).toContain(`href="${REPOSITORY_URL}"`)
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', REPO)
     const withRepo = renderToStaticMarkup(createElement(DocsHeader, { links: docsNavLinks() }))
     expect(withRepo).toContain(`href="${REPO}"`)
@@ -215,8 +217,9 @@ describe('article page', { timeout: 60_000 }, () => {
     for (const page of ALL_DOC_PAGES) expect(countH1(await renderDoc(page.slug)), page.slug).toBe(1)
   })
 
-  it('offers "Edit this page on GitHub" only with a repository', async () => {
-    expect(await renderDoc('cli')).not.toContain('Edit this page')
+  it('offers "Edit this page on GitHub" on the public repository, or a configured one', async () => {
+    vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', '')
+    expect(await renderDoc('cli')).toContain(`href="${REPOSITORY_URL}/edit/main/lib/docs/content/developers.ts"`)
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', REPO)
     const html = await renderDoc('cli')
     expect(html).toContain(`href="${REPO}/edit/main/lib/docs/content/developers.ts"`)

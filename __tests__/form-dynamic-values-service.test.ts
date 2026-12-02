@@ -175,9 +175,9 @@ describe('server-side validation of dynamic choice values', () => {
 
   it('restrict to the list off: other values pass; anonymous without anonymous read gets no options', async () => {
     const fields = normalizeTaskFields([{ ...COUNTRY, dynamic: { options: { ...COUNTRY.dynamic.options, restrict: false } } }])
-    const open = await resolveDynamicFields(ctx(['data.view']), TENANT, fields, { country: 'FJ', ...context })
+    const open = await resolveDynamicFields(ctx(['data.view']), TENANT, fields, { country: 'FJ', ...context }, { mayUse: async () => true })
     expect(open.fields[0].options).toEqual(['NZ', 'AU', 'FJ'])
-    const blocked = await resolveDynamicFields(anon(), TENANT, normalizeTaskFields([COUNTRY]), { country: 'NZ' })
+    const blocked = await resolveDynamicFields(anon(), TENANT, normalizeTaskFields([COUNTRY]), { country: 'NZ' }, { mayUse: async () => true })
     expect(blocked.fields[0].options).toEqual([])
     expect(blocked.fields[0].dynamic).toBeUndefined()
   })

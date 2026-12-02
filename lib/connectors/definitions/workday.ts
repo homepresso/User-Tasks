@@ -45,7 +45,7 @@ function apiPath(service: string, version: string, resource: string) {
 }
 function listT(key: string, name: string, description: string, service: string, version: string, resource: string, extra: Input[] = []): ReferenceTemplate {
   return {
-    key, name, description, method: 'GET',
+    key, risk: 'read', name, description, method: 'GET',
     pathTemplate: apiPath(service, version, resource) + PAGED,
     inputs: [TENANT, ...extra, LIMIT, OFFSET],
     outputs: LIST_OUT,
@@ -53,7 +53,7 @@ function listT(key: string, name: string, description: string, service: string, 
 }
 function getT(key: string, name: string, description: string, service: string, version: string, resource: string, extra: Input[] = []): ReferenceTemplate {
   return {
-    key, name, description, method: 'GET',
+    key, risk: 'read', name, description, method: 'GET',
     pathTemplate: apiPath(service, version, resource),
     inputs: [TENANT, ...extra],
     outputs: OBJ_OUT,
@@ -61,7 +61,8 @@ function getT(key: string, name: string, description: string, service: string, v
 }
 function writeT(method: string, key: string, name: string, description: string, service: string, version: string, resource: string, extra: Input[] = []): ReferenceTemplate {
   const t: ReferenceTemplate = {
-    key, name, description, method,
+    // Workday business-process writes; a DELETE removes the record.
+    key, risk: method === 'DELETE' ? 'destructive' : 'write', name, description, method,
     pathTemplate: apiPath(service, version, resource),
     inputs: method === 'DELETE' ? [TENANT, ...extra] : [TENANT, ...extra, BODY],
     outputs: method === 'DELETE' ? [{ name: 'status', type: 'number' }] : OBJ_OUT,
@@ -80,6 +81,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   // ═══════════════════════════ WQL — read anything ═══════════════════════════
   {
     key: 'wql_query',
+    risk: 'read',
     name: 'WQL Query',
     description: 'Run a Workday Query Language (WQL) query — read almost any business object',
     method: 'GET',
@@ -100,6 +102,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   // ═══════════════════════════ RaaS — any custom report ══════════════════════
   {
     key: 'run_custom_report',
+    risk: 'read',
     name: 'Run Custom Report (RaaS)',
     description: 'Run a custom report enabled as a web service (Report as a Service) and return JSON',
     method: 'GET',
@@ -136,6 +139,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   // ═══════════════════════════ Time Tracking ══════════════════════════════════
   {
     key: 'get_time_clock_events',
+    risk: 'read',
     name: 'Time Tracking: Get Time Clock Events',
     description: 'Retrieve time clock (check-in/out) events, filterable by worker and date',
     method: 'GET',
@@ -180,6 +184,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   // ═══════════ Universal passthrough — reaches EVERY service/endpoint ═════════
   {
     key: 'rest_get',
+    risk: 'read',
     name: 'REST: GET (any endpoint)',
     description: 'GET any Workday REST endpoint. Covers every service/version not wrapped by a shortcut above (e.g. benefits, learning, businessProcess, connect, additional recruiting/talent endpoints).',
     method: 'GET',
@@ -195,6 +200,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'rest_post',
+    risk: 'write',
     name: 'REST: POST (any endpoint)',
     description: 'POST to any write-enabled Workday REST endpoint (create / business-process actions) not wrapped above.',
     method: 'POST',
@@ -212,6 +218,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'rest_put',
+    risk: 'write',
     name: 'REST: PUT (any endpoint)',
     description: 'PUT (replace) to any write-enabled Workday REST endpoint not wrapped above.',
     method: 'PUT',
@@ -229,6 +236,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'rest_patch',
+    risk: 'write',
     name: 'REST: PATCH (any endpoint)',
     description: 'PATCH (partial update) any write-enabled Workday REST endpoint not wrapped above.',
     method: 'PATCH',
@@ -246,6 +254,7 @@ const referenceTemplates: ReferenceTemplate[] = [
   },
   {
     key: 'rest_delete',
+    risk: 'destructive',
     name: 'REST: DELETE (any endpoint)',
     description: 'DELETE any Workday REST resource that supports removal, not wrapped above.',
     method: 'DELETE',

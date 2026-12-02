@@ -25,6 +25,9 @@ import {
 import { remapKnownIds, createEmptyAssetIdMaps } from '@/lib/portability/id-maps'
 import { scanAssetReferences } from '@/lib/portability/dependencies'
 import { buildDataTree } from '@/lib/workflow-data-picker'
+
+/** Submission-confirmation gate that lets every source through (grants are covered in object-access-submission-gate.test.ts). */
+const OPEN_SOURCES = async () => true
 import type { ServiceContext } from '@/lib/services/context'
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -384,21 +387,21 @@ describe('reference lookups', () => {
     await lookupTaskField(ctx(), TASK, { field_key: 'vendor', query: 'lit', values: { country: 'NZ' } })
     await settleServedWrites()
     const before = calls.length
-    const res = await resolveLookupSelections(db as any, TENANT, normalizeTaskFields(fields), { vendor: 'V2', country: 'NZ' }, { strict: true, taskId: TASK })
+    const res = await resolveLookupSelections(db as any, TENANT, normalizeTaskFields(fields), { vendor: 'V2', country: 'NZ' }, { strict: true, taskId: TASK, mayUse: OPEN_SOURCES })
     expect(res).toEqual({ errors: {}, items: { vendor_item: { name: 'Litware', city: 'Wellington', code: 'V2' }, vendor_label: 'Litware' }, fills: { city: 'Wellington' } })
     expect(calls.length).toBe(before)
   })
 
   it('a value never served is re-queried by value; unknown values are refused unless free text is allowed', async () => {
     const parsed = normalizeTaskFields(fields)
-    const ok = await resolveLookupSelections(db as any, TENANT, parsed, { vendor: 'V1' }, { strict: true, taskId: u(999) })
+    const ok = await resolveLookupSelections(db as any, TENANT, parsed, { vendor: 'V1' }, { strict: true, taskId: u(999), mayUse: OPEN_SOURCES })
     expect(ok.items.vendor_item).toEqual({ name: 'Contoso', city: 'Auckland', code: 'V1' })
-    const bad = await resolveLookupSelections(db as any, TENANT, parsed, { vendor: 'V9' }, { strict: true, taskId: u(999) })
+    const bad = await resolveLookupSelections(db as any, TENANT, parsed, { vendor: 'V9' }, { strict: true, taskId: u(999), mayUse: OPEN_SOURCES })
     expect(bad.errors.vendor).toMatch(/choose one of the suggestions/)
     const free = normalizeTaskFields(fields.map((f) => (f.key === 'vendor' ? { ...refField, lookup: { ...refField.lookup, allow_free_text: true } } : f)))
-    const allowed = await resolveLookupSelections(db as any, TENANT, free, { vendor: 'Typed by hand' }, { strict: true })
+    const allowed = await resolveLookupSelections(db as any, TENANT, free, { vendor: 'Typed by hand' }, { strict: true, mayUse: OPEN_SOURCES })
     expect(allowed).toEqual({ errors: {}, items: { vendor_item: null, vendor_label: 'Typed by hand' }, fills: { city: null } })
-    const draft = await resolveLookupSelections(db as any, TENANT, parsed, { vendor: 'V9' }, { strict: false })
+    const draft = await resolveLookupSelections(db as any, TENANT, parsed, { vendor: 'V9' }, { strict: false, mayUse: OPEN_SOURCES })
     expect(draft.errors).toEqual({})
   })
 })
@@ -570,13 +573,13 @@ describe('List lookup columns (lib/forms/list-field.ts): the column\'s own sourc
   it('on submit each cell is confirmed in its row\'s scope and gets its label from the source; others are refused', async () => {
     const { verifyListLookups } = await import('@/lib/services/form-lookup')
     const fields = normalizeTaskFields(LIST_FIELDS)
-    const ok = await verifyListLookups(db as any, TENANT, fields, { lines: [{ region: 'EU', customer: u(101), customer_label: 'forged' }, { region: 'LATAM', customer: u(102) }] }, { strict: true, taskId: TASK })
+    const ok = await verifyListLookups(db as any, TENANT, fields, { lines: [{ region: 'EU', customer: u(101), customer_label: 'forged' }, { region: 'LATAM', customer: u(102) }] }, { strict: true, taskId: TASK, mayUse: OPEN_SOURCES })
     expect(ok.errors).toEqual({})
     expect((ok.values.lines as any[]).map((r) => r.customer_label)).toEqual(['Alfreds Futterkiste', 'Ana Trujillo'])
     // Ana is LATAM: not offered for an EU row.
-    const bad = await verifyListLookups(db as any, TENANT, fields, { lines: [{ region: 'EU', customer: u(102) }] }, { strict: true, taskId: TASK })
+    const bad = await verifyListLookups(db as any, TENANT, fields, { lines: [{ region: 'EU', customer: u(102) }] }, { strict: true, taskId: TASK, mayUse: OPEN_SOURCES })
     expect(bad.errors.lines).toMatch(/row 1: Customer must be one of the suggestions/)
-    const draft = await verifyListLookups(db as any, TENANT, fields, { lines: [{ region: 'EU', customer: u(102) }] }, { strict: false, taskId: TASK })
+    const draft = await verifyListLookups(db as any, TENANT, fields, { lines: [{ region: 'EU', customer: u(102) }] }, { strict: false, taskId: TASK, mayUse: OPEN_SOURCES })
     expect(draft.errors).toEqual({})
   })
 })

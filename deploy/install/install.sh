@@ -15,6 +15,8 @@
 #   --install-docker                         install Docker Engine (Linux) without asking
 #   --build                                  build the image locally if it can't be downloaded
 #   --no-browser         USERTASKS_NO_BROWSER=1
+#   --upgrade            USERTASKS_UPGRADE=1  on an existing install: upgrade it to the newest release
+#                                            (or to --version), run by that release's `usertasks upgrade`
 #
 # UserTasks Enterprise (one licence-gated image with every paid extension: SharePoint
 # Server, the Infrastructure add-on…; each unlocked by its own licence):
@@ -64,7 +66,8 @@ ut_install() {
       --edition) EDITION=$2; shift 2 ;; --licence|--license) LICENCE=$2; shift 2 ;; --bundle) BUNDLE=$2; shift 2 ;;
       --bundle-download) BUNDLE_DOWNLOAD=1; shift ;; --platform) PLATFORM=$2; shift 2 ;; --out) OUT=$2; shift 2 ;;
       --from) FROM=$2; shift 2 ;;
-      -h|--help) sed -n '2,37p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || echo "See https://usertasks.com/install"; return 0 ;;
+      --upgrade) USERTASKS_UPGRADE=1; shift ;;
+      -h|--help) sed -n '2,39p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || echo "See https://usertasks.com/install"; return 0 ;;
       *) ut_die "unknown option $1 (see --help)" ;;
     esac
   done
@@ -112,7 +115,11 @@ ut_install() {
   ut_trust_key
   BUNDLE_DIR=""
   if [ -n "$BUNDLE" ]; then ut_open_bundle; V=$BUNDLE_V; fi
-  if [ -z "$V" ] && [ -f "$DIR/state.env" ]; then V=$(sed -n 's/^USERTASKS_VERSION=//p' "$DIR/state.env" | tail -n 1); fi
+  # An existing install: the same version is re-checked; a newer one (--version or --upgrade)
+  # is upgraded by the NEW release's `usertasks upgrade`, not by the wrapper of the old release.
+  INSTALLED=""
+  [ "$BUNDLE_DOWNLOAD" = 1 ] || [ ! -f "$DIR/state.env" ] || INSTALLED=$(sed -n 's/^USERTASKS_VERSION=//p' "$DIR/state.env" | tail -n 1)
+  if [ -z "$V" ] && [ -n "$INSTALLED" ] && [ "${USERTASKS_UPGRADE:-0}" != 1 ]; then V=$INSTALLED; fi
   if [ -z "$V" ] && [ -n "$EDITION" ]; then
     # The newest UserTasks release that has an edition build (it follows a release within hours).
     if ut_get "$EDITION_API/$EDITION" "$DIR/releases/.edition.json" 2>/dev/null; then
@@ -136,6 +143,18 @@ ut_install() {
     return
   fi
 
+  if [ -n "$INSTALLED" ] && ut_version_gt "$V" "$INSTALLED"; then
+    ut_step "Upgrading UserTasks $INSTALLED -> $V (usertasks upgrade of release $V)"
+    set -- upgrade --to "$V"
+    if [ -n "$BUNDLE" ]; then set -- "$@" --bundle "$BUNDLE"
+    elif [ -n "$EDITION" ] && [ "$IMPLICIT" = 0 ]; then set -- "$@" --edition "$EDITION"
+    elif [ "$CORE_CHOSEN" = 1 ]; then set -- "$@" --edition core; fi
+    [ -n "$LICENCE" ] && set -- "$@" --licence "$LICENCE"
+    [ "$BUILD" = 1 ] && set -- "$@" --build
+    USERTASKS_DIR="$DIR" sh "$DIR/releases/$V/usertasks" "$@"
+    return
+  fi
+  if [ -n "$INSTALLED" ] && [ "$V" = "$INSTALLED" ] && [ "${USERTASKS_UPGRADE:-0}" = 1 ]; then ut_say "  ok  UserTasks $INSTALLED is the newest release: re-checking the install"; fi
   set -- install --dir "$DIR" --version "$V"
   [ -n "$BUNDLE_DIR" ] && set -- "$@" --bundle "$BUNDLE_DIR"
   # Implicit Enterprise is left to the release's installer (a licence and no --edition), which
@@ -150,6 +169,18 @@ ut_install() {
   [ "$BUILD" = 1 ] && set -- "$@" --build
   [ -n "${USERTASKS_RELEASE_BASE:-}" ] && set -- "$@" --release-base "$USERTASKS_RELEASE_BASE"
   sh "$DIR/releases/$V/usertasks" "$@"
+}
+
+# ut_version_gt a b: true when version a is newer than b (x.y.z; a pre-release sorts before its release).
+ut_version_gt() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    split(a, x, "-"); split(b, y, "-"); split(x[1], p, "."); split(y[1], q, ".")
+    for (i = 1; i <= 3; i++) { if (p[i] + 0 > q[i] + 0) exit 0; if (p[i] + 0 < q[i] + 0) exit 1 }
+    ra = index(a, "-") > 0; rb = index(b, "-") > 0
+    if (rb && !ra) exit 0
+    if (ra && rb && a > b) exit 0
+    exit 1
+  }'
 }
 
 # ── output ──────────────────────────────────────────────────────────────────

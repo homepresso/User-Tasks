@@ -8,8 +8,8 @@
  *   tool      a tool runs                          "Reading the form…" (the tool's label)
  *   writing   text is streaming (no placeholder: the text replaces it)
  *
- * A wait with no news: after 8 s "Still working…", after 25 s "This is
- * taking longer than usual…" (measured from the last change of phase).
+ * A wait with no news: after 8 s "Still working…", after 25 s "Building…"
+ * (measured from the last change of phase).
  *
  * Automatic provider retries (lib/agents/retry.ts) are quiet: they don't
  * change the phase, so the bubble keeps saying it is working (and the timing
@@ -34,7 +34,7 @@ export const TAKING_LONGER_MS = 25_000
 export function activityText(activity: AgentActivity | null, now: number = Date.now()): { text: string; hint: string | null } | null {
   if (!activity || activity.phase === 'writing') return null
   const elapsed = now - activity.since
-  const hint = elapsed >= TAKING_LONGER_MS ? 'This is taking longer than usual…' : elapsed >= STILL_WORKING_MS ? 'Still working…' : null
+  const hint = elapsed >= TAKING_LONGER_MS ? 'Building…' : elapsed >= STILL_WORKING_MS ? 'Still working…' : null
   if (activity.phase === 'tool') return { text: `${String(activity.label ?? 'Working').replace(/…$/, '')}…`, hint }
   const base = activity.phase === 'working' ? 'Working on it…' : 'Thinking…'
   return { text: hint ?? base, hint: null }

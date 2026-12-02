@@ -34,6 +34,7 @@ import { initiatorFromContext } from '@/lib/workflow-initiator'
 import { isPlainObject } from '@/lib/utils/guards'
 import { isServiceError, requirePerm, ServiceError, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient, syncChange } from './_shared'
+import { canAccessObject, requireObjectAccess, type ObjectCapability } from './object-access'
 import { reserveRowNumbers } from '@/lib/data-table-row-numbers'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- jsonb columns and row data are free-form */
@@ -47,14 +48,21 @@ function requireTableScope(ctx: ServiceContext, tableId: string) {
   if (allow.length && !allow.includes(tableId)) throw ServiceError.forbidden('Forbidden: this credential is not allowed to access that table')
 }
 
+/** The allowlist, then the table's object grants (restricted tables are "not found" outside their grants). */
+async function requireTableAccess(ctx: ServiceContext, tableId: string, capability: ObjectCapability = 'view') {
+  requireTableScope(ctx, tableId)
+  await requireObjectAccess(ctx, 'data_table', tableId, capability)
+}
+
 function viewsUnavailable(): ServiceError {
   return new ServiceError('internal', 'Grid views need database migration 20270116110000_data_table_views — ask an administrator to apply it', { status: 503 })
 }
 
 /** The table with its schema columns and saved views (views: [] until the migration is applied). */
-async function loadTable(ctx: ServiceContext, tableId: string): Promise<{ id: string; name: string; columns: TableSchemaColumn[]; rawColumns: any[]; views: GridViewConfig[]; viewsColumn: boolean }> {
+async function loadTable(ctx: ServiceContext, tableId: string, capability: ObjectCapability = 'view'): Promise<{ id: string; name: string; columns: TableSchemaColumn[]; rawColumns: any[]; views: GridViewConfig[]; viewsColumn: boolean }> {
   requireTableScope(ctx, tableId)
   if (!UUID_RE.test(tableId)) throw ServiceError.notFound('Table not found')
+  await requireObjectAccess(ctx, 'data_table', tableId, capability)
   let viewsColumn = true
   let { data, error } = await (ctx.supabase as any).from('custom_tables').select('id, name, columns, views').eq('id', tableId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error?.code === MISSING_COLUMN) {
@@ -90,6 +98,7 @@ async function checkBindings(ctx: ServiceContext, views: GridViewConfig[]) {
   for (const id of tableIds) {
     requireTableScope(ctx, id)
     if (!UUID_RE.test(id)) throw ServiceError.validation('A column is bound to a data table that does not exist')
+    if (!(await canAccessObject(ctx, 'data_table', id))) throw ServiceError.validation('A column is bound to a data table that does not exist in this workspace')
   }
   if (tableIds.size) {
     const { data, error } = await (ctx.supabase as any).from('custom_tables').select('id').eq('tenant_id', ctx.tenantId).in('id', [...tableIds])
@@ -118,7 +127,7 @@ async function checkBindings(ctx: ServiceContext, views: GridViewConfig[]) {
  */
 export async function saveTableViews(ctx: ServiceContext, tableId: string, input: unknown) {
   requirePerm(ctx, 'data.edit_schema')
-  const table = await loadTable(ctx, tableId)
+  const table = await loadTable(ctx, tableId, 'edit')
   if (!table.viewsColumn) throw viewsUnavailable()
   if (!Array.isArray(input)) throw ServiceError.validation('views must be an array')
   const views = normalizeGridViews(input, table.columns)
@@ -157,7 +166,7 @@ async function verifyBoundCells(ctx: ServiceContext, view: GridViewConfig, table
     const values = (Array.isArray(value) ? value : value === null || value === undefined || value === '' ? [] : [value]).map(String)
     if (!values.length) continue
     const binding = normalizeLookupConfig(col.binding)
-    if (binding.source === 'table' && binding.table_id) requireTableScope(ctx, binding.table_id)
+    if (binding.source === 'table' && binding.table_id) await requireTableAccess(ctx, binding.table_id)
     const db = binding.source === 'table' ? ctx.supabase : await serviceRoleClient(ctx)
     let found = new Map<string, unknown>()
     try {
@@ -318,7 +327,7 @@ async function writeRowThroughView(ctx: ServiceContext, table: LoadedTable, view
  */
 export async function writeGridCells(ctx: ServiceContext, tableId: string, rowId: string, input: GridCellWriteInput) {
   requirePerm(ctx, 'data.manage_rows')
-  const table = await loadTable(ctx, tableId)
+  const table = await loadTable(ctx, tableId, 'edit')
   const view = viewFor(table, input.view_id)
   const res = await writeRowThroughView(ctx, table, view, rowId, input, { signer: signerLoader(ctx) })
   if (res.changed.length) await enqueueDataTableEvents({ supabase: ctx.supabase as any, tenantId: ctx.tenantId, tableId, events: [{ rowId, rowData: res.data, eventType: 'updated' }], initiator: initiatorFromContext(ctx) })
@@ -396,7 +405,7 @@ export async function writeGridRows(ctx: ServiceContext, tableId: string, input:
   if (inserts.length > GRID_BATCH_LIMITS.inserts) throw ServiceError.validation(`At most ${GRID_BATCH_LIMITS.inserts} new rows per save`)
   const ids = rows.map((r) => (isPlainObject(r) ? String(r.row_id ?? '') : ''))
   if (new Set(ids).size !== ids.length) throw ServiceError.validation('A row appears more than once in the save')
-  const table = await loadTable(ctx, tableId)
+  const table = await loadTable(ctx, tableId, 'edit')
   const view = viewFor(table, String(input.view_id ?? ''))
   if (!view.inline_edit) throw ServiceError.validation('Inline editing is turned off for this view')
   const signer = signerLoader(ctx)
@@ -500,7 +509,7 @@ export async function gridColumnOptions(ctx: ServiceContext, tableId: string, vi
   const col: GridColumnDef | undefined = view.columns.find((c) => c.key === input.column)
   if (!col?.binding) throw ServiceError.notFound(`"${String(input.column).slice(0, 64)}" is not a bound column of this view`)
   const binding = normalizeLookupConfig(col.binding)
-  if (binding.source === 'table' && binding.table_id) requireTableScope(ctx, binding.table_id)
+  if (binding.source === 'table' && binding.table_id) await requireTableAccess(ctx, binding.table_id)
   const { lookupRateLimit, runBoundLookup } = await import('./form-lookup')
   await lookupRateLimit(ctx)
   const row: Record<string, unknown> = {}

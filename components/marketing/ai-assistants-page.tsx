@@ -32,6 +32,7 @@ import assistantFormPhone from "@/public/screenshots/assistant-form-phone.webp"
 import assistantTask from "@/public/screenshots/assistant-task.webp"
 import assistantDesigner from "@/public/screenshots/assistant-designer.webp"
 import assistantPlan from "@/public/screenshots/assistant-plan.webp"
+import assistantBuildReport from "@/public/screenshots/assistant-build-report.webp"
 
 /**
  * /ai-assistants — Agent, the one in-app AI panel (lib/assistants,
@@ -149,7 +150,7 @@ export function AiAssistantsPage() {
               ))}
             </dl>
             <figure className="mt-12">
-              <AppShot src={assistantForm} alt="An Expense claim form with the Agent panel open beside it, looking at the form: eight suggested values (name, work email, dates, category, amount, description and host email), each with an Apply button, plus Dismiss and Apply all" sizes="(min-width: 1152px) 1104px, 100vw" priority />
+              <AppShot src={assistantForm} alt="An Expense claim form with the Agent panel open beside it, looking at the form: seven suggested values (name, work email, date, category, amount in USD, description and cost centre), each with an Apply button, plus Dismiss and Apply all" sizes="(min-width: 1152px) 1104px, 100vw" priority />
               <figcaption className="mt-2 text-sm text-(color:--mkt-muted)">Agent on an expense claim. Nothing changes until the person applies a value.</figcaption>
             </figure>
           </div>
@@ -225,7 +226,7 @@ export function AiAssistantsPage() {
               <Never>It never actions a task without the person's confirmation, or one they couldn't action themselves.</Never>
               <DocLinks links={[{ href: USING, label: "Agent on tasks" }, { href: "/docs/tasks", label: "Tasks" }]} />
             </div>
-            <AppShot src={assistantTask} alt="A purchase approval task with the Agent panel open: a summary of the request, a suggested outcome of Approve with its reason, and a draft outcome note with a Copy button" sizes="(min-width: 1024px) 650px, 100vw" />
+            <AppShot src={assistantTask} alt="An invoice approval task with the Agent panel open: a summary of the invoice, a suggested outcome of Approved with its reason, and a draft outcome note with a Copy button" sizes="(min-width: 1024px) 650px, 100vw" />
           </div>
         </section>
 
@@ -236,7 +237,7 @@ export function AiAssistantsPage() {
               In the workflow builder, the form designer, data tables, decision tables, reports and agents, Agent knows what you have open. &ldquo;Add an approval step after the manager review&rdquo; works in a workflow; &ldquo;add a phone field with validation&rdquo; in a form.
             </SectionHeading>
             <div className="mt-10 grid grid-cols-1 items-center gap-10 lg:grid-cols-[3fr_2fr]">
-              <AppShot src={assistantDesigner} alt="The form designer with the Agent panel open beside the grid, looking at the Expense claim form: it read the form and shows a confirmation card to update it, with a warning that forms have no draft, and Cancel and Confirm buttons" sizes="(min-width: 1024px) 650px, 100vw" />
+              <AppShot src={assistantDesigner} alt="The form designer with the Agent panel open beside the grid, looking at the Expense claim form: it read the form and shows a confirmation card to add a Work phone field, saved to the form's draft, with Cancel and Confirm buttons" sizes="(min-width: 1024px) 650px, 100vw" />
               <div>
                 <Points items={[
                   "Reads freely: lists, definitions, the node catalog and preflight checks",
@@ -260,6 +261,14 @@ export function AiAssistantsPage() {
                 ]} />
                 <DocLinks links={[{ href: `${USING}#build-a-complete-process-from-a-document`, label: "Build from a process" }, { href: "/docs/tutorials/agent-build-from-process", label: "Tutorial" }]} />
               </div>
+            </div>
+            <div className="mt-16 grid grid-cols-1 items-center gap-10 lg:grid-cols-[2fr_3fr]">
+              <div>
+                <h3 className="font-display text-2xl font-bold tracking-tight">Then a report of what it built.</h3>
+                <p className="mt-3 leading-7 text-(color:--mkt-text)">After Build all, Agent links every item it created, lists anything that needs your attention, shows the checks and sandbox test runs it did, and says what is not live yet.</p>
+                <DocLinks links={[{ href: `${USING}#build-a-complete-process-from-a-document`, label: "Build from a process" }]} />
+              </div>
+              <AppShot src={assistantBuildReport} alt="Home with the Agent panel open after Build all: links to the Leave records table, the Leave request and Leave approval forms and the Leave request workflow, a build report with nothing needing attention, three passed tests and the workflow listed as not live yet" sizes="(min-width: 1024px) 650px, 100vw" />
             </div>
           </div>
         </section>

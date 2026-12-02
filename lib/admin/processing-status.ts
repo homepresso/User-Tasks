@@ -16,6 +16,7 @@ import { kickQueueProcessor } from '@/lib/process-queue'
 import { processingAddonView, type ProcessingAddonView } from '@/lib/processing/addon'
 import { invalidateProcessingHandoff, processingHandoff, resolveProcessingProvider, type HandoffMode } from '@/lib/processing/handoff'
 import { getServiceDb } from '@/lib/providers/db'
+import { processSnapshot, type ProcessSnapshot } from '@/lib/processing/process-stats'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- RPC rows */
 
@@ -46,6 +47,12 @@ export interface ProcessingStatusView {
   queue: QueueHealth | null
   /** Processing jobs, stuck ones first (at most 50). */
   jobs: StuckJob[]
+  /**
+   * The process that answered (the web app): memory, heap and container
+   * limits, event-loop delay and queue jobs running in it now. In web mode
+   * this is where queued workflows run.
+   */
+  process: ProcessSnapshot
   docs_href: string
 }
 
@@ -95,7 +102,7 @@ export async function loadProcessingStatus(): Promise<ProcessingStatusView> {
     const names = new Map(((data ?? []) as any[]).map((w) => [w.id, w.name]))
     for (const job of jobs) job.workflow_name = names.get(job.workflow_id) ?? null
   }
-  return { mode, provider, addon, queue: health, jobs, docs_href: PROCESSING_DOCS_HREF }
+  return { mode, provider, addon, queue: health, jobs, process: processSnapshot('web'), docs_href: PROCESSING_DOCS_HREF }
 }
 
 export type RecoverStuckJobResult =

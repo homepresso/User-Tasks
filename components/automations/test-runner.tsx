@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useMemo } from 'react'
+import { StateFlushScheduler } from '@/lib/automations/state-flush'
 import { useSubmitGuard } from '@/hooks/use-submit-guard'
 import { useQuery } from '@tanstack/react-query'
 import { Play, X, CheckCircle, XCircle, Clock, ChevronDown, ChevronRight, Copy, ClipboardCheck, Loader2, Zap, Plus, Trash2, PlayCircle, ListChecks, TriangleAlert, Maximize2, Minimize2, SlidersHorizontal, PauseCircle, Sparkles } from 'lucide-react'
@@ -283,10 +284,11 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
   async function executeSingleCase(tc: TestCase, buttonId?: string): Promise<string | null> {
     setSelectedCaseId(tc.id)
     setTestCases(prev => prev.map(c => c.id === tc.id ? { ...c, status: 'running' } : c))
+    flushRef.current.cancel()
     setNodeResults({}); nodeResultsRef.current = {}
     setAgentLive({})
     logsRef.current = []; finalStatusRef.current = null; pausedNodeIdRef.current = null; pausedEventIdRef.current = null; doneRef.current = false
-    setActiveNodeId(null)
+    setActiveNodeId(null); activeNodeIdRef.current = null
     setPausedNodeId(null)
     setPausedEventId(null)
     setPausedRunId(null)
@@ -369,7 +371,8 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
           caseRunId = json.result.run_id ?? null
           handleSSEEvent({ type: 'done', data: json.result })
         }
-        setActiveNodeId(null)
+        activeNodeIdRef.current = null
+        flushRef.current.flushNow()
         setFinalStatus(caseStatus); finalStatusRef.current = caseStatus
         setDone(true); doneRef.current = true
         if (caseRunId) setRunIds(prev => [...prev, caseRunId!])
@@ -436,7 +439,8 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
       setTab('logs')
     }
 
-    setActiveNodeId(null)
+    activeNodeIdRef.current = null
+    flushRef.current.flushNow()
     setFinalStatus(caseStatus); finalStatusRef.current = caseStatus
     setDone(true); doneRef.current = true
     if (caseRunId) setRunIds(prev => [...prev, caseRunId!])
@@ -552,12 +556,27 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
   const pausedEventIdRef = useRef<string | null>(null)
   const pausedRunIdRef = useRef<string | null>(null)
   const doneRef = useRef(false)
+  const activeNodeIdRef = useRef<string | null>(null)
+
+  // A run streams ~3 events per step (a 344-step workflow: ~1,000). Events
+  // update the refs at once (snapshots read them) and the visible state is
+  // flushed at most every ~120 ms, one render per flush; prompts and the end
+  // of the run flush immediately (lib/automations/state-flush).
+  const flushRef = useRef<StateFlushScheduler>(null as unknown as StateFlushScheduler)
+  if (!flushRef.current) {
+    flushRef.current = new StateFlushScheduler(() => {
+      setNodeResults(nodeResultsRef.current)
+      setActiveNodeId(activeNodeIdRef.current)
+      setLogs(logsRef.current)
+    })
+  }
+  useEffect(() => () => flushRef.current.cancel(), [])
 
   function appendLog(entry: any) {
     // Ref synced synchronously (not in the updater) so same-tick snapshots
     // capture the full log — see node_complete comment in handleSSEEvent.
     logsRef.current = [...logsRef.current, entry]
-    setLogs(logsRef.current)
+    flushRef.current.schedule()
   }
 
   async function runSingle(buttonId?: string) {
@@ -646,7 +665,8 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
   function handleSSEEvent(event: any) {
     switch (event.type) {
       case 'node_start':
-        setActiveNodeId(event.node_id)
+        activeNodeIdRef.current = event.node_id
+        flushRef.current.schedule()
         break
       case 'node_complete':
         // Sync the ref SYNCHRONOUSLY, not inside the state updater: updaters
@@ -655,8 +675,8 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
         // event synchronously) — an updater-synced ref would still be empty,
         // snapshotting a blank canvas for every case except the live last one.
         nodeResultsRef.current = { ...nodeResultsRef.current, [event.node_id]: event.data }
-        setNodeResults(nodeResultsRef.current)
-        setActiveNodeId(null)
+        activeNodeIdRef.current = null
+        flushRef.current.schedule()
         // Check if this is a test-mode user task prompt
         if (event.data?.status === 'test_user_task') {
           setTestTaskPrompt({
@@ -681,6 +701,8 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
             fields: promptFields,
             values: prefilled,
           }
+          // The prompt shows now, with the canvas as it is at this step.
+          flushRef.current.flushNow()
         }
         // Check if this is a test-mode server event waiting for callback
         if (event.data?.status === 'test_server_event') {
@@ -690,12 +712,13 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
             eventName: event.data.event_name ?? 'event',
           })
           pausePromptRef.current = { kind: 'event', nodeId: event.node_id!, eventId: event.data.event_id, eventName: event.data.event_name ?? 'event' }
+          flushRef.current.flushNow()
         }
         break
       case 'node_error':
         nodeResultsRef.current = { ...nodeResultsRef.current, [event.node_id]: event.data }
-        setNodeResults(nodeResultsRef.current)
-        setActiveNodeId(null)
+        activeNodeIdRef.current = null
+        flushRef.current.schedule()
         break
       case 'log':
         // A Run Agent step streaming its reply: shown live on the step, not as log lines.
@@ -752,6 +775,7 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
           setTestServerEvent(null)
         }
         doneRef.current = true
+        flushRef.current.flushNow()
         break
     }
   }
@@ -891,6 +915,9 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
 
   const showCanvas = running || done || resuming
   const logCount = logs.length
+  // The logs tab renders the latest LOG_RENDER_LIMIT lines (a 344-step run logs ~600).
+  const logOffset = Math.max(0, logCount - LOG_RENDER_LIMIT)
+  const visibleLogs = logOffset ? logs.slice(logOffset) : logs
   const completedCount = testCases.filter(c => c.status === 'completed').length
   const failedCount = testCases.filter(c => c.status === 'failed').length
   const pausedCount = testCases.filter(c => c.status === 'paused').length
@@ -985,6 +1012,7 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
                     // Restore snapshot if available
                     const snap = caseSnapshotsRef.current[tc.id]
                     if (snap) {
+                      flushRef.current.cancel()
                       setNodeResults(snap.nodeResults); nodeResultsRef.current = snap.nodeResults
                       setLogs(snap.logs); logsRef.current = snap.logs
                       setFinalStatus(snap.finalStatus); finalStatusRef.current = snap.finalStatus
@@ -992,7 +1020,7 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
                       setPausedEventId(snap.pausedEventId); pausedEventIdRef.current = snap.pausedEventId
                       setPausedRunId(snap.pausedRunId); pausedRunIdRef.current = snap.pausedRunId
                       setDone(snap.done); doneRef.current = snap.done
-                      setActiveNodeId(null)
+                      setActiveNodeId(null); activeNodeIdRef.current = null
                       setTestTaskPrompt(null)
                       setTestServerEvent(null)
                     }
@@ -1480,8 +1508,14 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
                           {copiedAll ? 'Copied' : 'Copy all'}
                         </Button>
                       </div>
+                      {logCount > LOG_RENDER_LIMIT && (
+                        <p className="border-b border-border-subtle px-4 py-1.5 text-2xs text-fg-muted" data-test-logs-capped>
+                          Showing the last {formatCount(LOG_RENDER_LIMIT)} of {formatCount(logCount)} log lines. Copy all copies every line.
+                        </p>
+                      )}
                       <div className="divide-y divide-border-subtle">
-                        {logs.map((log: any, idx: number) => {
+                        {visibleLogs.map((log: any, i: number) => {
+                          const idx = logOffset + i
                           const isExpanded = expandedLog === idx
                           const tone = LOG_LEVEL_TONE[log.level] ?? LOG_LEVEL_TONE.debug
                           return (
@@ -1530,6 +1564,9 @@ export function TestRunner({ workflowId, nodes, edges, userVariables, swimlanes 
     </div>
   )
 }
+
+/** Log lines rendered in the logs tab (the latest; Copy all has every line). */
+const LOG_RENDER_LIMIT = 300
 
 /** Log level → dot and text colour. */
 const LOG_LEVEL_TONE: Record<string, { dot: string; text: string }> = {

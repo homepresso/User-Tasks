@@ -74,6 +74,21 @@ describe('processing settings (instance admins only)', () => {
     expect(result.status.jobs.map((j) => [j.id, j.stuck, j.workflow_name])).toEqual([[STUCK, true, 'Invoices'], [LIVE, false, 'Invoices']])
   })
 
+  it("reports the answering process's memory, heap limit and the queue jobs running in it", async () => {
+    seed()
+    const { queueJobStarted, queueJobFinished } = await import('@/lib/processing/process-stats')
+    queueJobStarted()
+    const result = await refreshProcessingStatus()
+    queueJobFinished()
+    if (!result.ok) throw new Error(result.error)
+    const p = result.status.process
+    expect(p.role).toBe('web')
+    expect(p.rss_mb).toBeGreaterThan(0)
+    expect(p.heap_limit_mb).toBeGreaterThanOrEqual(p.heap_used_mb)
+    expect(p.queue_jobs_running).toBe(1)
+    expect(p.workflow_concurrency).toBeGreaterThanOrEqual(1)
+  })
+
   it("includes the processing provider's own status", async () => {
     seed()
     __setProcessingProviderForTests({ extensionId: 'processing', ctx: {} as any, provider: { handoff: async () => 'queue', status: async () => ({ mode: 'queue', label: 'Separate workers (2 online)', href: '/x/processing' }) } })

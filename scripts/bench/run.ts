@@ -5,6 +5,7 @@
  *   npx tsx scripts/bench/run.ts --label baseline \
  *     [--suites engine,probes,queue,api,db,size] [--app-dir <clone>] [--app-url http://127.0.0.1:3311]
  *     [--build] [--docker] [--slow] [--reps 3] [--requests 100]
+ *     [--suites kitchen-sink --runs 3 --concurrent 3 [--human]]
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -13,7 +14,9 @@ import { assertLocal, benchEnv, parseArgs } from './lib/env'
 import { saveSuite, type SuiteResult } from './lib/results'
 
 // size first: with --build it produces the build the server suites run against.
-const ALL = ['size', 'engine', 'probes', 'db', 'queue', 'api']
+const ALL = ['size', 'engine', 'probes', 'db', 'queue', 'api', 'kitchen-sink']
+// Opt-in (heavy, minutes): only when named in --suites.
+const DEFAULT = ALL.filter((s) => s !== 'kitchen-sink')
 const SERVER_SUITES = new Set(['queue', 'api'])
 
 async function reachable(url: string): Promise<boolean> {
@@ -47,7 +50,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   const label = typeof args.label === 'string' ? args.label : ''
   if (!/^[\w.-]+$/.test(label)) throw new Error('--label <name> is required (letters, digits, . _ -)')
-  const suites = typeof args.suites === 'string' ? args.suites.split(',').map((s) => s.trim()).filter(Boolean) : ALL
+  const suites = typeof args.suites === 'string' ? args.suites.split(',').map((s) => s.trim()).filter(Boolean) : DEFAULT
   for (const s of suites) if (!ALL.includes(s)) throw new Error(`unknown suite "${s}" (${ALL.join(', ')})`)
   const appUrl = typeof args['app-url'] === 'string' ? args['app-url'].replace(/\/+$/, '') : 'http://127.0.0.1:3311'
   const appDir = typeof args['app-dir'] === 'string' ? resolve(args['app-dir']) : null
@@ -93,6 +96,9 @@ async function main() {
         case 'probes': await run(name, async () => (await import('./suites/probes')).runProbes()); break
         case 'queue': await run(name, async () => (await import('./suites/queue')).runQueue({ appUrl, secret, slow: Boolean(args.slow) })); break
         case 'api': await run(name, async () => (await import('./suites/api')).runApi({ appUrl, requests })); break
+        case 'kitchen-sink': await run(name, async () => (await import('./suites/kitchen-sink')).runKitchenSink({
+          sequential: Number(args.runs ?? 3), concurrent: Number(args.concurrent ?? 3), human: Boolean(args.human),
+        })); break
         case 'db': await run(name, async () => (await import('./suites/db')).runDb({ label })); break
         case 'size': {
           if (!appDir) throw new Error('the size suite needs --app-dir (a clone to build/measure)')

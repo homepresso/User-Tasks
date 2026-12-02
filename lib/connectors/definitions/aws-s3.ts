@@ -102,6 +102,7 @@ export const awsS3Connector: ConnectorDefinition = {
   referenceTemplates: [
     {
       key: 'put_object',
+      risk: 'write',
       name: 'Upload Object',
       description: 'Upload a file or data to an S3 bucket (single PUT, up to 50 MB through this connector)',
       method: 'PUT',
@@ -121,6 +122,7 @@ export const awsS3Connector: ConnectorDefinition = {
     },
     {
       key: 'get_object',
+      risk: 'read',
       name: 'Download Object',
       description: 'Download a file from an S3 bucket. Text up to 1 MB is returned as body; anything else is stored as a workflow file.',
       method: 'GET',
@@ -139,6 +141,7 @@ export const awsS3Connector: ConnectorDefinition = {
     },
     {
       key: 'list_objects',
+      risk: 'read',
       name: 'List Objects',
       description: 'List objects (ListObjectsV2) with an optional prefix. Pass next_continuation_token back as continuation_token for the next page.',
       method: 'GET',
@@ -161,6 +164,7 @@ export const awsS3Connector: ConnectorDefinition = {
     },
     {
       key: 'delete_object',
+      risk: 'destructive',
       name: 'Delete Object',
       description: 'Delete a file from an S3 bucket',
       method: 'DELETE',
@@ -175,6 +179,7 @@ export const awsS3Connector: ConnectorDefinition = {
     },
     {
       key: 'head_object',
+      risk: 'read',
       name: 'Check Object Exists',
       description: 'Check if an object exists and get its metadata (size, content type, last modified)',
       method: 'HEAD',
@@ -193,6 +198,7 @@ export const awsS3Connector: ConnectorDefinition = {
     },
     {
       key: 'copy_object',
+      risk: 'write',
       name: 'Copy Object',
       description: 'Copy an object within S3 (same or different bucket, up to 5 GB)',
       method: 'PUT',
@@ -210,6 +216,7 @@ export const awsS3Connector: ConnectorDefinition = {
     },
     {
       key: 'presign_url',
+      risk: 'destructive',
       name: 'Create Presigned URL',
       description: 'Create a time-limited URL to download (GET) or upload (PUT) an object without credentials. No request is sent to S3.',
       method: 'GET',

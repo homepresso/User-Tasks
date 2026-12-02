@@ -266,7 +266,7 @@ Build a form called *Expense claim* with these fields. The [first form tutorial]
 3. Select **Create workflow**. The builder opens with a **Form Submitted** trigger.
 4. Select the trigger. In **Form**, choose *Expense claim*. The **Available downstream** box lists what the next steps can use, such as \`{{form.amount}}\`, \`{{submitted_by_name}}\`, \`{{submitted_by_email}}\` and \`{{submitted_by_manager_id}}\`.
 
-::image workflows-designer | The workflow builder with the node palette, the canvas and the Configure panel | The builder: the **Nodes** palette on the left, the canvas, and **Configure / Data / Variables** on the right.
+::image workflows-designer | The workflow builder with the node palette folded to its rail, the canvas and the Configure panel | The builder: the **Nodes** palette on the left (folded to its rail here), the canvas, and **Configure / Data / Variables** on the right.
 
 ## 3. Work out the approver (Set Variable)
 
