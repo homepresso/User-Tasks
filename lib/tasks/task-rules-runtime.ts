@@ -3,6 +3,8 @@ import { chunked, keysetAll } from '@/lib/jobs/keyset-pages'
 import { escapeLikePattern } from '@/lib/utils'
 import { resolveAssigneeTargets, flattenAssigneeValues, insertInBatches, ASSIGNEE_PAGE, type ResolveDeps } from './multi-assignee-runtime'
 import type { AssigneeTarget } from './multi-assignee'
+import { queueFactsFromTask } from './queue-rules'
+import { blockedFromTask, recordDelegatedAssignments, routeAssignees, type DelegationMove } from './delegation-server'
 import {
   ESCALATION_GROUP, describeQualifier, effectiveTaskRules, evaluateTaskRules, hasTaskRules, normaliseTaskRules,
   tallyFromResponses, type Qualifier, type RuleEvaluation, type RuleTally, type RuleTallyBucket, type TaskRules,
@@ -155,7 +157,7 @@ export async function peopleFromValue(db: SupabaseClient, value: unknown): Promi
 
 /* ─────────────────────────── The snapshot ─────────────────────────── */
 
-export interface PlannedVoter { user_id: string; groups: string[]; stage: number; weight: number; excluded: boolean }
+export interface PlannedVoter { user_id: string; groups: string[]; stage: number; weight: number; excluded: boolean; /** Delegation: whose seat this is (the person it was meant for). */ stands_for?: string }
 
 export interface RuleVoterPlan {
   voters: PlannedVoter[]
@@ -231,7 +233,7 @@ export async function planRuleVoters(db: SupabaseClient, tenantId: string, rules
 
 /** Write the snapshot (in batches). Returns an error message, if any (e.g. the migration is not applied). */
 export async function insertRuleVoters(db: SupabaseClient, tenantId: string, taskId: string, voters: PlannedVoter[], source: 'assigned' | 'late' | 'redirect' | 'escalation' = 'assigned'): Promise<{ message: string; missingSchema: boolean } | null> {
-  const rowsToInsert = voters.map((v) => ({ task_id: taskId, tenant_id: tenantId, user_id: v.user_id, groups: v.groups, stage: v.stage, weight: v.weight, excluded: v.excluded, source }))
+  const rowsToInsert = voters.map((v) => ({ task_id: taskId, tenant_id: tenantId, user_id: v.user_id, groups: v.groups, stage: v.stage, weight: v.weight, excluded: v.excluded, source, ...(voters.some((x) => x.stands_for) ? { stands_for: v.stands_for ?? null } : {}) }))
   const error = await insertInBatches(db, 'task_rule_voters', rowsToInsert)
   return error ? { message: error.message, missingSchema: isMissingRulesSchema(error) } : null
 }
@@ -437,13 +439,20 @@ export async function openNextStage(db: SupabaseClient, task: Record<string, any
   for (const part of chunked(ids, 200)) {
     for (const r of await rows((db as any).from('task_assignees').select('user_id').eq('task_id', taskId).in('user_id', part))) existing.add(String(r.user_id))
   }
-  const added = ids.filter((id) => !existing.has(id))
+  let added = ids.filter((id) => !existing.has(id))
+  // Out of office / delegation: a seat whose person delegated moves to the delegate (stands_for: whose seat).
+  const moves = added.length ? await delegateSeats(db, task, added, ids) : []
+  if (moves.length) {
+    const moved = new Map(moves.map((m) => [m.from, m.to]))
+    added = [...new Set(added.map((id) => moved.get(id) ?? id))].filter((id) => !existing.has(id))
+  }
   const decisions = added.length ? await decide(added) : new Map<string, 'pending' | 'accepted'>()
   const now = new Date().toISOString()
   await insertInBatches(db, 'task_assignees', added.map((id) => {
     const accepted = decisions.get(id) === 'accepted'
     return { tenant_id: tenantId, task_id: taskId, user_id: id, role: 'collaborator', acceptance_status: accepted ? 'accepted' : 'pending', accepted_at: accepted ? now : null }
   }))
+  if (moves.length) await recordDelegatedAssignments(db, { tenantId, taskId, title: task.title ?? null, moves, actorId: null })
   const rules = normaliseTaskRules(task.metadata?.task_rules)
   const label = rules?.stages?.[from + 1]?.label ?? `Stage ${from + 2}`
   await insertInBatches(db, 'notifications', added.map((id) => ({
@@ -452,6 +461,35 @@ export async function openNextStage(db: SupabaseClient, task: Record<string, any
     body: `${label} of this task is open.`, task_id: taskId,
   })))
   return added
+}
+
+/**
+ * Route rule seats through delegation (lib/tasks/delegation-server.ts): each
+ * person of `people` who delegated hands their seat (groups, stage, weight)
+ * to the delegate, unless the delegate already has a seat. Returns the moves.
+ */
+export async function delegateSeats(db: SupabaseClient, task: Record<string, any>, people: string[], seated: string[] = []): Promise<DelegationMove[]> {
+  const tenantId = String(task.tenant_id)
+  const { data: excludedRows } = await (db as any).from('task_rule_voters').select('user_id').eq('task_id', task.id).eq('excluded', true)
+  const routed = await routeAssignees(db, {
+    tenantId, userIds: people,
+    facts: { ...queueFactsFromTask(task, { assignedBy: null, origins: ['workflow'] }), assignment: 'collaborative' },
+    allowDelegate: task.allow_delegate !== false,
+    blockedIds: blockedFromTask(task, ((excludedRows ?? []) as any[]).map((r) => String(r.user_id))),
+  })
+  if (!routed.moves.length) return []
+  const taken = new Set(seated.map((id) => id.toLowerCase()))
+  const out: DelegationMove[] = []
+  for (const move of routed.moves) {
+    if (taken.has(move.to.toLowerCase())) continue
+    const { data: existing } = await (db as any).from('task_rule_voters').select('user_id').eq('task_id', task.id).eq('user_id', move.to).maybeSingle()
+    if (existing) continue
+    const { error } = await (db as any).from('task_rule_voters').update({ user_id: move.to, source: 'redirect', stands_for: move.from }).eq('task_id', task.id).eq('user_id', move.from)
+    if (error && !isMissingRulesSchema(error)) continue
+    taken.add(move.to.toLowerCase())
+    out.push(move)
+  }
+  return out
 }
 
 /** The escalation people (deadline action 'escalate'): resolved from the rule's escalate_to. */

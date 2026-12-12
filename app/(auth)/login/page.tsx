@@ -62,9 +62,17 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     // Self-hosted with one organisation: sign in to it without typing its slug.
     defaultOrg ? null : singleOrganisation(),
   ])
+  // Sign-in links never get round single sign-on: none for an SSO-only instance or workspace
+  // (shown here with ?local=1; the server refuses them either way).
+  let formOptions = options
+  if (options.magicLink) {
+    const { ssoOnlyBlocks } = await import("@/lib/providers/auth/magic-link")
+    const org = (typeof query.org === "string" ? query.org : "") || defaultOrg || onlyOrg?.slug || null
+    if (await ssoOnlyBlocks({ org }).catch(() => false)) formOptions = { ...options, magicLink: false }
+  }
   return (
     <Suspense>
-      <LoginForm options={options} defaultOrg={defaultOrg || onlyOrg?.slug || ""} singleOrg={onlyOrg} signupHref={signup} />
+      <LoginForm options={formOptions} defaultOrg={defaultOrg || onlyOrg?.slug || ""} singleOrg={onlyOrg} signupHref={signup} />
     </Suspense>
   )
 }

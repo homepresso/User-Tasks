@@ -1,4 +1,4 @@
-import { WIDGET_CONFIG_SCHEMAS, normalisePageLayout, type AppWidget, type PageFilter, type PageLayout, type WidgetConfig, type WidgetType } from './schema'
+import { WIDGET_CONFIG_SCHEMAS, isWidgetType, normalisePageLayout, type AppWidget, type PageFilter, type PageLayout, type WidgetConfig, type WidgetType } from './schema'
 import { autoTitle, catalogEntry, containedIds, fitsContent, needsTitle } from './widgets'
 
 /**
@@ -163,7 +163,8 @@ export function pasteWidgets(raw: string, existing: readonly AppWidget[]): AppWi
   try { value = JSON.parse(raw) } catch { return null }
   if (!value || typeof value !== 'object' || (value as { kind?: unknown }).kind !== CLIPBOARD_KIND) return null
   const layout = normalisePageLayout({ widgets: (value as { widgets?: unknown }).widgets })
-  return cloneWidgets(layout.widgets, existing.map((w) => w.id))
+  // Widgets of a type this version doesn't know are kept on their page, not pasted.
+  return cloneWidgets(layout.widgets.filter((w) => isWidgetType(w.type)), existing.map((w) => w.id))
 }
 
 /** Widgets the grid draws (not inside a container). */

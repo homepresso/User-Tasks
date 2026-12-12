@@ -20,8 +20,9 @@ import { Client, Pool } from 'pg'
 import { createPgQuery } from '@user-tasks/pg-query'
 import { createClient } from './helpers/db-test-client'
 import type { ServiceContext } from '@/lib/services/context'
+import { markUserScopedDb } from '@/lib/providers/db/user-scoped'
 
-vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ success: true })) }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: vi.fn(async () => ({ success: true })) }))
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows are loose JSON */
 
@@ -61,7 +62,9 @@ describe.skipIf(!DB_URL)('task viewers — Invite, read only (local stack)', () 
   const api = (tenantId: string, actorId: string | null, permissions: string[] = memberPerms): ServiceContext =>
     ({ supabase: admin, db: admin, tenantId, actorId, permissions: new Set(permissions), authKind: 'api_key', source: 'api' } as ServiceContext)
   const session = (tenantId: string, actorId: string, permissions: string[] = memberPerms): ServiceContext => {
-    const client = pgq.client({ role: 'authenticated', claims: { sub: actorId, role: 'authenticated', aud: 'authenticated' } }) as any
+    // A real session client is registered as user-scoped (lib/providers/db/user-scoped), so audit and
+    // log writes (lifecycle_events, pen test F-9) go through the service role while reads stay RLS-bound.
+    const client = markUserScopedDb(pgq.client({ role: 'authenticated', claims: { sub: actorId, role: 'authenticated', aud: 'authenticated' } }) as any)
     return { supabase: client, db: client, tenantId, actorId, permissions: new Set(permissions), authKind: 'session', source: 'ui' } as ServiceContext
   }
   const q = async (sql: string, params: unknown[] = []) => (await db.query(sql, params)).rows

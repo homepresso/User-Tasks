@@ -129,7 +129,7 @@ export function renderInstallPlan(plan: InstallPlan): string {
   const lines: string[] = []
   const v = plan.verification
   lines.push(`${plan.package.name} ${plan.package.version} (${plan.package.slug})  ${plan.mode}${plan.installed_version ? ` from ${plan.installed_version}` : ''}`)
-  lines.push(`  ${v.signed ? (v.signature_ok ? `signed · ${v.trust === 'instance' ? 'this instance' : v.trust} · ${v.fingerprint}` : 'INVALID SIGNATURE') : 'unsigned'}`)
+  lines.push(`  ${v.signed ? (v.signature_ok ? `signed · ${v.trust === 'instance' ? 'this instance' : v.trust === 'instance_other_workspace' ? 'another workspace on this instance' : v.trust} · ${v.fingerprint}` : 'INVALID SIGNATURE') : 'unsigned'}`)
   const width = Math.max(7, ...plan.plan.assets.map((a) => a.section.length))
   for (const asset of plan.plan.assets) {
     const flags = [asset.locally_modified ? 'changed locally' : '', asset.needs_config ? 'needs configuration' : '', asset.skipped ?? ''].filter(Boolean)

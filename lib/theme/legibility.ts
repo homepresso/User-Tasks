@@ -25,7 +25,7 @@ const WHITE = '#FFFFFF'
 /** Margin so browser rounding (color-mix, sub-pixel blending) doesn't drop a fixed pair just under the target. */
 const MARGIN = 0.1
 
-type Chrome = Pick<WorkspaceTheme['chrome'], 'sidebar' | 'topbar'>
+type Chrome = Pick<WorkspaceTheme['chrome'], 'sidebar' | 'topbar'> & Partial<Pick<WorkspaceTheme['chrome'], 'canvas'>>
 
 // ── colour helpers ──────────────────────────────────────────────────────────
 
@@ -166,7 +166,27 @@ export function sidebarBackgrounds(p: Pick<ThemePalette, 'sidebar'>, chrome?: Ch
   const solid = flatten(p.sidebar)!
   const sb = chrome?.sidebar
   const stops = sb && sb.style !== 'solid' && sb.gradient ? sb.gradient.stops.map((s) => flatten(s.color, solid)!).filter(Boolean) : []
-  return [solid, ...stops]
+  const base = [solid, ...stops]
+  return [...base, ...sidebarSplashBackgrounds(base, chrome)]
+}
+
+/**
+ * Sidebar backgrounds the pattern background (chrome.sidebar.splash) adds
+ * over the sidebar colour / gradient stops: each glow's peak, and a pattern
+ * line (or dot) over the plain background and over each peak. Empty without
+ * a splash.
+ */
+export function sidebarSplashBackgrounds(base: Rgba[], chrome?: Chrome): Rgba[] {
+  const splash = chrome?.sidebar.splash
+  if (!splash) return []
+  const peaks = (splash.glows ?? []).flatMap((g) => {
+    const c = parseColor(g.color)
+    return c ? base.map((b) => composite({ ...c, a: c.a * g.opacity }, b)) : []
+  })
+  const t = splash.texture
+  const line = t ? parseColor(t.color) : null
+  const lines = line ? [...base, ...peaks].map((b) => composite({ ...line, a: line.a * (t?.opacity ?? 1) }, b)) : []
+  return [...peaks, ...lines]
 }
 
 export function topbarBackgrounds(p: Pick<ThemePalette, 'topbar'>, chrome?: Chrome): Rgba[] {
@@ -176,11 +196,44 @@ export function topbarBackgrounds(p: Pick<ThemePalette, 'topbar'>, chrome?: Chro
   return [solid, ...stops]
 }
 
+/**
+ * The field background inside the top bar (the search field): app/globals.css
+ * .themed-topbar mixes 8% of the top bar text into the bar.
+ */
+export function topbarInputBackground(p: Pick<ThemePalette, 'topbar' | 'topbarText'>): Rgba {
+  const bar = flatten(p.topbar)!
+  const text = flatten(p.topbarText, bar)
+  const c = text ? composite({ ...text, a: 0.08 }, bar) : bar
+  // Whole channels, as the contrast check reads it (hex).
+  return { r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b), a: 1 }
+}
+
+/**
+ * Page backgrounds text in the page header can sit on besides the plain
+ * surface: the peak of each canvas glow, and a grid / dot line of the
+ * grid texture, each laid over the surface (and the lines over each glow peak).
+ * Empty when the canvas has neither.
+ */
+export function canvasBackgrounds(p: Pick<ThemePalette, 'surface'>, chrome?: Chrome): Rgba[] {
+  const canvas = chrome?.canvas
+  // Dot textures (sparse 1px dots) predate this check and are left as they were; grid and diagonal lines count.
+  const t = canvas?.texture && canvas.texture.pattern !== 'dots' ? canvas.texture : undefined
+  if (!canvas || (!canvas.glows?.length && !t)) return []
+  const surface = flatten(p.surface)!
+  const peaks = (canvas.glows ?? []).map((g) => {
+    const c = parseColor(g.color)
+    return c ? composite({ ...c, a: c.a * g.opacity }, surface) : null
+  }).filter((c): c is Rgba => c !== null)
+  const line = t ? parseColor(t.color) : null
+  const lines = line ? [surface, ...peaks].map((b) => composite({ ...line, a: line.a * (t?.opacity ?? 1) }, b)) : []
+  return [...peaks, ...lines]
+}
+
 /** The 12% chip wash components mix from a colour (`color-mix(… 12%, transparent)`). */
 const wash = (color: string) => { const c = parseColor(color); return c ? withAlpha(toHex(c), 0.12 * c.a) : color }
 
 /** A wash laid over each background. */
-const washOver = (wash: string, backs: Rgba[]): Rgba[] => backs.map((b) => flatten(wash, b)).filter((c): c is Rgba => c !== null)
+export const washOver = (wash: string, backs: Rgba[]): Rgba[] => backs.map((b) => flatten(wash, b)).filter((c): c is Rgba => c !== null)
 
 const isTranslucent = (v: string) => (parseColor(v)?.a ?? 1) < 1
 
@@ -248,10 +301,12 @@ export function legiblePalette(input: ThemePalette, chrome?: Chrome): ThemePalet
   const onS = (tint: string) => flatten(tint, surface)
   const rowStrong = on(p.rowHighlightStrong)
   const rowStrongS = onS(p.rowHighlightStrong)
-  p.cardText = ensureContrast(p.cardText, [card, surface, on(p.primaryLight), onS(p.primaryLight), on(p.accentLight), onS(p.accentLight), rowStrong, rowStrongS], AA_TEXT)
+  // Page-header text also sits on the canvas glows and texture lines.
+  const canvas = canvasBackgrounds(p, chrome)
+  p.cardText = ensureContrast(p.cardText, [card, surface, on(p.primaryLight), onS(p.primaryLight), on(p.accentLight), onS(p.accentLight), rowStrong, rowStrongS, ...canvas], AA_TEXT)
   // Neutral design-system fills (table headers, hover rows, the neutral pill) carry muted text too.
   const ds = dsTokenColors(p)
-  p.mutedText = ensureContrast(p.mutedText, [card, surface, on(p.rowHighlight), onS(p.rowHighlight), rowStrong, rowStrongS, inputBg, on(p.primaryLight), on(p.accentLight), ds.bgSubtle, ds.bgMuted], AA_TEXT)
+  p.mutedText = ensureContrast(p.mutedText, [card, surface, on(p.rowHighlight), onS(p.rowHighlight), rowStrong, rowStrongS, inputBg, on(p.primaryLight), on(p.accentLight), ds.bgSubtle, ds.bgMuted, ...canvas], AA_TEXT)
 
   // Semantic text, alone on a card and on its own soft badge.
   s.todo = ensureContrast(s.todo, [card, on(s.todoBg), onS(s.todoBg)], AA_TEXT)
@@ -289,7 +344,12 @@ export function legiblePalette(input: ThemePalette, chrome?: Chrome): ThemePalet
   p.sidebarText = ensureContrast(p.sidebarText, [...sidebars, ...sideActive, ...sideHover], AA_TEXT)
   if (p.sidebarAccent) p.sidebarAccent = ensureContrast(p.sidebarAccent, [...sidebars, ...sideActive], AA_TEXT)
 
-  p.topbarText = ensureContrast(p.topbarText, topbarBackgrounds(p, chrome), AA_TEXT)
+  // Text on the bar and in its search field (whose background is mixed from the text, so settle in a few steps).
+  for (let i = 0; i < 4; i++) {
+    const next = ensureContrast(p.topbarText, [...topbarBackgrounds(p, chrome), topbarInputBackground(p)], AA_TEXT)
+    if (next === p.topbarText) break
+    p.topbarText = next
+  }
 
   // Chart series are graphics: 3:1 against the card.
   p.chart = p.chart.map((c) => ensureContrast(c, [card], AA_LARGE))
@@ -307,7 +367,7 @@ export function derivedTokens(p: ThemePalette, chrome?: Chrome) {
   // Washes sit on cards and directly on the page surface (rows, chips): check both.
   const onS = (tint: string) => flatten(tint, surface)
   return {
-    primaryText: ensureContrast(p.primary, [card, surface, on(p.primaryLight), onS(p.primaryLight), on(p.rowHighlight), onS(p.rowHighlight), on(wash(p.primary))], AA_TEXT),
+    primaryText: ensureContrast(p.primary, [card, surface, on(p.primaryLight), onS(p.primaryLight), on(p.rowHighlight), onS(p.rowHighlight), on(wash(p.primary)), ...canvasBackgrounds(p, chrome)], AA_TEXT),
     accentText: ensureContrast(p.accent, [card, surface, on(p.accentLight), onS(p.accentLight)], AA_TEXT),
     focusRing: ensureContrast(p.focusRing ?? p.primary, [surface, card], AA_LARGE),
     /** Chart series used as text (legend labels, metric chips): AA on the card. */
@@ -315,9 +375,25 @@ export function derivedTokens(p: ThemePalette, chrome?: Chrome) {
     onPrimary: p.onPrimary ?? onColor(p.primary),
     sidebarAccent: sidebarAccentFor(p, chrome),
     sidebarMuted: softText(p.sidebarText, sidebarBackgrounds(p, chrome)),
-    topbarMuted: softText(p.topbarText, topbarBackgrounds(p, chrome)),
+    topbarMuted: softText(p.topbarText, [...topbarBackgrounds(p, chrome), topbarInputBackground(p)]),
+    /**
+     * Focus ring on the top bar (the search field, "+ New", icon buttons): the more visible on the
+     * bar of the focus ring and the primary (a dark bar under light cards shows the brand colour),
+     * held to 3:1 on the bar.
+     */
+    topbarFocusRing: topbarRing(p, chrome),
+    /** The brand colours as text on the top bar and the phone tab bar (active tab, unread dots): AA on the bar. */
+    topbarPrimaryText: ensureContrast(p.primary, [...topbarBackgrounds(p, chrome), topbarInputBackground(p)], AA_TEXT),
+    topbarAccentText: ensureContrast(p.accent, [...topbarBackgrounds(p, chrome), topbarInputBackground(p)], AA_TEXT),
     ...dsTokenHex(p),
   }
+}
+
+function topbarRing(p: ThemePalette, chrome?: Chrome): string {
+  const bars = topbarBackgrounds(p, chrome)
+  const ring = p.focusRing ?? p.primary
+  const pick = [ring, p.primary].map((c) => ({ c, r: worstContrast(parseColor(c) ?? bars[0], bars) })).sort((a, b) => b.r - a.r)[0].c
+  return ensureContrast(pick, bars, AA_LARGE)
 }
 
 /** dsTokenColors() as hex strings (contrast pairs, designer swatches). */

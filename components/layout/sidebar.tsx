@@ -7,6 +7,7 @@ import { BookOpen, ChevronDown, PanelLeftClose, PanelLeftOpen, X } from "lucide-
 import { SidebarNavItem, isNavItemActive, sidebarFocus, sidebarItemClass, sidebarMuted, sidebarText, type NavBadgeTone } from "./sidebar-nav-item"
 import { SidebarFormsMenu } from "./available-forms-menu"
 import { SidebarAppsMenu } from "@/components/apps/apps-menu"
+import { SidebarFavorites } from "@/components/apps/favorite-apps"
 import { SidebarDecorations } from "./sidebar-decorations"
 import { navIcon } from "./nav-icons"
 import { HeaderFormsMenu } from "./header-forms-menu"
@@ -14,7 +15,8 @@ import { useWorkspaceBrand } from "@/components/providers/theme-provider"
 import { LogoMark } from "@/components/brand/logo"
 import { NAV_PRIMARY, NAV_SETTINGS, resolveNavGroups } from "@/lib/constants"
 import { cn } from "@/lib/utils"
-import { useAppStore } from "@/stores/app-store"
+import { openTasksFor, useAppStore } from "@/stores/app-store"
+import { useWorkspaceId } from "@/lib/dashboard-auth-context"
 import { useShellSidebar } from "@/hooks/use-shell-sidebar"
 import { usePermissions } from "@/lib/permissions-context"
 import { hasExtensibilityFeatureAccess } from "@/lib/extensibility-access"
@@ -67,7 +69,10 @@ export function Sidebar({ user }: SidebarProps) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   // Selectors: the whole-store form re-rendered the sidebar on every store write (each keystroke of a task form saves a draft).
-  const openTasks = useAppStore((s) => s.openTasks)
+  // "Open tasks" pins of this workspace only (B3).
+  const workspaceId = useWorkspaceId()
+  const openTasksByWorkspace = useAppStore((s) => s.openTasksByWorkspace)
+  const openTasks = openTasksFor(openTasksByWorkspace, workspaceId)
   const removeOpenTask = useAppStore((s) => s.removeOpenTask)
   // Folded inside apps (they get the room), the person's preference elsewhere: hooks/use-shell-sidebar.ts.
   const { collapsed, toggle: toggleSidebar, inApp } = useShellSidebar()
@@ -172,6 +177,9 @@ export function Sidebar({ user }: SidebarProps) {
             {/* Apps shared with this person, and New / Manage for builders (hidden when there are none). */}
             <li><SidebarAppsMenu collapsed={collapsed} /></li>
           </ul>
+
+          {/* Favourite apps (F2): each expands to its pages; folded state remembered with the groups. */}
+          <SidebarFavorites collapsed={collapsed} folded={!!folded.favorites} onToggleFolded={() => toggle("favorites")} />
 
           {sections.map((group) => {
             const items = group.items

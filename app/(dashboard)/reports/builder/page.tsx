@@ -14,6 +14,9 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { ReferenceInputsEditor } from '@/components/shared/reference-inputs-editor'
+import { RowLimitControl } from '@/components/integrations/row-limit-control'
+import { DEFAULT_ROW_LIMIT_CEILING } from '@/lib/custom-references/row-limit-constants'
+import { clientLimitValue } from '@/lib/limits/state'
 import { SearchableOptionPicker } from '@/components/ui/searchable-option-picker'
 import { SearchableMultiOptionPicker } from '@/components/ui/searchable-multi-option-picker'
 import {
@@ -28,6 +31,7 @@ import {
 } from '@/lib/reference-input-utils'
 import { ReportChart, ReportSummaryCharts } from '@/components/reports/lazy-charts'
 import { ReportChartsEditor, validCharts } from '@/components/reports/report-charts-editor'
+import { MAIN_REPORT_WIDGET, ReportWidgetMenu } from '@/components/home/report-widget-menu'
 import { useAssistantChanges, useDesignerContext, type AssistantChange } from '@/lib/assistants/client-registry'
 import type { ReportChartResult, ReportChartSpec } from '@/lib/report-charts'
 import { normalizeReportConfig } from '@/lib/report-config'
@@ -281,6 +285,8 @@ export default function ReportBuilderPage() {
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [rowLimit, setRowLimit] = useState(1000)
+  /** API reference sources: rows read from the reference (null: the reference's own row limit). */
+  const [sourceMaxRows, setSourceMaxRows] = useState<number | null>(null)
   // Drill-down target — optional link template per row
   const [drillHref, setDrillHref] = useState('')
 
@@ -320,7 +326,8 @@ export default function ReportBuilderPage() {
   const [charts, setCharts] = useState<ReportChartSpec[]>([])
   const [previewCharts, setPreviewCharts] = useState<ReportChartResult[] | null>(null)
   // ?edit=<id>: the saved report being edited (Save updates it when it is the user's own).
-  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
+  // The saved report being edited (its saved sharing and config: Home widgets reference the saved report).
+  const [editing, setEditing] = useState<{ id: string; name: string; is_shared?: boolean; config?: any } | null>(null)
   const [autoRun, setAutoRun] = useState(false)
 
   const [saveName, setSaveName] = useState('')
@@ -630,6 +637,7 @@ export default function ReportBuilderPage() {
       setDateFrom(c.date_range?.from ?? '')
       setDateTo(c.date_range?.to ?? '')
       setRowLimit(typeof c.row_limit === 'number' ? c.row_limit : 1000)
+      setSourceMaxRows(typeof c.source_max_rows === 'number' ? c.source_max_rows : null)
       setDrillHref(c.drill_target?.href_template ?? '')
       const style = c.chart_style
       if (style) {
@@ -648,7 +656,7 @@ export default function ReportBuilderPage() {
       setSaveDesc(report.description ?? '')
       setSaveShared(Boolean(report.is_shared))
       setSaveTags(Array.isArray(report.tags) ? report.tags : [])
-      setEditing({ id: report.id, name: report.name })
+      setEditing({ id: report.id, name: report.name, is_shared: Boolean(report.is_shared), config: report.config })
       setExpandedSections((prev) => new Set([...prev, 'charts']))
       setAutoRun(true)
     }).catch(() => { /* not found / not visible: start blank */ })
@@ -716,6 +724,7 @@ export default function ReportBuilderPage() {
           sort: sortField ? { field: sortField, direction: sortDir } : undefined,
           date_range: getDateRange(),
           row_limit: rowLimit,
+          ...(source.startsWith('reference_') && sourceMaxRows ? { source_max_rows: sourceMaxRows } : {}),
         }),
       })
       const json = await res.json()
@@ -729,7 +738,7 @@ export default function ReportBuilderPage() {
       setPreviewCharts(null)
     }
     setPreviewLoading(false)
-  }, [allSources, source, sourceDef?.inputs, sourceInputsValidation, workflowSourceInputs?.workflow_id, selectedCols, filters, joins, groupBy, aggregations, sortField, sortDir, dateRangeField, datePreset, dateFrom, dateTo, rowLimit, savedCharts])
+  }, [allSources, source, sourceDef?.inputs, sourceInputsValidation, workflowSourceInputs?.workflow_id, selectedCols, filters, joins, groupBy, aggregations, sortField, sortDir, dateRangeField, datePreset, dateFrom, dateTo, rowLimit, sourceMaxRows, savedCharts])
 
   useEffect(() => {
     if (!autoRun || !sourceDef) return
@@ -783,6 +792,7 @@ export default function ReportBuilderPage() {
         sort: sortField ? { field: sortField, direction: sortDir } : undefined,
         date_range: getDateRange(),
         row_limit: rowLimit,
+        ...(source.startsWith('reference_') && sourceMaxRows ? { source_max_rows: sourceMaxRows } : {}),
         drill_target: drillHref.trim() ? { href_template: drillHref.trim() } : undefined,
         chart_style: hasCustomStyle
           ? {
@@ -968,6 +978,9 @@ export default function ReportBuilderPage() {
                   emptyLabel="No reference inputs configured yet."
                   placeholder={sourceInputTemplate || '{"collection":"orders","limit":100}'}
                 />
+                <RowLimitControl testId="report-source-row-limit" label="Rows read from the reference" value={sourceMaxRows} onChange={setSourceMaxRows}
+                  max={clientLimitValue('references.max_rows_ceiling') ?? DEFAULT_ROW_LIMIT_CEILING} defaultLabel="the reference’s row limit" />
+                <p className="text-2xs text-fg-muted">Filters, groups and charts work on these rows. At most the reference’s own row limit (set in the reference designer, default 1,000); the report says when the reference stopped at its limit.</p>
               </div>
             )}
           </AccordionSection>
@@ -1748,7 +1761,7 @@ export default function ReportBuilderPage() {
               <ReportChartsEditor
                 charts={charts}
                 onChange={setCharts}
-                columns={availableSourceColumns.map((c) => ({ key: c.key, label: c.label, type: c.type }))}
+                columns={availableSourceColumns.map((c) => ({ key: c.key, label: c.label, type: c.type, format: c.format }))}
               />
             </AccordionSection>
           )}
@@ -1763,7 +1776,8 @@ export default function ReportBuilderPage() {
           )}
 
           {previewData && savedCharts.length > 0 && (
-            <ReportSummaryCharts specs={savedCharts} results={previewCharts} loading={previewLoading} />
+            <ReportSummaryCharts specs={savedCharts} results={previewCharts} loading={previewLoading}
+              chartActions={editing ? (spec) => <ReportWidgetMenu report={editing} widgetId={spec.id} widgetTitle={spec.title} kind={spec.type === 'number' ? 'number' : 'chart'} savedNote /> : undefined} />
           )}
 
           {previewData && viz !== 'table' && (() => {
@@ -1813,7 +1827,14 @@ export default function ReportBuilderPage() {
                   >Data Table</span>
                 )}
               </span>
-              <ReportExportButton data={previewData} columns={exportColumns} filename="custom-report" />
+              <div className="flex items-center gap-1">
+                {editing && (
+                  <ReportWidgetMenu report={editing} widgetId={MAIN_REPORT_WIDGET} savedNote
+                    kind={editing.config?.visualization && editing.config.visualization !== 'table' ? 'chart' : 'table'}
+                    widgetTitle={(editing.config?.visualization && editing.config.visualization !== 'table' && editing.config?.chart_style?.chart_title) || editing.name} />
+                )}
+                <ReportExportButton data={previewData} columns={exportColumns} filename="custom-report" />
+              </div>
             </div>
           )}
 

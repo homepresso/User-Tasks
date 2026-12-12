@@ -7,7 +7,7 @@ import { SearchableEntityPicker } from '@/components/ui/searchable-entity-picker
 import { Button } from '@/components/ui/button'
 import { assignRetentionPolicy } from '@/app/actions/retention-policies'
 import type { RetentionPolicy } from '@/lib/retention-policies'
-import type { RetentionAppliesTo, RetentionAssignmentTarget } from '@/lib/retention-policy-api'
+import type { RetentionAppliesTo, RetentionAssignmentTarget } from '@/lib/retention-policy-constants'
 
 interface Props {
   targetType: RetentionAssignmentTarget

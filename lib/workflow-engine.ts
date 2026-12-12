@@ -3,6 +3,7 @@
  * Traverses workflow nodes and executes actions.
  */
 
+import { SENSITIVE, SENSITIVE_NAMES_VAR, declareSensitive, isSensitiveMarker, isSensitiveName, sensitiveNames, redactPaths, registerRunSecrets, scrubForRun, sealVariables } from "./workflow-secrets";
 import { PEOPLE, PEOPLE_DIRECTORY_CAP, buildDirectory, usesPeopleFunctions, type PersonEntry } from "./workflow-people";
 import { buildWorkflowDataContext, describeWorkflowData, includesWorkflowData, workflowDataFields, type WorkflowDataSummary } from "./agents/workflow-data";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -11,13 +12,14 @@ import { currentLeaseLost, LeaseLostError } from "./workflow-lease-context";
 
 /** Rows per request when a Data step lists rows (at most the data API's max_rows). */
 const LIST_PAGE_ROWS = 1000;
-import { getServiceDb } from "@/lib/providers/db";
+import { getServiceDb, LONG_DB_TIMEOUT_MS } from "@/lib/providers/db";
 import {
   resolveExpression as resolveExpr,
   type ExpressionContext,
 } from "./expression-resolver";
 import { decryptSensitiveFields } from "./secret-fields";
 import { isNulCharacterError, truncateForStorage, withoutNulCharacters } from "./truncate";
+import { headersForRecord, redactSecretText, secretHeaderValues, stepInputsForStorage, stepIsSensitive, urlForRecord } from "./workflow-step-inputs";
 import { mergeRowData } from "./data-table-row-merge";
 import { ensureTraceId } from "./trace";
 import {
@@ -54,7 +56,8 @@ import { actionManifestOf, operationOf } from "./custom-actions/manifest";
 import { isExtensionTriggerType } from "./extensions/nodes";
 import { evaluateOperator, normalizeOperator, orderedMatch } from "./conditions";
 import { applyAuthHeaders } from "./integrations/attach-auth";
-import { normalizeTaskFieldValue, WORKFLOW_UPDATABLE_TASK_FIELDS } from "./task-fields";
+import { normalizeTaskFieldValue, normalizeTaskPriority, WORKFLOW_UPDATABLE_TASK_FIELDS } from "./task-fields";
+import { outputPathFor, referenceOutputValue } from "./response-schema";
 import { resolveTaskDescriptionTemplate } from "./task-description";
 import { htmlToPlainText } from "./html-sanitize";
 import { loadTaskDataObject } from "./task-data";
@@ -78,12 +81,13 @@ import { preResolveLookupConfig, preResolveLookupTemplate } from "./forms/lookup
 import { preResolveDataTableConfig } from "./forms/data-table";
 import { resolveContextParams, substituteParams } from "./forms/form-params";
 import { loadEmailTemplate } from "./email-templates";
-import { emailSubjectLine, renderEmailTemplate, renderTemplateHtml } from "./email-editor/render";
+import { renderEmailTemplate, renderSendEmailStep } from "./email-editor/render";
 import { RunNotResumableError } from "./workflow-run-errors";
 import {
   INITIATOR_VARIABLES,
   initiatorFromRunVariables,
   initiatorVariables,
+  runActorUserId,
   rootViaOfRun,
   stripInitiatorVariables,
   SYSTEM_INITIATOR,
@@ -119,6 +123,7 @@ import { esignEdgeMatches } from "./esign/catalog";
 import { reportableRunVariables } from "./workflow-run-variables";
 import { decideAcceptance, type QueueTaskFacts } from "./tasks/queue-rules";
 import { decideAcceptanceForAssignees } from "./tasks/queue-rules-server";
+import { delegatedTitle, recordDelegatedAssignments, routeAssignee, routeAssignees, type DelegationMove } from "./tasks/delegation-server";
 import { setVariableAssignments, usesSetVariableAssignments } from "./workflow-set-variable";
 import { mergeAgentContexts } from "./agents/shared-context";
 import { matchesAgentErrorConfig, normalizeAgentErrorConfig } from "./agents/error-trigger";
@@ -149,6 +154,7 @@ import { insertInBatches, planMultiAssignment, type MultiAssigneeResult } from "
 import { evaluateTaskRules, hasTaskRules, normaliseTaskRules } from "./tasks/task-rules";
 import { ensureRuleState, insertRuleVoters, peopleFromValue, planRuleVoters, type RuleVoterPlan } from "./tasks/task-rules-runtime";
 import { coerceRowCells, type RowCoercionWarning } from "./data-table-coerce";
+import { objectsToCsv } from "./csv-writer";
 
 export { RunNotResumableError };
 
@@ -196,6 +202,12 @@ function generateEventId(): string {
   return `evt_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
 }
 
+/** The person a run's reference calls act for (lib/workflow-initiator runActorUserId). Server-side only: never from inputs. */
+function referenceActor(ctx: { variables: Record<string, any>; task?: Record<string, any> }): { userId: string } | null {
+  const userId = runActorUserId(ctx.variables ?? {}, ctx.task ?? null);
+  return userId ? { userId } : null;
+}
+
 function toErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
@@ -213,7 +225,7 @@ function userTaskOutcomeMatches(
 function unknownRowColumns(row: Record<string, unknown>, columns: Array<{ key: string }>): string[] {
   if (!columns.length) return [];
   const known = new Set(columns.map((c) => c.key));
-  return Object.keys(row).filter((k) => !known.has(k) && !["id", "row_id", "date_created", "Date Created"].includes(k));
+  return Object.keys(row).filter((k) => !known.has(k) && !["id", "row_id", "_row_id", "date_created", "Date Created"].includes(k));
 }
 
 function warnUnknownColumns(ctx: ExecutionContext, node: WorkflowNode, tableId: string, keys: string[]) {
@@ -425,6 +437,8 @@ interface LogEntry {
 interface NodeResult {
   status: string;
   output?: Record<string, unknown>;
+  /** What the step sent (resolved inputs; bounded and redacted — lib/workflow-step-inputs.ts). */
+  inputs?: Record<string, unknown>;
   error?: string;
   duration_ms: number;
 }
@@ -449,6 +463,8 @@ interface ExecutionContext {
   variables: Record<string, any>; // dynamic workflow variables
   liveBindings: Record<string, LiveBinding>; // keyed by binding name
   _liveCache?: Record<string, any>; // per-node cache, cleared after each node
+  /** Resolved inputs a step recorded while it ran (recordStepInputs), taken onto its node result. */
+  stepInputs?: Map<string, Record<string, unknown>>;
   /**
    * Actions of steps in "async" execution mode still in flight (one list for
    * the run: Parallel branch contexts share it). Settled before the run ends
@@ -887,12 +903,8 @@ async function isWorkspacePerson(supabase: SupabaseClient, tenantId: string, use
  * string (API keys, tokens) and userinfo are dropped.
  */
 function urlForMessage(raw: string): string {
-  try {
-    const url = new URL(raw);
-    return `${url.origin}${url.pathname}${url.search ? "?…" : ""}`;
-  } catch {
-    return String(raw).split("?")[0].replace(/\/\/[^/@]*@/, "//");
-  }
+  // Origin + first path segment (pen test 2026-12-09 V-3: webhook URLs carry their secret in the path).
+  return urlForRecord(raw);
 }
 
 /** Engine-owned run variable: how deep in Call Sub-workflow this run is. */
@@ -1116,8 +1128,9 @@ async function updateWorkflowRunCompat(
   const unsupportedColumns =
     globals.__workflowRunCompatUnsupportedColumns ??
     (globals.__workflowRunCompatUnsupportedColumns = new Set<string>());
+  // Echoes of the run's sensitive values never reach the row (lib/workflow-secrets.ts).
   let nextUpdates = Object.fromEntries(
-    Object.entries(updates).filter(([key]) => !unsupportedColumns.has(key)),
+    Object.entries(scrubForRun(runId, updates)).filter(([key]) => !unsupportedColumns.has(key)),
   );
   let nulStripped = false;
 
@@ -1231,7 +1244,8 @@ function workflowOwnerId(ctx: ExecutionContext): string | undefined {
 }
 
 function createEngineClient(): SupabaseClient {
-  return getServiceDb({ anonFallback: true });
+  // Background work: a longer request timeout than interactive routes (lib/providers/db/timeout-fetch).
+  return getServiceDb({ anonFallback: true, timeoutMs: LONG_DB_TIMEOUT_MS });
 }
 
 /**
@@ -1361,7 +1375,19 @@ const WORKFLOW_RUN_COLUMNS_WITH_DRAFT =
   "id, name, tenant_id, trigger_type, run_count, published_version_id, user_variables, created_by, nodes, edges" as const;
 const VERSION_RUN_COLUMNS = "id, nodes, edges, user_variables";
 
-export async function executeWorkflow(
+/**
+ * Run a workflow. What the caller gets back has echoes of the run's
+ * sensitive values scrubbed (lib/workflow-secrets.ts); a Respond to webhook
+ * step's response is what the workflow chose to send and stays as built.
+ */
+export async function executeWorkflow(...args: Parameters<typeof executeWorkflowRun>): ReturnType<typeof executeWorkflowRun> {
+  const result = await executeWorkflowRun(...args);
+  if (!result.run_id) return result;
+  const { response, ...rest } = result;
+  return { ...scrubForRun(result.run_id, rest), ...(response !== undefined ? { response } : {}) };
+}
+
+async function executeWorkflowRun(
   workflowId: string,
   taskId?: string,
   test: boolean = false,
@@ -1410,6 +1436,9 @@ export async function executeWorkflow(
   const startVariables = stripInitiatorVariables(initialVariables);
   // Engine-owned: only the Test runner's option sets it (never a caller's variables).
   delete startVariables._test_form_drafts;
+  // A caller's in-memory secrets (a parent run's variables) never carry over: a child gets only the values it is passed, by name.
+  delete (startVariables as Record<string | symbol, unknown>)[SENSITIVE];
+  delete startVariables[SENSITIVE_NAMES_VAR];
   const testFormDrafts = Boolean(test && options?.testFormDrafts);
 
   // Fetch workflow, and the pinned published version in parallel when available.
@@ -1580,6 +1609,11 @@ export async function executeWorkflow(
       ...initiatorVariables(options?.initiator ?? SYSTEM_INITIATOR, (workflow as any).created_by, { tenantId: workflow.tenant_id, runId, test }),
       workflow_id: workflowId,
       workflow_name: workflow.name ?? "",
+      // This run's id: for log / notification ids and links back to the run.
+      // workflow_run_id is always the engine's; run_id too unless the start
+      // data brought its own (e.g. a webhook payload field of that name).
+      run_id: startVariables?.run_id !== undefined && startVariables?.run_id !== null && startVariables?.run_id !== "" ? startVariables.run_id : runId ?? "",
+      workflow_run_id: runId ?? "",
       trigger_type: workflow.trigger_type,
       _trigger_type: workflow.trigger_type,
       // Names of the run's inputs (user variables + start variables), so a
@@ -1595,7 +1629,7 @@ export async function executeWorkflow(
     executedNodes: new Set(),
     executionTrace: [],
     logs: [],
-    onEvent,
+    onEvent: onEvent ? (e: NodeEvent) => onEvent(scrubForRun(runId, e)) : undefined,
     isTest: test,
     // An Agent test run (via agent_test): steps that reach outside the run are simulated (SANDBOX_RUN_TYPES).
     sandbox: test && options?.initiator?.via === "agent_test",
@@ -1617,6 +1651,20 @@ export async function executeWorkflow(
       recover ? structuredClone(recover.checkpoint) : null,
       interruptedStepPolicy(nodes, TRIGGER_TYPES as readonly string[]),
     );
+  }
+
+  // Sensitive workflow variables (lib/workflow-secrets.ts): declared by name; a start value given for one is sealed now.
+  const sensitiveDeclared = ((versionUserVars ?? (workflow as any).user_variables) as Array<{ name?: string; sensitive?: boolean }> | undefined ?? [])
+    .filter((v) => v?.sensitive === true && isSensitiveName(v.name)).map((v) => v.name as string);
+  if (sensitiveDeclared.length) {
+    declareSensitive(ctx.variables, sensitiveDeclared);
+    const sealedAtStart = sealVariables(ctx.variables);
+    registerRunSecrets(runId, sealedAtStart.map((x) => x.value));
+    // A run continued after its worker was lost: values it sealed before are back from their encrypted copies.
+    if (recover && runId) {
+      const { loadRunSecrets } = await import("@/lib/services/workflow-run-secrets");
+      await loadRunSecrets(supabase, workflow.tenant_id, runId, ctx.variables).catch(() => [] as string[]);
+    }
   }
 
   ctx.logs.push(recover
@@ -1770,7 +1818,7 @@ export async function executeWorkflow(
       };
     }
 
-    const errMsg = toErrorMessage(error);
+    const errMsg = scrubForRun(runId, toErrorMessage(error));
 
     // Handle intentional end_workflow
     if (errMsg.startsWith(END_MARKER)) {
@@ -2257,7 +2305,7 @@ function parseDataUrl(
   }
 }
 
-async function fetchFileResponse(url: string): Promise<{
+async function fetchFileResponse(url: string, tenantId: string): Promise<{
   buffer: Buffer;
   contentType?: string;
   fileName?: string | null;
@@ -2265,7 +2313,7 @@ async function fetchFileResponse(url: string): Promise<{
   // fetchFile: the app's own storage directly, anything else egress-guarded.
   const resp = await fetchFile(url, {
     signal: AbortSignal.timeout(TIMEOUTS.LARGE_FILE),
-  });
+  }, { tenantId });
   if (!resp.ok)
     throw new Error(`File response fetch failed: HTTP ${resp.status}`);
 
@@ -2353,7 +2401,7 @@ async function buildMiddlewareResponse(
     } else if (typeof fileSource === "string") {
       const trimmed = fileSource.trim();
       if (/^https?:\/\//i.test(trimmed)) {
-        const fetched = await fetchFileResponse(trimmed);
+        const fetched = await fetchFileResponse(trimmed, ctx.tenantId);
         buffer = fetched.buffer;
         fileName ??= fetched.fileName ?? undefined;
         contentType ??= fetched.contentType;
@@ -2381,7 +2429,7 @@ async function buildMiddlewareResponse(
         undefined;
 
       if (typeof sourceUrl === "string" && sourceUrl) {
-        const fetched = await fetchFileResponse(sourceUrl);
+        const fetched = await fetchFileResponse(sourceUrl, ctx.tenantId);
         buffer = fetched.buffer;
         fileName ??= fetched.fileName ?? undefined;
         contentType ??= fetched.contentType;
@@ -2752,6 +2800,11 @@ export async function resumeWorkflow(
       ...Object.fromEntries(
         INITIATOR_VARIABLES.filter((key) => key in savedVariables).map((key) => [key, savedVariables[key]]),
       ),
+      // The run's own id (runs paused before it was set get it here).
+      run_id: savedVariables.run_id || runId,
+      workflow_run_id: runId,
+      // Which variables are sensitive: engine-owned, never from a task's values.
+      ...(SENSITIVE_NAMES_VAR in savedVariables ? { [SENSITIVE_NAMES_VAR]: savedVariables[SENSITIVE_NAMES_VAR] } : {}),
     },
     liveBindings: {},
     asyncActions: [],
@@ -2763,7 +2816,7 @@ export async function resumeWorkflow(
       ? [...((run as any).execution_trace as Array<Record<string, unknown>>)]
       : [],
     logs: [],
-    onEvent,
+    onEvent: onEvent ? (e: NodeEvent) => onEvent(scrubForRun(runId, e)) : undefined,
     // A designer test run stays one after a resume (its next User Task /
     // server event is simulated, not a real task). From the SAVED engine-owned
     // variable: a task's values cannot switch it.
@@ -2784,6 +2837,15 @@ export async function resumeWorkflow(
   }
 
   if (task) ctx.task = task;
+  // Sensitive values the run had before it waited: back from their encrypted copies (lib/services/workflow-run-secrets.ts).
+  if (sensitiveNames(ctx.variables).length) {
+    const { loadRunSecrets } = await import("@/lib/services/workflow-run-secrets");
+    const restored = await loadRunSecrets(supabase, run.tenant_id, runId, ctx.variables).catch(() => [] as string[]);
+    const missing = sensitiveNames(ctx.variables).filter((n) => isSensitiveMarker(ctx.variables[n]) && !restored.includes(n));
+    if (missing.length) ctx.logs.push({ level: "warn", message: `Sensitive variable${missing.length === 1 ? "" : "s"} ${missing.join(", ")} expired while the run waited (kept about 10 minutes): later steps read them as empty.` });
+    // A value a task returned for a sensitive variable is sealed now.
+    registerRunSecrets(runId, sealVariables(ctx.variables).map((x) => x.value));
+  }
   if (checkpoint) {
     ctx.checkpoint = new CheckpointRuntime(
       supabase,
@@ -2950,7 +3012,7 @@ export async function resumeWorkflow(
       } as any;
     }
 
-    const errMsg = toErrorMessage(error);
+    const errMsg = scrubForRun(runId, toErrorMessage(error));
 
     // Handle end_workflow
     if (errMsg.startsWith(END_MARKER)) {
@@ -3498,6 +3560,7 @@ async function resolveLiveBindingsForNode(
           data = (rows ?? []).map((r: any) => ({
             row_id: r.id,
             ...r.data,
+            _row_id: r.id,
             _created_at: r.created_at,
             _updated_at: r.updated_at,
           }));
@@ -3514,6 +3577,7 @@ async function resolveLiveBindingsForNode(
             ? {
                 row_id: row.id,
                 ...((row.data as any) ?? {}),
+                _row_id: row.id,
                 _created_at: row.created_at,
                 _updated_at: row.updated_at,
               }
@@ -3547,6 +3611,8 @@ async function resolveLiveBindingsForNode(
           // A live binding re-reads on demand: never fire a write reference.
           readOnly: true,
           timeout: 30_000,
+          // The run's signed-in person (initiator / task completer; none for webhooks, schedules).
+          actor: referenceActor(ctx),
           caller: {
             traceId: ctx.traceId ?? ctx.runId ?? "",
             callerType: "workflow_node",
@@ -4406,7 +4472,7 @@ async function executeNode(
     });
     // Fire and log errors (don't swallow them). The run goes on at once, but
     // the action is kept: the run waits for it before it ends or pauses.
-    (ctx.asyncActions ??= []).push(runNodeAction(node, ctx).then(() => undefined, (err) => {
+    (ctx.asyncActions ??= []).push(runSealedAction(node, ctx).then(() => undefined, (err) => {
       ctx.logs.push({
         node_id: node.id,
         node_type: node.type,
@@ -4468,11 +4534,15 @@ async function executeNode(
     await resolveLiveBindingsForNode(node, ctx);
   }
 
+  ctx.stepInputs?.delete(node.id);
   try {
     const output = await runStep(node, ctx);
     const dur = Date.now() - start;
+    // What is kept and shown of the output: echoes of the run's sensitive values scrubbed (routing still reads `output`).
+    const kept = scrubForRun(ctx.runId, output);
+    const inputs = takeStepInputs(ctx, node);
     // Once per step: the log row and the node_complete event share it.
-    const summary = summarizeOutput(node.type, output);
+    const summary = summarizeOutput(node.type, kept);
     const logEntry = {
       node_id: node.id,
       node_type: node.type,
@@ -4485,7 +4555,8 @@ async function executeNode(
     ctx.logs.push(logEntry);
     ctx.nodeResults[node.id] = {
       status: "success",
-      output,
+      output: kept,
+      ...(inputs ? { inputs } : {}),
       duration_ms: dur,
     };
     ctx.onEvent?.({
@@ -4495,6 +4566,7 @@ async function executeNode(
       data: {
         status: "success",
         output: summary,
+        ...(inputs ? { inputs } : {}),
         duration_ms: dur,
       },
     });
@@ -4734,6 +4806,8 @@ async function executeNode(
 
     if (!alreadyRecorded) {
       const dur = Date.now() - start;
+      // What the failed step sent (a failed call's inputs are what one needs to see).
+      const inputs = takeStepInputs(ctx, node);
       const stack =
         error instanceof Error
           ? error.stack?.split("\n").slice(0, 3).join(" ")
@@ -4751,6 +4825,7 @@ async function executeNode(
       ctx.nodeResults[node.id] = {
         status: "error",
         error: errMsg,
+        ...(inputs ? { inputs } : {}),
         duration_ms: dur,
         ...(isLicenceExpiredStepError(error)
           ? { code: "extension_licence_expired", retryable: true }
@@ -4761,7 +4836,7 @@ async function executeNode(
         type: "node_error",
         node_id: node.id,
         node_label: node.label,
-        data: { status: "error", error: errMsg, duration_ms: dur },
+        data: { status: "error", error: errMsg, ...(inputs ? { inputs } : {}), duration_ms: dur },
       });
       ctx.onEvent?.({ type: "log", data: logEntry });
 
@@ -4814,9 +4889,152 @@ async function executeNode(
  * with "outcome unknown"; otherwise the step runs with its idempotency key in
  * ctx.stepKey and is recorded when it completes or fails.
  */
+/**
+ * A step's action, then its sensitive values sealed (lib/workflow-secrets.ts):
+ * declared sensitive variables move into the in-memory store (a marker
+ * stays), a Call API / Reference step's redact_paths and sensitive outputs
+ * are replaced in its output and response variables, the run's scrub list
+ * learns the values, and each sealed value is kept encrypted for the run's
+ * starter (lib/services/workflow-run-secrets.ts).
+ */
+/**
+ * Record what a step sent (resolved inputs, after variable substitution) for
+ * its node result: a bounded, redacted copy (lib/workflow-step-inputs.ts).
+ * Nothing for a step marked sensitive or one fired async.
+ */
+function recordStepInputs(ctx: ExecutionContext, node: WorkflowNode, inputs: unknown, secretKeys?: Iterable<string>): void {
+  if (stepIsSensitive(node.config as Record<string, unknown>) || node.executionMode === "async") return;
+  const kept = stepInputsForStorage(inputs, { secretKeys });
+  if (kept) (ctx.stepInputs ??= new Map()).set(node.id, kept);
+}
+
+/** A request body as recorded: parsed when it is JSON, else the text. */
+function parseJsonOrText(body: unknown): unknown {
+  if (typeof body !== "string") return body;
+  const t = body.trim();
+  if (!t || (t[0] !== "{" && t[0] !== "[")) return body;
+  try { return JSON.parse(t); } catch { return body; }
+}
+
+/** The step's recorded inputs (taken once), with echoes of the run's sensitive values scrubbed. */
+function takeStepInputs(ctx: ExecutionContext, node: WorkflowNode): Record<string, unknown> | undefined {
+  const kept = ctx.stepInputs?.get(node.id);
+  if (!kept) return undefined;
+  ctx.stepInputs!.delete(node.id);
+  return scrubForRun(ctx.runId, kept);
+}
+
+async function runSealedAction(node: WorkflowNode, ctx: ExecutionContext): Promise<any> {
+  // The engine-owned identity variables (who started the run, the owner, the
+  // signed root) are never a step's to change: Set Variable, an output
+  // variable, a script or an extension writing one would make Run Agent /
+  // instance / governance steps act as someone else (pen test SURF-AG-2).
+  const identity = snapshotInitiatorVariables(ctx.variables);
+  const output = await runNodeAction(node, ctx);
+  const changed = restoreInitiatorVariables(ctx.variables, identity);
+  if (changed.length) {
+    throw new Error(`${node.label || node.type}: "${changed[0]}" is set by the engine and can't be changed by a step`);
+  }
+  return sealStepSecrets(node, ctx, output);
+}
+
+/** The initiator variables as the engine set them. */
+export function snapshotInitiatorVariables(variables: Record<string, unknown>): Map<string, unknown> {
+  return new Map(INITIATOR_VARIABLES.map((key) => [key, variables[key]] as const));
+}
+
+/** Put back any initiator variable a step changed; returns the names it had changed. */
+export function restoreInitiatorVariables(variables: Record<string, unknown>, snapshot: Map<string, unknown>): string[] {
+  const changed: string[] = [];
+  for (const [key, value] of snapshot) {
+    if (variables[key] === value) continue;
+    changed.push(key);
+    if (value === undefined) delete variables[key];
+    else variables[key] = value;
+  }
+  return changed;
+}
+
+/** The response paths a Call API / Reference step keeps out of storage: redact_paths and the paths of its sensitive outputs. */
+export function referenceSecretPaths(config: Record<string, any>, refOutputs: ReadonlyArray<{ name?: string; path?: string }> = []): { names: string[]; paths: string[] } {
+  const names: string[] = [];
+  const paths = new Set<string>((Array.isArray(config.redact_paths) ? config.redact_paths : []).filter((p: unknown): p is string => typeof p === "string" && p.trim() !== "").map((p: string) => p.trim()).slice(0, 20));
+  const mappings = (config.output_mappings ?? {}) as Record<string, { enabled?: boolean; variableName?: string; sensitive?: boolean }>;
+  for (const [outName, m] of Object.entries(mappings)) {
+    if (!m?.enabled || !m.variableName) continue;
+    const out = refOutputs.find((o) => o.name === outName);
+    const viaPath = !!out?.path && paths.has(out.path);
+    if (config.sensitive === true || m.sensitive === true || viaPath) {
+      names.push(m.variableName);
+      if (out?.path && !out.path.startsWith("[].")) paths.add(out.path);
+    }
+  }
+  for (const c of Array.isArray(config.custom_outputs) ? config.custom_outputs as Array<{ name?: string; path?: string; sensitive?: boolean }> : []) {
+    const name = String(c?.name ?? "").trim();
+    if (name && (config.sensitive === true || c?.sensitive === true || (c?.path && paths.has(c.path)))) { names.push(name); if (c?.path) paths.add(c.path); }
+  }
+  return { names, paths: [...paths] };
+}
+
+async function sealStepSecrets(node: WorkflowNode, ctx: ExecutionContext, output: any): Promise<any> {
+  const config = (node.config ?? {}) as Record<string, any>;
+  let result = output;
+  const removed: unknown[] = [];
+  if (node.type === "call_reference" && (config.sensitive === true || Array.isArray(config.redact_paths) || Object.values(config.output_mappings ?? {}).some((m: any) => m?.sensitive === true) || (Array.isArray(config.custom_outputs) && config.custom_outputs.some((c: any) => c?.sensitive === true)))) {
+    let refOutputs: Array<{ name?: string; path?: string }> = [];
+    try { refOutputs = ((await loadReference(ctx, String(config.reference_id ?? ""))).outputs as any[]) ?? []; } catch { /* the step already failed or the reference is gone */ }
+    const { names, paths } = referenceSecretPaths(config, refOutputs);
+    declareSensitive(ctx.variables, names);
+    if (paths.length) {
+      if (result && typeof result === "object" && result.data !== undefined) {
+        const r = redactPaths(result.data, paths);
+        removed.push(...r.removed);
+        result = { ...result, data: r.value };
+      }
+      // The raw response variables would carry the same values.
+      const prefix = nodeVariablePrefix(node);
+      for (const key of [`${prefix}_response`, "response", "api_response"]) {
+        const v = ctx.variables[key];
+        if (v && typeof v === "object") { const r = redactPaths(v, paths); removed.push(...r.removed); ctx.variables[key] = r.value; }
+      }
+    }
+  }
+  const sealed = sealVariables(ctx.variables);
+  if (!sealed.length && !removed.length) return result;
+  registerRunSecrets(ctx.runId, [...sealed.map((x) => x.value), ...removed]);
+  if (sealed.length && ctx.runId) await deliverRunSecrets(ctx, node, sealed);
+  return scrubForRun(ctx.runId, result);
+}
+
+/** Who may reveal the run's secrets: the person who started it (designer tests: the tester); none for schedules, webhooks and other unattended starts. */
+async function runSecretRecipient(ctx: ExecutionContext): Promise<string | null> {
+  if (ctx.isTest) return ctx.testerId ?? null;
+  const cache = getRunCache(ctx) as RunCache & { secretRecipient?: Promise<string | null> };
+  cache.secretRecipient ??= (async () => {
+    const { data } = await (ctx.supabase.from("workflow_runs") as any).select("started_by").eq("id", ctx.runId).eq("tenant_id", ctx.tenantId).maybeSingle();
+    const id = (data as { started_by?: string | null } | null)?.started_by ?? null;
+    return typeof id === "string" && id ? id : null;
+  })();
+  return cache.secretRecipient;
+}
+
+async function deliverRunSecrets(ctx: ExecutionContext, node: WorkflowNode, sealed: Array<{ name: string; value: unknown }>): Promise<void> {
+  const { storeRunSecret } = await import("@/lib/services/workflow-run-secrets");
+  const recipient = await runSecretRecipient(ctx).catch(() => null);
+  for (const { name, value } of sealed) {
+    const r = await storeRunSecret(ctx.supabase, { tenantId: String(ctx.tenantId), runId: String(ctx.runId), name, value, recipientUserId: recipient }).catch(() => ({ stored: false as const, reason: "failed" as const }));
+    if (r.stored) continue;
+    const why = r.reason === "no_recipient" ? "no person started this run, so nobody can reveal it"
+      : r.reason === "no_key" ? "this server has no encryption key (ENCRYPTION_KEY), so it can't be kept"
+      : r.reason === "not_migrated" ? "the one-time secrets database update hasn't been applied yet"
+      : r.reason === "too_large" ? "the value is too large to keep" : "it could not be saved";
+    ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "warn", message: `Sensitive variable ${name} is used in this run but can't be revealed afterwards: ${why}.` });
+  }
+}
+
 async function runStep(node: WorkflowNode, ctx: ExecutionContext): Promise<any> {
   const cp = ctx.checkpoint;
-  if (!cp || !ctx.runId) return runNodeAction(node, ctx);
+  if (!cp || !ctx.runId) return runSealedAction(node, ctx);
   const visit = cp.nextVisit(node.id);
   const previousKey = ctx.stepKey;
   ctx.stepKey = stepIdempotencyKey(ctx.runId, node.id, visit);
@@ -4858,7 +5076,7 @@ async function runStep(node: WorkflowNode, ctx: ExecutionContext): Promise<any> 
     const before = snapshotVariables(ctx.variables);
     let output: any;
     try {
-      output = await runNodeAction(node, ctx);
+      output = await runSealedAction(node, ctx);
     } catch (error) {
       // Waits / ends are not step results; an error is (replay fails it the same way).
       if (!(error instanceof PauseError) && !(error instanceof EndWorkflowSignal) && !toErrorMessage(error).startsWith(END_MARKER)) {
@@ -5118,6 +5336,13 @@ async function runNodeAction(
         throw new Error(`Sub-workflow nesting is deeper than ${ENGINE_LIMITS.maxSubworkflowDepth} levels (a workflow that calls itself?). Raise WORKFLOW_MAX_SUBWORKFLOW_DEPTH if it really needs more.`);
       }
       subVariables[SUBWORKFLOW_DEPTH_KEY] = depth;
+      {
+        // The mapped inputs (parent variables passed through are only counted).
+        const mapped: Record<string, unknown> = {};
+        for (const [name, expr] of Object.entries(inputMappings)) if (expr && expr.trim()) mapped[name] = subVariables[name];
+        const passed = Object.keys(subVariables).filter((k) => !(k in mapped) && k !== SUBWORKFLOW_DEPTH_KEY).length;
+        recordStepInputs(ctx, node, { sub_workflow_id: subWorkflowId, ...mapped, ...(passed ? { _passed_through: `${passed} other run variables` } : {}) });
+      }
 
       // The sub-run is started by whoever started this run, in this run's
       // workspace only (tenantId: a workflow id of another one is not found).
@@ -5726,6 +5951,7 @@ async function runNodeAction(
           rawInputs[input.name] = input.default ?? null;
         }
       }
+      recordStepInputs(ctx, node, rawInputs, (actionOperation?.inputs ?? []).filter((i: any) => i?.type === "secret" || i?.type === "password" || i?.sensitive === true).map((i: any) => String(i.name)));
       // Retries: retryable failures (time limit, a host call that failed,
       // ctx.fail(…, { retryable: true })) are tried again with backoff.
       const retryable = Math.max(0, Math.min(5, Number(config.retry_attempts ?? 2) || 0));
@@ -5830,7 +6056,22 @@ async function runNodeAction(
         config.task_description,
         { variables: ctx.variables, task: ctx.task },
       );
-      const priority = config.task_priority ?? "medium";
+      // Priority may come from a {{variable}} (e.g. a decision table output):
+      // resolved, normalised (case, "urgent" = critical); anything else is
+      // medium with a warning rather than a database enum error.
+      const rawPriority = config.task_priority === undefined || config.task_priority === null || config.task_priority === ""
+        ? "medium"
+        : resolveExpression(config.task_priority, ctx);
+      const { priority, valid: priorityValid } = normalizeTaskPriority(rawPriority);
+      if (!priorityValid) {
+        ctx.logs.push({
+          node_id: node.id,
+          node_type: node.type,
+          node_label: node.label,
+          level: "warn",
+          message: `User Task priority "${String(rawPriority ?? "").slice(0, 60)}" is not one of low, medium, high, critical (urgent), none: using medium`,
+        });
+      }
       const outcomes = (config.outcomes ?? []) as string[];
       const workflowActorId = resolveWorkflowActorId();
       // The step's form: a linked reusable form (pinned version in a
@@ -6025,14 +6266,39 @@ async function runNodeAction(
 
       // Calculate due date
       let dueDate: string | null = null;
+      let dueOffset: { amount: number; unit: string } | null = null;
       const dueDateMode = config.due_date_mode ?? "relative";
       if (dueDateMode === "absolute" && config.due_date) {
-        dueDate = new Date(
-          resolveExpression(config.due_date, ctx),
-        ).toISOString();
+        const resolvedDue = resolveExpression(config.due_date, ctx);
+        const due = resolvedDue === null || resolvedDue === undefined || resolvedDue === "" ? null : new Date(resolvedDue);
+        if (due && !Number.isNaN(due.getTime())) dueDate = due.toISOString();
+        else {
+          ctx.logs.push({
+            node_id: node.id,
+            node_type: node.type,
+            node_label: node.label,
+            level: "warn",
+            message: `User Task due date "${String(resolvedDue ?? "").slice(0, 60)}" is not a date: the task has no due date`,
+          });
+        }
       } else if (dueDateMode === "relative") {
-        const amount = Number(config.due_offset_amount ?? 3);
-        const unit = config.due_offset_unit ?? "days";
+        // Amount and unit may be {{variables}} too (an SLA from a decision table).
+        const rawAmount = config.due_offset_amount ?? 3;
+        const resolvedAmount = Number(typeof rawAmount === "string" ? resolveExpression(rawAmount, ctx) : rawAmount);
+        const rawUnit = String(resolveExpression(config.due_offset_unit ?? "days", ctx) ?? "days").trim().toLowerCase();
+        const unitName = rawUnit.endsWith("s") ? rawUnit : `${rawUnit}s`;
+        const amount = Number.isFinite(resolvedAmount) ? resolvedAmount : 3;
+        const unit = ["minutes", "hours", "days", "weeks"].includes(unitName) ? unitName : "days";
+        if (amount !== resolvedAmount || unit !== unitName) {
+          ctx.logs.push({
+            node_id: node.id,
+            node_type: node.type,
+            node_label: node.label,
+            level: "warn",
+            message: `User Task due offset "${String(rawAmount).slice(0, 40)} ${rawUnit.slice(0, 20)}" is not a number of minutes, hours, days or weeks: using ${amount} ${unit}`,
+          });
+        }
+        dueOffset = { amount, unit };
         const ms =
           unit === "minutes"
             ? amount * TIME_MS.MINUTE
@@ -6098,6 +6364,53 @@ async function runNodeAction(
         is_subtask: false,
         tags: [],
       };
+      // Out of office / delegation (lib/tasks/delegation-server.ts): the
+      // person (or each person of an "everyone" task, or each task-rule seat)
+      // may have delegated their tasks. Never to the run's starter or a
+      // requester / excluded person, never when the step disallows it, never
+      // for an unclaimed pool (claim / team tasks route when someone takes them).
+      const allowDelegate = config.allow_delegate !== false;
+      const delegationBlocked = [
+        typeof ctx.variables.workflow_initiator_user_id === "string" ? ctx.variables.workflow_initiator_user_id : null,
+        ...ruleRequesters,
+        ...(rulePlan ? rulePlan.voters.filter((v) => v.excluded).map((v) => v.user_id) : []),
+      ];
+      const originalAssigneeId = assigneeId;
+      let delegationMoves: DelegationMove[] = [];
+      if (assigneeId && groupMode !== "claim" && assignmentType !== "team") {
+        const routeInput = { tenantId, facts: groupMode === "everyone" ? { ...queueFacts, assignment: "collaborative" as const } : queueFacts, allowDelegate, blockedIds: delegationBlocked };
+        if (groupMode === "everyone" && taskRules && rulePlan) {
+          // Each seat moves with its groups, stage and weight (stands_for: whose seat it is).
+          const routed = await routeAssignees(supabase, { ...routeInput, userIds: rulePlan.voters.map((v) => v.user_id) });
+          const taken = new Set(rulePlan.voters.map((v) => v.user_id));
+          for (const voter of rulePlan.voters) {
+            const target = routed.routed.get(voter.user_id);
+            if (!target || taken.has(target)) continue;
+            taken.add(target);
+            const move = routed.moves.find((m) => m.from === voter.user_id);
+            if (move) delegationMoves.push(move);
+            voter.stands_for = voter.user_id;
+            voter.user_id = target;
+          }
+          const moved = new Map(delegationMoves.map((m) => [m.from, m.to]));
+          groupUserIds = [...new Set(groupUserIds.map((id) => moved.get(id) ?? id))];
+          assigneeId = groupUserIds[0] ?? null;
+        } else if (groupMode === "everyone") {
+          const routed = await routeAssignees(supabase, { ...routeInput, userIds: groupUserIds });
+          groupUserIds = routed.ids;
+          delegationMoves = routed.moves;
+          assigneeId = groupUserIds[0] ?? null;
+        } else {
+          const routed = await routeAssignee(supabase, { ...routeInput, userId: String(assigneeId) });
+          assigneeId = routed.userId;
+          delegationMoves = routed.move ? [routed.move] : [];
+          if (routed.skipped) ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: routed.skipped === "not_allowed" ? "info" : "warn", message: routed.skipped === "not_allowed" ? "Delegation: the assignee has delegated their tasks, but this step does not allow delegation — the task stays with them" : `Delegation: ${routed.skipped === "loop" ? "the delegations form a loop" : "the delegation chain is too long"} — the task stays with the original assignee` });
+        }
+        for (const move of delegationMoves.slice(0, 20)) {
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "info", message: `Delegation: the task for ${move.from} goes to ${move.to} (out of office / delegation${move.chain.length > 1 ? `, ${move.chain.length} hops` : ""})`, metadata: { delegation: move } });
+        }
+      }
+
       const assignmentStatus = assigneeId
         ? (await decideAcceptanceForAssignees(supabase, { tenantId, assigneeIds: [assigneeId], facts: queueFacts, override: config.queue_behaviour })).get(assigneeId) ?? "pending"
         : decideAcceptance({ preferences: null, facts: queueFacts, override: config.queue_behaviour });
@@ -6111,6 +6424,7 @@ async function runNodeAction(
           description: String(taskDescription),
           priority,
           allow_reassign: config.allow_redirect === true,
+          allow_delegate: allowDelegate,
           assignee_id: assignmentType === "individual" || assignmentType === "aad_group" || assignmentType === "multiple" ? assigneeId : null,
           assigned_team_id: assignmentType === "team" || assignmentType === "aad_group" ? teamId : null,
           assignment_type: assignmentType,
@@ -6126,13 +6440,7 @@ async function runNodeAction(
           event_id: eventId,
           due_date: dueDate,
           due_date_mode: dueDateMode,
-          due_date_offset:
-            dueDateMode === "relative"
-              ? {
-                  amount: config.due_offset_amount ?? 3,
-                  unit: config.due_offset_unit ?? "days",
-                }
-              : null,
+          due_date_offset: dueDateMode === "relative" ? dueOffset : null,
           available_outcomes: outcomes.length > 0 ? outcomes : null,
           // The native workflow link. workflow_source_id is a FK to
           // workflow_sources (external engines that ingest tasks) and must
@@ -6257,6 +6565,11 @@ async function runNodeAction(
         }
       }
 
+      // Delegated people: the log, the original's read-only invite, the timeline event.
+      if (delegationMoves.length && taskId2) {
+        await recordDelegatedAssignments(supabase, { tenantId, taskId: String(taskId2), title: String(taskTitle), moves: delegationMoves, actorId: null });
+      }
+
       // The rule snapshot: everyone taking part (later stages too) and the state row.
       if (taskRules && rulePlan && taskId2) {
         const voterError = await insertRuleVoters(supabase as any, tenantId, taskId2, rulePlan.voters);
@@ -6298,6 +6611,9 @@ async function runNodeAction(
       // Make the newly-created task available while rendering its notification template.
       setVar("user_task_id", taskId2);
       setVar("user_task_title", String(taskTitle));
+      // Who got it, and who it was meant for (they differ when it was delegated).
+      setVar("user_task_assignee_id", assigneeId ?? "");
+      setVar("user_task_original_assignee_id", originalAssigneeId ?? "");
       // Plain text (notification text bodies); the stored HTML is
       // available as user_task_description_html for HTML email bodies.
       setVar("user_task_description", htmlToPlainText(taskDescription));
@@ -6328,11 +6644,14 @@ async function runNodeAction(
           : taskDescription
             ? htmlToPlainText(taskDescription).slice(0, 200)
             : "You have been assigned a new task.";
+        const delegatedFor = new Map(delegationMoves.map((m) => [m.to, m]));
+        const delegatedTitles = new Map<string, string>();
+        for (const [to, move] of [...delegatedFor].slice(0, 50)) delegatedTitles.set(to, await delegatedTitle(supabase, move, String(notificationTitle || `New task: ${taskTitle}`)));
         const notificationRows = notifyUserIds.map((userId) => ({
           user_id: userId,
           tenant_id: tenantId,
           type: "task_assigned",
-          title: notificationTitle || `New task: ${taskTitle}`,
+          title: delegatedTitles.get(userId) ?? (notificationTitle || `New task: ${taskTitle}`),
           body: (
             notificationBody || "You have been assigned a new task."
           ).slice(0, 2000),
@@ -6411,6 +6730,8 @@ async function runNodeAction(
           // Live Reference = fresh data on demand: a write reference is refused.
           readOnly: true,
           timeout: 30_000,
+          // The run's signed-in person (initiator / task completer; none for webhooks, schedules).
+          actor: referenceActor(ctx),
           caller: {
             traceId: ctx.traceId ?? ctx.runId ?? "",
             callerType: "workflow_node",
@@ -6588,6 +6909,8 @@ async function runNodeAction(
               referenceId: config.reference_id,
               inputValues,
               timeout: TIMEOUTS.STANDARD,
+              // The run's signed-in person (initiator / task completer; none for webhooks, schedules).
+              actor: referenceActor(ctx),
               caller: {
                 traceId: ctx.traceId ?? ctx.runId ?? "",
                 callerType: "workflow_node",
@@ -6837,8 +7160,12 @@ async function runNodeAction(
       return handleCollectionJoin(config, ctx);
 
     // ─── JSON Operations (delegated to handlers) ───
-    case "json_build_object":
-      return handleJsonBuildObject(config, ctx);
+    case "json_build_object": {
+      const built = handleJsonBuildObject(config, ctx);
+      // The built object's values (the output keeps only its keys).
+      recordStepInputs(ctx, node, ctx.variables[built.variable]);
+      return built;
+    }
     case "json_build_array":
       return handleJsonBuildArray(config, ctx);
     case "json_add_to_array":
@@ -7009,7 +7336,14 @@ async function runNodeAction(
       const countVar = config.output_count_var || "row_count";
       const resolveMatchedRowId = async () => {
         const directRowId = resolveExpression(config.row_id, ctx);
-        if (directRowId) return String(directRowId);
+        if (directRowId) {
+          const id = String(directRowId).trim();
+          // A row is addressed by its uuid; the table's `id` column is an auto-number.
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+            throw new Error(`row_id "${id.slice(0, 60)}" is not a row id: use the row's uuid — {{row.row_id}} / {{row._row_id}} after a get, {{FIRST(rows)._row_id}} after a list, {{row_id}} after an insert. The table's "id" column is its auto-number, not the row id; to find a row by a column value use row_match_field / row_match_value.`);
+          }
+          return id;
+        }
 
         const matchField = String(
           resolveExpression(
@@ -7055,6 +7389,7 @@ async function runNodeAction(
           return {
             row_id: row.id,
             ...((row.data as any) ?? {}),
+            _row_id: row.id,
             _created_at: row.created_at,
             _updated_at: row.updated_at,
           };
@@ -7062,7 +7397,7 @@ async function runNodeAction(
 
         const result = await executeGet();
         setVar(rowVar, result);
-        setVar(rowIdVar, result?.row_id ?? null);
+        setVar(rowIdVar, result?._row_id ?? result?.row_id ?? null);
         if (result) {
           // Columns: always `<prefix>_<column>` (and in `rowVar`). The
           // top-level copy is kept for existing workflows but never
@@ -7329,6 +7664,9 @@ async function runNodeAction(
         const results = (rows ?? []).map((r: any) => ({
           row_id: r.id,
           ...r.data,
+          // The row's uuid, after the columns so a column named row_id can't hide it
+          // (a table's own `id` column is its auto-number, not this).
+          _row_id: r.id,
           _created_at: r.created_at,
           _updated_at: r.updated_at,
           _retention_policy_id: r.retention_policy_id ?? null,
@@ -7445,6 +7783,12 @@ async function runNodeAction(
         }
       }
 
+      // What is sent, for the run details (secret-shaped / secret-flagged inputs redacted).
+      recordStepInputs(ctx, node, {
+        ...inputValues,
+        ...(body !== undefined ? { _body: parseJsonOrText(body) } : {}),
+      }, inputs.filter((i: any) => i?.secret === true || i?.sensitive === true || i?.type === "password" || i?.type === "secret").map((i: any) => String(i.name)));
+
       const { executeReference } = await import("@/lib/reference-executor");
       const result = await executeReference({
         supabase,
@@ -7455,6 +7799,8 @@ async function runNodeAction(
         inputLocations,
         bodyTemplate: body,
         dbResultShape: "rows",
+        // The run's signed-in person (initiator / task completer; none for webhooks, schedules).
+        actor: referenceActor(ctx),
         caller: {
           traceId: ctx.traceId ?? ctx.runId ?? "",
           callerType: "workflow_node",
@@ -7511,23 +7857,11 @@ async function runNodeAction(
             // Skip column descriptors (path starts with []. — metadata only)
             if (out.path?.startsWith("[].")) continue;
 
-            // Extract value from response using the output's JSON path
-            let value: any = responseData;
-            if (out.path && responseData && typeof responseData === "object" && !Array.isArray(responseData) && Object.prototype.hasOwnProperty.call(responseData, out.path)) {
-              // A key that itself contains dots (OData '@odata.nextLink').
-              value = responseData[out.path];
-            } else if (out.path) {
-              for (const key of out.path.split(".")) {
-                if (value === undefined || value === null) break;
-                const arrMatch = key.match(/^(\w+)\[(\d+)\]$/);
-                if (arrMatch) {
-                  value = value[arrMatch[1]]?.[Number(arrMatch[2])];
-                } else {
-                  value = value[key];
-                }
-              }
-            }
-            // Empty path means use the full response (e.g. for list results)
+            // The value at the output's path (referenceOutputValue): the
+            // whole response only for an output that addresses it (one
+            // unpathed output, "$" / "."); a path the response doesn't have
+            // is null — never the whole response.
+            const value = referenceOutputValue(responseData, outputPathFor(refOutputs, out));
             ctx.variables[mapping.variableName] = value;
 
             // Track output type metadata
@@ -7551,11 +7885,10 @@ async function runNodeAction(
         ? (config.custom_outputs as { name?: string; path?: string }[])
         : [];
       if (customOutputs.length) {
-        const { valueAtPath } = await import("@/lib/response-schema");
         for (const out of customOutputs) {
           const name = String(out?.name ?? "").trim();
           if (!name) continue;
-          const value = out?.path ? valueAtPath(responseData, out.path) : responseData;
+          const value = referenceOutputValue(responseData, out?.path);
           ctx.variables[name] = value;
           mappedVars[name] = Array.isArray(value)
             ? { type: "list", count: value.length }
@@ -8016,6 +8349,9 @@ async function runNodeAction(
     }
 
     case "set_variable": {
+      for (const name of usesSetVariableAssignments(config) ? setVariableAssignments(config).map((a) => a.name) : [config.name]) {
+        if ((INITIATOR_VARIABLES as readonly string[]).includes(String(name))) throw new Error(`Set Variable: "${name}" is set by the engine and can't be changed`);
+      }
       // Legacy single { name, expression }: unchanged.
       if (!usesSetVariableAssignments(config)) {
         const value = resolveExpression(config.expression, ctx);
@@ -8094,11 +8430,45 @@ async function runNodeAction(
         ? ctx.variables.workflow_initiator_user_id.trim()
         : null;
 
+      // Parameters (Run Agent → Parameters): each mapping resolved against
+      // the run (a whole {{var}} keeps its type), then validated against the
+      // agent's declarations; table references are read as the person the
+      // run acts as. `{{params.x}}` in the message sees the mapped values.
+      const { runAgentParameterMappings } = await import("./agents/parameter-mappings");
+      const mappedParameters = runAgentParameterMappings(config.parameter_mappings, (expr) => resolveExpression(expr, ctx));
       const userMessage = String(
-        resolveExpression(config.user_message ?? config.message, ctx) ?? "",
+        resolveExpression(config.user_message ?? config.message, mappedParameters ? { ...ctx, variables: { ...ctx.variables, params: mappedParameters } } : ctx) ?? "",
       );
       if (!userMessage.trim())
         throw new Error("Run Agent requires a prompt / message");
+      const queuedMode = config.execution_mode === "queued" && Boolean(ctx.runId);
+      let parameters: import("./agents/parameter-resolve").PreparedAgentParameters | null = null;
+      {
+        const { prepareAgentParameters, personContext } = await import("./agents/parameter-resolve");
+        const { AgentParameterError, describeParameters, summarizeParameters } = await import("./agents/parameters");
+        const { workflowRunActor } = await import("@/lib/services/object-access");
+        try {
+          parameters = await prepareAgentParameters(supabase, agentRow, mappedParameters ?? undefined, {
+            ctx: null,
+            tenantId,
+            resolveCtx: async () => {
+              const actor = await workflowRunActor(supabase as any, tenantId, ctx.runId, !!ctx.isTest, ctx.testerId ?? null);
+              return personContext(supabase, tenantId, actor.userId);
+            },
+            source: "workflow",
+            storeInlineFiles: queuedMode,
+          });
+        } catch (paramError) {
+          if (paramError instanceof AgentParameterError) throw new Error(`Run Agent parameters: ${paramError.message}`);
+          throw paramError;
+        }
+        if (parameters && Object.keys(parameters.values).length) {
+          const summary = summarizeParameters(parameters.specs, parameters.values);
+          const message = describeParameters(summary);
+          ctx.logs.push({ node_id: node.id, node_type: node.type, node_label: node.label, level: "info", message, metadata: { parameters: summary } });
+          ctx.onEvent?.({ type: "log", node_id: node.id, data: { level: "info", message } });
+        }
+      }
 
       // Who the agent acts for (task / workflow tools): least privilege — see agentActingUserId.
       const { agentActingUserId } = await import("./agents/identity");
@@ -8147,7 +8517,9 @@ async function runNodeAction(
 
       // Queued mode: the agent runs on the agent queue; this run waits on
       // its event and resumes with the agent's variables.
-      if (config.execution_mode === "queued" && ctx.runId) {
+      if (queuedMode) {
+        const { preparedForJob } = await import("./agents/parameter-resolve");
+        const jobParameters = preparedForJob(parameters);
         const { error: queueError } = await (supabase as any).from("agent_queue").insert({
           agent_id: agentId,
           tenant_id: tenantId,
@@ -8163,6 +8535,7 @@ async function runNodeAction(
             trace_id: ctx.traceId ?? ctx.runId ?? null,
             ...(fileList.length ? { files: fileList } : {}),
             ...(workflowData ? { workflow_data: workflowData } : {}),
+            ...(jobParameters ? { parameters: jobParameters } : {}),
             ...(config.max_iterations !== undefined ? { max_iterations: config.max_iterations } : {}),
             ...(config.timeout_ms !== undefined ? { timeout_ms: config.timeout_ms } : {}),
           },
@@ -8217,6 +8590,7 @@ async function runNodeAction(
         sharedContext: agentContext,
         attachments: agentAttachments?.attachments,
         workflowData,
+        parameters,
         overrides: { maxIterations: config.max_iterations, maxDurationMs: config.timeout_ms },
         onEvent: (event) => relay.onEvent(event),
       }).finally(() => {
@@ -8243,6 +8617,7 @@ async function runNodeAction(
         ...agentNodeOutput(result, outcome.runId, link),
         started_at: link.started_at,
         ...(agentAttachments?.summary.length ? { files: agentAttachments.summary } : {}),
+        ...(parameters && Object.keys(parameters.values).length ? { parameters: (await import("./agents/parameters")).summarizeParameters(parameters.specs, parameters.values) } : {}),
       };
     }
 
@@ -8343,6 +8718,23 @@ async function runNodeAction(
         body = String(resolveExpression(config.body, ctx) ?? "");
       }
 
+      {
+        // Header values outside the safe list (auth, API keys, custom headers)
+        // are scrubbed from everything the run records — errors, logs, the
+        // event stream — and recorded as "[redacted]"; the URL keeps its
+        // origin and first path segment (pen test 2026-12-09 V-3).
+        registerRunSecrets(ctx.runId, secretHeaderValues(headers));
+        recordStepInputs(ctx, node, {
+          method,
+          url: urlForRecord(baseUrl),
+          headers: headersForRecord(headers),
+          ...(body === undefined ? {}
+            : typeof body === "string" ? { body: ((parsed) => (typeof parsed === "string" ? redactSecretText(parsed) : parsed))(parseJsonOrText(body)) }
+            : sentFiles.length ? { files: sentFiles }
+            : { body: "[form data]" }),
+        });
+      }
+
       let resp: Response;
       try {
         // Egress-guarded on every redirect hop (no private / metadata targets
@@ -8356,8 +8748,10 @@ async function runNodeAction(
         // The body is read into memory below: capped (WORKFLOW_DOWNLOAD_MAX_BYTES).
         resp = capResponseBody(resp);
       } catch (e: unknown) {
+        // The cause may quote the URL (egress guard, DNS): never its path or query.
+        const cause = toErrorMessage(e).split(baseUrl).join(urlForMessage(baseUrl));
         throw new Error(
-          `HTTP Request to ${urlForMessage(baseUrl)} failed: ${toErrorMessage(e)}`,
+          `HTTP Request to ${urlForMessage(baseUrl)} failed: ${cause}`,
         );
       }
 
@@ -8442,7 +8836,6 @@ async function runNodeAction(
       const { sendEmail } = await import("@/lib/email");
       if (!ctx.variables.app_url)
         ctx.variables.app_url = configuredAppUrl() ?? "";
-      const to = resolveExpression(config.to, ctx);
       const emailTemplate = config.email_template_id
         ? await loadEmailTemplate(
             supabase,
@@ -8452,29 +8845,35 @@ async function runNodeAction(
         : null;
       if (config.email_template_id && !emailTemplate)
         throw new Error("Email template not found");
-      // A template renders with the step's variable mappings
-      // (template_variables) and the link helpers; unmapped variables read
-      // the run as before (lib/email-editor/render.ts).
-      const renderedTemplate = emailTemplate
-        ? renderEmailTemplate(emailTemplate, ctx, config.template_variables)
-        : null;
-      const subject = renderedTemplate
-        ? renderedTemplate.subject
-        : emailSubjectLine(resolveExpression(config.subject, ctx));
-      // Inline subject / body follow the template rules: one header line, and
-      // run values escaped in the HTML body ({{{var}}} / *_html stay raw, sanitised).
-      const body = renderedTemplate
-        ? renderedTemplate.html
-        : renderTemplateHtml(config.body, ctx);
-      const from = config.from
-        ? resolveExpression(config.from, ctx)
-        : undefined;
-      const replyTo = config.reply_to
-        ? resolveExpression(config.reply_to, ctx)
-        : undefined;
+      // ONE render path for the step and its previews (lib/email-editor/render.ts
+      // renderSendEmailStep; lib/services/email-preview.ts): a template renders
+      // with the step's variable mappings (template_variables) and the link
+      // helpers; a custom subject is one header line and a custom HTML body
+      // escapes run values ({{{var}}} / *_html stay raw, sanitised).
+      const rendered = renderSendEmailStep(config, ctx, emailTemplate);
+      const renderedTemplate = emailTemplate ? rendered : null;
+      const to = rendered.to;
+      const subject = rendered.subject;
+      const body = rendered.html;
+      const replyTo = rendered.replyTo || undefined;
 
       if (!to) return { skipped: true, reason: "No recipient" };
       if (!subject) return { skipped: true, reason: "No subject" };
+
+      // Pen test SC-F6: workspace content never sends as anyone but the
+      // platform sender or a domain the workspace verified (Reply-To is free),
+      // to at most the recipient cap, within the workspace's hourly / daily
+      // send budget (lib/email.ts).
+      const { allowedWorkspaceFrom, outboundEmailBudget } = await import("@/lib/email");
+      const sender = await allowedWorkspaceFrom(tenantId, rendered.from ? String(rendered.from) : undefined);
+      if (!sender.ok) throw new Error(sender.error);
+      const from = sender.from;
+      const recipients = String(to).includes(",")
+        ? String(to).split(",").map((s) => s.trim()).filter(Boolean)
+        : [String(to)];
+      const maxRecipients = limitValue("email.workflow_max_recipients", { tenantId });
+      if (recipients.length > maxRecipients)
+        throw new Error(`Too many recipients: ${recipients.length} (at most ${maxRecipients} per email; send several emails or use a mailing list)`);
 
       // Attachments: one file or a list (form attachments, generated files,
       // URLs); several {{…}} separated by commas are all attached.
@@ -8490,12 +8889,19 @@ async function runNodeAction(
         emailFiles = await loadStepFiles(values, { tenantId, maxFiles: limitValue("workflows.email_attachment_max_files"), maxTotalBytes: limitValue("workflows.email_attachment_max_bytes") });
       }
 
+      recordStepInputs(ctx, node, {
+        to,
+        subject,
+        ...(from ? { from } : {}),
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(emailTemplate ? { template: (emailTemplate as { name?: string }).name ?? String(config.email_template_id) } : {}),
+        body: String(body ?? ""),
+        ...(emailFiles.length ? { attachments: describeStepFiles(emailFiles) } : {}),
+      });
+      const budget = await outboundEmailBudget(tenantId, "workflow");
+      if (!budget.ok) throw new Error(`Email not sent: ${budget.reason}`);
       const result = await sendEmail({
-        to: String(to).includes(",")
-          ? String(to)
-              .split(",")
-              .map((s) => s.trim())
-          : String(to),
+        to: recipients.length === 1 ? recipients[0] : recipients,
         subject: String(subject),
         body: String(body ?? ""),
         ...(renderedTemplate?.text ? { text: renderedTemplate.text } : {}),
@@ -8674,24 +9080,10 @@ async function runNodeAction(
           resolveExpression(config.file_name, ctx) || "export.csv";
         const outputVar = config.output_var ?? "csv_file";
 
-        // Build CSV: headers from first object's keys
-        const headers = Object.keys(arr[0]);
-        const csvLines = [
-          headers.join(delimiter),
-          ...arr.map((row: any) =>
-            headers
-              .map((h) => {
-                const val = String(row[h] ?? "");
-                return val.includes(delimiter) ||
-                  val.includes('"') ||
-                  val.includes("\n")
-                  ? `"${val.replace(/"/g, '""')}"`
-                  : val;
-              })
-              .join(delimiter),
-          ),
-        ];
-        const csvContent = csvLines.join("\n");
+        // Headers from the first object's keys; the one guarded CSV writer
+        // (lib/csv-writer.ts: formula guard, quoting) — pen test 2026-12-09 IMP-7.
+        const headers = Object.keys(arr[0] ?? {});
+        const csvContent = objectsToCsv(arr, headers, { delimiter, lineEnd: "\n" });
         const buffer = Buffer.from(csvContent, "utf-8");
         let stored: StoredWorkflowFile;
         try {
@@ -9103,7 +9495,8 @@ async function flushLogs(
 ): Promise<void> {
   const persisted = ctx.logs.filter((log) => log.persist !== false);
   if (!persisted.length) return;
-  const rows = capLogs(persisted, ENGINE_LIMITS.logMaxEntries).map((log) => ({
+  // Echoes of the run's sensitive values never reach the logs (or the event stream, log export and timeline built from them).
+  const rows = scrubForRun(runId ?? ctx.runId, capLogs(persisted, ENGINE_LIMITS.logMaxEntries)).map((log) => ({
     run_id: runId ?? null,
     workflow_id: workflowId,
     tenant_id: ctx.tenantId,
@@ -9395,7 +9788,7 @@ function applyDataFilter<Q extends { eq: any; neq: any; gt: any; gte: any; lt: a
  */
 const RESERVED_RUN_VARIABLES = new Set([
   "task", "task_id", "task_data", "tenant_id", "workflow_id", "workflow_name",
-  "workflow_started_at", "workflow_started_by", "workflow_started_via", "workflow_owner_id", "trigger_type", "run_id",
+  "workflow_started_at", "workflow_started_by", "workflow_started_via", "workflow_owner_id", "trigger_type", "run_id", "workflow_run_id",
   "outcome", "outcome_notes", "last_error", "last_error_node", "last_error_node_id",
   "last_error_node_type", "has_error", "live", "item", "index",
   // Submission metadata (lib/forms/submission-meta.ts), server-set.

@@ -86,7 +86,7 @@ export function GalleryReview({ enabled, pending, decided, reports, listed, head
   const router = useRouter()
   const onDone = (message: string, ok: boolean) => setNotice({ message, ok })
   return (
-    <div className="max-w-4xl space-y-6" data-testid="gallery-review">
+    <div className="space-y-6" data-testid="gallery-review">
       <div>
         <Link href="/settings" className="inline-flex items-center gap-1 text-sm mb-2" style={muted}><ArrowLeft size={14} /> Settings</Link>
         <h1 className="text-2xl font-semibold">Gallery review</h1>

@@ -34,7 +34,7 @@ export interface AgentTool {
  */
 export const READ_ONLY_BUILTIN_TOOLS = new Set([
   'calculate', 'current_datetime', 'read_shared_facts', 'wait_for_shared_fact', 'query_data_table', 'get_task_status',
-  'get_workflow_run_status', 'read_attached_file', 'search_knowledge', 'read_knowledge_document',
+  'get_workflow_run_status', 'read_attached_file', 'search_knowledge', 'read_knowledge_document', 'read_parameter',
 ])
 
 export type BuiltinToolCategory = 'core' | 'data' | 'workflow' | 'documents' | 'http' | 'files' | 'knowledge' | 'media' | 'multi_agent'

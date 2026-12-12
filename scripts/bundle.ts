@@ -5,8 +5,8 @@
  *                            [--build [--build-arg INCLUDE_OPTIONAL_DB_DRIVERS=true]...]
  *                            [--deps postgres,minio,valkey,mailpit,openbao,smoke[,pgbouncer,keycloak,local-kms,localstack] | none]
  *                            [--signing-key key.pem] [--no-sbom] [--no-tar]
- *   npm run bundle -- verify <bundle.tar.gz | dir> [--fingerprint aa:bb:…]
- *   npm run bundle -- load <bundle.tar.gz | dir> [--registry host[:port]/path] [--push]
+ *   npm run bundle -- verify <bundle.tar.gz | dir> --fingerprint aa:bb:…
+ *   npm run bundle -- load <bundle.tar.gz | dir> --fingerprint aa:bb:… [--registry host[:port]/path] [--push]
  *
  * create, on a connected machine with Docker: the OCI images (`docker save`,
  * one platform), the Helm chart (.tgz), the Compose files, npm tarballs of
@@ -18,6 +18,13 @@
  * BUNDLE_SIGNING_KEY (PEM), else a new key written next to the bundle (keep
  * it; publish its fingerprint). The bundle's bundle.sh verifies, loads and
  * runs it on the offline host without Node.js.
+ *
+ * Images: the dependencies are pulled by the digests of deploy/images.lock.json
+ * and saved by tag (docker load keeps tags, not registry digests);
+ * images/images.txt (signed with everything else) lists, per image, every
+ * digest it may carry once loaded, and `bundle.sh load` refuses an image that
+ * doesn't match. verify needs the fingerprint the signer published: the key
+ * inside the bundle proves nothing by itself.
  *
  * Optional drivers (docs/optional-drivers.md) are decided when the image is
  * built and can't be added offline: --build builds --image from this
@@ -34,24 +41,23 @@ import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
 import { createGzip } from 'node:zlib'
 import { OPTIONAL_PACKAGES } from '../lib/optional-drivers'
+import { PLATFORMS, allowedDigests, readImageLock, tagOf, type LockedImage, type Platform } from './image-pins'
 
 const ROOT = path.resolve(__dirname, '..')
-const SYFT_IMAGE = 'anchore/syft:v1.33.0'
+const LOCK = readImageLock()
+export const SYFT_IMAGE = LOCK.images.syft.ref
 
-/** Dependency images by short name (the tags the Compose files and the chart use). */
-export const DEPENDENCY_IMAGES: Record<string, string> = {
-  postgres: 'postgres:16-alpine',
-  minio: 'pgsty/minio:latest',
-  valkey: 'valkey/valkey:8-alpine',
-  mailpit: 'axllent/mailpit:v1.27',
-  openbao: 'openbao/openbao:2.3.1',
-  smoke: 'node:22-alpine',
-  pgbouncer: 'edoburu/pgbouncer:v1.24.1-p1',
-  keycloak: 'quay.io/keycloak/keycloak:26.0',
-  'local-kms': 'nsmithuk/local-kms:3.12.0',
+/** --deps names → deploy/images.lock.json entries (pinned by digest, as the Compose files and the chart). */
+const DEPENDENCY_LOCK_NAMES: Record<string, string> = {
+  postgres: 'postgres', minio: 'minio', valkey: 'valkey', mailpit: 'mailpit', openbao: 'openbao', smoke: 'node',
+  pgbouncer: 'pgbouncer', keycloak: 'keycloak', 'local-kms': 'local-kms',
   // The aws reference profile (compose/deploy/compose/aws.yml).
-  localstack: 'localstack/localstack:4.9',
+  localstack: 'localstack',
 }
+const dependencyLock = (d: string): LockedImage => LOCK.images[DEPENDENCY_LOCK_NAMES[d]]
+
+/** Dependency images by short name: name:tag@sha256:… (deploy/images.lock.json). */
+export const DEPENDENCY_IMAGES: Record<string, string> = Object.fromEntries(Object.keys(DEPENDENCY_LOCK_NAMES).map((d) => [d, dependencyLock(d).ref]))
 const DEFAULT_DEPS = ['postgres', 'minio', 'valkey', 'mailpit', 'openbao', 'smoke']
 
 /** Files copied into compose/ (paths relative to the repository, kept as they are). */
@@ -132,6 +138,35 @@ export async function checksums(dir: string): Promise<string> {
 
 export interface VerifyResult { ok: boolean; fingerprint?: string; problems: string[]; files: number }
 
+/** Written by a passing verify (bundle.sh's format): "<sha256 of SHA256SUMS> <fingerprint>". load and up need it. */
+export const VERIFIED_MARKER = '.verified'
+export const FINGERPRINT_RE = /^([0-9a-f]{2}:){15}[0-9a-f]{2}$/i
+
+/** images/images.txt line: <file> <ref as loaded> <app|dependency> <allowed digests,…> <Compose variable or -> */
+export function imagesTxtLine(i: { file: string; ref: string; role: 'app' | 'dependency'; digests: string[]; env?: string }): string {
+  if (!i.digests.length || i.digests.some((d) => !/^sha256:[0-9a-f]{64}$/.test(d))) throw new Error(`${i.ref}: no valid digests`)
+  if (/\s/.test(i.ref) || /\s/.test(i.file)) throw new Error(`bad image line for ${i.ref}`)
+  return `${i.file} ${i.ref} ${i.role} ${[...new Set(i.digests)].join(',')} ${i.env ?? '-'}`
+}
+
+/** The digests a `docker save` archive names: the config (classic store id) and the OCI index / manifests (containerd id). */
+export function archiveDigests(tarFile: string): string[] {
+  const read = (member: string) => spawnSync('tar', ['-xOf', tarFile, member], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  const out: string[] = []
+  const manifest = read('manifest.json')
+  if (manifest.status === 0) {
+    for (const m of JSON.parse(manifest.stdout) as Array<{ Config?: string }>) {
+      const hex = /([0-9a-f]{64})(\.json)?$/.exec(m.Config ?? '')?.[1]
+      if (hex) out.push(`sha256:${hex}`)
+    }
+  }
+  const index = read('index.json')
+  if (index.status === 0) {
+    for (const m of (JSON.parse(index.stdout).manifests ?? []) as Array<{ digest?: string }>) if (m.digest) out.push(m.digest)
+  }
+  return out.filter((d) => /^sha256:[0-9a-f]{64}$/.test(d))
+}
+
 /** Checksums, completeness and the signature of an unpacked bundle. */
 export async function verifyBundle(dir: string, expectedFingerprint?: string): Promise<VerifyResult> {
   const problems: string[] = []
@@ -152,7 +187,7 @@ export async function verifyBundle(dir: string, expectedFingerprint?: string): P
     else if ((await sha256File(full)) !== hash) problems.push(`checksum mismatch: ${file}`)
   }
   for (const file of listFiles(dir)) {
-    if (['SHA256SUMS', 'SHA256SUMS.sig', 'compose/.env'].includes(file)) continue
+    if (['SHA256SUMS', 'SHA256SUMS.sig', 'compose/.env', VERIFIED_MARKER].includes(file)) continue
     if (!listed.has(file)) problems.push(`not covered by SHA256SUMS: ${file}`)
   }
   let fingerprint: string | undefined
@@ -191,9 +226,10 @@ function run(cmd: string, args: string[], opts: { cwd?: string; quiet?: boolean;
 
 const imageFile = (ref: string) => `${ref.replace(/[^A-Za-z0-9._-]+/g, '_')}.tar.gz`
 
-async function saveImage(ref: string, platform: string, outFile: string, sbomDir: string | null): Promise<void> {
+async function saveImage(ref: string, platform: string, outFile: string, sbomDir: string | null): Promise<string[]> {
   const tmp = `${outFile}.tmp.tar`
   run('docker', ['save', '--platform', platform, '-o', tmp, ref])
+  const digests = archiveDigests(tmp)
   if (sbomDir) {
     const name = path.basename(outFile).replace(/\.tar\.gz$/, '.spdx.json')
     const res = run('docker', ['run', '--rm', '-v', `${path.dirname(tmp)}:/in:ro`, '-v', `${sbomDir}:/out`, SYFT_IMAGE,
@@ -202,6 +238,7 @@ async function saveImage(ref: string, platform: string, outFile: string, sbomDir
   }
   await pipeline(createReadStream(tmp), createGzip({ level: 6 }), createWriteStream(outFile))
   rmSync(tmp)
+  return digests
 }
 
 /** The CLI as an npm tarball with its dependencies inside (bundleDependencies), installable offline. */
@@ -263,15 +300,31 @@ async function create(values: Record<string, string | boolean | string[] | undef
     if (sbom && run('docker', ['image', 'inspect', SYFT_IMAGE], { quiet: true, allowFail: true }).status !== 0) {
       if (run('docker', ['pull', SYFT_IMAGE], { allowFail: true }).status !== 0) console.warn('  (syft unavailable: no SBOMs)')
     }
-    const images: { file: string; ref: string; role: 'app' | 'dependency'; id: string }[] = []
-    for (const [ref, role] of [[image, 'app'], ...deps.map((d) => [DEPENDENCY_IMAGES[d], 'dependency'])] as [string, 'app' | 'dependency'][]) {
-      if (role === 'dependency') run('docker', ['pull', '--platform', platform, ref])
+    if (!(PLATFORMS as readonly string[]).includes(platform)) throw new Error(`--platform must be one of ${PLATFORMS.join(', ')}`)
+    const images: { file: string; ref: string; role: 'app' | 'dependency'; id: string; digests: string[]; env?: string; pinned?: string }[] = []
+    for (const [name, role] of [[image, 'app'], ...deps.map((d) => [d, 'dependency'])] as [string, 'app' | 'dependency'][]) {
+      let ref = name
+      let digests: string[] = []
+      let env: string | undefined
+      let pinned: string | undefined
+      if (role === 'dependency') {
+        // Pulled by its pinned digest, saved by tag; the lock's digests for this platform are what it may load as.
+        const locked = dependencyLock(name)
+        pinned = locked.ref
+        run('docker', ['pull', '--platform', platform, pinned])
+        ref = tagOf(pinned)
+        run('docker', ['tag', pinned, ref], { quiet: true })
+        digests = allowedDigests(locked, platform as Platform)
+        env = locked.env
+      }
       const file = imageFile(ref)
-      await saveImage(ref, platform, path.join(dir, 'images', file), sbom)
+      digests.push(...await saveImage(ref, platform, path.join(dir, 'images', file), sbom))
       const id = run('docker', ['image', 'inspect', '--format', '{{.Id}}', ref], { quiet: true }).stdout.trim()
-      images.push({ file, ref, role, id })
+      if (role === 'app') digests.push(id)
+      else if (!digests.includes(id)) throw new Error(`${ref} (${id}) is not the image ${pinned} pins: refusing to bundle it`)
+      images.push({ file, ref, role, id, digests: [...new Set(digests)], env, pinned })
     }
-    writeFileSync(path.join(dir, 'images/images.txt'), images.map((i) => `${i.file} ${i.ref} ${i.role}`).join('\n') + '\n')
+    writeFileSync(path.join(dir, 'images/images.txt'), images.map((i) => imagesTxtLine(i)).join('\n') + '\n')
 
     // 2. Helm chart.
     run('helm', ['package', path.join(ROOT, 'deploy/helm/usertasks'), '--destination', path.join(dir, 'charts')])
@@ -363,12 +416,17 @@ async function main() {
   if (command === 'create') return create(values)
   if (command === 'verify' || command === 'load') {
     if (!target) throw new Error(`${command} needs the bundle (.tar or directory)`)
+    const expected = values.fingerprint ?? process.env.USERTASKS_BUNDLE_FINGERPRINT
+    if (!expected || !FINGERPRINT_RE.test(expected)) {
+      throw new Error(`${command} needs --fingerprint aa:bb:… (16 bytes): the signer fingerprint published with the release, not one read from the bundle`)
+    }
     const dir = unpacked(target)
-    const result = await verifyBundle(dir, values.fingerprint)
+    rmSync(path.join(dir, VERIFIED_MARKER), { force: true })
+    const result = await verifyBundle(dir, expected)
     for (const p of result.problems) console.error(`  ${p}`)
     if (!result.ok) throw new Error('the bundle did not verify')
-    console.log(`Checksums OK (${result.files} files), signature OK. Signer fingerprint: ${result.fingerprint}`)
-    if (!values.fingerprint) console.log('Compare it with the fingerprint published with the release (or pass --fingerprint).')
+    console.log(`Checksums OK (${result.files} files), signature OK. Signer fingerprint: ${result.fingerprint} (matches)`)
+    writeFileSync(path.join(dir, VERIFIED_MARKER), `${await sha256File(path.join(dir, 'SHA256SUMS'))} ${result.fingerprint}\n`)
     if (command === 'load') {
       const args = ['load', ...(values.registry ? ['--registry', values.registry] : []), ...(values.push ? ['--push'] : [])]
       const child = spawn('sh', [path.join(dir, 'bundle.sh'), ...args], { stdio: 'inherit' })

@@ -4,6 +4,8 @@ import { canAccessWorkflow } from '@/lib/api-key-permissions'
 import { apiRoute } from '@/lib/api/route'
 import { deleteWorkflowEndpoint, updateWorkflowDefinitionEndpoint } from '@/lib/api-schemas/workflows'
 import { deleteWorkflow, toWorkflowDefinition, updateWorkflow } from '@/lib/services/workflows'
+import { fromApiAuth } from '@/lib/services/context'
+import { canAccessObject } from '@/lib/services/object-access'
 
 /**
  * GET /api/v1/workflows/:id — Get workflow instance detail
@@ -24,6 +26,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { tenantId, supabase } = auth
   const { id: workflowId } = await params
   if (!canAccessWorkflow(auth, workflowId)) return err('This API key is not allowed to access that workflow', 403)
+  // Personal builder: only their own workflows and the ones shared with them (lib/asset-scope.ts).
+  if (!(await canAccessObject(fromApiAuth(auth), 'workflow', workflowId, 'view'))) return err('Workflow not found', 404)
 
   const searchParams = request.nextUrl.searchParams
   const runId = searchParams.get('run_id')

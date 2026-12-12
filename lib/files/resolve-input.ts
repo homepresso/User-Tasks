@@ -126,6 +126,8 @@ export function ownStorageDenied(source: string, tenantId: string): string | nul
   if (!policy) return 'unknown bucket'
   const owner = policy.tenantFromKey?.(ref.key) ?? null
   if (owner && owner !== tenantId) return 'another tenant'
+  // Data-table files: fetchFile checks the table's tenant (lib/storage/files.ts readConfidentialObject).
+  if (!owner && policy.tableFromKey?.(ref.key)) return null
   if (!owner && !policy.public) return 'private object'
   return null
 }

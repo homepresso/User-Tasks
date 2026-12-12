@@ -29,7 +29,9 @@
 import { audit, dbError, ilikeTerm, serviceRoleClient, type Page } from './_shared'
 import { unreadTaskIds } from './task-reads'
 import { controlValueText } from '@/lib/forms/control-text'
-import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { getDb, hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import type { FilterLabels, TaskListView } from '@/lib/tasks/list-query'
+import { applyTaskListQuery, applyTaskListSort, prepareTaskListQuery, sortNeedsAssignee, taskFilterLabels, TASK_ASSIGNEE_EMBED } from './task-list-query'
 import { computeRunOverlay } from '@/lib/workflow-run-overlay'
 import type { RunTask } from '@/lib/run-tasks'
 import { submissionMetaFromRow, type SubmissionMeta } from '@/lib/forms/submission-meta'
@@ -43,6 +45,10 @@ import {
   DESKTOP_COLS, GAP_PX, HOME_WIDGETS, MAX_LAYOUT_BYTES, ROW_PX, canUseWidget, defaultHomeLayout, homeLayoutInputSchema, normaliseHomeLayout,
   type HomeLayout, type HomeWidgetDef, type HomeWidgetId,
 } from '@/lib/home/layout'
+import { applyReportWidgets } from '@/lib/home/report-widgets'
+import { layoutWidgetsOf, reportWidgetExtras, type ReportWidgetMeta } from './home-report-widgets'
+import { applyAgentWidgets, type AgentWidgetMeta } from '@/lib/home/agent-widgets'
+import { agentWidgetExtras } from './home-agent-widgets'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped client rows */
 
@@ -59,7 +65,13 @@ function pageArgs(page: Page): { limit: number; offset: number } {
 
 /* ── Metrics ─────────────────────────────────────────────────────────── */
 
-export interface TaskMetrics { open: number; overdue: number; sla_breached: number; completed_30d: number; queue: number }
+/**
+ * open: my open tasks — awaiting my acceptance included (they are in My
+ * tasks); awaiting: of those, the ones waiting for me to accept (assigned to
+ * me, or a pending collaboration); queue: my teams' unclaimed tasks (the
+ * queue, Claim).
+ */
+export interface TaskMetrics { open: number; overdue: number; sla_breached: number; completed_30d: number; queue: number; awaiting: number }
 export interface SubmissionMetrics { in_progress: number; completed_30d: number; submitted_30d: number }
 export interface FollowMetrics { active: number; updated_today: number; total: number }
 
@@ -72,10 +84,49 @@ async function metrics<T>(ctx: ServiceContext, fn: string): Promise<T> {
   return out as T
 }
 
+/**
+ * Open top-level tasks waiting for me to accept: `direct` (assigned to me,
+ * acceptance pending) and `collab` (my task_assignees row pending on a task
+ * someone else — or no one — holds; claim candidacies are the queue).
+ * The database counts (home_task_metrics / nav_task_counts) leave both out
+ * of "open" and put `direct` in "queue"; the readers below move them.
+ */
+export async function awaitingAcceptanceCounts(ctx: ServiceContext): Promise<{ direct: number; collab: number }> {
+  const me = actor(ctx)
+  const db = await serviceRoleClient(ctx)
+  const base = () => (db as any).from('tasks').select('id', { count: 'exact', head: true })
+    .eq('tenant_id', ctx.tenantId).is('deleted_at', null).is('parent_task_id', null).in('status', [...OPEN_TASK_STATUSES])
+  const [direct, sources] = await Promise.all([
+    base().eq('assignee_id', me).eq('acceptance_status', 'pending'),
+    queueSources(db, ctx.tenantId, me),
+  ])
+  if (direct.error) throw dbError(direct.error)
+  const acceptIds = sources.collabIds.filter((id) => !sources.candidateIds.includes(id))
+  let collab = 0
+  if (acceptIds.length) {
+    const r = await base().in('id', acceptIds).or(`assignee_id.is.null,assignee_id.neq.${me}`)
+    if (r.error) throw dbError(r.error)
+    collab = r.count ?? 0
+  }
+  return { direct: direct.count ?? 0, collab }
+}
+
+/** Fold the awaiting-acceptance counts into the database's open / queue (see awaitingAcceptanceCounts). */
+export function withAwaitingAcceptance<T extends { queue: number }>(counts: T, open: keyof T, awaiting: { direct: number; collab: number }): T & { awaiting: number } {
+  const total = awaiting.direct + awaiting.collab
+  return {
+    ...counts,
+    [open]: (Number(counts[open]) || 0) + total,
+    queue: Math.max(0, (Number(counts.queue) || 0) - awaiting.direct),
+    awaiting: total,
+  }
+}
+
 /** My tasks card (tasks.view_own). */
 export async function getTaskMetrics(ctx: ServiceContext): Promise<TaskMetrics> {
   requirePerm(ctx, 'tasks.view_own')
-  return metrics<TaskMetrics>(ctx, 'home_task_metrics')
+  const [counts, awaiting] = await Promise.all([metrics<TaskMetrics>(ctx, 'home_task_metrics'), awaitingAcceptanceCounts(ctx)])
+  return withAwaitingAcceptance(counts, 'open', awaiting)
 }
 
 /** My submissions card (forms.submit). */
@@ -103,27 +154,34 @@ export async function getHomeMetrics(ctx: ServiceContext): Promise<{ tasks: Task
 /* ── Side menu badges ────────────────────────────────────────────────── */
 
 /**
- * The side menu's pending counts in one read (nav_task_counts):
- *  - my_tasks: = the My tasks card's `open` (assigned to me, not awaiting my acceptance);
- *  - queue:    = the card's `queue` (awaiting my acceptance, or my teams' unassigned tasks);
+ * The side menu's pending counts in one read (nav_task_counts, plus the
+ * awaiting-acceptance counts):
+ *  - my_tasks: = the My tasks card's `open` (assigned to me — awaiting my acceptance included — and my pending collaborations);
+ *  - awaiting: of those, the ones waiting for me to accept;
+ *  - queue:    = the card's `queue` (my teams' unassigned tasks, to claim);
  *  - tracker:  Task Tracker's default view ("Assigned by me"), open tasks only.
  * A count the caller can't see (no permission for that menu item) is 0.
  */
 /** unread: unread top-level tasks I hold (lib/tasks/unread.ts); 0 until migration 20270115300000 is applied. */
-export interface NavCounts { my_tasks: number; queue: number; tracker: number; unread: number }
+export interface NavCounts { my_tasks: number; queue: number; tracker: number; unread: number; awaiting: number }
 
 export async function getNavCounts(ctx: ServiceContext): Promise<NavCounts> {
   actor(ctx)
-  const none: NavCounts = { my_tasks: 0, queue: 0, tracker: 0, unread: 0 }
+  const none: NavCounts = { my_tasks: 0, queue: 0, tracker: 0, unread: 0, awaiting: 0 }
   const own = hasPerm(ctx, 'tasks.view_own')
   const tracker = hasPerm(ctx, 'tasks.view_all')
   if (!own && !tracker) return none
-  const counts = await metrics<NavCounts>(ctx, 'nav_task_counts')
+  const [raw, awaiting] = await Promise.all([
+    metrics<NavCounts>(ctx, 'nav_task_counts'),
+    own ? awaitingAcceptanceCounts(ctx) : Promise.resolve({ direct: 0, collab: 0 }),
+  ])
+  const counts = withAwaitingAcceptance(raw, 'my_tasks', awaiting)
   return {
     my_tasks: own ? counts.my_tasks ?? 0 : 0,
     queue: own ? counts.queue ?? 0 : 0,
     tracker: tracker ? counts.tracker ?? 0 : 0,
     unread: own ? counts.unread ?? 0 : 0,
+    awaiting: own ? counts.awaiting : 0,
   }
 }
 
@@ -261,6 +319,8 @@ export interface HomeTask {
   run_id: string | null
   /** Queue: what I can do with it. */
   action?: 'accept' | 'claim'
+  /** Assigned to me (or my collaboration) and waiting for me to accept: "Waiting for you to accept" (action 'accept'). */
+  awaiting_acceptance?: boolean
   /** Not opened since it became mine (lib/tasks/unread.ts). */
   unread: boolean
   /** Free-text tags (coloured chips in the lists). */
@@ -315,52 +375,85 @@ export type TaskColumnSort = { key: 'title' | 'status' | 'priority' | 'due' | 'a
 const COLUMN_SORT: Record<TaskColumnSort['key'], string> = { title: 'title', status: 'status', priority: 'priority', due: 'due_date', assigned: 'created_at' }
 
 /**
- * Open tasks assigned to me (accepted or not asked), soonest due first.
- * With include_queued (the app's unified My tasks list) also the tasks
- * queued for me — awaiting my acceptance (mine or as a collaborator) or my
- * teams' unclaimed ones — each with its action (accept / claim); queued_only
- * lists just those (= listQueueTasks).
+ * Open tasks assigned to me, soonest due first. By default (REST
+ * /home/tasks, MCP home_tasks — unchanged) the ones I have accepted or that
+ * were added straight to my list. With include_pending (the app's My tasks:
+ * Home, mobile) also those awaiting my acceptance — assigned to me or a
+ * pending collaboration — each with action 'accept' and
+ * awaiting_acceptance (the "Waiting for you to accept" chip); my teams'
+ * unclaimed tasks stay in the queue. include_queued adds the queue too
+ * (team tasks to claim: action 'claim'); queued_only lists just what waits
+ * for me (= listQueueTasks).
  */
 export async function listMyTasks(ctx: ServiceContext, input: {
   search?: string | null; sort?: TaskSort | null; include_queued?: boolean; queued_only?: boolean
+  /** Tasks assigned to me awaiting my acceptance, and my pending collaborations (not the team queue). */
+  include_pending?: boolean
   /** A column sort (overrides `sort`); paging follows it. */
   column_sort?: TaskColumnSort | null
   /** Completed / cancelled tasks too ("Show completed"). */
   include_closed?: boolean
-}, page: Page): Promise<{ tasks: HomeTask[]; total: number }> {
+  /**
+   * The shared task list view (lib/tasks/list-query.ts): search, sort and
+   * advanced filters, applied on top of this list's own visibility (they
+   * only narrow it). Its status filter replaces include_closed; its sort
+   * replaces sort / column_sort.
+   */
+  view?: TaskListView | null
+}, page: Page): Promise<{ tasks: HomeTask[]; total: number; filter_labels?: FilterLabels }> {
   if (input.queued_only) return listQueueTasks(ctx, { search: input.search }, page)
   requirePerm(ctx, 'tasks.view_own')
   const me = actor(ctx)
   const db = await serviceRoleClient(ctx)
   const { limit, offset } = pageArgs(page)
   let scope: QueueScope | null = null
-  let query = (db as any).from('tasks').select(`${TASK_COLUMNS}, assignee_id`, { count: 'exact' })
+  const view = input.view ?? null
+  // A sort by assignee orders by the to-one embed's name, so the select carries it.
+  let query = (db as any).from('tasks').select(`${TASK_COLUMNS}, assignee_id${sortNeedsAssignee(view?.sort) ? `, ${TASK_ASSIGNEE_EMBED}` : ''}`, { count: 'exact' })
     .eq('tenant_id', ctx.tenantId).is('deleted_at', null).is('parent_task_id', null)
-  if (!input.include_closed) query = query.in('status', [...OPEN_TASK_STATUSES])
+  if (!input.include_closed && !view?.filters?.status?.length) query = query.in('status', [...OPEN_TASK_STATUSES])
   if (input.include_queued) {
     const { teams, collabIds, candidateIds } = await queueSources(db, ctx.tenantId, me)
     scope = { userId: me, teamIds: new Set(teams), collabPendingIds: new Set(collabIds), claimCandidateIds: new Set(candidateIds) }
     query = query.or(queueOrParts(me, teams, collabIds, true).join(','))
+  } else if (input.include_pending) {
+    const { collabIds, candidateIds } = await queueSources(db, ctx.tenantId, me)
+    // Claim candidacies are the queue (Claim), not mine to accept.
+    const acceptIds = collabIds.filter((id) => !candidateIds.includes(id))
+    scope = { userId: me, teamIds: new Set(), collabPendingIds: new Set(acceptIds) }
+    query = query.or([`assignee_id.eq.${me}`, ...(acceptIds.length ? [`id.in.(${acceptIds.join(',')})`] : [])].join(','))
   } else {
     query = query.eq('assignee_id', me).neq('acceptance_status', 'pending')
   }
-  if (input.search?.trim()) query = query.ilike('title', `%${ilikeTerm(input.search)}%`)
+  if (input.search?.trim() && !view) query = query.ilike('title', `%${ilikeTerm(input.search)}%`)
+  let filterLabels: FilterLabels | undefined
+  if (view) {
+    const [prepared, labels] = await Promise.all([
+      prepareTaskListQuery(db, { tenantId: ctx.tenantId, userId: me, teams: scope ? [...scope.teamIds] : await myTeams(db, ctx.tenantId, me) }, { ...view, search: view.search ?? input.search ?? undefined }),
+      // Names for the chips: read as the caller (their own access), never with the service client.
+      taskFilterLabels(getDb(ctx), ctx.tenantId, view.filters, { all: hasPerm(ctx, 'team.view_members'), me }),
+    ])
+    filterLabels = labels
+    query = applyTaskListQuery(query, prepared)
+  }
   const sort = input.sort ?? 'due'
   const column = input.column_sort && COLUMN_SORT[input.column_sort.key]
-  if (column) query = query.order(column, { ascending: input.column_sort!.dir !== 'desc', nullsFirst: false }).order('due_date', { ascending: true, nullsFirst: false })
+  if (view?.sort) query = applyTaskListSort(query, view.sort)
+  else if (column) query = query.order(column, { ascending: input.column_sort!.dir !== 'desc', nullsFirst: false }).order('due_date', { ascending: true, nullsFirst: false })
   else if (sort === 'priority') query = query.order('priority', { ascending: true }).order('due_date', { ascending: true, nullsFirst: false })
   else if (sort === 'newest') query = query.order('created_at', { ascending: false })
   else query = query.order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false })
-  const { data, count, error } = await query.order('id').range(offset, offset + limit - 1)
+  const { data, count, error } = await (view?.sort ? query : query.order('id')).range(offset, offset + limit - 1)
   if (error) throw dbError(error)
   const rows = (data ?? []) as any[]
   const shaped = await shapeTasks(db, ctx.tenantId, rows, await unreadTaskIds(ctx, rows.map((r) => r.id)))
-  if (!scope) return { tasks: shaped, total: count ?? 0 }
+  if (!scope) return { tasks: shaped, total: count ?? 0, ...(filterLabels ? { filter_labels: filterLabels } : {}) }
   const queueScope = scope
   return {
+    ...(filterLabels ? { filter_labels: filterLabels } : {}),
     tasks: shaped.map((t, i) => {
       const action = queueActionFor(rows[i], queueScope)
-      return action ? { ...t, action } : t
+      return action ? { ...t, action, ...(action === 'accept' ? { awaiting_acceptance: true } : {}) } : t
     }),
     total: count ?? 0,
   }
@@ -427,10 +520,10 @@ export async function listQueueTasks(ctx: ServiceContext, input: { search?: stri
   const collabSet = new Set(collabIds)
   const candidateSet = new Set(candidateIds)
   return {
-    tasks: shaped.map((t, i) => ({
-      ...t,
-      action: rows[i].assignee_id === me || (collabSet.has(t.id) && !(candidateSet.has(t.id) && !rows[i].assignee_id)) ? 'accept' as const : 'claim' as const,
-    })),
+    tasks: shaped.map((t, i) => {
+      const action = rows[i].assignee_id === me || (collabSet.has(t.id) && !(candidateSet.has(t.id) && !rows[i].assignee_id)) ? 'accept' as const : 'claim' as const
+      return { ...t, action, ...(action === 'accept' ? { awaiting_acceptance: true } : {}) }
+    }),
     total: count ?? 0,
   }
 }
@@ -1065,6 +1158,15 @@ export async function setHomePreferences(ctx: ServiceContext, input: Partial<Hom
  * workspace keeps its own. No key for a workspace = the default layout.
  * Reads normalise what is stored (removed widgets dropped, sizes clamped,
  * new widgets in their default spot); writes accept known widgets only.
+ *
+ * Report widgets (lib/services/home-report-widgets.ts) sit in the same
+ * layout as report:<key> / ws:<key>: personal ones I added from reports, and
+ * the workspace library's ones I can open (default-on ones appear unless I
+ * hid them; locked ones can't be hidden). `report_widgets` describes them.
+ *
+ * Agent insight widgets (lib/services/home-agent-widgets.ts) sit there as
+ * agent:<key>: my own ones, plus the starter Agent KPIs tile on the default
+ * layout of people who use agents. `agent_widgets` describes them.
  */
 
 export interface HomeLayoutWidget {
@@ -1085,13 +1187,27 @@ export interface HomeLayoutResult {
   updated_at: string | null
   grid: { columns: number; row_px: number; gap_px: number }
   widgets: HomeLayoutWidget[]
+  /**
+   * My report widgets: personal ones (source personal; available false = the
+   * report or widget is gone or I can no longer open it) and the workspace
+   * library ones I can open (source workspace; default_on, locked). Those
+   * not in layout.items or layout.hidden can be added from the gallery.
+   */
+  report_widgets: ReportWidgetMeta[]
+  /**
+   * My agent insight widgets (agent:<key>: type, title, config, size) and
+   * the starter tile (starter true; default_on: on my default layout). Their
+   * data is read with my own scope (home agent widget data).
+   */
+  agent_widgets: AgentWidgetMeta[]
 }
 
-function layoutResult(ctx: ServiceContext, stored: unknown): HomeLayoutResult {
+function layoutResult(ctx: ServiceContext, stored: unknown, extras: { personal: ReportWidgetMeta[]; workspace: ReportWidgetMeta[] }, agents: AgentWidgetMeta[]): HomeLayoutResult {
   const can = (perm: string) => hasPerm(ctx, perm)
   const saved = stored && typeof stored === 'object' ? (stored as { updated_at?: unknown }) : null
+  const withReports = applyReportWidgets(saved ? normaliseHomeLayout(saved) : defaultHomeLayout(can), layoutWidgetsOf(extras))
   return {
-    layout: saved ? normaliseHomeLayout(saved) : defaultHomeLayout(can),
+    layout: applyAgentWidgets(withReports, agents, { isDefault: !saved }),
     customised: !!saved,
     updated_at: typeof saved?.updated_at === 'string' ? saved.updated_at : null,
     grid: { columns: DESKTOP_COLS, row_px: ROW_PX, gap_px: GAP_PX },
@@ -1099,6 +1215,8 @@ function layoutResult(ctx: ServiceContext, stored: unknown): HomeLayoutResult {
       id: d.id, title: d.title, group: d.group, available: canUseWidget(d.id, can),
       default: { w: d.w, h: d.h }, min: { w: d.minW, h: d.minH }, max: { w: d.maxW, h: d.maxH },
     })),
+    report_widgets: [...extras.personal, ...extras.workspace],
+    agent_widgets: agents,
   }
 }
 
@@ -1119,7 +1237,9 @@ function layoutsOf(prefs: Record<string, unknown>): Record<string, unknown> {
 /** My Home layout in this workspace (the default when I haven't saved one). */
 export async function getHomeLayout(ctx: ServiceContext): Promise<HomeLayoutResult> {
   const { prefs } = await readPreferences(ctx, actor(ctx))
-  return layoutResult(ctx, layoutsOf(prefs)[ctx.tenantId])
+  const stored = layoutsOf(prefs)[ctx.tenantId]
+  const [extras, agents] = await Promise.all([reportWidgetExtras(ctx, prefs), agentWidgetExtras(ctx, prefs, { customised: !!stored && typeof stored === 'object' })])
+  return layoutResult(ctx, stored, extras, agents)
 }
 
 /** Save my Home layout for this workspace (validated, then normalised). */
@@ -1134,11 +1254,15 @@ export async function setHomeLayout(ctx: ServiceContext, input: unknown): Promis
   }
   const { db, prefs } = await readPreferences(ctx, me)
   const layouts = layoutsOf(prefs)
-  const stored = { ...normaliseHomeLayout(parsed.data), updated_at: new Date().toISOString() }
+  const [extras, agents] = await Promise.all([reportWidgetExtras(ctx, prefs), agentWidgetExtras(ctx, prefs, { customised: true })])
+  // Report widgets I don't have (removed, or a workspace widget I can't open) are dropped; locked ones can't be hidden.
+  // Agent widgets I removed are dropped; ones I just added and the layout doesn't mention go last.
+  const withReports = applyReportWidgets(normaliseHomeLayout(parsed.data), layoutWidgetsOf(extras))
+  const stored = { ...applyAgentWidgets(withReports, agents, { isDefault: false }), updated_at: new Date().toISOString() }
   layouts[ctx.tenantId] = stored
   const { error } = await (db as any).from('users').update({ preferences: { ...prefs, home_layout: layouts } }).eq('id', me)
   if (error) throw dbError(error)
-  return layoutResult(ctx, stored)
+  return layoutResult(ctx, stored, extras, agents)
 }
 
 /** Back to the default layout in this workspace (other workspaces keep theirs). */
@@ -1146,6 +1270,8 @@ export async function resetHomeLayout(ctx: ServiceContext): Promise<HomeLayoutRe
   const me = actor(ctx)
   const { db, prefs } = await readPreferences(ctx, me)
   const layouts = layoutsOf(prefs)
+  // My personal report and agent widgets are kept (they come back at the end of the default layout).
+  const [extras, agents] = await Promise.all([reportWidgetExtras(ctx, prefs), agentWidgetExtras(ctx, prefs, { customised: false })])
   if (ctx.tenantId in layouts) {
     delete layouts[ctx.tenantId]
     const next = { ...prefs }
@@ -1154,5 +1280,5 @@ export async function resetHomeLayout(ctx: ServiceContext): Promise<HomeLayoutRe
     const { error } = await (db as any).from('users').update({ preferences: next }).eq('id', me)
     if (error) throw dbError(error)
   }
-  return layoutResult(ctx, null)
+  return layoutResult(ctx, null, extras, agents)
 }

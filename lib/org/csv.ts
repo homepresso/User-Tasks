@@ -1,3 +1,4 @@
+import { guardCsvText, toCsvText, unguardCsvText } from '@/lib/csv-writer'
 /**
  * CSV for the org structure import / export (pure, no server imports).
  *
@@ -164,26 +165,18 @@ export function autoMapHeaders<F extends string>(headers: readonly string[], fie
   return out
 }
 
-const FORMULA_START = /^[=+\-@\t\r]/
-
 /** Guard a cell against spreadsheet formula injection ("-" alone is the clear token and stays). */
 export function guardCell(value: string): string {
-  if (value === '-' || !FORMULA_START.test(value)) return value
-  return `'${value}`
+  return value === '-' ? value : guardCsvText(value)
 }
 
-function quote(value: string): string {
-  return /[",\r\n]/.test(value) || /^\s|\s$/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
-}
-
-/** CSV text (CRLF line ends, header first). Null / undefined → empty cell. */
+/** CSV text (CRLF line ends, header first). Null / undefined → empty cell. Written by lib/csv-writer.ts. */
 export function toCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>): string {
-  const line = (cells: ReadonlyArray<string | number | null | undefined>) =>
-    cells.map((c) => quote(guardCell(c === null || c === undefined ? '' : String(c)))).join(',')
-  return [line(headers), ...rows.map(line)].join('\r\n') + '\r\n'
+  const line = (cells: ReadonlyArray<string | number | null | undefined>) => cells.map((c) => guardCell(c === null || c === undefined ? '' : String(c)))
+  return toCsvText([line(headers), ...rows.map(line)], { guard: false, trailingNewline: true })
 }
 
 /** Undo guardCell on import: "'=SUM" → "=SUM" (only for the characters guardCell protects). */
 export function unguardCell(value: string): string {
-  return value.length > 1 && value[0] === "'" && FORMULA_START.test(value.slice(1)) ? value.slice(1) : value
+  return unguardCsvText(value)
 }

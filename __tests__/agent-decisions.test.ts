@@ -92,7 +92,7 @@ describe('data grants', () => {
 
 describe('data grants in the agent service', () => {
   let db: any
-  const ctx = () => ({ db, supabase: db, tenantId: 'ta', actorId: 'alice', permissions: new Set(['agents.view', 'agents.create', 'agents.edit']), authKind: 'api_key' as const, source: 'api' as const })
+  const ctx = () => ({ db, supabase: db, tenantId: 'ta', actorId: 'alice', permissions: new Set(['agents.view', 'agents.create', 'agents.edit', 'data.view', 'data.manage_rows']), authKind: 'api_key' as const, source: 'api' as const })
   beforeEach(() => {
     db = createMemorySupabase({
       custom_tables: [{ id: T1, tenant_id: 'ta', name: 'Orders' }, { id: TB, tenant_id: 'tb', name: 'Theirs' }],

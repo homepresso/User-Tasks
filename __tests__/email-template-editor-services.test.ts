@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/audit-log', () => ({ writeAudit: vi.fn(async () => {}) }))
 vi.mock('@/lib/github-sync/enqueue', () => ({ recordAssetChange: vi.fn(async () => {}) }))
-vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ success: true, id: 'msg-1' })) }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: vi.fn(async () => ({ success: true, id: 'msg-1' })) }))
 vi.mock('@/lib/providers/email', () => ({ getEmailProviderWithOptions: vi.fn(async () => ({ provider: { id: 'console' }, options: {} })) }))
 
 import { writeAudit } from '@/lib/audit-log'

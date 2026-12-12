@@ -123,6 +123,7 @@ function fakeDb(visibleTasks: string[]) {
       if (name === 'rls_visible_tenant_ids') return { data: [A], error: null }
       if (name === 'get_user_tenant_ids') return { data: [{ get_user_tenant_ids: A }], error: null }
       if (name === 'user_has_tenant_permission') return { data: true, error: null }
+      if (name === 'get_current_tenant_id') return { data: A, error: null }
       return { data: null, error: { message: 'unknown' } }
     },
   }

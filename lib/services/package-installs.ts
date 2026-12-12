@@ -46,6 +46,7 @@ import { scrubSecretsForExport, SECRET_PLACEHOLDER } from '@/lib/portability/scr
 import { writeTableRows, type RowMode } from '@/lib/portability/table-rows'
 import { PACKAGE_SECTIONS, type PackageContents } from '@/lib/packages/build'
 import { canonicalJson, sha256Hex, type PackageRequirement, type RequirementField } from '@/lib/packages/format'
+import { isSafePathSegment } from '@/lib/safe-path'
 import { applyRequirementValues, nonSecretValues, requirementStatus, setAt, type RequirementState, type RequirementValues } from '@/lib/packages/requirements'
 import { assigneeWriter, checkPackageAssignees, stripAssigneeInfo, withAssigneeInfo, type AssigneeCheck } from './package-assignees'
 import { compareSemver, satisfiesRange } from '@/lib/packages/semver'
@@ -312,9 +313,9 @@ function mergeValues(...sets: Array<RequirementValues | undefined | null>): Requ
   const out: RequirementValues = {}
   for (const set of sets) {
     for (const [id, fields] of Object.entries(set ?? {})) {
-      if (!fields || typeof fields !== 'object') continue
+      if (!fields || typeof fields !== 'object' || !isSafePathSegment(id)) continue
       out[id] = { ...(out[id] ?? {}) }
-      for (const [key, value] of Object.entries(fields)) if (value !== undefined && value !== null && value !== '') out[id][key] = value
+      for (const [key, value] of Object.entries(fields)) if (isSafePathSegment(key) && value !== undefined && value !== null && value !== '') out[id][key] = value
     }
   }
   return out
@@ -426,6 +427,7 @@ async function runInstall(ctx: ServiceContext, input: PackageInstallInput, dryRu
   trace.mode = mode
   if (mode === 'downgrade' && !input.allow_downgrade) blockers.push(`Version ${header.version} is older than the installed ${existing.version} (pass allow_downgrade to downgrade)`)
   if (verification.trust === 'unsigned') warnings.push({ warning: 'The package is not signed' })
+  else if (verification.trust === 'instance_other_workspace') warnings.push({ warning: 'Signed by this instance\'s key, but built in a workspace you do not manage' })
   else if (verification.trust === 'untrusted') warnings.push({ warning: `Signed by a key this workspace does not know (fingerprint ${verification.fingerprint})` })
 
   // Dependencies: other packages that must be installed here.

@@ -12,7 +12,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Plus, ChevronDown, ChevronRight, Bookmark, Play, Loader2, X, Trash2, Map as MapIcon, Copy, Sparkles, Pencil } from 'lucide-react'
 import { CustomReferenceBuilder } from './custom-reference/custom-reference-builder'
+import { NewReferenceWizard, type NewReferenceWizardProps } from './new-reference-wizard'
+import { canCreateFromRows } from '@/lib/integrations/new-reference'
 import { CustomReferenceSummary } from './custom-reference/custom-reference-summary'
+import { referenceChangesData } from '@/lib/integrations/reference-changes'
 import { isCustomReference, isWriteReference } from '@/lib/custom-references/types'
 import { WritesDataBadge } from '@/components/integrations/writes-data-badge'
 import { duplicateReferenceAsCustom } from '@/app/actions/integration-references'
@@ -22,6 +25,7 @@ import { bulkDeleteWithJob, runInlineJob, useJobs } from '@/components/jobs/jobs
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { buildQueuedDeleteNotice, type DeleteNotice } from '@/lib/queued-delete-feedback'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ResultView } from '@/components/integrations/result-view'
 
 const DB_ICON_MAP: Record<string, { label: string; color: string; bg: string }> = {
   mssql: { label: 'SQL', color: '#CC2927', bg: '#CC292715' },
@@ -90,6 +94,8 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
   const jobs = useJobs()
   // Custom reference builder: null = closed, 'new' = a new one, else the reference being edited.
   const [builder, setBuilder] = useState<null | 'new' | Reference>(null)
+  // "New reference" wizard (request → level → columns); `initial` = from a Test's rows.
+  const [wizard, setWizard] = useState<null | { initial?: NewReferenceWizardProps['initial'] }>(null)
   const queryClient = useQueryClient()
   const refreshReferences = () => {
     void queryClient.invalidateQueries({ queryKey: ['integration-references'] })
@@ -196,7 +202,8 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
       setTestLoading(false)
       return
     }
-    if (isWriteReference(ref) && !(await confirm({ title: `Run “${ref.name}” for real?`, description: 'It writes data. Running the test sends it for real with the integration’s credentials (recorded in the call log).', confirmLabel: 'Run test', destructive: true }))) return
+    const changes = referenceChangesData(ref)
+    if (changes && !(await confirm({ title: `Run “${ref.name}” for real?`, description: `It ${changes === 'destructive' ? 'is destructive (it deletes or changes access)' : 'changes data'}. Running the test does it for real with the integration’s credentials (recorded in the call log; needs Manage references).`, confirmLabel: 'Run test', destructive: true }))) return
     setTestLoading(true)
     setTestResult(null)
     try {
@@ -207,12 +214,17 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
           reference_id: ref.id,
           inputs: testInputs,
           // A reference without a captured/spec response model gets one from this test.
-          capture_schema: isWriteReference(ref) ? undefined : 'auto',
+          capture_schema: changes ? undefined : 'auto',
           // A write reference changes real data: only after the person confirms.
-          ...(isWriteReference(ref) ? { confirm_write: true } : {}),
+          ...(changes ? { confirm_write: true } : {}),
         }),
       })
-      const result = await resp.json()
+      let result = await resp.json()
+      // The server found it would change data (by its method / operation): confirm, then run it for real.
+      if (resp.status === 409 && result?.code === 'confirm_write' && !changes && await confirm({ title: `Run “${ref.name}” for real?`, description: `${result.error ?? 'It changes data.'} Running the test does it for real (needs Manage references).`, confirmLabel: 'Run test', destructive: true })) {
+        const again = await fetch('/api/integrations/test-reference', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reference_id: ref.id, inputs: testInputs, confirm_write: true }) })
+        result = await again.json()
+      }
       setTestResult(result)
     } catch (e: any) {
       setTestResult({ error: e.message })
@@ -462,7 +474,7 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
 
         return (
           <Dialog open onOpenChange={(open) => { if (!open) setTestingRef(null) }}>
-            <DialogContent size="lg" className="max-w-2xl max-h-[80vh] rounded-2xl" aria-describedby={undefined}>
+            <DialogContent size="wide" className="rounded-2xl" aria-describedby={undefined}>
               {confirmDialog}
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-3" style={{ borderBottom: '1px solid var(--theme-surface-border)' }}>
@@ -479,7 +491,8 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="grid min-h-0 flex-1 items-start gap-5 overflow-y-auto p-5 lg:grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)]">
+              <div className="min-w-0 space-y-4">
                 {/* URL preview */}
                 <div className="text-2xs font-mono px-2.5 py-1.5 rounded-lg overflow-x-auto bg-bg text-fg-muted">
                   {integrationBaseUrl}{config?.path_template ?? ''}
@@ -522,9 +535,10 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
                   {testLoading ? 'Running...' : 'Execute'}
                 </Button>
 
+              </div>
                 {/* Result */}
-                {testResult && (
-                  <div className="space-y-2">
+                {testResult ? (
+                  <div className="min-w-0 space-y-2">
                     <h4 className="text-xs font-semibold uppercase tracking-wider flex items-center gap-2 text-fg-muted">
                       Response
                       {testResult.status && (
@@ -538,16 +552,15 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
                       )}
                     </h4>
                     {testResult.error ? (
-                      <div className="text-xs p-3 rounded-lg" style={{ backgroundColor: 'color-mix(in srgb, var(--theme-danger) 8%, transparent)', color: 'var(--theme-danger)' }}>
-                        {testResult.error}
-                      </div>
+                      <InlineNotice tone="danger" title={testResult.status ? `HTTP ${testResult.status}` : 'The test failed'} message={String(testResult.error)} />
                     ) : (
-                      <pre className="text-2xs font-mono p-3 rounded-lg overflow-auto max-h-[300px] bg-bg text-fg">
-                        {JSON.stringify(testResult.data, null, 2)}
-                      </pre>
+                      <ResultView value={testResult.data} title={null} maxHeightClass="max-h-[min(60vh,40rem)]" data-testid="ref-list-test-result"
+                        actions={(table) => canCreateFromRows(ref, testResult.data) ? (
+                          <Button size="sm" variant="outline" onClick={() => setWizard({ initial: { referenceId: ref.id, rowsPath: table.rowsPath, sample: testResult.data, inputs: testInputs } })} data-create-from-rows>{table.mode === 'record' ? 'Create reference from this record' : 'Create reference from these rows'}</Button>
+                        ) : null} />
                     )}
                   </div>
-                )}
+                ) : <p className="text-ui text-fg-muted lg:pt-1">Execute the reference to see its response here.</p>}
               </div>
             </DialogContent>
           </Dialog>
@@ -562,14 +575,31 @@ export function ReferenceList({ integrationId, integrationBaseUrl, references }:
           <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button>
         </form>
       ) : (
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => setBuilder('new')} className="flex-1" data-testid="new-custom-reference">
-            <Sparkles size={14} className="mr-1" /> New custom reference
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => setWizard({})} className="flex-1" data-testid="new-reference">
+            <Plus size={14} className="mr-1" /> New reference
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setAdding(true)} className="flex-1">
-            <Plus size={14} className="mr-1" /> Add raw reference
-          </Button>
+          <details className="relative">
+            <summary className="flex h-8 cursor-pointer list-none items-center rounded-md border border-border px-3 text-xs text-fg-muted hover:text-fg">Advanced ▾</summary>
+            <div className="absolute right-0 z-10 mt-1 flex w-56 flex-col gap-1 rounded-md border border-border bg-panel p-1 shadow-md">
+              <Button variant="ghost" size="sm" onClick={() => setBuilder('new')} className="justify-start" data-testid="new-custom-reference">
+                <Sparkles size={14} className="mr-1" /> New custom reference
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setAdding(true)} className="justify-start">
+                <Plus size={14} className="mr-1" /> Add raw reference
+              </Button>
+            </div>
+          </details>
         </div>
+      )}
+
+      {wizard && (
+        <NewReferenceWizard
+          integrationId={integrationId}
+          initial={wizard.initial}
+          onClose={() => setWizard(null)}
+          onSaved={(id, name) => { setWizard(null); setTestingRef(null); setExpandedId(id); setDeleteNotice({ tone: 'success', message: `Created "${name}".` }); refreshReferences() }}
+        />
       )}
 
       {builder && (

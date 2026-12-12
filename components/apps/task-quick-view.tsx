@@ -32,6 +32,7 @@ import { plural } from "@/lib/format/plural"
 import type { TaskPanelData } from "@/lib/services/task-panel"
 import type { TaskQuickActionsInfo } from "@/lib/tasks/quick-actions"
 import { cn } from "@/lib/utils"
+import { askFresh } from "./widgets/fresh"
 
 /**
  * The task quick view opened from app task lists (task list, overdue list,
@@ -301,6 +302,7 @@ function QuickViewFooter({ task, data, info, loading }: { task: { id: string; ti
   const title = data?.title ?? task.title
 
   const refresh = async () => {
+    askFresh("*")
     await Promise.all([
       ...QUICK_ACTION_REFRESH_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: [...k] })),
       ...TASK_PANEL_REFRESH_KEYS.map((k) => queryClient.invalidateQueries({ queryKey: [...k] })),

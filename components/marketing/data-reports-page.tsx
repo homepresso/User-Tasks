@@ -1,8 +1,11 @@
 import { BarChart3, Database, FileSpreadsheet, Filter, LayoutDashboard, Link2, Scale, Table2, Webhook, Zap } from "lucide-react"
+import { CtaBand } from "@/components/site/cta-band"
+import { PAGE_CLOSES } from "@/lib/site-copy/closing"
 import { DocLinks, FaqList, FeatureCard, MarketingFooter, MarketingHeader, SectionHeading, Shot, Snippet } from "@/components/marketing/marketing-ui"
 import { ProductHero } from "@/components/marketing/product-hero"
 import { SCREENSHOTS } from "@/lib/docs/screenshots"
 import { DATA_REPORTS_PAGE } from "@/lib/marketing-pages"
+import { GradientText, Section, SiteRoot, Split, Stack } from "@/components/site/primitives"
 
 /**
  * /data-and-reports — data tables, saved reports with charts, OData and the
@@ -35,23 +38,23 @@ export function DataReportsPage() {
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
-      { "@type": "WebPage", "@id": `${url}#webpage`, url, name: page.title, description: page.description, isPartOf: { "@id": `${SITE_URL}/#website` }, about: { "@id": `${SITE_URL}/#software` }, primaryImageOfPage: `${SITE_URL}${SCREENSHOTS["home-activity"].src}` },
+      { "@type": "WebPage", "@id": `${url}#webpage`, url, name: page.title, description: page.description, isPartOf: { "@id": `${SITE_URL}/#website` }, about: { "@id": `${SITE_URL}/#software` }, primaryImageOfPage: `${SITE_URL}${SCREENSHOTS["reports-dashboard"].src}` },
       { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "UserTasks", item: SITE_URL }, { "@type": "ListItem", position: 2, name: "Data and reports", item: url }] },
       { "@type": "FAQPage", mainEntity: FAQS.map((faq) => ({ "@type": "Question", name: faq.question, acceptedAnswer: { "@type": "Answer", text: faq.answer } })) },
     ],
   }
 
   return (
-    <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)">
+    <SiteRoot>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <MarketingHeader tone="night" />
-      <main>
+      <main id="main">
         <ProductHero
           crumb="Data and reports"
           eyebrow="Data and reports"
           icon={Database}
-          title={<>Numbers <span className="mkt-gradient-text">without the export.</span></>}
-          intro={<>Every request your processes handle is already data. Keep it in <strong className="text-white">data tables</strong> your workflows read and write, and report on it, and on the tasks and runs themselves, with <strong className="text-white">saved reports and charts</strong> that are always current.</>}
+          title={<>Numbers <GradientText>without the export.</GradientText></>}
+          intro={<>Every request your processes handle is already data. Keep it in <strong className="text-(color:--site-dark-fg)">data tables</strong> your workflows read and write, and report on it, and on the tasks and runs themselves, with <strong className="text-(color:--site-dark-fg)">saved reports and charts</strong> that are always current.</>}
           primary={{ href: "/docs/reports", label: "Read the reports guide" }}
           secondary={{ href: "/docs/data-tables", label: "Data tables" }}
           scenes={["table", "report"]}
@@ -59,43 +62,42 @@ export function DataReportsPage() {
           bullets={["Typed data tables your workflows write", "Up to eight charts per saved report", "OData for Excel and Power BI"]}
         />
 
-        <section>
-          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 sm:py-24">
-            <SectionHeading eyebrow="Building blocks" title="From a form to a figure, in one place.">
-              The same tables feed forms, workflows, rules and reports, so the numbers match what actually happened.
-            </SectionHeading>
-            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {BLOCKS.map((block) => <FeatureCard key={block.title} icon={block.icon} title={block.title}>{block.body}</FeatureCard>)}
-            </div>
-            <DocLinks links={[{ href: "/docs/data-tables", label: "Data tables" }, { href: "/docs/reports", label: "Reports" }, { href: "/docs/decision-tables", label: "Decision tables" }, { href: "/docs/api", label: "REST API" }, { href: "/docs/mcp", label: "MCP server" }]} />
+        <Section label="Building blocks">
+          <SectionHeading eyebrow="Building blocks" title="From a form to a figure, in one place.">
+            The same tables feed forms, workflows, rules and reports, so the numbers match what actually happened.
+          </SectionHeading>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {BLOCKS.map((block) => <FeatureCard key={block.title} icon={block.icon} title={block.title}>{block.body}</FeatureCard>)}
           </div>
-        </section>
+          <DocLinks links={[{ href: "/docs/data-tables", label: "Data tables" }, { href: "/docs/reports", label: "Reports" }, { href: "/docs/decision-tables", label: "Decision tables" }, { href: "/docs/api", label: "REST API" }, { href: "/docs/mcp", label: "MCP server" }]} />
+        </Section>
 
-        <section className="border-y border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/60">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[0.9fr_1.1fr]">
+        <Section tone="muted" label="Reports">
+          <Split ratio="wide-right">
             <SectionHeading eyebrow="Reports" title="Charts above, rows below, always current.">
               Pick a source, filter and group it, choose up to eight summary charts and save it. Read it in the app, from the API and MCP, or as an OData collection.
             </SectionHeading>
-            <Shot name="home-activity" alt="Charts of tasks completed per day and median time to complete over the last 30 days" sizes="(min-width: 1152px) 640px, 100vw" />
-          </div>
-        </section>
+            <Shot name="reports-dashboard" alt="A saved sales report over a data table: tiles for revenue, orders, average order and largest order, then charts of revenue by month, by region and by product line" sizes="(min-width: 1152px) 640px, 100vw" />
+          </Split>
+        </Section>
 
-        <section>
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[1.1fr_0.9fr]">
+        <Section label="OData and the API">
+          <Split ratio="wide-left">
             <Shot name="forms-table-changes" alt="A form with an editable data table of vendors: one new row and three changed terms, ready to save" sizes="(min-width: 1152px) 640px, 100vw" />
-            <div>
+            <div className="min-w-0"><Stack>
               <SectionHeading eyebrow="OData and the API" title="Your BI tools, connected in a minute.">
                 Point Excel or Power BI at the OData feed, or call the REST API from anything else.
               </SectionHeading>
-              <div className="mt-6"><Snippet code={`GET https://yourtenant.usertasks.com/api/odata/$metadata\nAuthorization: Bearer <API key with read access>`} language="http" /></div>
-              <p className="mt-3 flex items-center gap-2 text-sm text-(color:--mkt-muted)"><FileSpreadsheet size={15} aria-hidden="true" /> Works with Excel, Power BI and any OData client.</p>
-            </div>
-          </div>
-        </section>
+              <Snippet code={`GET https://yourtenant.usertasks.com/api/odata/$metadata\nAuthorization: Bearer <API key with read access>`} language="http" />
+              <p className="s-small flex items-center gap-2"><FileSpreadsheet size={15} aria-hidden="true" /> Works with Excel, Power BI and any OData client.</p>
+            </Stack></div>
+          </Split>
+        </Section>
 
-        <div className="border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-sand)/50"><FaqList faqs={FAQS} /></div>
+        <FaqList faqs={FAQS} />
+        <CtaBand heading={PAGE_CLOSES.dataReports.heading} intro={PAGE_CLOSES.dataReports.intro} actions={[PAGE_CLOSES.dataReports.primary, PAGE_CLOSES.dataReports.secondary]} />
       </main>
       <MarketingFooter />
-    </div>
+    </SiteRoot>
   )
 }

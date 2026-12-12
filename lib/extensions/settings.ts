@@ -10,6 +10,7 @@
  * rest and only ever reported back as set / not set.
  */
 
+import { compileUserRegex } from '@/lib/safe-regex'
 import type { SettingField, SettingsSchema } from './manifest'
 
 export const SECRET_FIELD_TYPES = new Set(['secret', 'certificate'])
@@ -102,7 +103,7 @@ function coerce(field: SettingField, raw: unknown): { value: unknown } | { error
       if (field.type === 'hostname' && !HOSTNAME_RE.test(value)) return { error: 'must be a host name' }
       if (field.type === 'email' && !EMAIL_RE.test(value)) return { error: 'must be an email address' }
       if (field.type === 'certificate' && !PEM_RE.test(value)) return { error: 'must be a PEM certificate or key (-----BEGIN …-----)' }
-      if (field.pattern && !new RegExp(field.pattern.regex).test(value)) return { error: field.pattern.message }
+      if (field.pattern && !safePatternTest(field.pattern.regex, value)) return { error: field.pattern.message }
       return { value }
     }
   }
@@ -154,4 +155,9 @@ export function validateSettings(schema: SettingsSchema, input: Record<string, u
     if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) errors[field.key] = `${field.label} is required`
   }
   return { values, secrets, errors }
+}
+
+/** A manifest pattern through the ReDoS guard (lib/safe-regex.ts); an unsafe or invalid pattern fails the value. */
+function safePatternTest(pattern: string, value: string): boolean {
+  try { return compileUserRegex(pattern).test(value) } catch { return false }
 }

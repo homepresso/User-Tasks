@@ -18,6 +18,7 @@ import {
 } from '@/lib/forms/accessibility'
 import { applyFixToDesigner, designerIdForKey } from '@/lib/forms/accessibility/designer'
 import { ButtonChecks } from './button-checks'
+import { ReadabilityChecks } from './readability-checks'
 import { WCAG_CRITERIA, wcagUrl } from '@/lib/forms/accessibility/wcag'
 import { DEFAULT_FORM_ACCESSIBILITY, type FormAccessibilitySettings } from '@/lib/forms/accessibility/settings'
 import type { UserJobView } from '@/lib/user-jobs/types'
@@ -250,6 +251,8 @@ export function AccessibilityPanel({ a11y, state, definition, formName, formId, 
       )}
 
       <ButtonChecks state={state} definition={definition} onChange={onChange}
+        onSelect={(id) => { setView('design'); onSelectField(id); requestAnimationFrame(() => document.getElementById(`form-cell-${id}`)?.focus()) }} />
+      <ReadabilityChecks state={state} definition={definition} onChange={onChange}
         onSelect={(id) => { setView('design'); onSelectField(id); requestAnimationFrame(() => document.getElementById(`form-cell-${id}`)?.focus()) }} />
 
       {groups.length === 0 && <p className="rounded-md border p-3 border-border">No findings.{a11y.axe ? '' : ' Run the axe scan to check the rendered preview too.'}</p>}

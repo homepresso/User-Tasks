@@ -63,7 +63,19 @@ inviting people, the CLI, updates, backups and troubleshooting:
    trigger, pg_cron jobs, the public `task-files` and `logos` Storage buckets
    with their policies, Realtime publication membership, and the strip-back
    migration. See [migrations.md](migrations.md).
-4. Regenerate the TypeScript types if you change the schema:
+4. Match the Auth password settings to the app's policy. A local stack
+   reads them from `supabase/config.toml`; on a hosted project set them
+   under Authentication -> Providers -> Email (or Sign In / Providers):
+   - **Minimum password length**: 10 (`minimum_password_length`).
+   - **Password requirements**: letters and digits (`password_requirements =
+     "letters_digits"`).
+   - **Secure password change**: on (`secure_password_change`), so a stolen
+     session can't change the password. UserTasks' own **Change password**
+     asks for the current password first and keeps working.
+
+   Without these, someone holding a session could call Supabase Auth
+   directly and set a password shorter than the app allows.
+5. Regenerate the TypeScript types if you change the schema:
    `npm run db:types:local` (local stack) or `npm run db:types` (linked
    project).
 
@@ -90,12 +102,20 @@ account yet ([First admin account](#4-first-admin-account)). Some of these route
 set `DEPLOYMENT_MODE` (and the app URL, used for Open Graph and sitemap
 links) at build time as well as at runtime.
 
-`USERTASKS_BETA` (`on` / `off`, read at runtime) controls the beta lines in
-the getting-started welcome ("thank you for joining the beta"). Unset, they
-show in cloud mode only. In-app **Send feedback** is offered only when the
+In-app **Send feedback** is offered only when the
 contact pipeline (`CHIRPME_API_KEY`, `CHIRPME_CHANNEL_ID`) is configured, or
 when `TEAM_REQUESTS_ENABLED=true` keeps each request as a row that instance
 admins read in **Settings → Requests** (on by default in cloud mode only).
+
+`AGENT_TOOLS_USER_CLIENT` (`1` / `true`, default off) makes the in-app
+Agent's own table reads — the people and team look-ups behind assignee
+pickers and task reassignment — run on the signed-in person's session
+client, so Postgres row-level security backs them as well as the
+permission checks in code. Everything else the Agent does already runs
+through the same services as the app (as the person, with their
+permissions and grants), and service-role-only paths (writes, grant reads,
+usage and settings rows, the process view's run-visibility check,
+background turns) stay on the service client whatever the flag says.
 
 ### Your own address (https://tasks.example.com)
 
@@ -108,8 +128,12 @@ examples, is [Give your install a friendly address](https://usertasks.com/docs/s
 2. **HTTPS**: a reverse proxy in front of port 3000 that holds the
    certificate, passes the original `Host` header, sets `X-Forwarded-Proto` /
    `X-Forwarded-For` (appending; the client address is read from its right
-   end, one hop per proxy — set `TRUSTED_PROXY_HOPS` when more than one proxy
-   appends, e.g. `2` for a CDN plus nginx), doesn't buffer Server-Sent Events (nginx:
+   end, one entry per proxy: set `TRUSTED_PROXY_HOPS=1` for one proxy, `2` for
+   a CDN plus nginx — the installers and the setup wizard ask "Is UserTasks
+   behind a reverse proxy or load balancer?" and set it). The default `0` is
+   for a server reached directly: the connection's own address is used and
+   forwarding headers are ignored. Left at `0` behind a proxy, everyone shares
+   the proxy's address for per-IP limits. Doesn't buffer Server-Sent Events (nginx:
    `proxy_buffering off;` and a long `proxy_read_timeout`) and accepts the
    upload size below. With Docker Compose, `APP_PORT=127.0.0.1:3000` keeps
    the app's port off the network so only the proxy reaches it. Serve
@@ -267,6 +291,7 @@ The jobs the tick runs are defined in `lib/jobs/registry.ts` (times are UTC):
 | Every 5 min | process-sla | no active run with an SLA |
 | | process-reminders | no unsent task reminder |
 | | process-escalations | no pending task escalation |
+| | process-delegations | never skipped; a cheap pass when no out of office / delegation needs starting or ending (moves open tasks when a delegation starts, returns untouched ones when it ends) |
 | Every 10 min | process-deletions | empty deletion queue |
 | | directory-sync | no enabled Entra / Okta / LDAP / Google Workspace connector and no pending sync run |
 | | oauth-refresh | no enabled connector with an OAuth token expiry |
@@ -322,8 +347,8 @@ Open the app's address and fill it in:
 - **Organisation name.** The URL slug is made from it, shown, and can be
   edited. People type the slug in the **Organisation** field on the login
   page.
-- **Your name, email and password.** The password needs at least 8
-  characters and at most 72 bytes.
+- **Your name, email and password.** The password needs at least 10
+  characters, mixing letters with numbers or symbols, and at most 72 bytes.
 - **Setup code** (below).
 
 Submitting creates the workspace and its owner (the same provisioning as
@@ -497,6 +522,24 @@ both), or runs waiting on a user task cannot be resumed.
 See [Deployment profiles](deployment-profiles.md) for both, PgBouncer, and
 the on-premises, Azure and Google Cloud reference profiles.
 
+The third-party images (PostgreSQL, PgBouncer, MinIO, Valkey, Mailpit,
+OpenBao, Keycloak and the rest) are pinned by digest (`name:tag@sha256:…`)
+in `docker-compose.yml`, `deploy/compose/*.yml` and the Helm chart, so a
+re-pushed tag upstream can't change what runs. Each has an override
+(`POSTGRES_IMAGE`, `PGBOUNCER_IMAGE`, `MINIO_IMAGE`, `VALKEY_IMAGE`,
+`MAILPIT_IMAGE`, …) for a mirror or a newer version. The pins live in
+`deploy/images.lock.json`: `npx tsx scripts/image-pins.ts update <name>`
+refreshes one from its registry and `check` compares the lock with the
+registries; then copy the new reference into the compose files and the
+chart (the tests fail until they agree). The `Dockerfile` base images are
+pinned the same way, and Dependabot proposes updates.
+
+MinIO is `pgsty/minio`, a community build of MinIO that continues to publish
+images after the upstream project stopped doing so. It is pinned to one
+release by digest; review its changes before moving the pin, or point
+`MINIO_IMAGE` (or `minio.image` in the chart) at an S3-compatible store you
+trust.
+
 The image needs no Supabase build args: the Supabase URL and keys (and
 `NEXT_PUBLIC_SSO_MICROSOFT`) are read from the container's environment at
 runtime, so one image can serve any Supabase project. Only `DEPLOYMENT_MODE`
@@ -521,7 +564,7 @@ the trade-off: [Requirements → Windows servers](https://usertasks.com/docs/sel
 
 Unauthenticated endpoints that return nothing secret:
 
-- `GET /api/version` returns `{ "version": "0.1.0", "commit": "…" | null, "buildTime": "…" | null }` (cached 60 s).
+- `GET /api/version` returns `{ "version": "1.0.0", "commit": "…" | null, "buildTime": "…" | null }` (cached 60 s).
 - `GET /api/config/public` returns the browser config plus `version` and `commit` (cached 60 s).
 - `GET /api/health` (liveness) answers 200 while the process runs; no dependency checks.
 - `GET /api/ready` (readiness, the Compose healthcheck and the Helm readiness probe)
@@ -633,20 +676,44 @@ allowed for this URL (it is instance configuration, not workflow input).
 With it set, Convert Document's **Automatic** engine uses it for Office →
 PDF; see [Convert Document](/docs/workflows/documents/convert-document).
 
+### Outbound calls (off by default)
+
+A self-hosted instance (any `DEPLOYMENT_MODE` other than `cloud`) makes no
+outbound calls of its own by default. It only calls the services you
+configure: integrations, workflow HTTP steps, an email or AI provider. The
+two optional downloads below are off until an administrator turns them on.
+Set the variable in the app environment (`.env`, the Compose settings file,
+Helm values) and restart the app.
+
+| What | Turn it on | Turn it off | Default |
+|---|---|---|---|
+| Community packages in **Browse gallery** (the public gallery index, fetched by the server) | `GALLERY_INDEX_URL=https://usertasks.com/api/gallery/index` (or your own mirror) | unset, or `GALLERY_INDEX_URL=off` | off self-hosted; on in cloud mode |
+| Downloading Google Fonts chosen in a theme or form (server-side, from `fonts.googleapis.com` / `fonts.gstatic.com`) | `FONTS_REMOTE=on`, or the instance setting `instance.fonts_remote` = `true` | unset, `FONTS_REMOTE=off`, or `instance.fonts_remote` = `false` | off self-hosted; on in cloud mode |
+
+Actions an administrator starts by hand are not affected, and nothing runs
+until someone clicks: **Fetch latest pricing** for AI models (turn it off with
+`AI_PRICE_FEED_URL=off`), **Start a 30-day trial** of a paid extension (it
+falls back to a request code you paste in from another machine), and the AI
+Agent trial (only when a trial key is configured).
+
 ### Google Fonts
 
 Workspace themes and forms can use any Google Fonts family. The app serves
-them itself from `/fonts/g/…`: the first request for a family makes the
-server download it once from `fonts.googleapis.com` / `fonts.gstatic.com`
-(nowhere else; https only, size limits, rate limited) and store it in the
-storage provider (bucket `task-files`, prefix `google-fonts/`), so browsers
-never contact Google and the CSP allows fonts only from this origin. Set
-`FONTS_REMOTE=off` (or the instance setting `instance.fonts_remote` =
-`false`) where the server has no internet access: only fonts already stored
-are offered and served, others fall back to a similar system font. Pre-seed
-them with `usertasks-admin fonts seed <family>…` (or `--dir` on a connected
-machine, then `usertasks-admin fonts import`); see
+them itself from `/fonts/g/…`, so browsers never contact Google and the CSP
+allows fonts only from this origin. Self-hosted, downloading from Google is
+off by default: only fonts already stored are offered and served, and any
+other family is drawn in a similar system font (the stylesheet the page asks
+for comes back empty, not as an error). Pre-seed the fonts you want with
+`usertasks-admin fonts seed <family>…` (or `--dir` on a connected machine,
+then `usertasks-admin fonts import`); see
 [Air-gapped installs](/docs/self-hosting/air-gapped#google-fonts).
+
+To let the server download fonts as they are first needed, set
+`FONTS_REMOTE=on` (or the instance setting `instance.fonts_remote` = `true`;
+the environment wins). It then fetches each family once from
+`fonts.googleapis.com` / `fonts.gstatic.com` (nowhere else; https only, size
+limits, rate limited) and keeps it in the storage provider (bucket
+`task-files`, prefix `google-fonts/`). This is the default in cloud mode.
 
 ### Licences for paid extensions
 
@@ -689,7 +756,7 @@ The Enterprise image is not public; usertasks.com lets you download it with
    `usertasks.com/editions/enterprise:<version>` and logs out again. The pass
    is never written to the install folder.
 
-Versions are `<UserTasks version>-ent.<build>`, for example `0.4.0-ent.2`:
+Versions are `<UserTasks version>-ent.<build>`, for example `1.0.0-ent.2`:
 every UserTasks release gets Enterprise builds (usually within a few hours of
 its release), and a new extension release adds a build for the current
 release. The extension versions in each build are in its `edition.json`.
@@ -748,8 +815,8 @@ release. The extension versions in each build are in its `edition.json`.
   ```
 
   `release-key.pub.pem` is attached to every UserTasks release. `version` is
-  `latest`, a UserTasks version (`0.4.0`) or an edition version
-  (`0.4.0-ent.2`). Run `usertasks-admin ext migrate` after
+  `latest`, a UserTasks version (`1.0.0`) or an edition version
+  (`1.0.0-ent.2`). Run `usertasks-admin ext migrate` after
   `usertasks-admin db migrate` when you upgrade.
 - **Air-gapped**: see [Air-gapped installs](setup-air-gapped.md#enterprise-edition).
 
@@ -852,6 +919,33 @@ usertasks-admin embed show
 Entries are origins (scheme, host, optional port; `https://*.domain` for subdomains; `http://` only when you list it so). A bare `*`, paths and CSP keywords are refused. Only the embeddable pages (`/embed/…`, declared by extensions) are opened to these sites — `frame-ancestors 'self' <origins>` and no `X-Frame-Options`; every other page stays unframable.
 
 **Signed in inside the frame.** A frame from another site only gets the session cookie when it is `SameSite=None; Secure`. With origins configured and UserTasks on https, session cookies are issued that way (at the next sign-in). To keep the protection SameSite=Lax gave against cross-site request forgery, the server then drops the session cookie from every cross-site request Lax would not have carried it on — cross-site form posts, fetches, images, frames of other pages — and keeps it only for top-level navigations (as before) and the framed loading of an embeddable page (Fetch Metadata headers; for browsers without them, unsafe requests from another origin). Server actions keep their own origin check. Browsers that block third-party cookies (Safari; Chrome or Firefox with strict settings) show "Open UserTasks" inside the frame instead — the page then opens in a new tab. On plain http (development) cookies stay Lax and framed pages ask to open a new tab. The one other cookie that may be `SameSite=None` is the SSO flow-binding cookie of an automatic sign-in that runs inside a frame (below): it is a random, single-flow value, not a credential, so sending it cross-site grants nothing.
+
+### Sign-in links (magic links)
+
+The login page offers **Password** or **Email me a link**. With a link, people type their email (and organisation, when there is more than one) and get a one-time link that signs them in; password stays the default.
+
+| Setting | Default | |
+|---|---|---|
+| `AUTH_MAGIC_LINK` | on when email works | `0` / `false` hides the option; `1` / `true` shows it even when no mail setup is detected |
+
+- **Built-in auth** (`AUTH_PROVIDER=builtin`) sends the link through the app's [email provider](#2-environment). With `EMAIL_PROVIDER=console`, SMTP without `SMTP_HOST`, or Resend without an API key the option stays hidden. Links work once and expire after 15 minutes.
+- **Supabase Auth** sends the email itself (its SMTP settings, **Authentication → Emails**), so the app can't see whether mail works: set `AUTH_MAGIC_LINK=0` when your Supabase project has no SMTP. Paste `supabase/templates/magic_link.html` into **Authentication → Email templates → Magic Link** (subject "Your UserTasks sign-in link"). Its button is
+
+  ```
+  {{ .SiteURL }}/sign-in-link?token_hash={{ .TokenHash }}&redirect_to={{ .RedirectTo }}
+  ```
+
+  which opens the link in any browser. Supabase's default `{{ .ConfirmationURL }}` also works, but only in the browser that asked for the link. `https://<your address>/auth/callback` must be in **Redirect URLs** (it already is for password resets).
+
+The link opens `/sign-in-link`, where a **Sign in** button finishes signing in. Mail scanners that open links ahead of the reader (Microsoft Safe Links and the like) don't use it up.
+
+What stays the same:
+
+- **Nobody is created.** Links go only to existing accounts (Supabase `shouldCreateUser: false`). Sign-up and invitations work as before: an invited person without an account still chooses a password first. An existing account with a pending invitation joins that workspace when it opens the link, because the link proves the address.
+- **No account enumeration.** The page answers "If that address can sign in here, a link is on its way" for every well-formed address, after the same delay, whether the account, the organisation or the invitation exists or not. Requests are limited to 5 per address and 20 per IP address every 15 minutes, with a 60-second resend cooldown on the page.
+- **Single sign-on wins.** No link is sent for, and a link can't open, a workspace with `sso_only` or an instance with `AUTH_SSO_ONLY`. The same check covers the workspace someone would land in when they leave the organisation blank.
+- **Changing the password still needs the current one.** A session from a sign-in link is not a password-reset session. Only the reset email's session (Supabase amr `recovery`, or built-in auth's reset token) may set a new password without the old one.
+- **User names.** Directory (LDAP) user names have no email to send to, so they sign in with a password; the link option needs an email address.
 
 ### Automatic sign-in
 

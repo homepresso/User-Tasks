@@ -108,6 +108,9 @@ async function nextVersion(ctx: ServiceContext, db: AnySupabaseClient, appId: st
  */
 export async function publishSnapshot(ctx: ServiceContext, db: AnySupabaseClient, row: LoadedApp['row'], snapshot: AppSnapshot, opts: { note: string | null; source: 'publish' | 'import' }): Promise<number> {
   const actor = ctx.actorId && UUID_RE.test(ctx.actorId) ? ctx.actorId : null
+  // UserTasks instance rules: published by an instance admin only (pen test F-3).
+  const { assertInstancePublish } = await import('./instance-admin/authoring')
+  await assertInstancePublish(ctx, snapshot, 'app')
   let version = await nextVersion(ctx, db, row.id)
   for (let attempt = 0; ; attempt++) {
     const { error } = await from(db, 'app_versions').insert({

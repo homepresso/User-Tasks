@@ -1,5 +1,6 @@
 'use server'
 
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { kickQueueProcessor } from '@/lib/process-queue'
@@ -8,6 +9,7 @@ import { resolveRedirectInviteRole } from '@/lib/invitation-roles'
 import { ensureTenantInvitation, INVITABLE_ROLES } from '@/lib/invitations'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask, type QueueTaskFacts } from '@/lib/tasks/queue-rules'
 import { acceptanceForAssignee, decideAcceptanceForAssignees } from '@/lib/tasks/queue-rules-server'
+import { blockedFromTask, delegatedTitle, delegationDb, recordDelegatedAssignments, routeAssignee, routeAssignees, runStarterOf } from '@/lib/tasks/delegation-server'
 
 import { createActorServiceClient, createServiceClient } from '@/lib/cron-auth'
 import { syncRuleVoters } from '@/lib/tasks/task-rules-sweep'
@@ -87,7 +89,7 @@ export async function respondToTask(
   }
 
   // Record lifecycle event
-  await supabase.from('lifecycle_events').insert({
+  await privilegedDb(supabase).from('lifecycle_events').insert({
     tenant_id: (task as any).tenant_id,
     task_id: taskId,
     event_type: `task_${action}`,
@@ -154,7 +156,7 @@ export async function rerouteTask(
 
   const { data: task } = await supabase
     .from('tasks')
-    .select(`id, tenant_id, assigner_id, assignee_id, allow_reassign, allow_escalate, acceptance_status, ${QUEUE_TASK_COLUMNS}`)
+    .select(`id, tenant_id, assigner_id, assignee_id, allow_reassign, allow_escalate, allow_delegate, workflow_run_id, acceptance_status, ${QUEUE_TASK_COLUMNS}`)
     .eq('id', taskId)
     .single()
 
@@ -268,6 +270,19 @@ export async function rerouteTask(
       }
     }
 
+    // Out of office / delegation: each person picked may have delegated their tasks.
+    const routingDb = await delegationDb(supabase)
+    const routing = await routeAssignees(routingDb, {
+      tenantId: String((task as any).tenant_id), userIds: resolvedUsers.map((target) => target.id),
+      facts: { ...queueFacts, assignment: 'collaborative' }, actorId: user.id,
+      allowDelegate: (task as any).allow_delegate !== false, blockedIds: blockedFromTask(task as any, [await runStarterOf(routingDb, task as any)]),
+    })
+    if (routing.moves.length) {
+      const extra = routing.ids.filter((id) => !resolvedUsers.some((u) => u.id === id))
+      const { data: extraUsers } = extra.length ? await (routingDb as any).from('users').select('id, email, display_name').in('id', extra) : { data: [] }
+      const byId = new Map<string, { id: string; email: string | null; display_name?: string | null }>([...resolvedUsers, ...((extraUsers ?? []) as any[])].map((u) => [String(u.id), u]))
+      resolvedUsers.splice(0, resolvedUsers.length, ...routing.ids.map((id) => byId.get(id)).filter((u): u is { id: string; email: string | null; display_name?: string | null } => Boolean(u)))
+    }
     const recipientDecisions = await decideAcceptanceForAssignees(supabase, {
       tenantId: String((task as any).tenant_id),
       assigneeIds: resolvedUsers.map((target) => target.id),
@@ -319,7 +334,9 @@ export async function rerouteTask(
       } as any)
     }
 
-    await supabase.from('lifecycle_events').insert({
+    if (routing.moves.length) await recordDelegatedAssignments(routingDb, { tenantId: String((task as any).tenant_id), taskId, title: (task as any).title, moves: routing.moves, actorId: user.id })
+
+    await privilegedDb(supabase).from('lifecycle_events').insert({
       tenant_id: (task as any).tenant_id,
       task_id: taskId,
       actor_id: user.id,
@@ -374,7 +391,7 @@ export async function rerouteTask(
         role: inviteRole,
       })
 
-      await supabase.from('lifecycle_events').insert({
+      await privilegedDb(supabase).from('lifecycle_events').insert({
         tenant_id: (task as any).tenant_id,
         task_id: taskId,
         event_type: 'comment_added',
@@ -417,9 +434,20 @@ export async function rerouteTask(
     .eq('id', targetUserId)
     .eq('tenant_id' as any, (task as any).tenant_id)
     .maybeSingle()
-  const { data: targetUser } = await targetUserByIdLookup
+  const { data: pickedUser } = await targetUserByIdLookup
 
-  if (!targetUser?.id) throw new Error('Target user not found in this organisation')
+  if (!pickedUser?.id) throw new Error('Target user not found in this organisation')
+  // Out of office / delegation: the person picked may have delegated their tasks.
+  const singleRoutingDb = await delegationDb(supabase)
+  const singleRoute = await routeAssignee(singleRoutingDb, {
+    tenantId: String((task as any).tenant_id), userId: String(pickedUser.id), facts: queueFacts, actorId: user.id,
+    allowDelegate: (task as any).allow_delegate !== false, blockedIds: blockedFromTask(task as any, [await runStarterOf(singleRoutingDb, task as any)]),
+  })
+  let targetUser = pickedUser
+  if (singleRoute.move && singleRoute.userId) {
+    const { data: delegateUser } = await (singleRoutingDb as any).from('users').select('id, email, display_name').eq('id', singleRoute.userId).maybeSingle()
+    if (delegateUser?.id) targetUser = delegateUser
+  }
 
   await taskWriter(user.id).from('tasks').update({
     assignee_id: targetUser.id,
@@ -430,12 +458,17 @@ export async function rerouteTask(
     user_id: targetUser.id,
     tenant_id: (task as any).tenant_id,
     type: action === 'escalate' ? 'task_escalated' : 'task_assigned',
-    title: action === 'escalate' ? `Escalated: ${(task as any).title}` : `Redirected: ${(task as any).title}`,
+    title: singleRoute.move && targetUser.id !== pickedUser.id
+      ? await delegatedTitle(singleRoutingDb, singleRoute.move, String((task as any).title))
+      : action === 'escalate' ? `Escalated: ${(task as any).title}` : `Redirected: ${(task as any).title}`,
     body: comment || `This task has been ${action === 'escalate' ? 'escalated' : 'redirected'} to you.`,
     task_id: taskId,
   } as any)
+  if (singleRoute.move && targetUser.id !== pickedUser.id) {
+    await recordDelegatedAssignments(singleRoutingDb, { tenantId: String((task as any).tenant_id), taskId, title: (task as any).title, moves: [singleRoute.move], actorId: user.id })
+  }
 
-  await supabase.from('lifecycle_events').insert({
+  await privilegedDb(supabase).from('lifecycle_events').insert({
     tenant_id: (task as any).tenant_id,
     task_id: taskId,
     actor_id: user.id,
@@ -658,7 +691,7 @@ export async function inviteToTask(
 
   const { data: task } = await supabase
     .from('tasks')
-    .select(`id, status, tenant_id, assignee_id, acceptance_status, accepted_at, allow_reassign, ${QUEUE_TASK_COLUMNS}`)
+    .select(`id, status, tenant_id, assignee_id, acceptance_status, accepted_at, allow_reassign, allow_delegate, workflow_run_id, ${QUEUE_TASK_COLUMNS}`)
     .eq('id', taskId)
     .single()
   if (!task) throw new Error('Task not found')
@@ -698,6 +731,22 @@ export async function inviteToTask(
     invitations.push({ email, emailSent: inviteResult.emailSent, emailError: inviteResult.emailError ?? null })
   }
 
+  // Out of office / delegation: each person invited may have delegated their tasks.
+  const inviteRoutingDb = await delegationDb(supabase)
+  const inviteRouting = await routeAssignees(inviteRoutingDb, {
+    tenantId, userIds: [...resolved.keys()],
+    facts: { ...queueFactsFromTask(t, { assignedBy: user.id, origins: ['invite'] }), assignment: 'collaborative' }, actorId: user.id,
+    allowDelegate: t.allow_delegate !== false, blockedIds: blockedFromTask(t, [await runStarterOf(inviteRoutingDb, t)]),
+  })
+  if (inviteRouting.moves.length) {
+    const { data: delegates } = await (inviteRoutingDb as any).from('users').select('id, email, display_name').in('id', inviteRouting.moves.map((m) => m.to))
+    const delegateById = new Map(((delegates ?? []) as any[]).map((d) => [String(d.id), d]))
+    for (const move of inviteRouting.moves) {
+      resolved.delete(move.from)
+      const d = delegateById.get(move.to)
+      if (d) resolved.set(move.to, { id: move.to, name: d.display_name ?? d.email ?? 'Someone' })
+    }
+  }
   const current = new Set<string>([...existingIds, ...(t.assignee_id ? [String(t.assignee_id)] : [])])
   const added = [...resolved.values()].filter((p) => !current.has(p.id))
   if (settings.limit !== null && current.size + added.length > settings.limit) {
@@ -740,7 +789,11 @@ export async function inviteToTask(
     }
   }
 
-  await supabase.from('lifecycle_events').insert({
+  const addedIds = new Set(added.map((p) => p.id))
+  const inviteMoves = inviteRouting.moves.filter((m) => addedIds.has(m.to))
+  if (inviteMoves.length) await recordDelegatedAssignments(inviteRoutingDb, { tenantId, taskId, title: t.title, moves: inviteMoves, actorId: user.id })
+
+  await privilegedDb(supabase).from('lifecycle_events').insert({
     tenant_id: tenantId, task_id: taskId, actor_id: user.id, event_type: 'assigned',
     metadata: { action: 'collaborators_invited', added_user_ids: added.map((p) => p.id), invited_emails: invitations.map((i) => i.email), comment },
   } as any)

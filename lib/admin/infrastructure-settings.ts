@@ -449,7 +449,7 @@ export async function setUiSwitchingAs(user: InfrastructureViewer | null | undef
     if (String(raw.confirm ?? '').trim().toLowerCase() !== phrase) return { ok: false, error: `Type ${phrase} to confirm.` }
     return deps.withDb(async (db) => {
       const gate = await deps.gate(db)
-      if (!gate.lockable) return { ok: false, error: 'Only the cloud edition locks provider changes from this page: there is nothing to unlock here.' }
+      if (!gate.lockable) return { ok: false, error: 'Only the hosted sandbox locks provider changes from this page: there is nothing to unlock here.' }
       if (gate.code === 'flag-off') return { ok: false, error: gate.reason ?? 'INFRA_UI_SWITCHING=false turns changes from this page off.' }
       const result = await setUiSwitching(db, allow, actorOf(viewer), { userId: viewer.id })
       if (result.changed) {

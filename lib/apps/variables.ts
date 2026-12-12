@@ -44,7 +44,10 @@ export const VAR_TYPE_LABELS: Record<VarType, string> = { text: 'Text', number: 
 export const VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
 export const MAX_PARAMS = 20
 export const MAX_VARIABLES = 40
+/** Values that travel (URL variables, defaults, request slots). */
 export const MAX_VALUE_BYTES = 8 * 1024
+/** Variables kept in the page / session only (rule results, API collections): R1. */
+export const MAX_MEMORY_VALUE_BYTES = 64 * 1024
 const name = z.string().regex(VAR_NAME_RE, 'Letters, numbers and _ (start with a letter or _), up to 40')
 const defaultValue = z.union([z.string().max(2000), z.number(), z.boolean(), z.array(z.union([z.string().max(400), z.number(), z.boolean()])).max(100), z.record(z.string().max(80), z.unknown())]).nullable().optional()
 
@@ -147,9 +150,9 @@ export function coerceValue(type: VarType, raw: unknown): TypedValue | undefined
   }
 }
 
-/** A value within the size budget? (variables travel in URLs and requests) */
-export function withinBudget(value: unknown): boolean {
-  try { return JSON.stringify(value ?? null).length <= MAX_VALUE_BYTES } catch { return false }
+/** A value within the size budget? 8 KB for values that travel (URL variables); MAX_MEMORY_VALUE_BYTES for in-memory variables. */
+export function withinBudget(value: unknown, max: number = MAX_VALUE_BYTES): boolean {
+  try { return JSON.stringify(value ?? null).length <= max } catch { return false }
 }
 
 /** A typed value as URL / request text. */
@@ -352,6 +355,8 @@ export interface AppScope {
   filter: Record<string, unknown>
   /** Rules: the event's payload. */
   event?: Record<string, unknown> | null
+  /** Rules: the values a "prompt" action asked for ({{prompt.<field>}}). */
+  prompt?: Record<string, unknown>
   /** Rules: the previous action's result (and results by action index). */
   result?: unknown
   results?: unknown[]
@@ -373,7 +378,7 @@ export function ruleScopeOf(scope: AppScope): RuleScope {
 
 /** The plain object an expression reads (param.x, var.x, sys.user.name, filter.x, event.x, result.x, widget.x.y, user.x). */
 export function expressionScope(scope: AppScope): Record<string, unknown> {
-  return { param: scope.param, var: scope.var, sys: scope.sys, filter: scope.filter, event: scope.event ?? {}, result: scope.result ?? null, results: scope.results ?? [], widget: scope.widget ?? {}, user: scope.sys.user }
+  return { param: scope.param, var: scope.var, sys: scope.sys, filter: scope.filter, event: scope.event ?? {}, result: scope.result ?? null, results: scope.results ?? [], widget: scope.widget ?? {}, prompt: scope.prompt ?? {}, user: scope.sys.user }
 }
 
 /** A path's value in the scope (param.x, var.x, sys.today, filter.x, event.row.id, result.x, widget.<id>.tab). */
@@ -410,7 +415,7 @@ function wholeExpression(text: string): string | null {
 export function evaluateExpression(body: string, scope: AppScope): { value: unknown; error?: string } {
   const whole = wholeExpression(body)
   const m = whole === null ? EXPR_RE.exec(body) : null
-  const r = evaluateLabelExpression(whole ?? (m ? m[1] : body), expressionScope(scope), { allow: APP_VOLATILE_ALLOWED })
+  const r = evaluateLabelExpression(whole ?? (m ? m[1] : body), expressionScope(scope), { allow: APP_VOLATILE_ALLOWED, structured: true })
   return r.error ? { value: null, error: r.error } : { value: r.value }
 }
 
@@ -516,10 +521,13 @@ export function bindingKeys(config: unknown): string[] {
   const out = new Set<string>()
   const walk = (node: unknown) => {
     if (Array.isArray(node)) { node.forEach(walk); return }
-    if (typeof node === 'string') { for (const m of node.matchAll(/\{\{\s*filter:((?:param|var|sys)\.[A-Za-z0-9_.]{1,36})\s*\}\}/g)) out.add(m[1]); return }
+    if (typeof node === 'string') { for (const m of node.matchAll(/\{\{\s*(?:filter:)?((?:param|var|sys)\.[A-Za-z0-9_.]{1,36})\s*\}\}/g)) out.add(m[1]); return }
     if (!node || typeof node !== 'object') return
     const o = node as Record<string, unknown>
-    if (Object.keys(o).length === 1 && typeof o.filter === 'string' && isBindingKey(o.filter)) { out.add(o.filter); return }
+    // { filter } — or a reference input binding { filter, part?, as? }.
+    if (typeof o.filter === 'string' && isBindingKey(o.filter) && Object.keys(o).every((k) => k === 'filter' || k === 'part' || k === 'as')) { out.add(o.filter); return }
+    // A report widget condition bound to a page value: { kind: 'binding', filter: 'var.x' } (lib/reports/widget-filters.ts).
+    if (o.kind === 'binding' && typeof o.filter === 'string' && isBindingKey(o.filter) && Object.keys(o).every((k) => k === 'filter' || k === 'kind')) { out.add(o.filter); return }
     Object.values(o).forEach(walk)
   }
   walk(config)

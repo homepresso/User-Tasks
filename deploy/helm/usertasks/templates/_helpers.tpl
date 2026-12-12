@@ -125,6 +125,11 @@ their options, the other sections, `env`.
 {{- $out := dict -}}
 {{- $_ := set $out "DEPLOYMENT_MODE" "self_hosted" -}}
 {{- $_ := set $out "NEXT_TELEMETRY_DISABLED" "1" -}}
+{{- if kindIs "invalid" $v.trustedProxyHops -}}
+{{- $_ := set $out "TRUSTED_PROXY_HOPS" (ternary "1" "0" (or $v.ingress.enabled (and $v.gateway $v.gateway.enabled))) -}}
+{{- else -}}
+{{- $_ := set $out "TRUSTED_PROXY_HOPS" (toString (int $v.trustedProxyHops)) -}}
+{{- end -}}
 {{- $appUrl := required "appUrl is required (the public origin, e.g. https://tasks.example.com)" $v.appUrl | trimSuffix "/" -}}
 {{- $_ := set $out "APP_URL" $appUrl -}}
 {{- $_ := set $out "NEXT_PUBLIC_APP_URL" $appUrl -}}

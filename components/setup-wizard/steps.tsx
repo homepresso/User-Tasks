@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils'
 import { toUrlSlug } from '@/lib/utils/slug'
 import { setupWizardOrganisation, setupWizardStep } from '@/app/actions/setup-wizard'
 import { configureProcessingSettings } from '@/app/actions/processing'
+import { saveLimit } from '@/app/actions/limits'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import type { CheckStatus } from '@/lib/admin/doctor'
 import type { WizardPageData } from '@/lib/setup/wizard-data'
 import { AreaActions } from '@/components/settings/area-actions'
@@ -71,9 +73,53 @@ export function OrganisationStep({ data }: { data: WizardPageData }) {
         <InlineNotice tone={tone} title={data.address.configured ? `APP_URL: ${data.address.configured}` : 'APP_URL is not set'} message={<ul className="list-disc space-y-1 pl-4">{data.address.messages.map((m) => <li key={m}>{m}</li>)}</ul>} />
         <p className="text-xs text-fg-muted">APP_URL lives in the server&apos;s configuration file (the installer wrote it), because sign-in needs it before anything else loads. See <Link className="underline" href="/docs/self-hosting/setup-wizard">Setup wizard</Link> in the docs for how to change it.</p>
       </div>
+      <ProxyQuestion proxy={data.proxy} />
       {error && <InlineNotice tone="danger" message={error} />}
       <StepFooter step="organisation" primary={org ? <Button disabled={pending || !values.name.trim() || !values.slug.trim()} loading={pending} trailingIcon={<ArrowRight />} onClick={save}>Save and continue</Button> : undefined} />
     </>
+  )
+}
+
+// ── Step 2: reverse proxy (client addresses for per-IP limits) ──────────────
+
+type ProxyChoice = '0' | '1' | '2'
+
+const PROXY_OPTIONS: ReadonlyArray<{ value: ProxyChoice; text: string }> = [
+  { value: '0', text: 'No, reached directly' },
+  { value: '1', text: 'Yes, one' },
+  { value: '2', text: 'Two (CDN + proxy)' },
+]
+
+/** "Is UserTasks behind a reverse proxy or load balancer?" → instance limit api.trusted_proxy_hops (lib/client-ip.ts). */
+function ProxyQuestion({ proxy }: { proxy: WizardPageData['proxy'] }) {
+  const router = useRouter()
+  const current = String(Math.min(2, Math.max(0, proxy.hops))) as ProxyChoice
+  const [choice, setChoice] = useState<ProxyChoice>(current)
+  const [message, setMessage] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null)
+  const [pending, start] = useTransition()
+  const save = () => start(async () => {
+    setMessage(null)
+    const res = await saveLimit({ key: 'api.trusted_proxy_hops', value: Number(choice), reason: 'Setup wizard: reverse proxy in front' })
+    if (!res.ok) { setMessage({ tone: 'danger', text: res.error }); return }
+    setMessage({ tone: 'success', text: 'Saved. Every server picks it up within a few seconds.' })
+    router.refresh()
+  })
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold text-fg">Is UserTasks behind a reverse proxy or load balancer?</h3>
+      <p className="text-xs text-fg-muted">
+        nginx, Caddy, Traefik, IIS or a cloud load balancer in front of the app. Per-IP sign-in and API limits use the address it reports;
+        with nothing in front, forwarded headers are ignored so nobody can pick their own address.
+      </p>
+      {proxy.forwardedSeen && proxy.hops === 0 && (
+        <InlineNotice tone="warning" message="This page came through a proxy (it added X-Forwarded-For). If that proxy is yours, choose Yes: otherwise everyone shares its address for rate limits." />
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedControl aria-label="Reverse proxies in front" size="sm" options={PROXY_OPTIONS} value={choice} onValueChange={setChoice} />
+        <Button size="sm" variant="secondary" disabled={pending || choice === current} loading={pending} onClick={save}>Save</Button>
+      </div>
+      {message && <InlineNotice tone={message.tone} message={message.text} />}
+    </div>
   )
 }
 

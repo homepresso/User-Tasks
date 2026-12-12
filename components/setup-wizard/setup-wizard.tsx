@@ -61,7 +61,7 @@ export function SetupWizard({ data }: { data: WizardPageData }) {
   const current = WIZARD_STEPS.find((s) => s.id === data.step)!
   const index = WIZARD_STEPS.findIndex((s) => s.id === data.step)
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-1">
+    <div className="space-y-6 p-1">
       <div>
         <p className="text-xs font-medium uppercase tracking-wide text-fg-muted">Setup wizard · step {index + 1} of {WIZARD_STEPS.length}</p>
         <h1 className="text-2xl font-semibold text-fg">{current.title}</h1>

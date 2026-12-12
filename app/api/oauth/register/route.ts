@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getServiceDb } from '@/lib/providers/db'
 import { generateOAuthToken } from '@/lib/oauth/tokens'
-import { OAUTH_SCOPES, requestsFirstPartyScope, withoutFirstPartyScopes } from '@/lib/oauth/scopes'
+import { FIRST_PARTY_ONLY_SCOPES, OAUTH_SCOPES, requestsFirstPartyScope, withoutFirstPartyScopes } from '@/lib/oauth/scopes'
 import { isRegistrableRedirectUri } from '@/lib/oauth/redirect'
 import { oauthError, oauthJson, oauthOptions, OAUTH_CORS_HEADERS } from '@/lib/oauth/errors'
 import { clientIp } from '@/lib/client-ip'
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
   // knows it will never get it.
   const requestedScopes = String(body.scope ?? '').split(/\s+/).filter(Boolean)
   if (requestsFirstPartyScope(requestedScopes)) {
-    return oauthError('invalid_client_metadata', 'keys:write is only available to first-party clients')
+    return oauthError('invalid_client_metadata', `${FIRST_PARTY_ONLY_SCOPES.join(', ')} are only available to first-party clients`)
   }
   const allowedScopes = withoutFirstPartyScopes(requestedScopes.length > 0 ? requestedScopes : OAUTH_SCOPES)
     .filter((s) => OAUTH_SCOPES.includes(s) && s !== 'admin')

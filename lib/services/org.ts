@@ -225,6 +225,60 @@ export async function getPerson(ctx: ServiceContext, userIdOrMe: string) {
   }
 }
 
+/* ── Acting for a person (the person panel's manager actions) ── */
+
+export interface PersonActions {
+  user_id: string
+  /**
+   * How the caller may act for this person: 'manager' (above them in the
+   * reporting lines) or 'admin' (Manage others' delegations and out of
+   * office). null: no actions (yourself, or someone you don't manage).
+   */
+  basis: 'manager' | 'admin' | null
+  /** Out of office and delegations for them (lib/services/delegations.ts decides; it checks again on every change). */
+  out_of_office: boolean
+  /**
+   * Their open tasks on My team (/tasks/team?person=…): only for someone
+   * below the caller in the reporting lines — the manager view
+   * (lib/services/manager-tasks.ts listReportTasks) refuses anyone else.
+   * indirect: they are not a direct report (the page needs "Include
+   * indirect reports").
+   */
+  tasks: { indirect: boolean } | null
+}
+
+/**
+ * What the caller may do for `userId` from the person panel. Someone they
+ * may not act for gets no actions (not an error), so the panel simply shows
+ * none; someone outside the workspace is not found. Every action is
+ * enforced again by its own service.
+ */
+export async function getPersonActions(ctx: ServiceContext, userIdOrMe: string): Promise<PersonActions> {
+  const userId = resolveUserId(ctx, userIdOrMe)
+  const none: PersonActions = { user_id: userId, basis: null, out_of_office: false, tasks: null }
+  if (!ctx.actorId || userId === ctx.actorId) return none
+  if (!hasPerm(ctx, 'tasks.view_own') && !hasPerm(ctx, 'tasks.view_all')) return none
+  const db = await serviceRoleClient(ctx)
+  const [{ manageBasis }, { loadReportingIndex, isInManagerChain }] = await Promise.all([import('./delegations'), import('@/lib/reporting-lines')])
+  const index = await loadReportingIndex(db, ctx.tenantId)
+  const inChain = isInManagerChain(index, ctx.actorId, userId)
+  let basis: PersonActions['basis'] = null
+  try {
+    const b = await manageBasis(ctx, db, userId)
+    // Above them in the reporting lines reads as "manager" even for an admin.
+    basis = b === 'self' ? null : inChain ? 'manager' : b
+  } catch (error) {
+    // Not a member of this workspace (or not a user id): not found, like the person read. Not theirs to manage: no actions.
+    if (!(error instanceof ServiceError) || error.code !== 'forbidden') throw error
+  }
+  return {
+    user_id: userId,
+    basis,
+    out_of_office: basis !== null,
+    tasks: inChain ? { indirect: index.managerOf.get(userId) !== ctx.actorId } : null,
+  }
+}
+
 /* ── People attributes ── */
 
 export interface PersonProfilePatch {

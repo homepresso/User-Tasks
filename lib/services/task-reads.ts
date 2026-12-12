@@ -22,6 +22,7 @@
  */
 
 import { getDb, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { actingTenantIdForUser } from '@/lib/acting-tenant'
 import { dbError } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- loose PostgREST rows */
@@ -39,11 +40,10 @@ function actor(ctx: ServiceContext): string {
 
 const isSession = (ctx: ServiceContext) => ctx.authKind === 'session'
 
-/** API / MCP: the credential's workspace. Session: the current workspace (null = unified view). */
+/** API / MCP: the credential's workspace. Session: the acting workspace (lib/acting-tenant.ts); null: RLS alone scopes it. */
 async function scopeTenant(ctx: ServiceContext, me: string): Promise<string | null> {
   if (!isSession(ctx)) return ctx.tenantId
-  const { data } = await (getDb(ctx) as any).from('users').select('current_tenant_id').eq('id', me).maybeSingle()
-  return (data as { current_tenant_id?: string | null } | null)?.current_tenant_id ?? null
+  return actingTenantIdForUser(getDb(ctx), me)
 }
 
 /**

@@ -19,7 +19,7 @@ import { forStorage } from '@/lib/agents/safety'
  *
  * Never throws — a run-record failure must not break the caller's response.
  */
-export type AgentCallerType = 'manual' | 'embedded_widget' | 'api' | 'queued' | 'workflow_node' | 'mcp' | 'eval'
+export type AgentCallerType = 'manual' | 'embedded_widget' | 'api' | 'queued' | 'workflow_node' | 'mcp' | 'eval' | 'app_widget'
 
 export interface RecordAgentRunParams {
   supabase: SupabaseClient<any, any, any>
@@ -158,6 +158,8 @@ export async function recordAgentRun(params: RecordAgentRunParams): Promise<stri
         iterations: result.iterations,
         status: result.status,
         ...(runId ? { agent_run_id: runId } : {}),
+        // The run's parameters (already redacted for storage), capped again for the audit row.
+        ...(context?.parameters?.values ? { parameters: forStorage(context.parameters.values, 4_000) } : {}),
       },
     })
   }

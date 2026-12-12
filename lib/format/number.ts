@@ -112,6 +112,22 @@ export function formatCurrencyHeadline(amount: number | null | undefined, curren
   return formatCurrency(amount, currency, { ...opts, ...(abs >= 1000 || Number.isInteger(amount) ? { maxFractionDigits: 0 } : {}) })
 }
 
+/** Money in compact notation: `$8.94M`, `$4M`, `€12.5K` (`maxFractionDigits`, default 2, trailing zeros dropped). */
+export function formatCurrencyCompact(amount: number | null | undefined, currency: string, opts: Omit<CurrencyOptions, 'maxFractionDigits'> & { maxFractionDigits?: number } = {}): string {
+  if (!isNum(amount)) return '—'
+  try {
+    return compactSuffix(nf(opts.locale, { style: 'currency', currency: currency.toUpperCase(), currencyDisplay: currencyDisplay(currency, opts), notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: opts.maxFractionDigits ?? 2 }).format(amount), opts.locale)
+  } catch {
+    return `${formatCompact(amount, { locale: opts.locale })} ${currency.toUpperCase()}`
+  }
+}
+
+/** Compact count with a chosen precision: `8.94M` (`maxFractionDigits`, default 1). */
+export function formatCompactDigits(n: number | null | undefined, maxFractionDigits = 1, opts: { locale?: string } = {}): string {
+  if (!isNum(n)) return '—'
+  return compactSuffix(nf(opts.locale, { notation: 'compact', maximumFractionDigits: maxFractionDigits }).format(n), opts.locale)
+}
+
 /** File / payload size: `512 B`, `12.4 KB`, `3.1 MB` (1024-based). */
 export function formatBytes(bytes: number | null | undefined, opts: { locale?: string } = {}): string {
   if (!isNum(bytes) || bytes < 0) return '—'

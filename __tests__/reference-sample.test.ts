@@ -114,3 +114,21 @@ describe('Load sample: the test-call permission path', () => {
     expect(updates).toHaveLength(0)
   })
 })
+
+describe('Load sample never changes data', () => {
+  it('runs read-only, and refuses a connector reference of risk write / destructive without calling it', async () => {
+    await loadReferenceSample(ctx(['integrations.test']), 'ref-s3', {})
+    expect(calls[0]).toMatchObject({ readOnly: true })
+    calls = []
+    for (const risk of ['write', 'destructive']) {
+      refs['ref-fs-write'] = { id: 'ref-fs-write', tenant_id: TENANT, name: 'Firestore: Set Document', request_config: { method: 'POST', risk, connector_template: { key: 'set_document' } } }
+      await expect(loadReferenceSample(ctx(['integrations.test']), 'ref-fs-write', {})).rejects.toMatchObject({ code: 'validation_error', message: expect.stringMatching(risk === 'destructive' ? /destructive/ : /changes data/) })
+    }
+    expect(calls).toHaveLength(0)
+  })
+  it('a refusal by the read-only executor (a POST, a write statement) comes back as a clear message', async () => {
+    const { ReadOnlyReferenceError } = await import('@/lib/integrations/read-only-reference')
+    reply = new ReadOnlyReferenceError('Make order', 'sends a POST request, which may change data')
+    await expect(loadReferenceSample(ctx(['integrations.test']), 'ref-s3', {})).rejects.toThrow(/a sample only reads/)
+  })
+})

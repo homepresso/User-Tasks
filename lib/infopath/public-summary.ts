@@ -22,7 +22,7 @@ import type { FormLayout, FormRow } from '@/lib/forms/layout'
 import { formGoogleFontFamilies } from '@/lib/forms/form-fonts'
 
 const MB = 1024 * 1024
-export const PUBLIC_INFOPATH_LIMITS = { maxInputBytes: 4 * MB, maxTotalBytes: 40 * MB, maxFiles: 400, budgetMs: 8000, previewFields: 80, previewImageBytes: 768 * 1024 } as const
+export const PUBLIC_INFOPATH_LIMITS = { maxInputBytes: 4 * MB, maxTotalBytes: 40 * MB, maxFiles: 400, budgetMs: 8000, maxControls: 5000, previewFields: 80, previewImageBytes: 768 * 1024 } as const
 
 /** What the importer made, by kind: shown as "What converts" (only kinds with a count). */
 export type PublicInfoPathFeatureKey =
@@ -54,8 +54,10 @@ type AnyField = TaskFieldDef & Record<string, any>
 const subFields = (f: AnyField): AnyField[] => (f.type === 'repeating_section' ? f.repeating_section?.fields ?? [] : [])
 
 export function publicInfoPathSummary(bytes: Uint8Array, fileName = 'form.xsn'): PublicInfoPathSummary {
+  const started = Date.now()
   const model = analyzeInfoPath(bytes, { fileName, budgetMs: PUBLIC_INFOPATH_LIMITS.budgetMs, limits: PUBLIC_INFOPATH_LIMITS })
-  const { forms, report } = generateForms(model, { mode: 'per_view' })
+  // One budget for the whole anonymous request: conversion gets what analysis left (pen test IMP-3).
+  const { forms, report } = generateForms(model, { mode: 'per_view', budgetMs: Math.max(1, PUBLIC_INFOPATH_LIMITS.budgetMs - (Date.now() - started)), maxControls: PUBLIC_INFOPATH_LIMITS.maxControls })
   const s = report.summary
   const first = forms[0]
   const display = new Set(['heading', 'divider', 'label', 'button', 'display_image'])

@@ -28,7 +28,7 @@ Each tutorial builds one working thing from start to finish. They take 10 to 30 
 
 ## Before you start
 
-- You need a workspace and an account. See [Quickstart: cloud](/docs/quickstart/cloud) or [Quickstart: self-host](/docs/quickstart/self-host).
+- You need a workspace and an account. See [Quickstart: sandbox](/docs/quickstart/cloud) or [Quickstart: self-host](/docs/quickstart/self-host).
 - The **Owner**, **Admin** and **Manager** roles can do every tutorial. A **Member** can do the wizard tutorial. See [Roles and permissions](/docs/governance/roles-and-permissions).
 - The tutorials build on each other in the order above, but each one also works on its own.
 

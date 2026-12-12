@@ -81,7 +81,7 @@ describe('repository link', { timeout: 30_000 }, () => {
     vi.stubEnv('NEXT_PUBLIC_REPOSITORY_URL', PUBLIC_REPO)
     const home = await renderHome()
     expect(home).toContain(`href="${PUBLIC_REPO}"`)
-    expect(home).toMatch(/<\/svg>GitHub<\/a>/) // the pattern the unset case checks is absent
+    expect(home).toContain(`href="${PUBLIC_REPO}">GitHub</a>`) // the nav's GitHub link
     expect(home).not.toContain(SOURCE_RELEASE_NOTE)
     expect(home).not.toMatch(PRIVATE_REPO)
     const graph = jsonLd(home)['@graph']
@@ -137,10 +137,10 @@ describe('public pages link only to docs pages and anchors that exist', { timeou
     expect(problems).toEqual([])
   })
 
-  it('no longer show the refocus banner on the landing page', async () => {
+  it('renders the revamped homepage: its sections, no announcement bar or refocus banner', async () => {
     const home = await renderHome()
     expect(home).not.toMatch(/What changed and why/)
-    expect(home).toContain('id="forms-and-tasks"')
+    for (const id of ['deploy', 'security', 'platform', 'modernise', 'agents', 'open-source', 'use-cases', 'demo']) expect(home, id).toContain(`id="${id}"`)
   })
 })
 
@@ -156,9 +156,9 @@ describe('/infopath', () => {
     expect(html).toContain('Is my file stored?')
     const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)![1])
     expect(ld['@graph'].map((n: { '@type': string }) => n['@type'])).toEqual(['WebPage', 'BreadcrumbList', 'HowTo', 'FAQPage'])
-    // Solutions menu and footer (both read lib/marketing-nav).
+    // The Platform menu's Migrate group and the footer (both read lib/site-copy).
     expect(html).toContain('href="/infopath"')
-    const { SOLUTIONS_BY_USE_CASE } = await import('@/lib/marketing-nav')
-    expect(SOLUTIONS_BY_USE_CASE.some((i) => i.href === '/infopath')).toBe(true)
+    const { MIGRATE_MENU } = await import('@/lib/site-copy')
+    expect(MIGRATE_MENU.some((i) => i.href === '/infopath')).toBe(true)
   })
 })

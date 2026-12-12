@@ -10,7 +10,7 @@ import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import {
   blankListRow, childListColumns, childListPaths, childListAt, coerceListRow, coerceListRows, formatListCell, formatListTotal, inputColumns, isBlankListRow, listEntryMode,
   hasListValidations, listCellStates, listColumnWritable, listLabelKey, listRowDraft, listUploadKey, listRowErrors, nestedRowsAt, LIST_ROW_ERROR_KEY, remapAfterRemoval, listTotalLabel, listTotalValue, rawListRows, shownColumns, LIST_LIMITS,
-  rowCellErrors, rowDraftState, stripRowMarkers, type ListColumn, type ListFieldConfig, type ListRow,
+  rowCellErrors, rowDraftState, stripRowMarkers, listColumnLayout, type ListColumn, type ListColumnLayout, type ListFieldConfig, type ListRow,
 } from '@/lib/forms/list-field'
 import { commitRow, currentListIndex, discardRow, targetValues } from '@/lib/forms/row-rules'
 import type { TaskFieldDef } from '@/lib/task-field-schema'
@@ -96,6 +96,22 @@ function usePhoneWidth(): boolean {
 
 function cellAlign(column: ListColumn): string {
   return column.type === 'number' || column.type === 'currency' || column.type === 'calculated' ? 'text-right tabular-nums' : 'text-left'
+}
+
+/** A sized List table (listColumnLayout): fixed layout, never narrower than its columns' minimums (phones scroll sideways). */
+export function tableLayoutStyle(layout: ListColumnLayout | null): React.CSSProperties | undefined {
+  return layout ? { tableLayout: 'fixed', minWidth: `${layout.minWidth}px` } : undefined
+}
+
+/** The <colgroup> of a sized List table: the fixed lead / trail columns (row number, select, actions) around the data columns. */
+export function ListColGroup({ columns, layout, lead = [], trail = [] }: { columns: Pick<ListColumn, 'key'>[]; layout: ListColumnLayout; lead?: number[]; trail?: number[] }) {
+  return (
+    <colgroup>
+      {lead.map((px, i) => <col key={`l${i}`} style={{ width: `${px}px` }} />)}
+      {columns.map((c) => <col key={c.key} style={{ width: layout.widths[c.key] }} data-list-col={c.key} />)}
+      {trail.map((px, i) => <col key={`t${i}`} style={{ width: `${px}px` }} />)}
+    </colgroup>
+  )
 }
 
 function displayMode(config: ListFieldConfig, narrow?: boolean): 'table' | 'cards' | 'auto' {
@@ -329,11 +345,14 @@ function RowsView({ config, rows, label, narrow, actions, editing = null, onRowC
   const nested = renderNested ? columns.filter((c) => c.type === 'list' && c.list) : []
   const expanded = useExpanded()
   const span = (selection?.mode === 'multiple' ? 1 : 0) + 1 + columns.length + (actions ? 1 : 0)
+  // Column widths (column.width): null keeps the content-sized table.
+  const sized = listColumnLayout(columns, { chromePx: (selection?.mode === 'multiple' ? 32 : 0) + (nested.length ? 64 : 40) + (actions ? 80 : 0), minShare: 96 })
   const panelId = (i: number) => `${label.replace(/[^A-Za-z0-9_-]+/g, '-')}-${i}-nested`
   const table = (
-    <div className={cn('overflow-x-auto rounded-lg border border-border', mode === 'auto' && 'hidden sm:block')} data-list-table>
-      <table className="w-full border-collapse text-sm text-fg">
+    <div className={cn('relative overflow-x-auto rounded-lg border border-border', mode === 'auto' && 'hidden sm:block')} data-list-table>
+      <table className="w-full border-collapse text-sm text-fg" style={tableLayoutStyle(sized)} data-list-sized={sized ? '' : undefined}>
         <caption className="sr-only">{label}</caption>
+        {sized && <ListColGroup columns={columns} layout={sized} lead={[...(selection?.mode === 'multiple' ? [32] : []), nested.length ? 64 : 40]} trail={actions ? [80] : []} />}
         <thead className="bg-primary-wash">
           <tr>
             {selection?.mode === 'multiple' && (
@@ -343,7 +362,7 @@ function RowsView({ config, rows, label, narrow, actions, editing = null, onRowC
               </th>
             )}
             <th scope="col" className="w-8 px-2 py-1.5 text-left text-2xs font-semibold text-fg-muted">#</th>
-            {columns.map((c) => <th key={c.key} scope="col" className={cn('px-2 py-1.5 text-xs font-semibold whitespace-nowrap', cellAlign(c))} {...labelStyleProps(c)}>{c.label}</th>)}
+            {columns.map((c) => <th key={c.key} scope="col" className={cn('px-2 py-1.5 text-xs font-semibold', sized ? 'truncate' : 'whitespace-nowrap', cellAlign(c))} title={sized ? c.label : undefined} {...labelStyleProps(c)}>{c.label}</th>)}
             {actions && <th scope="col" className="w-20 px-2 py-1.5"><span className="sr-only">Actions</span></th>}
           </tr>
         </thead>
@@ -1064,16 +1083,21 @@ function InlineList({ field, config, value, onChange, id, describedBy, invalid, 
       onLabel={(label) => setCells(r, { [listLabelKey(c.key)]: Array.isArray(label) ? label[0] ?? null : label })} />
   )
   const draft = (row: Record<string, unknown>) => listRowDraft(config, row)
+  // Column widths (column.width): null keeps the content-sized table; inputs stay at least 8rem wide (phones scroll sideways).
+  const leadPx = modes.popout ? 72 : 44
+  const trailPx = config.row_commit_controls ? 120 : 48
+  const sized = listColumnLayout(shownColumns(config), { chromePx: leadPx + trailPx, minShare: 128 })
 
   const tableView = (
-    <div className="overflow-x-auto rounded-lg border border-border" data-list-table>
-      <table className="w-full border-collapse text-sm text-fg">
+    <div className="relative overflow-x-auto rounded-lg border border-border" data-list-table>
+      <table className="w-full border-collapse text-sm text-fg" style={tableLayoutStyle(sized)} data-list-sized={sized ? '' : undefined}>
         <caption className="sr-only">{field.label}</caption>
+        {sized && <ListColGroup columns={shownColumns(config)} layout={sized} lead={[leadPx]} trail={[trailPx]} />}
         <thead className="bg-primary-wash">
           <tr>
             <th scope="col" className="w-8 px-2 py-1.5 text-left text-2xs font-semibold text-fg-muted">#</th>
             {shownColumns(config).map((c) => (
-              <th key={c.key} scope="col" id={`${id}-h-${c.key}`} className={cn('px-2 py-1.5 text-xs font-semibold whitespace-nowrap', cellAlign(c))} {...labelStyleProps(c)}>
+              <th key={c.key} scope="col" id={`${id}-h-${c.key}`} className={cn('px-2 py-1.5 text-xs font-semibold', sized ? 'truncate' : 'whitespace-nowrap', cellAlign(c))} title={sized ? c.label : undefined} {...labelStyleProps(c)}>
                 {c.label}{c.required && <span className="ml-0.5 text-(--status-blocked)" aria-hidden>*</span>}
               </th>
             ))}
@@ -1089,8 +1113,8 @@ function InlineList({ field, config, value, onChange, id, describedBy, invalid, 
                 {/* "Open row" leads the row: a wide table scrolls, the icon stays in reach. */}
                 {modes.popout ? <span className="-my-2 -ml-1 mr-0.5 inline-flex align-middle">{openIcon(r)}</span> : null}<RowToneIcon style={styleOf(r).row} />{r + 1}<PendingBadge state={rowDraftState(row)} />
               </td>
-              {shownColumns(config).map((c) => hiddenCell(r, c) ? <td key={c.key} className="min-w-[8rem] px-1 py-1" data-list-hidden-cell={c.key} /> : (
-                <td key={c.key} className={cn('min-w-[8rem] px-1 py-1', cellAlign(c))} {...mergeStyleProps(valueStyleProps(c), rowStyleAttrs(styleOf(r).cells[c.key]))}>
+              {shownColumns(config).map((c) => hiddenCell(r, c) ? <td key={c.key} className={cn(!sized && 'min-w-[8rem]', 'px-1 py-1')} data-list-hidden-cell={c.key} /> : (
+                <td key={c.key} className={cn(!sized && 'min-w-[8rem]', 'px-1 py-1', cellAlign(c))} {...mergeStyleProps(valueStyleProps(c), rowStyleAttrs(styleOf(r).cells[c.key]))}>
                   <CellWithIcon style={styleOf(r).cells[c.key]}>
                   {c.type === 'calculated'
                     ? <span className="flex h-10 items-center justify-end px-2 tabular-nums" data-list-calculated={c.key}>{formatListCell(c, typed[r][c.key])}</span>

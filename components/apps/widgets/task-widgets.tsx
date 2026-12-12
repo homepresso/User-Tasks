@@ -1,5 +1,6 @@
 "use client"
 
+import { cardEventRecord, cardKeyActivates, cardRowRecord, fromInnerControl } from "@/lib/apps/card-click"
 import { TaskTags } from "@/components/tasks/task-tags"
 
 import { useMemo, useState } from "react"
@@ -11,7 +12,7 @@ import { moveKanbanRow, moveKanbanTask } from "@/app/actions/apps"
 import { formatCount, formatCurrency } from "@/lib/format/number"
 import type { AppWidget, WidgetConfig } from "@/lib/apps/schema"
 import { cn } from "@/lib/utils"
-import { DueChip, Empty, TONE, TaskDrawer, TaskRows, WidgetError, WidgetSkeleton, isActive, useClickThrough, useRefreshWidgets, useWidgetData, type DataOf, type WidgetContext } from "./kit"
+import { DueChip, Empty, TONE, TaskDrawer, TaskRows, WidgetError, WidgetSkeleton, isActive, taskRecord, useClickThrough, useRefreshWidgets, useWidgetData, type DataOf, type WidgetContext } from "./kit"
 import { useValueColors } from "../widget-style"
 import { useOpenTarget } from "../panels"
 
@@ -108,7 +109,7 @@ function TableBoard({ widget, context, data }: { widget: AppWidget; context: Wid
     await refresh()
   }
   const openCard = (card: NonNullable<(typeof data.columns)[number]["cards"]>[number]) => {
-    if (click) { click(card.id, { ...card.values, id: card.id, title: card.title }); return }
+    if (click) { click(card.id, cardEventRecord(card, card.id, ((widget.config as WidgetConfig<"kanban">).template?.fields ?? []).map((f) => f.key)), { label: card.title }, cardRowRecord(card)); return }
     if (data.table_id) opener?.open({ t: "record", table: data.table_id, row: card.id }, { mode: "panel_right", width: "md", motion: "auto" }, card.title)
   }
   return (
@@ -134,8 +135,12 @@ function TableBoard({ widget, context, data }: { widget: AppWidget; context: Wid
                     onDragStart={(e) => { e.dataTransfer.setData("text/row", card.id); e.dataTransfer.effectAllowed = "move"; setDragging(card.id) }}
                     onDragEnd={() => setDragging(null)}
                     className={cn("rounded-md border border-border bg-panel p-2 shadow-elev-1", data.can_drag && "cursor-grab", dragging === card.id && "opacity-50")}>
+                    {/* The whole card opens it (Enter / Space when focused); the move picker below keeps its own clicks. */}
+                    <div role="button" tabIndex={0} aria-label={card.title} data-card-clickable className="-m-1 cursor-pointer rounded p-1 outline-none hover:bg-subtle/60 focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
+                      onClick={(e) => { if (!fromInnerControl(e.target, e.currentTarget)) openCard(card) }}
+                      onKeyDown={(e) => { if (cardKeyActivates(e.key, e.target, e.currentTarget)) { e.preventDefault(); openCard(card) } }}>
                     <div className="flex items-start justify-between gap-2">
-                      <button type="button" className="min-w-0 truncate text-left text-sm font-medium text-fg hover:underline" onClick={() => openCard(card)}>{card.title}</button>
+                      <span className="min-w-0 truncate text-left text-sm font-medium text-fg">{card.title}</span>
                       {card.badge && <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium", !tint && TONE[card.badge_tone])} style={tint ? { color: tint, background: `color-mix(in oklab, ${tint} 14%, transparent)` } : undefined}>{card.badge}</span>}
                     </div>
                     {card.subtitle && <p className="truncate text-xs text-fg-muted">{card.subtitle}</p>}
@@ -147,6 +152,7 @@ function TableBoard({ widget, context, data }: { widget: AppWidget; context: Wid
                       </dl>
                     )}
                     {card.footer && <p className="mt-1 truncate text-2xs text-fg-subtle">{card.footer}</p>}
+                    </div>
                     {data.can_drag && (
                       <label className="mt-1 block">
                         <span className="sr-only">Move “{card.title}” to</span>
@@ -256,11 +262,12 @@ export function MyWorkloadWidget({ widget, context }: { widget: AppWidget; conte
 
 export function OverdueWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const query = useWidgetData(widget, context)
+  const click = useClickThrough(context, null, "row_click", widget.id, { named: true })
   if (query.isPending) return <WidgetSkeleton type="list" />
   if (query.error) return <WidgetError error={query.error} retry={() => void query.refetch()} />
   const d = query.data as DataOf<"task_list">
   if (!d.tasks?.length) return <Empty text="Nothing overdue." />
-  return <TaskRows tasks={d.tasks} total={d.total} context={context} openIn={(widget.config as WidgetConfig<"overdue_list">).open_in} />
+  return <TaskRows tasks={d.tasks} total={d.total} context={context} openIn={(widget.config as WidgetConfig<"overdue_list">).open_in} onRow={click ? (t) => click(t.id, taskRecord(t), { label: t.title }) : null} />
 }
 
 export function TeamWorkloadWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
@@ -290,7 +297,7 @@ export function TeamWorkloadWidget({ widget, context }: { widget: AppWidget; con
           return (
             <li key={r.id}>
               {click
-                ? <button type="button" onClick={() => click(r.id)} aria-pressed={isActive(context, c.click, r.id)} className={cn("flex w-full items-center gap-2 rounded px-1 py-0.5 hover:bg-subtle", isActive(context, c.click, r.id) && "bg-primary-wash")} data-click-value={r.id}>{body}</button>
+                ? <button type="button" onClick={() => click(r.id, { id: r.id, name: r.name }, { label: r.name, count: r.open, overdue: r.overdue })} aria-pressed={isActive(context, c.click, r.id)} className={cn("flex w-full items-center gap-2 rounded px-1 py-0.5 hover:bg-subtle", isActive(context, c.click, r.id) && "bg-primary-wash")} data-click-value={r.id}>{body}</button>
                 : <div className="flex items-center gap-2 px-1 py-0.5" aria-label={`${r.name}: ${r.open} open, ${r.overdue} overdue`}>{body}</div>}
             </li>
           )

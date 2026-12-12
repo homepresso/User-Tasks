@@ -15,7 +15,7 @@ vi.mock('@/lib/process-queue', () => ({ kickAgentQueueProcessor: vi.fn(), kickQu
 vi.mock('@/lib/workflow-resume-queue', () => ({ enqueueResume: vi.fn(async () => ({ run_id: 'wf-run-1', workflow_id: 'wf-1', job_id: 'q', resumed: 'queued' })) }))
 vi.mock('@/lib/cron-auth', () => ({ createServiceClient: vi.fn(() => hoisted.db), isAuthorizedServiceCall: vi.fn(() => false) }))
 vi.mock('@/lib/github-sync/enqueue', () => ({ recordAssetChange: vi.fn(async () => {}) }))
-vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ success: true })) }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: vi.fn(async () => ({ success: true })) }))
 
 import { enqueueResume } from '@/lib/workflow-resume-queue'
 import { loadAndRunAgent } from '@/lib/agents/run'

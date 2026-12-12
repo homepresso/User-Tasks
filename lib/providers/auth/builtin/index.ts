@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { cookies } from 'next/headers'
 import { cache } from 'react'
 import { getProviderConfig } from '@/lib/config'
@@ -14,7 +14,9 @@ import { startOidc } from '../sso/oidc'
 import { startSaml } from '../sso/saml'
 import { AuthError, type AuthProvider, type AuthRequestContext, type SessionUser, type SignUpInput } from '../types'
 import { authDb } from './db'
-import { sendConfirmationEmail, sendPasswordResetEmail } from './emails'
+import { sendConfirmationEmail, sendMagicLinkEmail, sendPasswordResetEmail } from './emails'
+import { MAGIC_LINK_TTL_MS, magicLinkEnabled } from '../magic-link'
+import { sanitizeRedirect } from '@/lib/safe-redirect'
 import { checkPasswordPolicy, hashPassword, verifyPassword } from './passwords'
 import {
   confirmEmail,
@@ -28,10 +30,13 @@ import {
   listIdentities,
   purgeExpired,
   recordFailedLogin,
+  recordLinkSignIn,
   recordSuccessfulLogin,
   revokeSession,
   revokeUserSessions,
+  saveFlowState,
   setPasswordHash,
+  takeFlowState,
   touchSession,
   updateCredentialEmail,
 } from './store'
@@ -248,10 +253,25 @@ export function createBuiltinAuthProvider(id: Exclude<ProviderId<'auth'>, 'supab
       await sendPasswordResetEmail(credential.email, linkOrigin(origin), token)
     },
 
-    async resetPassword({ token, password }, ctx) {
+    async resetPassword({ token, password, currentPassword }, ctx) {
       requirePasswordMode(id)
-      if (!token) throw new AuthError('invalid_token', 'This reset link is invalid or has expired.')
       const s = await settings()
+      if (!token) {
+        // A password change: the signed-in user, with their current password (pen test DYN-04).
+        const session = await currentSession()
+        if (!session) throw new AuthError('invalid_token', 'This reset link is invalid or has expired.')
+        if (!currentPassword) throw new AuthError('reauthentication_required', 'Enter your current password to set a new one.')
+        checkPasswordPolicy(password, s.passwordMinLength)
+        await rateLimit(`auth:change:user:${session.user.id}`, 10)
+        const credential = await findCredentialById(session.user.id)
+        if (!credential || !(await verifyPassword(currentPassword, credential.password_hash))) {
+          throw new AuthError('invalid_credentials', 'Your current password is incorrect.')
+        }
+        await setPasswordHash(session.user.id, await hashPassword(password))
+        await revokeUserSessions(session.user.id)
+        await startSession(session.user.id, 'password_change', ctx)
+        return { id: session.user.id, email: credential.email }
+      }
       checkPasswordPolicy(password, s.passwordMinLength)
       const used = await consumeToken(token, 'password_reset')
       if (!used) throw new AuthError('invalid_token', 'This reset link is invalid or has expired.')
@@ -265,6 +285,18 @@ export function createBuiltinAuthProvider(id: Exclude<ProviderId<'auth'>, 'supab
       return { id: used.userId, email: credential.email }
     },
 
+    async resendConfirmation(rawEmail, { origin }, ctx) {
+      requirePasswordMode(id)
+      const email = rawEmail.trim().toLowerCase()
+      if (ctx?.ip) await rateLimit(`auth:resend:ip:${ctx.ip}`, 20)
+      await rateLimit(`auth:resend:email:${email}`, 3)
+      const credential = await findCredentialByEmail(email)
+      // Same response either way: never says whether the account exists or is confirmed.
+      if (!credential || credential.email_confirmed_at) return
+      const token = await issueToken({ userId: credential.user_id, kind: 'email_confirmation', ttlMs: CONFIRMATION_TTL_MS, data: {} })
+      await sendConfirmationEmail(credential.email, linkOrigin(origin), token)
+    },
+
     async verifyEmail(token, ctx) {
       const used = await consumeToken(token, 'email_confirmation')
       if (!used) throw new AuthError('invalid_token', 'This confirmation link is invalid or has expired.')
@@ -275,12 +307,54 @@ export function createBuiltinAuthProvider(id: Exclude<ProviderId<'auth'>, 'supab
       return { user: { id: used.userId, email: credential.email }, pending: used.data as SignUpInput['pending'] }
     },
 
+    async sendMagicLink(rawEmail, { origin, org, invite, redirect }) {
+      requirePasswordMode(id)
+      const email = rawEmail.trim().toLowerCase()
+      const credential = await findCredentialByEmail(email)
+      // Same response either way: an unknown address gets nothing (and no account).
+      if (!credential) return
+      // One-time, 256-bit, stored hashed (app_auth.flow_states), with where it
+      // leads: the organisation and invitation travel server side, not in the link.
+      const token = randomBytes(32).toString('base64url')
+      await saveFlowState(token, 'magic_link', {
+        userId: credential.user_id,
+        org: org || null,
+        invite: invite || null,
+        redirect: sanitizeRedirect(redirect),
+      }, MAGIC_LINK_TTL_MS)
+      const sent = await sendMagicLinkEmail(credential.email, linkOrigin(origin), token).catch(() => false)
+      if (!sent) console.warn('[auth] sign-in link email not sent')
+    },
+
+    async verifyMagicLink({ token }, ctx) {
+      requirePasswordMode(id)
+      if (!token || !/^[A-Za-z0-9_-]{20,200}$/.test(token)) throw new AuthError('invalid_token', 'This sign-in link is not valid.')
+      // Taken (deleted) on first use: a second click finds nothing.
+      const data = await takeFlowState(token, 'magic_link')
+      const userId = typeof data?.userId === 'string' ? data.userId : null
+      const credential = userId ? await findCredentialById(userId) : null
+      if (!data || !credential) throw new AuthError('invalid_token', 'This sign-in link has expired or was already used.')
+      // The link proves the address (as a reset link does).
+      if (!credential.email_confirmed_at) await confirmEmail(credential.user_id)
+      await recordLinkSignIn(credential.user_id)
+      await startSession(credential.user_id, 'magic_link', ctx)
+      return {
+        user: { id: credential.user_id, email: credential.email },
+        pending: {
+          org: typeof data.org === 'string' ? data.org : null,
+          invite: typeof data.invite === 'string' ? data.invite : null,
+          redirect: typeof data.redirect === 'string' ? data.redirect : null,
+        },
+      }
+    },
+
     async loginOptions() {
       const idps = await getSsoProviders()
       const directoryLogin = id === 'builtin' && await directoryLoginAvailable()
       return {
         provider: id,
         password: id === 'builtin',
+        ...(id === 'builtin' && await magicLinkEnabled('builtin') ? { magicLink: true } : {}),
         sso: idps.map((idp) => ({ id: idp.id, ...ssoDisplay(idp) })),
         ...(directoryLogin ? { directoryLogin } : {}),
       }
@@ -302,6 +376,7 @@ export function createBuiltinAuthProvider(id: Exclude<ProviderId<'auth'>, 'supab
         const email = rawEmail.trim().toLowerCase()
         if (await findCredentialByEmail(email)) throw new AuthError('user_exists', 'User already registered')
         const userId = requestedId ?? randomUUID()
+        if (password) checkPasswordPolicy(password, (await settings()).passwordMinLength)
         const passwordHash = password ? await hashPassword(password) : null
         const displayName = (metadata?.display_name ?? metadata?.full_name ?? null) as string | null
         try {

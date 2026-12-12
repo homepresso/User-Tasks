@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { sessionTenantId } from '@/lib/acting-tenant'
 import { requirePermission } from '@/lib/permissions-server'
 import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { revalidatePath } from 'next/cache'
@@ -45,12 +46,7 @@ export async function addTaskDependency(taskId: string, dependsOnTaskId: string)
     throw new Error(error.message ?? 'Failed to add dependency')
   }
 
-  const { data: profile } = await supabase
-    .from('users')
-    .select('current_tenant_id, tenant_id')
-    .eq('id', user.id)
-    .single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
+  const tenantId = await sessionTenantId(supabase)
   if (tenantId) {
     await writeLifecycleEvent({
       supabase, tenantId, taskId, eventType: 'blocked', actorId: user.id,
@@ -79,12 +75,7 @@ export async function removeTaskDependency(taskId: string, dependsOnTaskId: stri
     .eq('depends_on_task_id', dependsOnTaskId)
   if (error) throw new Error(error.message ?? 'Failed to remove dependency')
 
-  const { data: profile } = await supabase
-    .from('users')
-    .select('current_tenant_id, tenant_id')
-    .eq('id', user.id)
-    .single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
+  const tenantId = await sessionTenantId(supabase)
   if (tenantId) {
     await writeLifecycleEvent({
       supabase, tenantId, taskId, eventType: 'unblocked', actorId: user.id,

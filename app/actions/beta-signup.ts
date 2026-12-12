@@ -9,10 +9,15 @@ import { getAuthProvider } from '@/lib/providers/auth'
 import { rateLimit } from '@/lib/rate-limit'
 import { notifyBetaSignup } from '@/lib/contact/beta-signup-chirp'
 import { clientIpFrom } from '@/lib/client-ip'
+import { configuredAppUrl } from '@/lib/config/bootstrap'
+import { emailConfirmationRequired } from '@/lib/providers/auth/options'
+import { passwordProblem } from '@/lib/providers/auth/password-policy'
+import { TRY_FORM } from '@/lib/site-copy/try'
 
 /**
- * Public beta signup (cloud edition only) — rate-limits, filters bots, then
- * provisions a brand-new isolated tenant via provisionTenant.
+ * Try UserTasks sign-up (the hosted sandbox, cloud mode only; the code keeps
+ * its beta-era names): rate-limits, filters bots, then provisions a
+ * brand-new isolated tenant via provisionTenant.
  */
 
 export interface BetaSignupInput {
@@ -30,6 +35,8 @@ export interface BetaSignupResult {
   ok: boolean
   error?: string
   slug?: string
+  /** The account must confirm its address first: a link was sent (pen test DYN-03). */
+  confirmEmail?: boolean
 }
 
 // ── IP rate limit (shared across replicas with a shared cache store) ──
@@ -55,17 +62,21 @@ export async function betaSignup(input: BetaSignupInput): Promise<BetaSignupResu
 
   if (!fullName || !company) return { ok: false, error: 'Please fill in your name and company.' }
   if (!EMAIL_RE.test(email)) return { ok: false, error: 'Please enter a valid email address.' }
-  if (password.length < 8) return { ok: false, error: 'Password must be at least 8 characters.' }
+  const weak = passwordProblem(password)
+  if (weak) return { ok: false, error: weak }
 
   const hdrs = await headers()
   const ip = clientIpFrom(hdrs) ?? 'unknown'
-  if (await rateLimited(ip)) return { ok: false, error: 'Too many signups from this network — please try again later.' }
+  if (await rateLimited(ip)) return { ok: false, error: TRY_FORM.errors.tooMany }
 
+  const provider = await getAuthProvider()
+  const confirm = await emailConfirmationRequired()
   const result = await provisionTenant(createServiceClient(), {
     fullName,
     email,
     password,
     company,
+    emailConfirmed: !confirm,
     onboardingCompleted: true,
     userMetadata: { beta_signup: true },
     settings: {
@@ -76,7 +87,7 @@ export async function betaSignup(input: BetaSignupInput): Promise<BetaSignupResu
         signed_up_at: new Date().toISOString(),
       },
     },
-  }, (await getAuthProvider()).admin)
+  }, provider.admin)
   if (result.ok) {
     // Tell the team (ChirpMe) once the response has gone; never blocks or fails the signup.
     after(() => notifyBetaSignup({
@@ -85,10 +96,15 @@ export async function betaSignup(input: BetaSignupInput): Promise<BetaSignupResu
       useCase: String(input.useCase ?? '').slice(0, 2000) || null,
       slug: result.slug ?? null,
     }))
-    return { ok: true, slug: result.slug }
+    // Self-service: confirm the address before the first sign-in (pen test DYN-03).
+    if (confirm) {
+      const origin = (configuredAppUrl()?.trim() || '').replace(/\/+$/, '')
+      await provider.resendConfirmation(email, { origin }).catch((error) => console.warn('[beta-signup] confirmation email failed:', (error as Error)?.message ?? error))
+    }
+    return { ok: true, slug: result.slug, ...(confirm ? { confirmEmail: true } : {}) }
   }
   if (result.reason === 'user_exists') {
-    return { ok: false, error: 'An account with this email already exists — try signing in instead.' }
+    return { ok: false, error: TRY_FORM.errors.exists }
   }
   if (result.reason === 'auth_failed') {
     console.error('[beta-signup] auth user creation failed:', result.error)

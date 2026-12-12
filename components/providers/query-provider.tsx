@@ -34,7 +34,9 @@ export function shouldPersistQuery(query: Query): boolean {
   const prefix = query.queryKey[0]
   if (typeof prefix === "string" && NON_PERSISTED_PREFIXES.has(prefix)) return false
   try {
-    return JSON.stringify(query.state.data ?? null).length <= MAX_PERSISTED_QUERY_CHARS
+    const json = JSON.stringify(query.state.data ?? null)
+    // An app widget showing an optimistic change still pending (lib/apps/optimistic.ts) is never restored after a reload.
+    return json.length <= MAX_PERSISTED_QUERY_CHARS && !json.includes('"__pending"')
   } catch {
     return false
   }

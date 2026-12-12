@@ -1,5 +1,6 @@
 'use client'
 
+import { displayReferenceName, isObjectReference } from '@/lib/objects/model'
 import { toastError } from '@/lib/toast'
 import { useAssistantChanges, useDesignerContext, type AssistantChange } from '@/lib/assistants/client-registry'
 import { isCustomReference, isWriteReference } from '@/lib/custom-references/types'
@@ -39,14 +40,16 @@ import {
 import type { AgentTool } from '@/lib/agent-tool-defs'
 import { BUILTIN_TOOL_DEFS, type BuiltinToolCategory } from '@/lib/agent-tool-defs'
 import { normalizeAgentOutputConfig } from '@/lib/agent-knowledge'
+import { normalizeAgentParameters } from '@/lib/agents/parameters'
 import { ExportAssetDialog } from '@/components/shared/config-transfer'
 import { isAiProviderIntegration } from '@/lib/agents/provider'
 import { mediaProviderForType } from '@/lib/media/catalog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { serverQuery } from '@/lib/server-read'
 import { ApprovalPanel, HistoryPanel, KnowledgePanel, LimitsPanel, McpToolAdder, TestsPanel } from './agent-panels'
-import { FlaskConical, History as HistoryIcon } from 'lucide-react'
+import { FlaskConical, History as HistoryIcon, SlidersHorizontal } from 'lucide-react'
 import { DataGrantsPanel, dataAccessSummary, type DataAccessValue } from './data-grants-panel'
+import { AgentParametersEditor, type EditableParameter } from './agent-parameters'
 
 function isAiIntegration(i: { type: string; config: any; is_ai?: boolean }) {
   return i.is_ai ?? isAiProviderIntegration(i)
@@ -60,6 +63,8 @@ interface AgentState {
   tools: AgentTool[]; is_active: boolean
   version?: number
   output_config: {
+    /** Typed inputs callers pass (lib/agents/parameters.ts). */
+    parameters?: EditableParameter[]
     variables: { name: string; description: string; type: string; required?: boolean; enum?: string[] }[]
     strict_outputs?: boolean
     limits?: { max_run_tokens?: number; max_tool_calls?: number; daily_token_budget?: number; monthly_token_budget?: number; daily_cost_budget?: number; monthly_cost_budget?: number; budget_currency?: string }
@@ -94,7 +99,7 @@ interface AgentDesignerProps {
   teams: { id: string; name: string; description?: string | null; created_at?: string | null; updated_at?: string | null }[]
 }
 
-type Tab = 'identity' | 'tools' | 'boundaries' | 'output' | 'settings' | 'tests' | 'history'
+type Tab = 'identity' | 'parameters' | 'tools' | 'boundaries' | 'output' | 'settings' | 'tests' | 'history'
 
 type AgentPreset = {
   id: string
@@ -215,6 +220,8 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
   const importRef = useRef<HTMLInputElement>(null)
   const [showExport, setShowExport] = useState(false)
 
+  // The test console runs the SAVED agent: its form follows the saved declarations.
+  const savedParameters = useMemo(() => normalizeAgentParameters((JSON.parse(savedSnapshot) as AgentState).output_config?.parameters).parameters, [savedSnapshot])
   const update = useCallback((patch: Partial<AgentState>) => { setSaveStatus(null); setAgent(prev => ({ ...prev, ...patch })) }, [])
   const dirty = JSON.stringify(agent) !== savedSnapshot
   // The Agent (assistant): this workflow agent is the open item; a confirmed change to it reloads the page.
@@ -569,6 +576,7 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
 
   const TABS: { value: Tab; label: string; icon: React.ReactNode; count?: number }[] = [
     { value: 'identity', label: 'Identity & task', icon: <Target /> },
+    { value: 'parameters', label: 'Parameters', icon: <SlidersHorizontal />, count: agent.output_config?.parameters?.length ?? 0 },
     { value: 'tools', label: 'Tools', icon: <Wrench />, count: agent.tools.length },
     { value: 'boundaries', label: 'Boundaries', icon: <Shield /> },
     { value: 'output', label: 'Output', icon: <FileOutput /> },
@@ -725,6 +733,20 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
                     <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-fg">{generatedPrompt || 'Fill in role and task above to see the generated prompt.'}</pre>
                   </Card>
                 )}
+              </div>
+            )}
+
+            {/* Parameters tab */}
+            {tab === 'parameters' && (
+              <div className="space-y-4">
+                <Section title="Parameters" icon={<SlidersHorizontal />} description="Typed inputs callers pass with the message — a workflow's Run Agent step, the API, MCP, the CLI, app widgets, this page's test panel and evaluation test cases. The model sees each parameter's description and value.">
+                  <AgentParametersEditor
+                    value={agent.output_config?.parameters ?? []}
+                    dataTables={dataTables}
+                    onChange={(parameters) => update({ output_config: { ...agent.output_config, parameters: parameters.length ? parameters : undefined } })}
+                  />
+                </Section>
+                <InlineNotice tone="neutral" message={<><strong className="font-semibold">How the agent gets them:</strong> a Parameters block before the task (large collections are summarised and paged with the <code className="font-mono">read_parameter</code> tool), <code className="font-mono">{'{{params.name}}'}</code> in the role, task and instructions, and file parameters attached like the Run Agent step&apos;s Files. Data table rows and records are read with the <em>caller&apos;s</em> access; unknown parameters are refused.</>} />
               </div>
             )}
 
@@ -1071,11 +1093,12 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
                       <button key={ref.id} type="button" onClick={() => addReferenceTool(ref)}
                         className="w-full rounded-md bg-subtle px-3 py-2 text-left transition-colors hover:bg-muted">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-ui font-medium text-fg">{ref.name}</span>
+                          <span className="text-ui font-medium text-fg">{displayReferenceName(ref as { name?: string; request_config?: unknown })}</span>
+                          {isObjectReference(ref as { request_config?: unknown }) && <Badge tone="info">Object</Badge>}
                           <Tag mono>{ref.method}</Tag>
                           {isCustomReference(ref as { request_config?: unknown }) && <Badge tone="brand">Custom</Badge>}
                           {isWriteReference(ref as { request_config?: unknown }) && <WritesDataBadge />}
-                          {ref.integration && <span className="text-xs text-fg-muted">{ref.integration.name}</span>}
+                          {ref.integration && !isObjectReference(ref as { request_config?: unknown }) && <span className="text-xs text-fg-muted">{ref.integration.name}</span>}
                         </div>
                         {ref.description && <p className="mt-0.5 truncate text-xs text-fg-muted">{ref.description}</p>}
                       </button>
@@ -1179,7 +1202,7 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
               </div>
             )}
 
-            {tab === 'tests' && <TestsPanel agentId={agent.id} dirty={dirty} />}
+            {tab === 'tests' && <TestsPanel agentId={agent.id} dirty={dirty} parameters={savedParameters} />}
 
             {tab === 'history' && (
               <HistoryPanel agentId={agent.id} currentVersion={agent.version ?? 1} onRestored={() => {
@@ -1194,7 +1217,7 @@ export function AgentDesigner({ agent: initial, integrations, references, dataTa
           {showPlayground && (
             <div className="w-96 shrink-0">
               <div className="sticky top-4">
-                <AgentPlayground agentId={agent.id} agentName={agent.name} dirty={dirty} />
+                <AgentPlayground agentId={agent.id} agentName={agent.name} dirty={dirty} parameters={savedParameters} />
               </div>
             </div>
           )}

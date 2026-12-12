@@ -203,8 +203,8 @@ export function ControlPreview(preview: ControlPreviewProps) {
       </div>
       <div className="min-w-0 rounded-2xl border border-[#1B1916]/[0.09] bg-[#17150F] p-4 text-[#EDE7DA]">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#D2B48A]">Value the form receives</p>
-        <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5" aria-live="polite" data-testid="control-preview-value">{shown}</pre>
-        <p className="mt-3 text-2xs leading-5 text-[#B9B09F]">Sandboxed frame (opaque origin, its own CSP), talking to this page only through the typed postMessage bridge — exactly as on a form.</p>
+        <pre tabIndex={0} className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5" aria-live="polite" data-testid="control-preview-value">{shown}</pre>
+        <p className="mt-3 text-2xs leading-5 text-[#B9B09F]">Sandboxed frame (opaque origin, its own CSP), talking to this page only through the typed postMessage bridge, exactly as on a form.</p>
       </div>
     </div>
   )

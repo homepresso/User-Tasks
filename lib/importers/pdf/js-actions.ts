@@ -23,7 +23,7 @@
  * the report.
  */
 
-import { findNestedQuantifier, MAX_REGEX_PATTERN_LENGTH } from '@/lib/safe-regex'
+import { findUnsafeRegexShape, MAX_REGEX_PATTERN_LENGTH } from '@/lib/safe-regex'
 import type { PdfItemType } from './model'
 
 export interface JsVisibility {
@@ -81,11 +81,11 @@ export function maskToPattern(mask: string): string | null {
   return `${out}$`
 }
 
-/** A pattern the form builder will accept (length, no nested quantifiers, compiles). */
+/** A pattern the form builder will accept (length, no catastrophic-backtracking shape, compiles). */
 export function safePattern(pattern: string): string | null {
   if (!pattern || pattern.length > Math.min(MAX_REGEX_PATTERN_LENGTH, 300)) return null
-  if (findNestedQuantifier(pattern)) return null
   try { new RegExp(pattern) } catch { return null }
+  if (findUnsafeRegexShape(pattern)) return null
   return pattern
 }
 

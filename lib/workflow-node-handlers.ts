@@ -7,6 +7,7 @@
 import { resolveExpression as resolveExpr, safeEval } from "./expression-resolver"
 import type { ExpressionContext } from "./expression-resolver"
 import { assertRegexInput, compileUserRegex } from "./safe-regex"
+import { htmlToText } from "./html-sanitize"
 
 // Re-export the resolveExpression with our wrapper for convenience
 export function resolveExpression(expr: any, ctx: ExpressionContext): any {
@@ -30,6 +31,7 @@ export function handleMath(config: Record<string, any>, ctx: ExpressionContext):
 const MODIFY_STRING_ALIASES: Record<string, string> = {
   upper: "uppercase", upper_case: "uppercase", to_upper: "uppercase", toupper: "uppercase", touppercase: "uppercase",
   lower: "lowercase", lower_case: "lowercase", to_lower: "lowercase", tolower: "lowercase", tolowercase: "lowercase",
+  strip_html: "html_to_text", html_to_plain_text: "html_to_text", html_to_plaintext: "html_to_text", htmltotext: "html_to_text", plain_text: "html_to_text",
 }
 
 export function canonicalModifyStringOperation(op: unknown): string {
@@ -63,6 +65,8 @@ export function handleModifyString(config: Record<string, any>, ctx: ExpressionC
     case "pad_end": result = input.padEnd(Number(config.length ?? 0), config.pad_char ?? " "); break
     case "reverse": result = input.split("").reverse().join(""); break
     case "slug": result = input.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); break
+    // HTML (ticket / email bodies) → readable plain text; sanitised first, so safe on untrusted input.
+    case "html_to_text": result = htmlToText(input); break
     default: result = input
   }
   const varName = config.output_var ?? "modified_string"

@@ -202,6 +202,8 @@ function renderAttrs(tag: Tag, options: SanitizeOptions = {}): string {
     if (name === 'href') value = safeHref(raw, options)
     else if (name === 'src') value = safeImgSrc(raw)
     else if (['width', 'height', 'colspan', 'rowspan', 'start'].includes(name)) value = /^\d{1,4}$/.test(raw.trim()) ? raw.trim() : null
+    // A named colour (rich text's colour palette: the name only, never a style).
+    else if (name === 'data-color') value = /^[a-z][a-z0-9-]{0,23}$/.test(raw.trim()) ? raw.trim() : null
     else value = decodeEntities(raw).slice(0, 500)
     if (value === null) continue
     seen.add(name)
@@ -318,6 +320,59 @@ export function htmlToPlainText(value: unknown): string {
       .replace(/<[^>]*>/g, ''),
   )
     .replace(new RegExp(NBSP, 'g'), ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** Block-level elements outside the allowlist, read as a div / paragraph so they still break lines. */
+const TEXT_BLOCK_RENAMES: Record<string, string> = {
+  h5: 'p', h6: 'p', address: 'div', article: 'div', aside: 'div', body: 'div', caption: 'div', dd: 'div',
+  details: 'div', dl: 'div', dt: 'div', fieldset: 'div', figcaption: 'div', figure: 'div', footer: 'div',
+  header: 'div', legend: 'div', main: 'div', nav: 'div', section: 'div', summary: 'div',
+}
+
+const TEXT_BLOCK_TAG = /<\/?(?:p|div|h[1-4]|li|ul|ol|tr|thead|tbody|table|blockquote|pre|br|hr|t[dh])(?:\s[^>]*)?>/g
+
+/**
+ * HTML → readable plain text (the Modify String `html_to_text` operation:
+ * ticket and email bodies). Safe for untrusted input and DOM-free: the HTML
+ * goes through sanitizeHtml first, so script / style / head and every other
+ * dropped element vanish with their content and only allowlisted markup is
+ * left to flatten. Source whitespace collapses as a browser would (except in
+ * <pre>); paragraphs, headings, list items, table rows and other blocks become
+ * line breaks; list items get "- "; table cells are tab-separated; a link whose
+ * text is not its address reads "text (address)"; entities are decoded; runs of
+ * blank lines collapse to one. Plain-text input comes back trimmed, with its
+ * own line breaks.
+ */
+export function htmlToText(value: unknown): string {
+  const input = String(value ?? '')
+  if (!looksLikeHtml(input)) return input.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  const clean = sanitizeHtml(input, { rename: TEXT_BLOCK_RENAMES })
+  // Collapse source whitespace outside <pre>, then drop the spaces that sit against block tags.
+  const collapsed = clean
+    .split(/(<pre>[\s\S]*?<\/pre>)/)
+    .map((part, i) => (i % 2 ? part : part.replace(/[ \t\r\n\f]+/g, ' ').replace(new RegExp(` ?(${TEXT_BLOCK_TAG.source}) ?`, 'g'), '$1')))
+    .join('')
+  const text = collapsed
+    .replace(/<a\s[^>]*?href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_m, href: string, inner: string) => {
+      const label = inner.replace(/<[^>]*>/g, '').trim()
+      const url = decodeEntities(href)
+      const shown = decodeEntities(label)
+      if (!url || !/^(?:https?:|mailto:)/i.test(url) || shown === url || shown === url.replace(/^mailto:/i, '')) return inner
+      return `${inner} (${escapeHtml(url.replace(/^mailto:/i, ''))})`
+    })
+    .replace(/<br>/g, '\n')
+    .replace(/<li>/g, '- ')
+    .replace(/<\/(?:p|div|h[1-4]|li|tr|blockquote|pre|ul|ol|table)>/g, '\n')
+    .replace(/<(?:p|div|h[1-4]|blockquote|pre|ul|ol|table)>/g, '\n')
+    .replace(/<hr>/g, '\n')
+    .replace(/<\/t[dh]>/g, '\t')
+    .replace(/<[^>]*>/g, '')
+  return decodeEntities(text)
+    .replace(new RegExp(NBSP, 'g'), ' ')
+    .replace(/\t+\n/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()

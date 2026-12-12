@@ -6,6 +6,8 @@ import { discoverModels } from '@/lib/agents/model-discovery'
 import { agentProviderKind } from '@/lib/agents/provider'
 import { decryptSensitiveFields } from '@/lib/secret-fields'
 import { agentTrialView } from '../agent-trial'
+import { agentInsights, INSIGHT_SECTIONS } from '../agent-insights'
+import { INSIGHT_BREAKDOWNS, INSIGHT_INCLUDE, INSIGHT_LEADERBOARDS, INSIGHT_MEASURES, INSIGHT_SCOPES, INSIGHT_STACKS } from '@/lib/agents/insights'
 import { canAccessObject, deniedObjectIds, filterAccessibleObjects } from '../object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
@@ -298,5 +300,31 @@ export const reads = {
         .order('started_at', { ascending: true })
       return (data ?? []) as any[]
     },
+  }),
+
+  /**
+   * Agent insights for the reader's scope (no page permission: the service
+   * decides — own runs, reports, teams they lead, or the workspace with
+   * agents.view / observability.view / assistants.manage).
+   */
+  'agents.insights': defineRead({
+    args: z.object({
+      scope: z.enum(INSIGHT_SCOPES).optional(),
+      team_id: id.optional(),
+      period: z.enum(PERIOD_PRESETS).optional(),
+      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      agent_id: id.optional(),
+      include: z.enum(INSIGHT_INCLUDE).optional(),
+      sections: z.array(z.enum(INSIGHT_SECTIONS)).max(6).optional(),
+      interval: z.enum(['day', 'week', 'month']).optional(),
+      measure: z.enum(INSIGHT_MEASURES).optional(),
+      stack_by: z.enum(INSIGHT_STACKS).optional(),
+      breakdowns: z.array(z.enum(INSIGHT_BREAKDOWNS)).max(6).optional(),
+      leaderboard_by: z.enum(INSIGHT_LEADERBOARDS).optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+      recent_limit: z.number().int().min(1).max(50).optional(),
+    }),
+    run: (ctx, args) => agentInsights(ctx, args),
   }),
 } satisfies Record<string, UiRead<any, any>>

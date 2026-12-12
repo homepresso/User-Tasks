@@ -1,6 +1,7 @@
 'use server'
 
 import type { ActionResult } from '@/lib/action-result'
+import { sessionTenantId } from '@/lib/acting-tenant'
 import { runAction } from '@/lib/actions/run-action'
 import { getSessionDbWithUser } from '@/lib/providers/db/session'
 import { ServiceError } from '@/lib/services/context'
@@ -47,13 +48,15 @@ export async function getMySession(): Promise<ActionResult<{ profile: any | null
   })
 }
 
-/** The user's current workspace id; null = the unified "All organizations" view. */
+/**
+ * The user's workspace id: the current one, else the home workspace (the
+ * combined "All organizations" view is retired; a NULL current workspace is
+ * a legacy state resolved like the server context). null: none.
+ */
 export async function getMyCurrentTenantId(): Promise<ActionResult<string | null>> {
   return runAction('getMyCurrentTenantId', 'Could not load your workspace.', async () => {
-    const { supabase: db, user } = await sessionUser()
-    const { data, error } = await db.from('users').select('current_tenant_id').eq('id', user.id).maybeSingle()
-    if (error) throw new Error(error.message)
-    return ((data as { current_tenant_id?: string | null } | null)?.current_tenant_id ?? null)
+    const { supabase: db } = await sessionUser()
+    return sessionTenantId(db)
   })
 }
 
@@ -72,11 +75,21 @@ export async function getMyAccess(): Promise<ActionResult<{ role: string | null;
   })
 }
 
-/** Switch the current workspace; null = the unified "All organizations" view. */
+/**
+ * Switch the current workspace. null (the retired "All organizations" view)
+ * switches to the home workspace instead, so no session is left without one.
+ */
 export async function switchWorkspace(tenantId: string | null): Promise<ActionResult<null>> {
   return runAction('switchWorkspace', 'Could not switch workspace.', async () => {
-    const db = await sessionDb()
-    const { error } = await db.rpc('switch_tenant', { p_tenant_id: tenantId as string })
+    const { supabase: db, user } = await sessionUser()
+    let target = tenantId
+    if (!target) {
+      const { data, error: homeError } = await db.from('users').select('tenant_id').eq('id', user.id).maybeSingle()
+      if (homeError) throw new Error(homeError.message)
+      target = (data as { tenant_id?: string | null } | null)?.tenant_id ?? null
+      if (!target) throw ServiceError.validation('Pick a workspace to switch to.')
+    }
+    const { error } = await db.rpc('switch_tenant', { p_tenant_id: target })
     if (error) throw ServiceError.forbidden(error.message)
     return null
   })

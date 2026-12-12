@@ -14,15 +14,18 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import {
   MAX_REPORT_CHARTS, REPORT_CHART_BUCKETS, REPORT_CHART_BUCKET_LABELS, REPORT_CHART_MEASURES, REPORT_CHART_MEASURE_LABELS,
-  REPORT_CHART_TYPES, REPORT_CHART_TYPE_LABELS, describeReportChart, validateReportChart,
-  type ReportChartBucket, type ReportChartMeasureFn, type ReportChartSpec, type ReportChartType,
+  REPORT_CHART_TYPES, REPORT_CHART_TYPE_LABELS, REPORT_VALUE_STYLES, REPORT_VALUE_STYLE_LABELS, describeReportChart, formatReportValue,
+  resolveReportChartFormat, validateReportChart,
+  type ReportChartBucket, type ReportChartMeasureFn, type ReportChartSpec, type ReportChartType, type ReportValueFormat, type ReportValueStyle,
 } from '@/lib/report-charts'
 import { cn } from '@/lib/utils'
 
-export interface ChartColumn { key: string; label: string; type?: string }
+/** `format`: the column's own value format (a data table column shown as currency), which charts inherit. */
+export interface ChartColumn { key: string; label: string; type?: string; format?: ReportValueFormat }
 
 /** Charts that pass validation (the builder previews and saves only these). */
 export function validCharts(charts: ReportChartSpec[], columns?: Iterable<string>): ReportChartSpec[] {
@@ -223,6 +226,50 @@ function ChartForm({ chart, columns, noun, onPatch }: { chart: ReportChartSpec; 
           )) : null}
         </>
       )}
+      {chart.type !== 'heatmap' && <FormatFields chart={chart} columns={columns} onPatch={onPatch} field={field} />}
     </div>
+  )
+}
+
+/** "Values as": inherit the measure column's format, or a number / currency / percent format with decimals and compact notation. */
+function FormatFields({ chart, columns, onPatch, field }: {
+  chart: ReportChartSpec
+  columns: ChartColumn[]
+  onPatch: (patch: Partial<ReportChartSpec>) => void
+  field: (label: string, control: React.ReactNode) => React.ReactNode
+}) {
+  const format = chart.format
+  const inherited = resolveReportChartFormat({ measure: chart.measure }, (key) => columns.find((c) => c.key === key)?.format)
+  const inheritLabel = inherited ? `From the column (${REPORT_VALUE_STYLE_LABELS[inherited.style]}${inherited.style === 'currency' ? `, ${inherited.currency ?? 'USD'}` : ''})` : 'From the column (number)'
+  const set = (next: Partial<ReportValueFormat> | null) => {
+    if (!next) { onPatch({ format: undefined }); return }
+    const merged = { ...(format ?? { style: 'number' as const }), ...next }
+    const clean = Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== undefined && v !== false && v !== '')) as ReportValueFormat
+    if (clean.style !== 'currency') delete clean.currency
+    if (clean.style === 'percent') delete clean.compact
+    onPatch({ format: clean })
+  }
+  const shown = format ?? inherited
+  return (
+    <>
+      {field('Values as', (
+        <Select size="sm" value={format?.style ?? ''} onChange={(e) => (e.target.value ? set({ style: e.target.value as ReportValueStyle, ...(e.target.value === 'currency' && !format?.currency ? { currency: 'USD' } : {}) }) : set(null))}
+          options={[{ value: '', label: inheritLabel }, ...REPORT_VALUE_STYLES.map((s) => ({ value: s, label: REPORT_VALUE_STYLE_LABELS[s] }))]} />
+      ))}
+      {format?.style === 'currency' && field('Currency', (
+        <Input size="sm" value={format.currency ?? ''} maxLength={3} placeholder="USD" aria-describedby={undefined}
+          onChange={(e) => set({ currency: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') || undefined })} />
+      ))}
+      {format && field('Decimals', (
+        <Input size="sm" type="number" min={0} max={6} placeholder="Auto" value={format.decimals ?? ''}
+          onChange={(e) => set({ decimals: e.target.value === '' ? undefined : Math.max(0, Math.min(6, Math.round(Number(e.target.value)))) })} />
+      ))}
+      {format && format.style !== 'percent' && (
+        <div className="flex items-end pb-1">
+          <Checkbox label="Compact (1.2K, 3.4M)" checked={Boolean(format.compact)} onChange={(e) => set({ compact: e.target.checked || undefined })} />
+        </div>
+      )}
+      <p className="col-span-2 text-2xs text-fg-muted" data-format-example>Reads like {formatReportValue(chart.measure.fn === 'count' ? 1234 : 12345.67, shown, chart.measure.fn)}</p>
+    </>
   )
 }

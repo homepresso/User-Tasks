@@ -58,47 +58,57 @@ export interface InvitationCheck {
   existingUserId?: string | null
 }
 
+/** An organisation by slug, ignoring suspended (soft-deleted) workspaces. */
+async function activeTenantBySlug(service: ServiceDb, slug: string): Promise<{ id: string; name: string | null } | null> {
+  const { data } = await (service as any).from('tenants').select('id, name')
+    .eq('slug', slug.toLowerCase()).is('deleted_at', null).maybeSingle()
+  return data ? { id: String(data.id), name: data.name ?? null } : null
+}
+
+export interface PendingInvitation { id: string; token: string | null; role: string; expires_at: string | null }
+
+/**
+ * The invitation that lets `email` into `tenantId` now: unaccepted and
+ * unexpired (with `token`, that exact invitation; otherwise the newest).
+ * Accepted or expired invitations never let anyone in.
+ */
+export async function pendingInvitationOf(service: ServiceDb, email: string, tenantId: string, token?: string | null): Promise<PendingInvitation | null> {
+  let query = (service as any).from('invitations').select('id, token, role, expires_at, created_at')
+    .eq('email', email.toLowerCase()).eq('tenant_id', tenantId).is('accepted_at', null)
+  if (token) query = query.eq('token', token)
+  const { data } = await query
+  const now = Date.now()
+  const live = ((data ?? []) as Array<PendingInvitation & { created_at?: string | null }>)
+    .filter((inv) => !inv.expires_at || new Date(inv.expires_at).getTime() > now)
+    .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
+  const inv = live[0]
+  return inv ? { id: String(inv.id), token: inv.token ?? null, role: String(inv.role ?? 'viewer'), expires_at: inv.expires_at ?? null } : null
+}
+
 /** Does `email` have an invitation to (or existing access in) organisation `slug`? */
 export async function checkInvitation(slug: string, email: string, service: ServiceDb = getServiceDb()): Promise<InvitationCheck> {
   const supabase = service as any
-  const { data: tenant } = await supabase.from('tenants').select('id, name').eq('slug', slug.toLowerCase()).single()
+  const address = email.toLowerCase()
+  const tenant = await activeTenantBySlug(service, slug)
   if (!tenant) return { ok: false, status: 404, error: 'Organisation not found or access denied.' }
 
-  // Any invitation (pending or accepted) — accepted means access was granted before.
-  const { data: invitation } = await supabase
-    .from('invitations')
-    .select('id, token, role, accepted_at, expires_at')
-    .eq('email', email.toLowerCase())
-    .eq('tenant_id', tenant.id)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  let hasExistingAccess = false
-  const { data: existingUser } = await supabase.from('users').select('id').eq('email', email.toLowerCase()).single()
-  if (existingUser) {
-    const { data: tenantLink } = await supabase.from('users').select('id')
-      .eq('id', existingUser.id)
-      .or(`tenant_id.eq.${tenant.id},current_tenant_id.eq.${tenant.id}`)
-      .single()
-    if (tenantLink) hasExistingAccess = true
-    if (!hasExistingAccess) {
-      const { data: roleLink } = await supabase.from('user_roles').select('id').eq('user_id', existingUser.id).eq('tenant_id', tenant.id).limit(1).maybeSingle()
-      if (roleLink) hasExistingAccess = true
-    }
-  }
+  const invitation = await pendingInvitationOf(service, address, tenant.id)
+  const { data: existingUser } = await supabase.from('users').select('id').eq('email', address).maybeSingle()
+  const hasExistingAccess = existingUser ? (await tenantAccessOf(service, String(existingUser.id), address, tenant.id)).hasAccess : false
 
   if (!invitation && !hasExistingAccess) {
+    const { data: latest } = await supabase.from('invitations').select('accepted_at, expires_at')
+      .eq('email', address).eq('tenant_id', tenant.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
+    if (latest && !latest.accepted_at && latest.expires_at && new Date(latest.expires_at) < new Date()) {
+      return { ok: false, status: 403, error: 'Your invitation has expired. Ask an admin to resend it.' }
+    }
     return { ok: false, status: 403, error: 'No invitation found. Ask an admin to invite you.' }
-  }
-  if (invitation && !invitation.accepted_at && invitation.expires_at && new Date(invitation.expires_at) < new Date()) {
-    return { ok: false, status: 403, error: 'Your invitation has expired. Ask an admin to resend it.' }
   }
   return {
     ok: true,
     status: 200,
     tenantId: tenant.id,
-    tenantName: tenant.name,
+    tenantName: tenant.name ?? undefined,
     inviteToken: invitation?.token ?? null,
     role: invitation?.role ?? 'viewer',
     hasExistingAccess,
@@ -157,9 +167,121 @@ async function auditInviteLinkRefusal(service: ServiceDb, tenantId: string, user
 }
 
 /**
+ * Whether a user may enter a workspace: an active membership (or, without a
+ * deactivated membership, a home / current / role link), or an unaccepted,
+ * unexpired invitation. See mayJoinOnInvitation, which every join path uses.
+ */
+export async function tenantAccessOf(service: ServiceDb, userId: string, email: string | null, tenantId: string): Promise<{ hasAccess: boolean; hasPendingInvite: boolean; isMember: boolean }> {
+  const db = service as any
+  const [directMember, currentTenant, hasRole, membership, pendingInvite] = await Promise.all([
+    db.from('users').select('id').eq('id', userId).eq('tenant_id', tenantId).maybeSingle(),
+    db.from('users').select('id').eq('id', userId).eq('current_tenant_id', tenantId).maybeSingle(),
+    db.from('user_roles').select('id').eq('user_id', userId).eq('tenant_id', tenantId).limit(1).maybeSingle(),
+    db.from('user_memberships').select('id, is_active').eq('user_id', userId).eq('tenant_id', tenantId).limit(1).maybeSingle(),
+    email ? pendingInvitationOf(service, email, tenantId) : Promise.resolve(null),
+  ])
+  // Only an unaccepted, unexpired invitation lets someone in: an accepted one
+  // (or a stale users.tenant_id / current_tenant_id) must not undo a
+  // deactivation — a deactivated member would otherwise restore their own
+  // access and invited role by calling /api/auth/verify-tenant.
+  const hasPendingInvite = Boolean(pendingInvite)
+  const deactivated = membership.data?.is_active === false
+  const hasAccess = membership.data?.is_active === true
+    || (!deactivated && !!(directMember.data || currentTenant.data || hasRole.data))
+  const isMember = hasAccess || hasPendingInvite
+  return { hasAccess, hasPendingInvite, isMember }
+}
+
+export type JoinDecision =
+  | { allowed: true; hasAccess: true; invitation: null }
+  | { allowed: true; hasAccess: false; invitation: PendingInvitation }
+  | { allowed: false; hasAccess: false; invitation: null }
+
+/**
+ * THE predicate for entering a workspace by any sign-in path (password
+ * sign-in with an organisation, /api/auth/verify-tenant, /auth/callback?org=,
+ * the OIDC / SAML flow, built-in email confirmation): an existing active
+ * membership (tenantAccessOf), or else an unaccepted, unexpired invitation
+ * for the verified address (with `inviteToken`, that one is preferred). A
+ * deactivated member, or someone holding only an accepted or expired
+ * invitation, is refused. Every path goes through joinInvitedTenant, which
+ * asks this.
+ */
+export async function mayJoinOnInvitation(
+  service: ServiceDb,
+  user: { id: string; email?: string | null },
+  tenantId: string,
+  inviteToken?: string | null,
+): Promise<JoinDecision & { tokenMatched: boolean }> {
+  const email = user.email?.toLowerCase() ?? null
+  const access = await tenantAccessOf(service, user.id, email, tenantId)
+  if (access.hasAccess) return { allowed: true, hasAccess: true, invitation: null, tokenMatched: false }
+  if (!email || !access.hasPendingInvite) return { allowed: false, hasAccess: false, invitation: null, tokenMatched: false }
+  const byToken = inviteToken ? await pendingInvitationOf(service, email, tenantId, inviteToken) : null
+  const invitation = byToken ?? await pendingInvitationOf(service, email, tenantId)
+  if (!invitation) return { allowed: false, hasAccess: false, invitation: null, tokenMatched: false }
+  return { allowed: true, hasAccess: false, invitation, tokenMatched: Boolean(byToken) }
+}
+
+/**
+ * The organisation slug of a VERIFIED user who is an active member of exactly
+ * one live workspace, else null. Lets sign-in work without the organisation
+ * field, and the confirmation landing name the workspace. Never call it with
+ * an id taken from request input: it would tell a stranger the slug.
+ */
+export async function soleOrgSlug(userId: string, service: ServiceDb = getServiceDb()): Promise<string | null> {
+  const db = service as any // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { data: memberships, error } = await db.from('user_memberships').select('tenant_id').eq('user_id', userId).eq('is_active', true).limit(3)
+  if (error || !Array.isArray(memberships) || memberships.length === 0) return null
+  const ids = [...new Set(memberships.map((m: { tenant_id: string }) => m.tenant_id))]
+  const { data: tenants } = await db.from('tenants').select('slug').in('id', ids).is('deleted_at', null).limit(3)
+  return Array.isArray(tenants) && tenants.length === 1 && typeof tenants[0]?.slug === 'string' ? tenants[0].slug : null
+}
+
+const NO_ACCESS_MESSAGE = 'Organisation not found, or you don\'t have access to it.'
+
+/**
+ * After a password sign-in that named an organisation: enter it. A member is
+ * switched into it (their home workspace is left as it is); someone with a
+ * pending invitation joins it. Anyone else is refused, so signing in on one
+ * organisation's login never lands in another workspace.
+ */
+export async function enterOrgOnPasswordSignIn(
+  user: { id: string; email?: string | null },
+  slug: string,
+  inviteToken: string | null | undefined,
+  options: { requireInviteToken?: boolean } = {},
+  service: ServiceDb = getServiceDb(),
+): Promise<{ ok: true; tenantId: string } | { ok: false; error: string }> {
+  const joined = await joinInvitedTenant(user, slug, inviteToken, service, options)
+  if (joined.ok && joined.tenantId) return { ok: true, tenantId: joined.tenantId }
+  if (joined.code === 'not_found' || joined.code === 'no_access') return { ok: false, error: NO_ACCESS_MESSAGE }
+  return { ok: false, error: joined.error ?? 'Open the invitation link from your email to join this organisation.' }
+}
+
+export type JoinRefusal = 'not_found' | 'no_access' | 'invite_token_required' | 'invite_link_required' | 'error'
+
+/** True when the user's home workspace is live and they are an active member there (then an invitation join doesn't move it). */
+async function hasLiveHome(service: ServiceDb, userId: string, homeTenantId: string | null | undefined, joiningTenantId: string): Promise<boolean> {
+  if (!homeTenantId || homeTenantId === joiningTenantId) return false
+  const db = service as any
+  const [{ data: home }, { data: membership }] = await Promise.all([
+    db.from('tenants').select('id').eq('id', homeTenantId).is('deleted_at', null).maybeSingle(),
+    db.from('user_memberships').select('is_active').eq('user_id', userId).eq('tenant_id', homeTenantId).maybeSingle(),
+  ])
+  return Boolean(home) && membership?.is_active === true
+}
+
+/**
  * Join the verified user to organisation `slug` when they are a member or
- * invited: profile row, invitation acceptance, invited role. Identity comes
- * from the verified session / provider — never from request input.
+ * invited. Identity comes from the verified session / provider — never from
+ * request input. Access is decided by mayJoinOnInvitation only:
+ *  - an existing member is only switched into the workspace (current_tenant_id):
+ *    their role, membership role label and home workspace are left alone;
+ *  - someone with a pending invitation joins with the invited role; the
+ *    invitation is marked accepted (single use), and their home workspace
+ *    moves only when they have no live one;
+ *  - anyone else (deactivated member, expired / accepted invitation only) is refused.
  */
 export async function joinInvitedTenant(
   user: { id: string; email?: string | null },
@@ -175,76 +297,66 @@ export async function joinInvitedTenant(
      * with it first and take the invited seat and role.
      */
     requireInviteToken?: boolean
+    /** Where the join came from, for the refusal audit ('join' or 'sso'). */
+    via?: string
+    /** Display name for a profile created here (SSO: the provider's full name). */
+    displayName?: string | null
   } = {},
-): Promise<{ ok: boolean; status: number; error?: string; tenantId?: string }> {
+): Promise<{ ok: boolean; status: number; error?: string; tenantId?: string; code?: JoinRefusal }> {
   const supabase = service as any
   const userId = user.id
-  const email = user.email ?? null
+  const email = user.email?.toLowerCase() ?? null
 
-  const { data: tenant } = await supabase.from('tenants').select('id, name, slug').eq('slug', slug.toLowerCase()).single()
-  if (!tenant) return { ok: false, status: 404, error: 'Organisation not found or access denied.' }
+  const tenant = await activeTenantBySlug(service, slug)
+  if (!tenant) return { ok: false, status: 404, code: 'not_found', error: 'Organisation not found or access denied.' }
 
-  const [directMember, currentTenant, hasRole, membership, pendingInvites] = await Promise.all([
-    supabase.from('users').select('id').eq('id', userId).eq('tenant_id', tenant.id).maybeSingle(),
-    supabase.from('users').select('id').eq('id', userId).eq('current_tenant_id', tenant.id).maybeSingle(),
-    supabase.from('user_roles').select('id').eq('user_id', userId).eq('tenant_id', tenant.id).limit(1).maybeSingle(),
-    supabase.from('user_memberships').select('id, is_active').eq('user_id', userId).eq('tenant_id', tenant.id).limit(1).maybeSingle(),
-    email ? supabase.from('invitations').select('id, expires_at').eq('email', email.toLowerCase()).eq('tenant_id', tenant.id).is('accepted_at', null) : Promise.resolve({ data: [] }),
-  ])
-  // Only an unaccepted, unexpired invitation lets someone in: an accepted one
-  // (or a stale users.tenant_id / current_tenant_id) must not undo a
-  // deactivation — a deactivated member would otherwise restore their own
-  // access and invited role by calling /api/auth/verify-tenant.
-  const now = Date.now()
-  const hasPendingInvite = ((pendingInvites.data ?? []) as Array<{ expires_at: string | null }>)
-    .some((inv) => !inv.expires_at || new Date(inv.expires_at).getTime() >= now)
-  const deactivated = membership.data?.is_active === false
-  const hasAccess = membership.data?.is_active === true
-    || (!deactivated && !!(directMember.data || currentTenant.data || hasRole.data))
-  const isMember = hasAccess || hasPendingInvite
-  if (!isMember) return { ok: false, status: 403, error: 'Access denied. Ask an admin to invite you.' }
-  if (!hasAccess && options.requireInviteToken && !(email && await inviteTokenMatches(inviteToken, email, service))) {
-    return { ok: false, status: 403, error: 'Open the invitation link from your email to join this workspace.' }
+  const decision = await mayJoinOnInvitation(service, user, tenant.id, inviteToken)
+  if (!decision.allowed) return { ok: false, status: 403, code: 'no_access', error: 'Access denied. Ask an admin to invite you.' }
+
+  if (decision.hasAccess) {
+    // Already a member: switch into the workspace only (pen test F-11) —
+    // never a new role, a relabelled membership or a moved home.
+    const { error } = await supabase.from('users').update({ current_tenant_id: tenant.id }).eq('id', userId)
+    if (error) return { ok: false, status: 500, code: 'error', error: 'Could not open that organisation. Please try again.' }
+    return { ok: true, status: 200, tenantId: tenant.id }
+  }
+
+  const invitation = decision.invitation
+  if (options.requireInviteToken && !decision.tokenMatched) {
+    return { ok: false, status: 403, code: 'invite_token_required', error: 'Open the invitation link from your email to join this workspace.' }
   }
   // Another workspace's directory account: the invitation token, not the address alone.
-  if (!hasAccess && !options.requireInviteToken && await isDirectoryAccountElsewhere(userId, tenant.id, service)
-    && !(email && await inviteTokenMatches(inviteToken, email, service))) {
-    await auditInviteLinkRefusal(service, tenant.id, userId, email, 'join')
-    return { ok: false, status: 403, error: INVITE_LINK_REQUIRED_MESSAGE }
+  if (!decision.tokenMatched && await isDirectoryAccountElsewhere(userId, tenant.id, service)) {
+    await auditInviteLinkRefusal(service, tenant.id, userId, email, options.via ?? 'join')
+    return { ok: false, status: 403, code: 'invite_link_required', error: INVITE_LINK_REQUIRED_MESSAGE }
   }
 
-  const { data: existingProfile } = await supabase.from('users').select('id').eq('id', userId).single()
+  // The invitation is used now: accepted, so it can't be replayed (and the
+  // others to this address here are superseded).
+  const acceptedAt = new Date().toISOString()
+  await supabase.from('invitations').update({ accepted_at: acceptedAt }).eq('id', invitation.id).is('accepted_at', null)
+  await supabase.from('invitations').update({ accepted_at: acceptedAt })
+    .eq('email', email).eq('tenant_id', tenant.id).is('accepted_at', null)
+
+  const { data: existingProfile } = await supabase.from('users').select('id, tenant_id').eq('id', userId).maybeSingle()
   if (!existingProfile) {
     await supabase.from('users').insert({
       id: userId,
-      email: email?.toLowerCase() ?? '',
-      display_name: email?.split('@')[0] ?? 'New User',
+      email: email ?? '',
+      display_name: options.displayName || email?.split('@')[0] || 'New User',
       tenant_id: tenant.id,
       current_tenant_id: tenant.id,
       role: 'viewer',
     })
+  } else if (await hasLiveHome(service, userId, existingProfile.tenant_id, tenant.id)) {
+    await supabase.from('users').update({ current_tenant_id: tenant.id }).eq('id', userId)
   } else {
     await supabase.from('users').update({ tenant_id: tenant.id, current_tenant_id: tenant.id }).eq('id', userId)
   }
 
-  if (inviteToken) {
-    await supabase.from('invitations').update({ accepted_at: new Date().toISOString() })
-      .eq('token', inviteToken).eq('email', email?.toLowerCase()).is('accepted_at', null)
-  }
-  if (!inviteToken && email) {
-    await supabase.from('invitations').update({ accepted_at: new Date().toISOString() })
-      .eq('email', email.toLowerCase()).eq('tenant_id', tenant.id).is('accepted_at', null)
-  }
-
-  let invitedRoleSlug = 'viewer'
-  if (email) {
-    const { data: inv } = await supabase.from('invitations').select('role')
-      .eq('email', email.toLowerCase()).eq('tenant_id', tenant.id)
-      .order('created_at', { ascending: false }).limit(1).maybeSingle()
-    if (inv?.role) invitedRoleSlug = inv.role
-  }
+  const invitedRoleSlug = invitation.role || 'viewer'
   const { data: assignedRole } = await supabase.from('roles').select('id')
-    .eq('tenant_id', tenant.id).eq('slug', invitedRoleSlug).eq('is_system', true).single()
+    .eq('tenant_id', tenant.id).eq('slug', invitedRoleSlug).eq('is_system', true).maybeSingle()
   if (assignedRole) {
     const { data: existingAssignment } = await supabase.from('user_roles').select('id')
       .eq('tenant_id', tenant.id).eq('user_id', userId).limit(1).maybeSingle()
@@ -252,14 +364,19 @@ export async function joinInvitedTenant(
       await supabase.from('user_roles').insert({ tenant_id: tenant.id, user_id: userId, role_id: assignedRole.id })
     }
   }
+  // The membership row: what access checks, the people list and the org chart read.
+  const membershipError = await ensureActiveMembership(supabase, userId, tenant.id, invitedRoleSlug)
+  if (membershipError) return { ok: false, status: 500, code: 'error', tenantId: tenant.id, error: 'Joined, but the workspace membership could not be saved. Try signing in again.' }
   return { ok: true, status: 200, tenantId: tenant.id }
 }
 
 /**
- * After an OAuth / SSO sign-in that named an organisation (`?org=`): switch a
- * member into it, or accept their invitation. 'no_invite' when they have
- * neither (the caller sends them back to the login page). Best effort, as
- * /auth/callback always was: lookup failures don't block the sign-in.
+ * After an OAuth / SSO sign-in that named an organisation (`?org=`): a thin
+ * wrapper over joinInvitedTenant (same access rule as every other path —
+ * mayJoinOnInvitation). 'no_invite' when they have neither access nor a
+ * pending invitation (the caller sends them back to the login page). SSO
+ * carries no invitation token. An unknown organisation, or a lookup failure,
+ * doesn't block the sign-in (the user just isn't switched anywhere).
  */
 export async function applyOrgOnSignIn(
   user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> },
@@ -267,70 +384,43 @@ export async function applyOrgOnSignIn(
   service: ServiceDb = getServiceDb(),
 ): Promise<'ok' | 'no_invite' | 'invite_link_required'> {
   try {
-    const db = service as any
-    const { data: tenant } = await db.from('tenants').select('id').eq('slug', orgSlug.toLowerCase()).single()
-    if (!tenant) return 'ok'
-
-    const { data: existingUser } = await db.from('users').select('id').eq('id', user.id).eq('tenant_id', tenant.id).single()
-    // Membership can also come from directory sync or an org switch — an
-    // active user_memberships (or user_roles) row means they belong here even
-    // though their home users.tenant_id points elsewhere.
-    let isMember = Boolean(existingUser)
-    if (!isMember) {
-      const [{ data: membership }, { data: roleRow }] = await Promise.all([
-        db.from('user_memberships').select('id').eq('user_id', user.id).eq('tenant_id', tenant.id).eq('is_active', true).limit(1).maybeSingle(),
-        db.from('user_roles').select('id').eq('user_id', user.id).eq('tenant_id', tenant.id).limit(1).maybeSingle(),
-      ])
-      isMember = Boolean(membership || roleRow)
-    }
-
-    if (isMember) {
-      await db.from('users').update({ current_tenant_id: tenant.id }).eq('id', user.id)
-      return 'ok'
-    }
-
-    const userEmail = user.email?.toLowerCase() ?? ''
-    const { data: invitation } = await db.from('invitations').select('id')
-      .eq('email', userEmail).eq('tenant_id', tenant.id).limit(1).maybeSingle()
-    if (!invitation) return 'no_invite'
-    // SSO carries no invitation token: another workspace's directory account
-    // joins here only through the link from its invitation email.
-    if (await isDirectoryAccountElsewhere(user.id, tenant.id, service)) {
-      await auditInviteLinkRefusal(service, tenant.id, user.id, userEmail || null, 'sso')
-      return 'invite_link_required'
-    }
-
-    await db.from('users').insert({
-      id: user.id,
-      email: userEmail,
-      display_name: (user.user_metadata?.full_name as string | undefined) ?? user.email?.split('@')[0] ?? 'New User',
-      tenant_id: tenant.id,
-      current_tenant_id: tenant.id,
-      role: 'viewer',
+    const joined = await joinInvitedTenant(user, orgSlug, null, service, {
+      via: 'sso',
+      displayName: (user.user_metadata?.full_name as string | undefined) ?? null,
     })
-    await db.from('invitations').update({ accepted_at: new Date().toISOString() })
-      .eq('email', userEmail).eq('tenant_id', tenant.id).is('accepted_at', null)
-    const { data: inv } = await db.from('invitations').select('role')
-      .eq('email', userEmail).eq('tenant_id', tenant.id)
-      .order('created_at', { ascending: false }).limit(1).maybeSingle()
-    const { data: assignedRole } = await db.from('roles').select('id')
-      .eq('tenant_id', tenant.id).eq('slug', inv?.role ?? 'viewer').eq('is_system', true).single()
-    if (assignedRole) {
-      await db.from('user_roles').insert({ tenant_id: tenant.id, user_id: user.id, role_id: assignedRole.id })
-    }
+    if (joined.ok) return 'ok'
+    if (joined.code === 'no_access') return 'no_invite'
+    if (joined.code === 'invite_link_required') return 'invite_link_required'
     return 'ok'
   } catch {
-    // Best effort — don't block login.
+    // Best effort — don't block login (nothing was granted).
     return 'ok'
   }
 }
-
 /**
  * Give `userId` a role in the tenant `slug` (SSO JIT provisioning and
  * group → role mapping): active membership and exactly one system role
  * assignment (`replace` swaps an existing one); `setHome` also makes it the
  * user's home and current workspace.
  */
+const MEMBERSHIP_ROLES = new Set(['owner', 'admin', 'manager', 'member', 'viewer'])
+
+/**
+ * An active membership of `userId` in the workspace (inserted, or a
+ * deactivated one reactivated). Returns the error message, or null.
+ */
+export async function ensureActiveMembership(db: any, userId: string, tenantId: string, roleSlug: string): Promise<string | null> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const role = MEMBERSHIP_ROLES.has(roleSlug) ? roleSlug : 'member'
+  const { error } = await db.from('user_memberships')
+    .upsert({ user_id: userId, tenant_id: tenantId, role, is_active: true }, { onConflict: 'user_id,tenant_id' })
+  if (!error) return null
+  const { error: insertError } = await db.from('user_memberships').insert({ user_id: userId, tenant_id: tenantId, role, is_active: true })
+  if (!insertError) return null
+  const { error: updateError } = await db.from('user_memberships').update({ is_active: true }).eq('user_id', userId).eq('tenant_id', tenantId)
+  if (updateError) console.error('[auth] membership write failed:', updateError.message)
+  return updateError ? updateError.message : null
+}
+
 export async function grantTenantRole(
   userId: string,
   slug: string,
@@ -338,7 +428,7 @@ export async function grantTenantRole(
   { replace = false, setHome = false, service = getServiceDb() }: { replace?: boolean; setHome?: boolean; service?: ServiceDb } = {},
 ): Promise<boolean> {
   const db = service as any
-  const { data: tenant } = await db.from('tenants').select('id').eq('slug', slug.toLowerCase()).maybeSingle()
+  const { data: tenant } = await db.from('tenants').select('id').eq('slug', slug.toLowerCase()).is('deleted_at', null).maybeSingle()
   if (!tenant) return false
   const { data: role } = await db.from('roles').select('id')
     .eq('tenant_id', tenant.id).eq('slug', roleSlug).eq('is_system', true).maybeSingle()

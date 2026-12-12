@@ -60,6 +60,11 @@ export interface AssigneeTeam {
 export interface AssigneeSearchResult {
   people: AssigneePerson[]
   teams: AssigneeTeam[]
+  /**
+   * Only on the task Reassign dialog's search (lib/services/task-reassign-targets.ts):
+   * false when the list is narrowed (no "View members").
+   */
+  all_members?: boolean
 }
 
 /** Characters PostgREST's or=() syntax or LIKE treat specially are dropped from the term. */
@@ -105,10 +110,12 @@ async function searchPeople(ctx: ServiceContext, term: string, limit: number): P
     .map(({ row, name }) => ({ kind: 'person' as const, id: String(row.id), name, email: row.email ?? null }))
 }
 
-async function searchTeams(ctx: ServiceContext, term: string, origin: TeamOrigin | null, limit: number): Promise<AssigneeTeam[]> {
+async function searchTeams(ctx: ServiceContext, term: string, origin: TeamOrigin | null, limit: number, onlyIds?: string[]): Promise<AssigneeTeam[]> {
+  if (onlyIds && !onlyIds.length) return []
   const pattern = term ? `%${escapeLikePattern(term)}%` : null
   const run = (columns: string, filterOrigin: boolean) => {
     let query = (getDb(ctx) as any).from('teams').select(`${columns}, user_teams(count)`).eq('tenant_id', ctx.tenantId)
+    if (onlyIds) query = query.in('id', onlyIds)
     if (pattern) query = query.ilike('name', pattern)
     if (origin && filterOrigin) query = query.eq('origin', origin)
     return query.order('name').limit(origin && !filterOrigin ? 500 : limit)
@@ -147,6 +154,46 @@ export async function searchAssignees(ctx: ServiceContext, input: AssigneeSearch
   const [people, teams] = await Promise.all([
     wantPeople ? searchPeople(ctx, term, limit) : Promise.resolve([]),
     kinds.has('team') ? searchTeams(ctx, term, origin, limit) : Promise.resolve([]),
+  ])
+  return { people, teams }
+}
+
+/**
+ * The same search narrowed to the given people and teams (the task Reassign
+ * dialog without "View members": lib/services/task-reassign-targets.ts).
+ * The ids are already allowed, so people are read with the service client;
+ * only the person's own email is shown (as assignableDirectory) and matched.
+ */
+export async function searchAssigneesWithin(ctx: ServiceContext, input: AssigneeSearchInput, within: { userIds: Iterable<string>; teamIds: Iterable<string> }): Promise<AssigneeSearchResult> {
+  const term = searchTerm(input.q)
+  const kinds = new Set<AssigneeKind>(input.kinds?.length ? input.kinds : ['person', 'team'])
+  const origin = checkOrigin(input.origin)
+  const limit = clampLimit(input.limit)
+  const userIds = [...new Set(within.userIds)].filter(Boolean)
+  const teamIds = [...new Set(within.teamIds)].filter(Boolean)
+  const findPeople = async (): Promise<AssigneePerson[]> => {
+    if (!userIds.length) return []
+    const db = await serviceRoleClient(ctx) as any
+    const rows: any[] = []
+    for (let i = 0; i < userIds.length; i += 200) {
+      const { data, error } = await db.from('users').select('id, display_name, email').in('id', userIds.slice(i, i + 200)).is('deleted_at', null)
+      if (error) throw dbError(error)
+      rows.push(...((data ?? []) as any[]))
+    }
+    const needle = term.toLowerCase()
+    return rows
+      .map((u) => {
+        const own = String(u.id) === ctx.actorId
+        const email = own && u.email ? String(u.email) : null
+        return { kind: 'person' as const, id: String(u.id), name: String(u.display_name || email || 'Someone'), email }
+      })
+      .filter((p) => !needle || p.name.toLowerCase().includes(needle) || (p.email ?? '').toLowerCase().includes(needle))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, limit)
+  }
+  const [people, teams] = await Promise.all([
+    kinds.has('person') && !origin ? findPeople() : Promise.resolve([]),
+    kinds.has('team') ? searchTeams(ctx, term, origin, limit, teamIds) : Promise.resolve([]),
   ])
   return { people, teams }
 }

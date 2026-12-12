@@ -57,6 +57,8 @@ export interface UserTasksControlHelpers {
   setValidity(valid: boolean, message?: string): void
   /** `ut-resize` — optional; the runtime measures the element too. */
   emitResize(height: number): void
+  /** `ut-event` — app widgets: a named event the app acts on (declare the name in the manifest's `events`). */
+  emitEvent(name: string, detail?: unknown): void
   /** `ut-request` — host services; needs the manifest capability (lookup → lookup, upload → files). */
   request(kind: 'lookup', payload: LookupRequest): Promise<LookupResult>
   request(kind: 'upload', payload: UploadRequest): Promise<UploadResult>
@@ -220,6 +222,10 @@ export class UserTasksControlElement extends BaseElement implements UserTasksCon
   emitResize(height: number): void {
     if (!Number.isFinite(height) || height <= 0) return
     this.dispatchEvent(new CustomEvent(CONTROL_EVENTS.resize, controlEventInit({ height: Math.ceil(height) })))
+  }
+
+  emitEvent(name: string, detail: unknown = null): void {
+    this.dispatchEvent(new CustomEvent(CONTROL_EVENTS.event, controlEventInit({ name, detail })))
   }
 
   request(kind: 'lookup', payload: LookupRequest): Promise<LookupResult>

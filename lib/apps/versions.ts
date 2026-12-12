@@ -16,7 +16,7 @@
 
 import { normaliseMenu, normaliseNav, normaliseAppStyle, normalisePageFilters, normalisePageLayout, type AppMenuItem, type AppNav, type AppPage, type PageLayout } from './schema'
 import type { AppStyle } from './style'
-import { normaliseRules, type AppRule } from './rules'
+import { describeUnreadable, normaliseRules, type AppRule } from './rules'
 import { normaliseParams, normaliseVariables, type ParamDecl, type VariableDecl } from './variables'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- snapshots are stored JSON */
@@ -152,10 +152,15 @@ export function readSummary(raw: unknown): SnapshotSummary | null {
 
 /** A snapshot's pages as AppPage (normalised, as the services serve them). */
 export function snapshotPages(snapshot: AppSnapshot, appId: string, stamp: string): AppPage[] {
-  return snapshot.pages.map((p) => ({
-    id: p.id, app_id: appId, slug: p.slug, title: p.title, icon: p.icon, position: p.position,
-    layout: normalisePageLayout(p.layout), filters: normalisePageFilters(p.filters), updated_at: stamp,
-  }))
+  return snapshot.pages.map((p) => {
+    let unreadable: string[] = []
+    const page: AppPage = {
+      id: p.id, app_id: appId, slug: p.slug, title: p.title, icon: p.icon, position: p.position,
+      layout: normalisePageLayout(p.layout, { onUnreadableRules: (l) => { unreadable = describeUnreadable(l) } }), filters: normalisePageFilters(p.filters), updated_at: stamp,
+    }
+    if (unreadable.length) page.rules_unreadable = unreadable
+    return page
+  })
 }
 
 /* ── Compare ─────────────────────────────────────────────────────────── */

@@ -31,6 +31,11 @@ function fakeClient() {
       }
       return builder
     },
+    async rpc(name: string, args: unknown) {
+      const q: Query = { table: `rpc:${name}`, calls: [['rpc', [args]]] }
+      state.queries.push(q)
+      return state.respond(q)
+    },
   }
 }
 
@@ -40,7 +45,7 @@ vi.mock('@/lib/providers/db', () => ({
 }))
 
 const sendEmail = vi.fn()
-vi.mock('@/lib/email', () => ({ sendEmail: (...args: unknown[]) => sendEmail(...args) }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: (...args: unknown[]) => sendEmail(...args) }))
 
 const admin = vi.hoisted(() => ({ allowed: true }))
 vi.mock('@/lib/admin/infrastructure', () => ({ viewerCanSeeInfrastructure: async () => admin.allowed }))
@@ -259,7 +264,8 @@ describe('team requests service: instance admins only', () => {
     state.respond = (q) => {
       if (q.table === 'team_requests' && call(q, 'select')?.[0] === 'id, kind, status, note') return { data: before, error: null }
       if (q.table === 'team_requests' && call(q, 'select')?.[0] === '*') return { data: { ...before, status: 'handled', facts: {}, delivery: {} }, error: null }
-      if (q.table === 'users') return { data: { tenant_id: 'tenant-home', current_tenant_id: 'tenant-current' }, error: null }
+      // The admin's acting workspace (lib/acting-tenant.ts).
+      if (q.table === 'rpc:acting_tenant_id_for') return { data: 'tenant-current', error: null }
       return { data: [], error: null }
     }
     const detail = await updateTeamRequest(viewer, ROW_ID, { status: 'handled', note: '  Replied with pricing  ' })

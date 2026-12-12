@@ -47,7 +47,7 @@ export const openaiCompatibleConnector: ConnectorDefinition = {
       placeholder: 'http://10.0.0.5:8000/v1',
       validation: { type: 'url', message: 'Enter the server\'s address, e.g. http://10.0.0.5:8000/v1' },
       helpText: 'The server\'s OpenAI-compatible API root, usually ending in /v1 (added when you give only the host). vLLM / TGI: http://<host>:8000/v1 · LM Studio: http://<host>:1234/v1 · LocalAI: http://<host>:8080/v1 · llama.cpp server: http://<host>:8080/v1 · LiteLLM: http://<host>:4000/v1.',
-      setupHint: 'A server on a private or loopback address is reachable only on a self-hosted install that allows it: EGRESS_PRIVATE_ALLOW=<host or address> (or ALLOW_PRIVATE_EGRESS=true), then restart. The cloud edition reaches only public HTTPS addresses.',
+      setupHint: 'A server on a private or loopback address is reachable only on a self-hosted install that allows it: EGRESS_PRIVATE_ALLOW=<host or address> (or ALLOW_PRIVATE_EGRESS=true), then restart. The hosted sandbox reaches only public HTTPS addresses.',
     },
     {
       key: 'default_model',

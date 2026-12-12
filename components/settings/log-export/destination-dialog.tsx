@@ -54,8 +54,8 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 const selectClass = 'flex h-10 w-full rounded-lg border px-3 text-sm'
 const selectStyle: React.CSSProperties = {
   borderColor: 'var(--theme-surface-border)',
-  backgroundColor: 'var(--theme-topbar)',
-  color: 'var(--theme-topbar-text)',
+  backgroundColor: 'var(--theme-input-bg)',
+  color: 'var(--theme-card-text)',
 }
 
 export function DestinationDialog({

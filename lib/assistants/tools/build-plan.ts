@@ -32,7 +32,8 @@
  *     (./solution-package.ts): one-click uninstall, versioning, sharing.
  */
 import { formDesignerHref } from '@/lib/forms/designer-links'
-import type { AssistantToolDef, ToolEnv } from '../engine'
+import type { AssistantToolDef, ToolEnv, ToolRequirement } from '../engine'
+import { requiredToolPermission } from '@/lib/mcp/authz'
 import { BLOCKING_PREFIX, draftFromArgs, formatIntegrityWarning, workflowWarnings } from '../workflow-check'
 import { normalizeTaskFields, fieldDefinitionProblems, isDisplayField, type TaskFieldDef } from '@/lib/task-field-schema'
 import { formRuleProblem, layoutFormRules, type RuleKnown } from '@/lib/forms/form-rules'
@@ -640,9 +641,12 @@ export function buildPlanTools(input: PlanToolDeps): AssistantToolDef[] {
     for (const c of Array.isArray(raw) ? raw : []) if (c?.key && c?.id && (PLAN_KINDS as readonly string[]).includes(c.kind)) out[String(c.key)] = { key: String(c.key), kind: c.kind, id: String(c.id), name: String(c.name ?? ''), href: HREF[c.kind as PlanKind](String(c.id)) }
     return out
   }
+  // Creating at least one kind of item (each item's create tool is checked again as it is built).
+  const requires: ToolRequirement = { anyOf: [...new Set([...input.allowedTools].map((t) => requiredToolPermission(t)).filter((p): p is NonNullable<typeof p> => Boolean(p)))] }
   return [
     {
       name: 'build_plan',
+      requires,
       description: `Build several connected items from one process or a whole solution (data tables incl. parent / child and configuration tables, forms incl. admin forms, decision tables, workflows, reports with charts) with ONE confirmation: the person sees the whole plan grouped by section and chooses Build all. At most ${MAX_PLAN_ITEMS} items (a long build pauses and continues). Items are created in dependency order with real ids substituted for "{{ref:<key>.id}}". Optional \`package\`: package every created item afterwards (only when the person chose it). Use this for "build it" from a process; use the single create tools for one item.`,
       parameters: { type: 'object', properties: { title: { type: 'string', description: 'e.g. "Purchase requests"' }, items: { type: 'array', items: ITEM_SCHEMA }, package: PACKAGE_SCHEMA }, required: ['items'] },
       mode: 'write',
@@ -652,6 +656,7 @@ export function buildPlanTools(input: PlanToolDeps): AssistantToolDef[] {
     },
     {
       name: 'build_plan_continue',
+      requires,
       description: 'Continue a build that stopped (failed or paused): the same items (fixed if needed), the same `package` option and `created` from the last result. The person confirms the remaining items.',
       parameters: {
         type: 'object',

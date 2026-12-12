@@ -61,10 +61,10 @@ export function FormSectionBlock({ section, idPrefix, included, collapsed, readO
             data-section-toggle={section.key}
           >
             <ChevronDown size={14} aria-hidden className={cn('shrink-0 transition-transform duration-[var(--fm-collapse-dur,var(--ds-dur-fast))] ease-[var(--ds-ease-standard)]', !open && '-rotate-90')} />
-            <span className="truncate">{section.title}</span>
+            <span className="truncate" data-form-heading data-form-section-title>{section.title}</span>
           </button>
         ) : (
-          <span className={cn('min-w-0 flex-1 truncate', titleClass)}>{section.title}</span>
+          <span className={cn('min-w-0 flex-1 truncate', titleClass)} data-form-heading data-form-section-title>{section.title}</span>
         )}
         {section.optional && included && !readOnly && onInclude && (
           <button

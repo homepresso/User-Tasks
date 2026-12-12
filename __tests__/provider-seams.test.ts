@@ -126,7 +126,11 @@ describe('browser database client (phase 4: realtime and auth only)', () => {
 })
 
 // Service clients keep no session and start no refresh timer (one leaked per call otherwise).
-const NO_SESSION = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
+const NO_SESSION = {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  // Every request is bounded by the DB timeout fetch (SC-F3, lib/providers/db/timeout-fetch).
+  global: expect.objectContaining({ fetch: expect.any(Function) }),
+}
 
 describe('getServiceDb', () => {
   // DB_PROVIDER / DATABASE_URL too: these cases pin the provider they test,
@@ -155,7 +159,7 @@ describe('getServiceDb', () => {
     const { createActorServiceClient } = await import('@/lib/cron-auth')
     createActorServiceClient('11111111-1111-4111-8111-111111111111')
     expect(ACTOR_HEADER).toBe('x-usertasks-actor')
-    expect(createClientMock).toHaveBeenLastCalledWith('http://127.0.0.1:54321', 'service', { ...NO_SESSION, global: { headers: { 'x-usertasks-actor': '11111111-1111-4111-8111-111111111111' } } })
+    expect(createClientMock).toHaveBeenLastCalledWith('http://127.0.0.1:54321', 'service', { ...NO_SESSION, global: { headers: { 'x-usertasks-actor': '11111111-1111-4111-8111-111111111111' }, fetch: expect.any(Function) } })
   })
 
   it('falls back to the anon key only when asked', async () => {

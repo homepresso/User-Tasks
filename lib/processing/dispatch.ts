@@ -240,6 +240,8 @@ interface StartRunInput {
   onEvent?: (event: NodeEvent) => void
   /** queue mode: wait for the result (default true); false returns { status: 'queued' } at once. */
   wait?: boolean
+  /** web mode: called once the run row exists (a background start answers with its id). */
+  onRunCreated?: (runId: string) => void | Promise<void>
   timeoutMs?: number
   priority?: number
 }
@@ -263,6 +265,7 @@ export async function startRun(input: StartRunInput): Promise<RunOutcome> {
         ...(input.supabase ? { supabase: input.supabase } : {}),
         ...(input.initiator ? { initiator: input.initiator } : {}),
         ...(input.testFormDrafts ? { testFormDrafts: true } : {}),
+        ...(input.onRunCreated ? { onRunCreated: input.onRunCreated } : {}),
       },
     ) as Promise<RunOutcome>
   }

@@ -198,8 +198,10 @@ describe('custom icons', () => {
     const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><path d="M0 0"/></svg>')
     await expect(uploadAppIcon(c, { app: 'desk', name: 'a.svg', type: 'image/svg+xml', bytes: svg })).rejects.toThrow(/editors/)
     appAccess.mockResolvedValue('edit')
-    await expect(uploadAppIcon(c, { app: 'desk', name: 'a.png', type: 'image/png', bytes: svg })).rejects.toThrow(/SVG/)
-    await expect(uploadAppIcon(c, { app: 'desk', name: 'a.svg', type: 'image/svg+xml', bytes: new Uint8Array(101 * 1024) })).rejects.toThrow(/100 KB/)
+    // The type is checked by content: an SVG sent as a PNG is refused; so is anything over 512 KB or not an image.
+    await expect(uploadAppIcon(c, { app: 'desk', name: 'a.png', type: 'image/png', bytes: svg })).rejects.toThrow(/match its type/)
+    await expect(uploadAppIcon(c, { app: 'desk', name: 'a.svg', type: 'image/svg+xml', bytes: new Uint8Array(513 * 1024) })).rejects.toThrow(/512 KB/)
+    await expect(uploadAppIcon(c, { app: 'desk', name: 'a.svg', type: '', bytes: new Uint8Array(1024) })).rejects.toThrow(/SVG, PNG or WebP/)
     const icon = await uploadAppIcon(c, { app: 'desk', name: 'Bell.svg', type: 'image/svg+xml', bytes: svg, tint: true })
     expect(icon).toMatchObject({ name: 'Bell', tint: true })
     expect(icon.token).toMatch(/^svg:/)

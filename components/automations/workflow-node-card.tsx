@@ -31,6 +31,7 @@ import { isKeyboardClick } from "@/lib/a11y/keyboard"
 import { BRANCH_COLORS as EDGE_BRANCH_COLORS } from "./edge-renderer"
 import { resolveStorageUrl } from "@/lib/storage/refs"
 import { sanitizeSvg } from "@/lib/sanitize-svg"
+import { SvgImage } from "@/components/ui/svg-image"
 
 /** The canvas-coloured gap between a runtime card and its status / heat ring. */
 const RING_GAP = "0 0 0 2px var(--theme-surface)"
@@ -314,10 +315,7 @@ export function WorkflowNodeCard({
           style={{ backgroundColor: `color-mix(in srgb, ${nodeColor} 30%, var(--theme-card-bg))`, color: m.textColor }}
         >
           {m.customIcon.svg ? (
-            <span
-              className="inline-flex size-3.5 items-center justify-center [&_svg]:size-3.5 [&_svg]:fill-current"
-              dangerouslySetInnerHTML={{ __html: m.customIcon.svg }}
-            />
+            <SvgImage svg={m.customIcon.svg} mode="tint" className="size-3.5" />
           ) : m.customIcon.url || m.customIcon.lucide ? (
             <NodeBrandIcon url={m.customIcon.url} lucide={m.customIcon.lucide}
               color={m.customIcon.color || m.textColor} size={12}

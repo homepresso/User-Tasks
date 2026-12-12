@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { defineEndpoint } from './registry'
 import { booleanFlag, idParams, itemResponse, listResponse, looseObject, paginationQuery } from './common'
 import { COST_SOURCES, GROUP_BYS, MAX_PERIOD_DAYS, PERIOD_PRESETS } from '@/lib/agents/cost-breakdown'
+import { INSIGHT_BREAKDOWNS, INSIGHT_INCLUDE, INSIGHT_LEADERBOARDS, INSIGHT_MEASURES, INSIGHT_SCOPES, INSIGHT_STACKS } from '@/lib/agents/insights'
 
 // Agent saves go through lib/services/agents (validation, versions, audit);
 // these schemas describe the accepted fields (unknown fields are ignored).
@@ -13,7 +14,7 @@ const agentFields = {
   task: z.string().optional(),
   boundaries: z.string().optional(),
   tools: z.array(z.any()).optional().describe('Tool objects: {type:"builtin",name} | {type:"reference",referenceId} | {type:"mcp",mcpServerId,mcpToolName}; add requiresApproval:true to need a person\'s approval per call'),
-  output_config: looseObject.optional().describe('variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}'),
+  output_config: looseObject.optional().describe('parameters (typed inputs callers pass: name, label, description, type string | text | number | boolean | date | datetime | choice | object | collection | file | files | record, required, default, options, fields, max_items, table_id), variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}'),
   integration_id: z.string().nullable().optional(),
   temperature: z.number().nullable().optional(),
   max_tokens: z.number().int().optional(),
@@ -30,6 +31,7 @@ export const agentExecuteBody = z.looseObject({
   async: z.boolean().optional().describe('Queue the run and return a job id (202)'),
   stream: z.boolean().optional().describe('Stream Server-Sent Events: the reply token by token, then done / error / awaiting_approval'),
   max_iterations: z.number().int().optional(),
+  parameters: z.record(z.string(), z.any()).optional().describe('The agent\'s typed parameters ({ name: value }), checked against its declarations (output_config.parameters): unknown names and wrong types are refused (400). collection: a list, or data-table rows by reference { table_id, view_id?, filters?: [{ field, operator, value }], search?, limit? }; record: a row id or { table_id, row_id } — references are read with the caller\'s access. file / files: an uploaded file id (POST /files/uploads), a https URL or { name, mime_type, content_base64 } (10 MB together).'),
 })
 
 const agentCaseParams = z.object({ id: z.string().describe('Agent id'), caseId: z.string().describe('Test case id') })
@@ -47,6 +49,7 @@ export const evalCaseBody = z.looseObject({
     max_tokens: z.number().int().optional(),
     rubric: z.string().optional().describe('Criterion graded by the agent\'s model'),
   }).optional(),
+  parameters: z.record(z.string(), z.any()).nullable().optional().describe('The agent\'s parameter values this case passes (checked against its declarations)'),
   is_active: z.boolean().optional(),
 })
 
@@ -65,7 +68,7 @@ export const listAgentRunsEndpoint = defineEndpoint({
   query: paginationQuery.extend({
     agent_id: z.string().optional(),
     status: z.string().optional().describe('completed | failed | awaiting_approval | running'),
-    caller_type: z.string().optional().describe('manual | api | queued | workflow_node | eval'),
+    caller_type: z.string().optional().describe('manual | api | mcp | app_widget | queued | workflow_node | eval'),
   }),
   response: listResponse('runs'), listKey: 'runs',
   cli: { resource: 'agents', verb: 'runs' },
@@ -118,6 +121,39 @@ export const getWorkspaceAgentUsageEndpoint = defineEndpoint({
     trial: looseObject.optional().describe('Present when this server offers the UserTasks trial (it powers the built-in Agent): the workspace\'s trial credit in USD (budget_usd, spent_usd, remaining_usd, warning at 80%, exhausted), whether the Agent runs on it now (in_use: no provider of the workspace\'s own in Settings → Agent) and spend per day'),
   }),
   cli: { resource: 'agents', verb: 'workspace-usage' },
+})
+
+export const getAgentInsightsEndpoint = defineEndpoint({
+  method: 'GET', path: '/agents/insights', operationId: 'getAgentInsights', tags,
+  summary: 'Agent insights: runs, people, success rate, duration, tokens and estimated cost (USD) with breakdowns, a leaderboard and recent runs, for the caller\'s scope', permission: null,
+  description: 'How agents are used, as the app\'s Agent insights widgets show it. Scope (default auto = the widest the caller may see): me (the caller\'s own runs and in-product Agent requests), reports (the caller and everyone below them in the reporting lines), my_teams / team (members of teams the caller leads — team role lead, manager or owner; callers who may read the workspace may pick any team), workspace (agents.view, observability.view or assistants.manage). A scope the caller may not use is 403. Figures per person at workspace scope (leaderboard_by=person) need observability.view or assistants.manage. Agents the caller may not see (object grants) count as "Restricted agent". Cost is USD: stored cost where priced in USD, else estimated at today\'s price; other currencies are counted, not converted. Use case = the agent\'s first tag (else the agent itself), or the in-product Agent\'s capability.',
+  query: z.object({
+    scope: z.enum(INSIGHT_SCOPES).optional().describe('auto (default) | me | reports | my_teams | team | workspace'),
+    team_id: z.string().max(64).optional().describe('scope=team: the team id'),
+    period: z.enum(PERIOD_PRESETS).optional().describe('Period preset (default 30d); from / to win'),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('First day (UTC, YYYY-MM-DD, inclusive)'),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe(`Last day (UTC, inclusive; at most ${MAX_PERIOD_DAYS} days)`),
+    agent_id: z.string().max(64).optional().describe('Only this agent\'s runs'),
+    include: z.enum(INSIGHT_INCLUDE).optional().describe('all (default) | agents (agent runs only) | assistant (in-product Agent requests only)'),
+    sections: z.string().max(200).optional().describe('Comma-separated: totals, previous, trend, breakdowns, leaderboard, recent (default all)'),
+    interval: z.enum(['day', 'week', 'month']).optional().describe('Trend buckets (default day; week past 120 days)'),
+    measure: z.enum(INSIGHT_MEASURES).optional().describe('runs (default) | tokens | cost — what trend, breakdowns and leaderboard rank by'),
+    stack_by: z.enum(INSIGHT_STACKS).optional().describe('Trend series (default outcome)'),
+    breakdowns: z.string().max(200).optional().describe(`Comma-separated: ${INSIGHT_BREAKDOWNS.join(', ')} (default all)`),
+    leaderboard_by: z.enum(INSIGHT_LEADERBOARDS).optional().describe('person (default when the scope shows people) | team'),
+    limit: z.coerce.number().int().min(1).max(50).optional().describe('Rows per breakdown / leaderboard (default 10; the rest as Other)'),
+    recent_limit: z.coerce.number().int().min(1).max(50).optional().describe('Recent runs (default 10)'),
+  }),
+  response: z.looseObject({
+    scope: z.enum(['me', 'reports', 'my_teams', 'team', 'workspace']), scope_label: z.string(), people: z.boolean(),
+    period: looseObject, currency: z.literal('USD'),
+    totals: looseObject.optional().describe('runs, users, succeeded, failed, success_rate (0..1), avg_duration_ms, tokens, cost_usd, estimated_usd, other_currency_runs, unknown_cost_runs, agents'),
+    previous: looseObject.nullable().optional(), change: looseObject.optional().describe('Change from the previous period of the same length (0.25 = +25%)'),
+    trend: looseObject.optional(), breakdowns: looseObject.optional(), leaderboard: looseObject.nullable().optional(),
+    recent: z.array(looseObject).optional().describe('Latest runs: agent, outcome, entry point, model, person (where shown), tokens, cost_usd, href (when the caller may open the run)'),
+    truncated: z.boolean(), aggregated_in: z.enum(['database', 'app']), notes: z.array(z.string()),
+  }),
+  cli: { resource: 'agents', verb: 'insights' },
 })
 
 export const updateAgentCostSettingsEndpoint = defineEndpoint({
@@ -196,7 +232,7 @@ export const getAgentEvalRunEndpoint = defineEndpoint({
   cli: { resource: 'agents', verb: 'eval-run', positional: ['id', 'runId'] },
 })
 
-const EXTRA_AGENT_ENDPOINTS = [getAgentQueueJobEndpoint, listAgentRunsEndpoint, getAgentRunEndpoint, getAgentUsageEndpoint, getWorkspaceAgentUsageEndpoint, updateAgentCostSettingsEndpoint, listAgentVersionsEndpoint, restoreAgentVersionEndpoint, listAgentEvalCasesEndpoint, createAgentEvalCaseEndpoint, updateAgentEvalCaseEndpoint, deleteAgentEvalCaseEndpoint, runAgentEvalsEndpoint, listAgentEvalRunsEndpoint, getAgentEvalRunEndpoint]
+const EXTRA_AGENT_ENDPOINTS = [getAgentQueueJobEndpoint, listAgentRunsEndpoint, getAgentRunEndpoint, getAgentUsageEndpoint, getWorkspaceAgentUsageEndpoint, getAgentInsightsEndpoint, updateAgentCostSettingsEndpoint, listAgentVersionsEndpoint, restoreAgentVersionEndpoint, listAgentEvalCasesEndpoint, createAgentEvalCaseEndpoint, updateAgentEvalCaseEndpoint, deleteAgentEvalCaseEndpoint, runAgentEvalsEndpoint, listAgentEvalRunsEndpoint, getAgentEvalRunEndpoint]
 
 export const agentEndpoints = [
   defineEndpoint({

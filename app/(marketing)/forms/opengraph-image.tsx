@@ -7,5 +7,5 @@ export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
 
 export default function Image() {
-  return renderOgImage({ eyebrow: FORMS_PAGE.eyebrow, title: 'Forms that start and drive your workflows.', subtitle: 'Grid designer, lookups, file uploads, themes and QR form pages — validated on the server.' })
+  return renderOgImage({ eyebrow: FORMS_PAGE.eyebrow, title: 'Forms that start and drive your workflows.', subtitle: 'Grid designer, lookups, file uploads, themes and QR form pages, validated on the server.' })
 }

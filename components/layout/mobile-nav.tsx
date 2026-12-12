@@ -11,8 +11,10 @@ import { useIsManager } from "@/hooks/use-is-manager"
 import type { Permission } from "@/lib/permissions"
 import { cn } from "@/lib/utils"
 import { SidebarAppsMenu } from "@/components/apps/apps-menu"
+import { SidebarFavorites } from "@/components/apps/favorite-apps"
 import { navIcon } from "./nav-icons"
 import { SidebarNavItem, sidebarFocus } from "./sidebar-nav-item"
+import { useNavGroupState } from "./sidebar"
 import { useNavCounts } from "@/hooks/use-nav-counts"
 import { formatNavBadge, navBadgeCount, navBadgeLabelWithUnread, navUnreadCount } from "@/lib/nav-badges"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
@@ -65,6 +67,7 @@ export function MobileNavSheet({ open, onOpenChange }: MobileNavSheetProps) {
   const items = useMobileNavItems()
   const counts = useNavCounts()
   const { can } = usePermissions()
+  const { folded, toggle } = useNavGroupState()
   // Extension nav items flagged `mobile` (runtime destinations), from every group and section.
   const extensionNav = useExtensionNav()
   const extensionItems = [...mergeByOrder([], extensionNav.byGroup.primary ?? []), ...mergeNavSections([], extensionNav).flatMap((s) => s.items)].filter((i) => i.mobile)
@@ -114,6 +117,8 @@ export function MobileNavSheet({ open, onOpenChange }: MobileNavSheetProps) {
               </li>
             ))}
           </ul>
+          {/* Favourite apps (F2): tap an app's arrow for its pages. */}
+          <SidebarFavorites collapsed={false} folded={!!folded.favorites} onToggleFolded={() => toggle("favorites")} />
           <ul className="mt-3 space-y-0.5 border-t border-[color:var(--theme-sidebar-border)] pt-3">
             <li><SidebarNavItem href="/settings" label="Profile and settings" icon={Settings} /></li>
           </ul>

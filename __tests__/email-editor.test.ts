@@ -264,7 +264,7 @@ describe('starter templates', () => {
 describe('preview iframe element', () => {
   it('is sandboxed with no permissions and no referrer', async () => {
     const { readFileSync } = await import('node:fs')
-    const src = readFileSync('components/email-templates/email-preview-frame.tsx', 'utf8')
+    const src = readFileSync('components/email-templates/email-preview.tsx', 'utf8')
     expect(src).toMatch(/<iframe[\s\S]*?sandbox=""[\s\S]*?referrerPolicy="no-referrer"/)
     expect(src).not.toMatch(/allow-scripts|allow-same-origin/)
   })

@@ -60,7 +60,8 @@ const facts = (perms: string[], grants: string[] = [FORM]): ObjectFacts => ({
   visibleReports: new Set([REPORT_SHARED]),
 })
 const ids = (l: { widgets: Array<{ id: string }> }) => l.widgets.map((w) => w.id)
-const labels = (l: any) => (l.widgets.find((w: any) => w.id === 'btns')?.config.buttons ?? []).map((b: any) => b.label)
+// Hidden buttons are sent as inert placeholders (no label / target; they keep their position): the ones shown.
+const labels = (l: any) => (l.widgets.find((w: any) => w.id === 'btns')?.config.buttons ?? []).filter((b: any) => !b.hidden_now).map((b: any) => b.label)
 const MEMBER = ['apps.view', 'tasks.view_own', 'tasks.complete', 'forms.submit', 'data.view', 'reports.view']
 
 describe('object rules (the existing ones)', () => {

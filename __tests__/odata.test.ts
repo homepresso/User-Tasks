@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { applyODataFilter } from '@/lib/odata'
 
 const rows = [
-  { RowId: '1', employee_name: 'Andy Hayes', department: 'Finance', amount: 1250 },
+  { RowId: '1', employee_name: 'Sam Taylor', department: 'Finance', amount: 1250 },
   { RowId: '2', employee_name: 'Anna Stone', department: 'Operations', amount: 200 },
   { RowId: '3', employee_name: 'Brian Fox', department: 'Finance', amount: 50 },
 ]
 
 describe('applyODataFilter', () => {
   it('supports contains', () => {
-    const result = applyODataFilter(rows, "contains(employee_name,'andy')")
+    const result = applyODataFilter(rows, "contains(employee_name,'sam')")
     expect(result.map((row) => row.RowId)).toEqual(['1'])
   })
 

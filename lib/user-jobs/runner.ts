@@ -2,6 +2,7 @@ import { after } from 'next/server'
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient, getProcessorSecret } from '@/lib/cron-auth'
+import { LONG_DB_TIMEOUT_MS } from '@/lib/providers/db/timeout-fetch'
 import { internalAppUrl } from '@/lib/config/bootstrap'
 import { isServiceError, ServiceError, type ServiceContext } from '@/lib/services/context'
 import { getJobKind } from './kinds'
@@ -92,7 +93,8 @@ export interface RunnerDeps {
   now?: () => number
 }
 
-const db = (deps: RunnerDeps = {}): SupabaseClient => deps.supabase ?? createServiceClient()
+// Background jobs (exports, imports): a longer request timeout than interactive routes.
+const db = (deps: RunnerDeps = {}): SupabaseClient => deps.supabase ?? createServiceClient({ timeoutMs: LONG_DB_TIMEOUT_MS })
 const kindOf = (name: string, deps: RunnerDeps = {}) => (deps.kinds ?? getJobKind)(name)
 
 function originOf(ctx: ServiceContext, hasInput: boolean): JobOrigin {

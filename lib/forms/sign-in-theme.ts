@@ -9,10 +9,11 @@ import { PLATFORM_ACCENT, type FormSignInSettings } from './sign-in-page'
  * (`[data-fsi-root]`), so the page never depends on the visitor's session
  * theme.
  *
- *  - Default (`use_workspace_theme` off): the UserTasks platform palette in
- *    its light mode — the cloud /login look (cream canvas, white panels,
- *    ink text, Fraunces headings) — with the accent colour setting on the
- *    buttons and coloured panels (ink when unset).
+ *  - Default (`use_workspace_theme` off): the platform default theme
+ *    (UserTasks, the website look) in its light mode — light grey canvas,
+ *    white panels, near-black text, Inter headings — with the accent colour
+ *    setting on the buttons and coloured panels (the website's amber with
+ *    dark text when unset, PLATFORM_ACCENT).
  *  - Workspace theme on: the workspace theme's tokens (colours, surfaces,
  *    text, radius, fonts, light / dark / auto mode, canvas image) and its
  *    primary colour as the accent; the accent setting is ignored.
@@ -33,7 +34,7 @@ export interface SignInThemeStyle {
   fontHrefs: string[]
   /** The accent (#rrggbb) the designs' coloured panels and buttons use. */
   accent: string
-  /** Heading family: Fraunces (`display`, the UserTasks look) or the body sans. */
+  /** Heading family: the theme's display font or the body sans (the UserTasks look: Inter, sans). */
   headings: 'display' | 'sans'
 }
 
@@ -58,11 +59,13 @@ export function signInThemeStyle(settings: Pick<FormSignInSettings, 'use_workspa
     }
   }
   const accent = typeof settings.accent_color === 'string' && HEX_RE.test(settings.accent_color) ? settings.accent_color.toLowerCase() : PLATFORM_ACCENT
+  const platform = platformLight()
   return {
     source: 'usertasks',
-    css: themeStylesheet(platformLight(), { scope: SIGN_IN_THEME_SCOPE, important: false }),
+    css: themeStylesheet(platform, { scope: SIGN_IN_THEME_SCOPE, important: false }),
+    // The platform default's fonts are bundled (Inter, Fraunces): no font stylesheets.
     fontHrefs: [],
     accent,
-    headings: 'display',
+    headings: platform.typography.headingFont === 'display' ? 'display' : 'sans',
   }
 }

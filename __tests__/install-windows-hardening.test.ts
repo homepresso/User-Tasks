@@ -214,6 +214,7 @@ describe('sh twins', () => {
     const cases: Array<[string, string, boolean]> = [
       ['0.4.7', '0.4.6', true], ['0.4.6', '0.4.6', false], ['0.4.10', '0.4.9', true], ['1.0.0', '1.0.0-rc.1', true],
       ['1.0.0-rc.1', '1.0.0', false], ['0.3.9', '0.4.0', false], ['1.0.0-rc.2', '1.0.0-rc.1', true],
+      ['1.0.0', '0.4.7', true], ['0.4.7', '1.0.0', false], ['1.0.0', '0.4.10', true], ['1.0.0', '1.0.0', false], ['1.0.1', '1.0.0', true],
     ]
     for (const [a, b, want] of cases) {
       const r = sh(`${def}\nut_version_gt ${a} ${b} && echo y || echo n`)

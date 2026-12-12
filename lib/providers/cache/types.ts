@@ -22,6 +22,23 @@ export interface RateLimitOptions {
   windowMs: number
 }
 
+/** One token bucket: holds up to `capacity` tokens, refilled continuously at `refillPerSec`. */
+export interface TokenBucket {
+  key: string
+  capacity: number
+  refillPerSec: number
+}
+
+export interface TakeResult {
+  /** True when every bucket had the tokens (and they were taken from all of them). */
+  ok: boolean
+  /** Index of the bucket that refused (the one with the longest wait), null when ok. */
+  limitedIndex: number | null
+  retryAfterMs: number
+  /** Tokens left per bucket, after the take. */
+  remaining: number[]
+}
+
 export interface CacheStore {
   readonly id: string
   /** Runs fully on-premises / air-gapped (plan: provider catalogue). */
@@ -41,6 +58,12 @@ export interface CacheStore {
    * lasts windowMs: ok while the window holds at most `max` hits.
    */
   hit(key: string, options: RateLimitOptions): Promise<RateLimitResult>
+  /**
+   * Take `cost` tokens (default 1) from every bucket, or from none when any
+   * lacks them: one atomic step. Optional: stores without it are counted with
+   * fixed windows instead (lib/api-request-limit).
+   */
+  take?(buckets: TokenBucket[], cost?: number): Promise<TakeResult>
   /** Atomically increment a counter (no expiry); returns the new value. */
   incr(key: string): Promise<number>
   /** Round trip to the backend; resolves with a one-line description. */
@@ -65,4 +88,39 @@ export function windowResult(count: number, ttlMs: number, max: number): RateLim
 export function describeError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   return message.split('\n')[0].slice(0, 300)
+}
+
+/**
+ * The token-bucket step on in-memory state (the memory store, and the
+ * fallback when a shared store fails). `states` maps key → tokens + last
+ * refill time and is updated in place.
+ */
+export function takeFromBuckets(
+  states: Map<string, { tokens: number; at: number }>,
+  buckets: TokenBucket[],
+  cost: number,
+  now: number,
+): TakeResult {
+  const levels = buckets.map((bucket) => {
+    const capacity = Math.max(1, bucket.capacity)
+    const state = states.get(bucket.key)
+    const rate = Math.max(bucket.refillPerSec, 1e-6)
+    const tokens = state ? Math.min(capacity, state.tokens + (Math.max(0, now - state.at) / 1000) * rate) : capacity
+    return { tokens, rate }
+  })
+  let limitedIndex: number | null = null
+  let retryAfterMs = 0
+  levels.forEach(({ tokens, rate }, i) => {
+    if (tokens >= cost) return
+    const wait = Math.ceil(((cost - tokens) / rate) * 1000)
+    if (wait > retryAfterMs) { retryAfterMs = wait; limitedIndex = i }
+  })
+  const ok = limitedIndex === null
+  const remaining = levels.map(({ tokens }, i) => {
+    const left = ok ? tokens - cost : tokens
+    states.delete(buckets[i].key)
+    states.set(buckets[i].key, { tokens: left, at: now })
+    return left
+  })
+  return { ok, limitedIndex, retryAfterMs, remaining }
 }

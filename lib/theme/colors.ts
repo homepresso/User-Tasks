@@ -120,3 +120,16 @@ export function withAlpha(hex: string, alpha: number): string {
   if (!c || !hex.startsWith('#')) return hex
   return `rgba(${c.r},${c.g},${c.b},${Number(alpha.toFixed(3))})`
 }
+
+/**
+ * `value` with its alpha multiplied by `k` (0–1), as `rgba()`. Unchanged when
+ * `k` is 1 or the value can't be parsed. The output is built from numbers
+ * only, so it is safe to place in a stylesheet.
+ */
+export function scaleAlpha(value: string, k: number): string {
+  if (k >= 1) return value
+  const c = parseColor(value)
+  if (!c) return value
+  const round = (n: number) => Math.round(Math.min(255, Math.max(0, n)))
+  return `rgba(${round(c.r)},${round(c.g)},${round(c.b)},${Number(Math.max(0, c.a * k).toFixed(3))})`
+}

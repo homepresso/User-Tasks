@@ -15,7 +15,7 @@ export const ollamaConnector: ConnectorDefinition = {
       type: 'text',
       placeholder: 'http://localhost:11434',
       defaultValue: 'http://localhost:11434',
-      helpText: 'URL where Ollama is running, e.g. http://10.0.0.5:11434. Private / loopback addresses (localhost, 10.x, 192.168.x) are reachable only on a self-hosted install that allows them: EGRESS_PRIVATE_ALLOW=<host or address> (or ALLOW_PRIVATE_EGRESS=true), then restart. The cloud edition needs Ollama exposed over HTTPS.',
+      helpText: 'URL where Ollama is running, e.g. http://10.0.0.5:11434. Private / loopback addresses (localhost, 10.x, 192.168.x) are reachable only on a self-hosted install that allows them: EGRESS_PRIVATE_ALLOW=<host or address> (or ALLOW_PRIVATE_EGRESS=true), then restart. The hosted sandbox needs Ollama exposed over HTTPS.',
     },
     {
       key: 'default_model',

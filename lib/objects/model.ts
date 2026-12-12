@@ -11,8 +11,12 @@
  *   customers (primary)
  *   orders   LEFT JOIN on orders.customer_id = customers.customer_id
  *
- * Rows come back nested by alias: `{ customers: {...}, orders: {...} }`.
+ * Rows come back nested by alias: `{ customers: {...}, orders: {...} }` —
+ * or, for a flat object (config.shape 'flat'), one key per picked column:
+ * `{ customer_name, order_total }` (see ObjectConfig below).
  */
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- stored configs are free-form JSON */
 
 import { isPlainObject } from '@/lib/utils/guards'
 
@@ -227,6 +231,18 @@ export function referenceObjectFields(outputs: unknown): ObjectField[] {
   return fields
 }
 
+/**
+ * A reference's ROW fields: like referenceObjectFields, but when some outputs
+ * are per-row (`rows[].id`, `[].name`, `data[0].x`) the others (paging
+ * fields such as `total_count`, `next_link`) are left out — they are not
+ * columns of a row.
+ */
+export function referenceRowFields(outputs: unknown): ObjectField[] {
+  const list = Array.isArray(outputs) ? outputs : []
+  const perRow = list.filter((o) => isPlainObject(o) && /\[\d*\]/.test(String(o.path ?? '')))
+  return referenceObjectFields(perRow.length ? perRow : list)
+}
+
 // ─── The object's own reference ──────────────────────────────────────────
 
 export interface ObjectReferenceShape {
@@ -267,7 +283,9 @@ export function objectReferenceShape(
     tables: Map<string, { columns?: unknown }>
     references: Map<string, { inputs?: unknown; outputs?: unknown }>
   },
+  rawConfig?: unknown,
 ): ObjectReferenceShape {
+  const config = normalizeObjectConfig(rawConfig)
   const uuid = () => globalThis.crypto.randomUUID()
   const inputs: Array<Record<string, unknown>> = [
     { id: uuid(), name: 'limit', type: 'number', required: false, default_value: String(OBJECT_LIMITS.defaultLimit), location: 'query', description: `Primary rows to read (at most ${OBJECT_LIMITS.maxLimit})` },
@@ -279,11 +297,23 @@ export function objectReferenceShape(
     { id: uuid(), name: 'rows', path: 'rows', type: 'array' },
     { id: uuid(), name: 'count', path: 'count', type: 'number' },
   ]
+  const fieldsByAlias = new Map(sources.map((source) => [source.alias, source.sourceType === 'table'
+    ? tableObjectFields(lookup.tables.get(String(source.tableId))?.columns)
+    : referenceObjectFields(lookup.references.get(String(source.referenceId))?.outputs)]))
+  // Flat defaults take only a reference's row fields (not paging fields next to the rows).
+  const rowFieldsByAlias = new Map(sources.map((source) => [source.alias, source.sourceType === 'table'
+    ? fieldsByAlias.get(source.alias) ?? []
+    : referenceRowFields(lookup.references.get(String(source.referenceId))?.outputs)]))
+  if (config.shape === 'flat') {
+    // Flat rows: one output per column, named as the column (`first.<name>`; reports read the columns by these names).
+    for (const c of effectiveObjectColumns(config, sources, rowFieldsByAlias)) {
+      const type = c.type ?? rowFieldsByAlias.get(c.alias)?.find((f) => f.key === c.field)?.type ?? 'string'
+      outputs.push({ id: uuid(), name: c.name, path: `first.${c.name}`, type })
+    }
+  }
   for (const source of sources) {
-    const fields = source.sourceType === 'table'
-      ? tableObjectFields(lookup.tables.get(String(source.tableId))?.columns)
-      : referenceObjectFields(lookup.references.get(String(source.referenceId))?.outputs)
-    for (const field of fields) {
+    const fields = fieldsByAlias.get(source.alias) ?? []
+    if (config.shape !== 'flat') for (const field of fields) {
       outputs.push({ id: uuid(), name: `${source.alias}.${field.key}`, path: `first.${source.alias}.${field.key}`, type: field.type })
     }
     if (source.sourceType === 'reference') {
@@ -300,4 +330,272 @@ export function objectReferenceShape(
     }
   }
   return { request_config: objectReferenceConfig(objectId), inputs, outputs }
+}
+
+// ─── Presentation: objects are references in their own right ─────────────
+
+/** Stored name of the per-tenant internal integration that holds object references (load-bearing: never renamed). */
+export const OBJECTS_INTEGRATION = '__objects__'
+
+/** The internal integration that holds object references (hidden from integration lists). */
+export function isObjectsIntegration(integration: { name?: string | null; config?: any } | null | undefined): boolean {
+  if (!integration) return false
+  return integration.name === OBJECTS_INTEGRATION || String(integration.config?._executor ?? '') === 'object'
+}
+
+/** Where a reference comes from, for lists and pickers: "Object" for an object's references, else its integration. */
+export function referenceSourceLabel(ref: { request_config?: any; integration?: { name?: string | null } | null } | null | undefined): string | undefined {
+  if (isObjectReference(ref) || isObjectsIntegration(ref?.integration)) return 'Object'
+  return ref?.integration?.name ?? undefined
+}
+
+/** A reference's name as shown next to an Object badge ("Object: Customers" → "Customers"). */
+export function displayReferenceName(ref: { name?: string | null; request_config?: any } | null | undefined): string {
+  const name = String(ref?.name ?? '')
+  return isObjectQueryReference(ref) && name.startsWith('Object: ') ? name.slice('Object: '.length) : name
+}
+
+/** A reference "Generate references" made for an object (CRUD, per source) — not the object's own. */
+export function isGeneratedObjectReference(ref: { request_config?: any } | null | undefined): boolean {
+  return isObjectReference(ref) && !isObjectQueryReference(ref)
+}
+
+/**
+ * Object references in list order: each object's own reference, then the
+ * references generated for it (by name), objects by name; generated
+ * references whose object's own reference is not in the list come last.
+ */
+export function orderObjectReferences<T extends { name?: string | null; request_config?: any }>(refs: T[]): T[] {
+  const byName = (a: T, b: T) => displayReferenceName(a).localeCompare(displayReferenceName(b))
+  const own = refs.filter((r) => isObjectQueryReference(r)).sort(byName)
+  const generated = refs.filter((r) => !isObjectQueryReference(r))
+  const out: T[] = []
+  const placed = new Set<T>()
+  for (const ref of own) {
+    out.push(ref)
+    const objectId = String(ref.request_config?.object_id ?? '')
+    for (const g of generated.filter((x) => String(x.request_config?.object_id ?? '') === objectId).sort(byName)) { out.push(g); placed.add(g) }
+  }
+  out.push(...generated.filter((g) => !placed.has(g)).sort(byName))
+  return out
+}
+
+// ─── Shape: flat rows and picked columns (integration_objects.config) ─────
+
+export type ObjectShape = 'nested' | 'flat'
+
+/** One output column of a flat object: a field of one source, under its own name. */
+export interface ObjectColumn {
+  alias: string
+  field: string
+  name: string
+  type?: string
+}
+
+/**
+ * integration_objects.config (jsonb; `{}` for every object made before R2):
+ *  - shape: 'flat' → one key per column (`{ customer_name, order_total }`);
+ *    absent / 'nested' → rows nested by source alias (unchanged);
+ *  - columns: the flat object's columns, in output order (absent → every
+ *    field of every source, see defaultObjectColumns);
+ *  - levels: per reference source (by alias), the JSON level its rows come
+ *    from — instead of guessing the list in the response.
+ */
+export interface ObjectConfig {
+  /**
+   * 2 = created, or saved with shape / columns / levels, by R2 or later: its
+   * reference sources also read rows at the level their outputs declare.
+   * Absent (objects made before) = the old guess, unless levels are set.
+   */
+  version?: 2
+  shape?: ObjectShape
+  columns?: ObjectColumn[]
+  levels?: Record<string, string>
+}
+
+export const OBJECT_COLUMN_LIMIT = 60
+const COLUMN_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+const FIELD_RE = /^[A-Za-z0-9_$@ -]{1,100}(\.[A-Za-z0-9_$@ -]{1,100}){0,4}$/
+const LEVEL_RE = /^[A-Za-z0-9_$@-]{1,100}(\[\])?(\.[A-Za-z0-9_$@-]{1,100}(\[\])?){0,6}$/
+const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
+
+export interface ObjectConfigIssue { field: 'shape' | 'columns' | 'levels'; message: string }
+
+/** Every problem with a config for these sources (the builder shows them; the server rejects the first). */
+export function objectConfigIssues(raw: unknown, sources: Array<Pick<ObjectSource, 'alias' | 'sourceType'>>): ObjectConfigIssue[] {
+  const issues: ObjectConfigIssue[] = []
+  if (raw === undefined || raw === null) return issues
+  if (!isPlainObject(raw)) return [{ field: 'shape', message: 'The object config must be an object' }]
+  const aliases = new Set(sources.map((s) => s.alias))
+  if (raw.shape !== undefined && raw.shape !== 'nested' && raw.shape !== 'flat') issues.push({ field: 'shape', message: 'shape must be "nested" or "flat"' })
+  if (raw.columns !== undefined && raw.columns !== null) {
+    if (!Array.isArray(raw.columns)) issues.push({ field: 'columns', message: 'columns must be a list' })
+    else {
+      if (raw.columns.length > OBJECT_COLUMN_LIMIT) issues.push({ field: 'columns', message: `An object can have at most ${OBJECT_COLUMN_LIMIT} columns` })
+      if (raw.shape !== 'flat' && raw.columns.length) issues.push({ field: 'columns', message: 'Columns apply to flat objects: set shape to "flat"' })
+      const names = new Set<string>()
+      raw.columns.forEach((c: unknown, i: number) => {
+        const col = isPlainObject(c) ? c : {}
+        const label = `Column ${i + 1}`
+        const alias = text(col.alias)
+        const field = text(col.field)
+        const name = text(col.name) ?? field
+        if (!alias || !aliases.has(alias)) issues.push({ field: 'columns', message: `${label}: there is no source called "${alias ?? ''}"` })
+        if (!field || !FIELD_RE.test(field) || field.split('.').some((s) => FORBIDDEN_SEGMENTS.has(s))) issues.push({ field: 'columns', message: `${label}: "${field ?? ''}" is not a field path` })
+        if (!name || !COLUMN_NAME_RE.test(name)) issues.push({ field: 'columns', message: `${label}: the name "${name ?? ''}" starts with a letter and uses only letters, digits and _` })
+        else if (names.has(name)) issues.push({ field: 'columns', message: `Two columns are called "${name}": names must be unique` })
+        if (name) names.add(name)
+      })
+    }
+  }
+  if (raw.levels !== undefined && raw.levels !== null) {
+    if (!isPlainObject(raw.levels)) issues.push({ field: 'levels', message: 'levels must map a reference source alias to a path' })
+    else for (const [alias, path] of Object.entries(raw.levels)) {
+      const source = sources.find((s) => s.alias === alias)
+      if (!source) issues.push({ field: 'levels', message: `levels: there is no source called "${alias}"` })
+      else if (source.sourceType !== 'reference') issues.push({ field: 'levels', message: `levels: "${alias}" is a data table — only reference sources have a level` })
+      const p = String(path ?? '')
+      if (p && (!LEVEL_RE.test(p) || p.split(/[.[\]]/).some((s) => FORBIDDEN_SEGMENTS.has(s)))) issues.push({ field: 'levels', message: `levels: "${p}" is not a valid path` })
+    }
+  }
+  return issues
+}
+
+/** A valid config, cleaned (unknown keys dropped; nested shape keeps no columns). */
+export const OBJECT_CONFIG_VERSION = 2 as const
+
+/** Reference sources read rows at the level their outputs declare (R2 objects, or any with levels set); legacy objects keep the guess. */
+export function usesDeclaredLevels(config: ObjectConfig): boolean {
+  return config.version === OBJECT_CONFIG_VERSION || Boolean(config.levels && Object.keys(config.levels).length)
+}
+
+export function normalizeObjectConfig(raw: unknown): ObjectConfig {
+  if (!isPlainObject(raw)) return {}
+  const out: ObjectConfig = {}
+  if (Number(raw.version) >= OBJECT_CONFIG_VERSION) out.version = OBJECT_CONFIG_VERSION
+  if (raw.shape === 'flat') {
+    out.shape = 'flat'
+    if (Array.isArray(raw.columns) && raw.columns.length) {
+      out.columns = (raw.columns as Array<Record<string, unknown>>).slice(0, OBJECT_COLUMN_LIMIT).map((c) => ({
+        alias: String(c.alias), field: String(c.field), name: String(text(c.name) ?? c.field), ...(text(c.type) ? { type: String(c.type) } : {}),
+      }))
+    }
+  } else if (raw.shape === 'nested') out.shape = 'nested'
+  if (isPlainObject(raw.levels)) {
+    const levels = Object.fromEntries(Object.entries(raw.levels).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v))
+    if (Object.keys(levels).length) out.levels = levels
+  }
+  return out
+}
+
+export function isFlatObject(config: unknown): boolean {
+  return isPlainObject(config) && config.shape === 'flat'
+}
+
+/** A unique column name for a field (`name`; taken → `customers_name`, then `_2`). */
+function uniqueColumnName(alias: string, field: string, taken: Set<string>): string {
+  const clean = (s: string) => s.replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1').slice(0, 60) || 'value'
+  let name = clean(field.split('.').pop() ?? field)
+  if (taken.has(name)) name = clean(`${alias}_${field}`)
+  const base = name
+  let n = 2
+  while (taken.has(name)) name = `${base.slice(0, 58)}_${n++}`
+  return name
+}
+
+/**
+ * Default columns of a flat object: every field of the primary, then the
+ * fields of each joined source except the one it joins on (it equals the
+ * field above); a name taken by an earlier column becomes `<alias>_<field>`.
+ */
+export function defaultObjectColumns(sources: ObjectSource[], fieldsByAlias: Map<string, ObjectField[]> | Record<string, ObjectField[]>): ObjectColumn[] {
+  const get = (alias: string) => (fieldsByAlias instanceof Map ? fieldsByAlias.get(alias) : fieldsByAlias[alias]) ?? []
+  const taken = new Set<string>()
+  const out: ObjectColumn[] = []
+  for (const source of orderObjectSources(sources)) {
+    for (const f of get(source.alias)) {
+      if (out.length >= OBJECT_COLUMN_LIMIT) return out
+      if (!source.isPrimary && f.key === source.joinOnLocal) continue
+      const name = uniqueColumnName(source.alias, f.key, taken)
+      taken.add(name)
+      out.push({ alias: source.alias, field: f.key, name, ...(f.type ? { type: f.type } : {}) })
+    }
+  }
+  return out
+}
+
+/** A nested row (`{ customers: {…}, orders: {…} }`) as a flat one: each column from its source's field (null when missing). */
+export function flattenObjectRow(row: Record<string, Record<string, unknown> | null>, columns: ObjectColumn[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const c of columns) {
+    const record = row?.[c.alias]
+    const v = record ? objectFieldValue(record, c.field) : undefined
+    out[c.name] = v === undefined ? null : v
+  }
+  return out
+}
+
+/** The columns a flat object returns: its stored ones, else the defaults for its sources. */
+export function effectiveObjectColumns(config: ObjectConfig, sources: ObjectSource[], fieldsByAlias: Map<string, ObjectField[]>): ObjectColumn[] {
+  return config.columns?.length ? config.columns : defaultObjectColumns(sources, fieldsByAlias)
+}
+
+/**
+ * The list level of a reference's rows from its declared outputs: outputs
+ * like `items[].name` / `data.items[0].id` put the rows at `items` /
+ * `data.items` (all must agree); `[].col` = the response is the list.
+ * Null when the outputs do not say.
+ */
+export function referenceOutputsLevel(outputs: unknown): string | null {
+  const list = Array.isArray(outputs) ? outputs : []
+  const levels = new Set<string>()
+  for (const o of list) {
+    if (!isPlainObject(o)) continue
+    const p = String(o.path ?? '').trim()
+    const m = p.match(/^(.*?)\[\d*\]\./)
+    if (m) levels.add(m[1].replace(/^\$\.?/, ''))
+  }
+  return levels.size === 1 ? [...levels][0] : null
+}
+
+/** Value at a dotted path in a record (an own key containing dots wins). */
+export function objectFieldValue(record: unknown, path: string): unknown {
+  if (record === null || typeof record !== 'object') return undefined
+  if (Object.prototype.hasOwnProperty.call(record, path)) return (record as Record<string, unknown>)[path]
+  let cursor: unknown = record
+  for (const segment of path.split('.')) {
+    if (FORBIDDEN_SEGMENTS.has(segment) || cursor === null || typeof cursor !== 'object') return undefined
+    cursor = (cursor as Record<string, unknown>)[segment]
+  }
+  return cursor
+}
+
+// ─── Builder helpers ─────────────────────────────────────────────────────
+
+/** An alias from a source's name ("Customer Orders" → "customer_orders"), unique among `taken`. */
+export function aliasFromName(name: string, taken: readonly string[]): string {
+  let base = String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, OBJECT_LIMITS.aliasMax - 3)
+  if (!base || !/^[a-z_]/.test(base)) base = `s_${base}`.replace(/_+$/, '') || 'source'
+  let alias = base
+  let n = 2
+  while (taken.includes(alias)) alias = `${base}_${n++}`
+  return alias
+}
+
+/**
+ * Join fields to suggest between a joined source and the source it joins to:
+ * the same field name (not id / created_at), else `<target>_id` ↔ `id`
+ * (orders.customer_id = customers.id), else `<local>_id` on the target.
+ */
+export function suggestJoinFields(local: ObjectField[], target: ObjectField[], targetAlias: string, localAlias = ''): { local: string; foreign: string } | null {
+  const lk = new Set(local.map((f) => f.key))
+  const tk = new Set(target.map((f) => f.key))
+  const same = local.find((f) => tk.has(f.key) && f.key !== 'id' && f.key !== 'created_at')
+  if (same) return { local: same.key, foreign: same.key }
+  const singular = (s: string) => s.replace(/ies$/, 'y').replace(/s$/, '')
+  const tFk = `${singular(targetAlias)}_id`
+  if (lk.has(tFk) && tk.has('id')) return { local: tFk, foreign: 'id' }
+  const lFk = `${singular(localAlias)}_id`
+  if (localAlias && tk.has(lFk) && lk.has('id')) return { local: 'id', foreign: lFk }
+  return null
 }

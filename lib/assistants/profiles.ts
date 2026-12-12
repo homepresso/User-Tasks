@@ -42,7 +42,7 @@
  */
 import { type ThinkingLevel } from '@/lib/agents/reasoning'
 import { choiceModel, normalizeModelRule, type ModelRule, type RulePerson } from './model-rules'
-import { AGENT_NAME, AGENT_TOOL_GROUPS, type AgentToolGroup, type AssistantLimits, type AssistantProvider } from './types'
+import { AGENT_NAME, AGENT_TOOL_GROUPS, API_REFERENCES_MODES, type AgentToolGroup, type ApiReferencesMode, type AssistantLimits, type AssistantProvider } from './types'
 
 export const MAX_PROFILES = 20
 export const MAX_PROFILE_INSTRUCTIONS = 4_000
@@ -81,6 +81,8 @@ export interface AgentProfile extends Omit<ModelRule, 'label'> {
   tools: Record<AgentToolGroup, boolean> | null
   /** Let the Agent complete tasks (with confirmation): true / false, or null / absent = the Default profile's. */
   task_actions?: boolean | null
+  /** API references (off / read / read_write), or null / absent = the Default profile's. */
+  api_references?: ApiReferencesMode | null
   /** Admin-written guidance appended after the Agent's own rules (admins only; never sent to the browser). */
   instructions: string | null
   starters: string[]
@@ -137,6 +139,7 @@ export function normalizeProfile(raw: unknown, index = 0): AgentProfile | null {
     areas: Array.isArray(r.areas) ? PROFILE_AREAS.filter((a) => (r.areas as unknown[]).includes(a)) : [],
     tools: normalizeTools(r.tools),
     task_actions: r.task_actions === true ? true : r.task_actions === false ? false : null,
+    api_references: (API_REFERENCES_MODES as readonly unknown[]).includes(r.api_references) ? r.api_references as ApiReferencesMode : null,
     instructions: text(r.instructions, MAX_PROFILE_INSTRUCTIONS),
     starters,
     limits: normalizeProfileLimits(r.limits),
@@ -170,7 +173,7 @@ export function profilesFromModelRules(rules: readonly ModelRule[]): AgentProfil
     return {
       ...model,
       name: label || (rule.model ? `Model: ${rule.model}` : `Model rule ${i + 1}`),
-      description: null, color: null, panel_label: null, areas: [], tools: null, task_actions: null, instructions: null, starters: [],
+      description: null, color: null, panel_label: null, areas: [], tools: null, task_actions: null, api_references: null, instructions: null, starters: [],
       limits: { messages_per_user_per_day: null, max_request_tokens: null, monthly_cost_cap: null },
     }
   })
@@ -222,6 +225,12 @@ export function profileTools(defaults: Record<AgentToolGroup, boolean>, profile:
 export function profileTaskActions(defaults: boolean | undefined, profile: Pick<AgentProfile, 'task_actions'> | null): boolean {
   if (typeof profile?.task_actions === 'boolean') return profile.task_actions
   return defaults !== false
+}
+
+/** May the Agent call API references for this person, and how? The profile's choice, else the Default profile's (absent = off). */
+export function profileApiReferences(defaults: ApiReferencesMode | undefined, profile: Pick<AgentProfile, 'api_references'> | null): ApiReferencesMode {
+  if (profile?.api_references && (API_REFERENCES_MODES as readonly string[]).includes(profile.api_references)) return profile.api_references
+  return defaults && (API_REFERENCES_MODES as readonly string[]).includes(defaults) ? defaults : 'off'
 }
 
 /** The limits a person's request runs under: the profile's overrides over the workspace's. */

@@ -258,3 +258,56 @@ describe('workflow resolveExpression — scope-aware functions', () => {
     expect(resolveExpression('{{=JOIN(", ", PLUCK(items, "price"))}}', ctx)).toBe('10, 5')
   })
 })
+
+describe('function results are values, not templates (resolved once)', () => {
+  const ctx = { variables: { firstName: 'Ada', body: 'Hi {{firstName}}, your code is {{code}}', who: 'Ada' } }
+
+  it('keeps merge tags in a function result as written in a mixed template', () => {
+    expect(resolveExpression('{"to":"{{who}}","body":{{=TO_JSON(body)}}}', ctx))
+      .toBe('{"to":"Ada","body":"Hi {{firstName}}, your code is {{code}}"}')
+  })
+
+  it('still resolves the variables around and inside function calls', () => {
+    expect(resolveExpression('{{who}}: {{=UPPER({{who}})}} / {{=LOWER(who)}}', ctx)).toBe('Ada: ADA / ada')
+  })
+
+  it('a whole-function template returns the raw value', () => {
+    expect(resolveExpression('{{=TO_JSON(body)}}', ctx)).toBe(JSON.stringify(ctx.variables.body))
+  })
+
+  it('applies to the form-rules resolver too', async () => {
+    const { resolveExpressionValues } = await import('@/lib/expression-resolver')
+    expect(resolveExpressionValues('x {{=TO_JSON(body)}} {{who}}', ctx.variables)).toBe(`x ${JSON.stringify(ctx.variables.body)} Ada`)
+  })
+})
+
+describe('JSON text with escaped quotes round-trips through functions', () => {
+  const built = JSON.stringify({ title: 'He said "hi"', path: 'C:\\temp', note: 'line1\nline2', nested: { q: "it's" } })
+  const ctx = { variables: { payload: built, rows: [{ name: 'a', fcmToken: 't1' }, { name: 'b' }] } }
+
+  it('FROM_JSON(var) and FROM_JSON({{var}}) parse the exact text', () => {
+    expect(resolveExpression('{{=FROM_JSON(payload)}}', ctx)).toEqual(JSON.parse(built))
+    expect(resolveExpression('{{=FROM_JSON({{payload}})}}', ctx)).toEqual(JSON.parse(built))
+    expect(resolveExpression('{{=FROM_JSON(payload).nested.q}}', ctx)).toBe("it's")
+  })
+
+  it('text functions see the same text', () => {
+    expect(resolveExpression('{{=LENGTH(payload)}}', ctx)).toBe(built.length)
+    expect(resolveExpression('{{=TO_JSON(FROM_JSON(payload))}}', ctx)).toBe(built)
+  })
+
+  it('escaped quotes and backslashes inside a literal decode once', () => {
+    expect(resolveExpression('{{=FROM_JSON("{\\"a\\":\\"x \\\\\\"q\\\\\\"\\"}")}}', ctx)).toEqual({ a: 'x "q"' })
+    expect(resolveExpression("{{=MAP(rows, 'IF(IS_EMPTY(fcmToken), \"none\", fcmToken)')}}", ctx)).toEqual(['t1', 'none'])
+  })
+})
+
+describe('MAP: a field the row lacks is empty, not its own name', () => {
+  const ctx = { variables: { rows: [{ fcmToken: 'abc', n: 2 }, { n: 3 }] } }
+  it('IS_EMPTY / COALESCE / bare field', () => {
+    expect(resolveExpression("{{=MAP(rows, 'IS_EMPTY(fcmToken)')}}", ctx)).toEqual([false, true])
+    expect(resolveExpression("{{=MAP(rows, 'fcmToken')}}", ctx)).toEqual(['abc', null])
+    expect(resolveExpression("{{=MAP(rows, 'COALESCE(fcmToken, \"-\")')}}", ctx)).toEqual(['abc', '-'])
+    expect(resolveExpression("{{=MAP(rows, 'n * 2')}}", ctx)).toEqual([4, 6])
+  })
+})

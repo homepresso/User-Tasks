@@ -69,8 +69,8 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 
 const controlStyle = {
   borderColor: 'var(--theme-surface-border)',
-  backgroundColor: 'var(--theme-topbar)',
-  color: 'var(--theme-topbar-text)',
+  backgroundColor: 'var(--theme-input-bg)',
+  color: 'var(--theme-card-text)',
 }
 
 export function TextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {

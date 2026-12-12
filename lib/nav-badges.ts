@@ -6,12 +6,13 @@
  */
 
 /** unread: tasks I haven't opened since they became mine (the accent count next to My tasks). */
-export interface NavCountsData { my_tasks: number; queue: number; tracker: number; unread?: number }
+/** my_tasks includes the tasks waiting for me to accept (also counted apart in `awaiting`); queue: my teams' unclaimed tasks. */
+export interface NavCountsData { my_tasks: number; queue: number; tracker: number; unread?: number; awaiting?: number }
 
 /**
  * The counts each menu item (href) adds up. My tasks is the unified list:
- * its badge is my open tasks plus the ones queued for me (the separate Task
- * queue item is gone; nav_task_counts still reports the two apart).
+ * its badge is my open tasks (those waiting for me to accept included) plus
+ * my teams' queue (the separate Task queue item is gone).
  */
 export const NAV_BADGE_HREFS: Readonly<Record<string, ReadonlyArray<keyof NavCountsData>>> = {
   '/tasks': ['my_tasks', 'queue'],

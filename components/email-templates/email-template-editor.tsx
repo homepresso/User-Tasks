@@ -29,7 +29,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Popover } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import { getEmailEditorContext, getEmailSampleFromForm, saveEmailTemplate, sendEmailTemplateTest } from '@/app/actions/email-templates'
+import { getEmailEditorContext, getEmailSampleFromForm, getEmailSampleFromRun, listEmailSampleRuns, saveEmailTemplate, sendEmailTemplateTest } from '@/app/actions/email-templates'
 import { serverRead } from '@/lib/server-read'
 import { getPublicConfig } from '@/lib/config/public'
 import { lintEmailHtml, byteLength, GMAIL_CLIP_BYTES, type EmailLintIssue } from '@/lib/email-editor/lint'
@@ -40,7 +40,7 @@ import { designToHtml, emptyDesign, newBlock, readDesign, type EmailDesign } fro
 import { starterContent, starterTemplates, type StarterTemplate } from '@/lib/email-editor/starters'
 import { renderEmailTemplate } from '@/lib/email-editor/render'
 import { normalizeVariableDeclarations, sampleValues, templateVariables, type EmailVariableDeclaration } from '@/lib/email-editor/variables'
-import { EmailPreviewFrame } from './email-preview-frame'
+import { EmailPreview } from './email-preview'
 import { EmailVariablesPanel } from './email-variables-panel'
 import { EmailDesignEditor, type InsertTarget } from './email-design-editor'
 import type { HtmlCodeEditorApi } from './html-code-editor'
@@ -114,7 +114,10 @@ export function EmailTemplateEditor({ template, onClose, onSaved }: {
   const [confirmClose, setConfirmClose] = useState(false)
   const [starterPick, setStarterPick] = useState(() => !template?.html_body)
   const [confirmStarter, setConfirmStarter] = useState<StarterTemplate | null>(null)
-  const [sampleFormId, setSampleFormId] = useState('')
+  // Sample values for the preview: '' (built-in samples), 'form:<id>' (a form's fields) or 'run:<id>' (a recent run's values).
+  const [sampleSource, setSampleSource] = useState('')
+  const sampleFormId = sampleSource.startsWith('form:') ? sampleSource.slice(5) : ''
+  const sampleRunId = sampleSource.startsWith('run:') ? sampleSource.slice(4) : ''
   const [testState, setTestState] = useState<{ busy: boolean; result?: { sent: boolean; to: string | null; error?: string; detail?: string | null } }>({ busy: false })
   const codeApi = useRef<HtmlCodeEditorApi | null>(null)
   const target = useRef<InsertTarget | null>(null)
@@ -129,6 +132,17 @@ export function EmailTemplateEditor({ template, onClose, onSaved }: {
   const { data: forms = [] } = useQuery({
     queryKey: ['email-editor-forms'],
     queryFn: async () => { const { data, error } = await serverRead('forms.list'); return error ? [] : ((data as { forms?: Array<{ id: string; name: string }> } | null)?.forms ?? []) },
+    staleTime: 60_000,
+  })
+  const { data: recentRuns = [] } = useQuery({
+    queryKey: ['email-editor-runs'],
+    queryFn: () => listEmailSampleRuns({ limit: 10 }),
+    staleTime: 60_000,
+  })
+  const { data: runSample, error: runSampleError } = useQuery({
+    queryKey: ['email-editor-run-sample', sampleRunId],
+    queryFn: () => getEmailSampleFromRun(sampleRunId),
+    enabled: !!sampleRunId,
     staleTime: 60_000,
   })
   const { data: formSample } = useQuery({
@@ -157,7 +171,7 @@ export function EmailTemplateEditor({ template, onClose, onSaved }: {
   const previewInput = useMemo(() => ({ html: draft.html, subject: draft.subject, text: draft.text }), [draft.html, draft.subject, draft.text])
   const previewSource = useDebounced(previewInput, 250)
   const appUrl = (getPublicConfig().appUrl || '').trim().replace(/\/+$/, '') || (typeof window !== 'undefined' ? window.location.origin : 'https://app.example.com')
-  const samples = useMemo(() => sampleValues(variables, formSample?.values ?? {}, appUrl), [variables, formSample, appUrl])
+  const samples = useMemo(() => sampleValues(variables, (sampleRunId ? runSample?.values : formSample?.values) ?? {}, appUrl), [variables, formSample, runSample, sampleRunId, appUrl])
   const rendered = useMemo(() => renderEmailTemplate({ subject: previewSource.subject, html_body: previewSource.html, text_body: previewSource.text }, { variables: samples }), [previewSource, samples])
   const renderedPreheader = useMemo(() => extractPreheader(rendered.html), [rendered.html])
   const counts = { error: issues.filter((i) => i.severity === 'error').length, warning: issues.filter((i) => i.severity === 'warning').length, info: issues.filter((i) => i.severity === 'info').length }
@@ -444,15 +458,21 @@ export function EmailTemplateEditor({ template, onClose, onSaved }: {
 
       <div className="grid min-h-0 flex-1 lg:grid-cols-2">
         <div className={cn('min-h-0 flex-col border-r border-border-subtle lg:flex', mobilePane === 'edit' ? 'flex' : 'hidden')}>{editorPane}</div>
-        <EmailPreviewFrame
+        <EmailPreview
           className={cn('min-h-0 lg:flex', mobilePane === 'preview' ? 'flex' : 'hidden')}
           html={rendered.html}
           subject={rendered.subject}
           preheader={renderedPreheader}
+          text={rendered.text}
+          from={context?.email.from ?? null}
+          to={context?.me.email ?? null}
+          loading={!!sampleRunId && !runSample && !runSampleError}
+          error={sampleRunId && runSampleError ? (runSampleError instanceof Error ? runSampleError.message : 'The run’s values could not be loaded') : null}
           toolbarExtra={
-            <Select aria-label="Sample data" value={sampleFormId} onChange={(e) => setSampleFormId(e.target.value)} className="h-7 max-w-44 text-xs">
-              <option value="">Default sample values</option>
-              {forms.map((f) => <option key={f.id} value={f.id}>Form: {f.name}</option>)}
+            <Select aria-label="Sample data" value={sampleSource} onChange={(e) => setSampleSource(e.target.value)} className="h-7 text-xs" wrapperClassName="max-w-52" data-email-sample-source="">
+              <option value="">Built-in sample values</option>
+              {forms.length > 0 && <optgroup label="A form's fields">{forms.map((f) => <option key={f.id} value={`form:${f.id}`}>Form: {f.name}</option>)}</optgroup>}
+              {recentRuns.length > 0 && <optgroup label="A recent run's values">{recentRuns.map((r) => <option key={r.id} value={`run:${r.id}`}>{sampleRunLabel(r)}</option>)}</optgroup>}
             </Select>
           }
         />
@@ -470,7 +490,7 @@ export function EmailTemplateEditor({ template, onClose, onSaved }: {
       />
 
       <Dialog open={starterPick} onOpenChange={setStarterPick}>
-        <DialogContent size="lg" title="Start from a template" description="Professional starters using your workspace branding. They open in the Design tab — change anything.">
+        <DialogContent size="wide" title="Start from a template" description="Professional starters using your workspace branding. They open in the Design tab — change anything.">
           <div className="grid gap-3 p-1 pt-3 sm:grid-cols-2" data-email-starters="">
             {starters.map((starter) => (
               <button
@@ -502,4 +522,10 @@ export function EmailTemplateEditor({ template, onClose, onSaved }: {
       />
     </section>
   )
+}
+
+/** A recent run in the sample picker: workflow · title · when. */
+export function sampleRunLabel(r: { workflow_name: string | null; title: string | null; started_at: string; status: string }): string {
+  const when = r.started_at ? new Date(r.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+  return [r.workflow_name || 'Workflow', r.title, when].filter(Boolean).join(' · ').slice(0, 90)
 }

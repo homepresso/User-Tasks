@@ -14,6 +14,7 @@ import {
 import { purgeFormSubmissions } from "@/lib/services/form-governance"
 import { writeAudit } from "@/lib/audit-log"
 import { purgeTaskAttachmentsForForm } from "@/lib/services/task-attachments"
+import { recordDelegatedAssignments, routeAssignees } from '@/lib/tasks/delegation-server'
 
 /** Retention reviews / executions start with no user (workflow_started_by = the owner). */
 const RETENTION_START = { initiator: { userId: null, via: "event" as const } }
@@ -49,7 +50,12 @@ export async function processRetentionPolicies(options: { supabase?: SupabaseCli
     if (event.created_at === event.updated_at) createdEvents += 1
 
     if (!event.admin_tasks_created_at) {
-      const adminUserIds = await listTenantAdminUserIds(supabase, review.tenant_id)
+      // Out of office / delegation: an admin may have delegated their tasks (one task per person who gets one).
+      const routing = await routeAssignees(supabase, {
+        tenantId: review.tenant_id, userIds: await listTenantAdminUserIds(supabase, review.tenant_id),
+        facts: { source: 'workflow', origins: ['workflow'], priority: 'medium', title: `Retention review: ${review.retention_policy_name}`, assigned_by_user_id: null, assignment: 'individual', is_subtask: false, tags: [] },
+      })
+      const adminUserIds = routing.ids
       const taskIds: string[] = []
       for (const userId of adminUserIds) {
         const { data: task, error } = await supabase
@@ -75,6 +81,8 @@ export async function processRetentionPolicies(options: { supabase?: SupabaseCli
         if (!error && task?.id) {
           taskIds.push(task.id)
           createdTasks += 1
+          const moves = routing.moves.filter((m) => m.to === userId)
+          if (moves.length) await recordDelegatedAssignments(supabase, { tenantId: review.tenant_id, taskId: task.id, title: `Retention review: ${review.retention_policy_name}`, moves, actorId: null })
           await supabase.from('notifications').insert({
             user_id: userId,
             tenant_id: review.tenant_id,

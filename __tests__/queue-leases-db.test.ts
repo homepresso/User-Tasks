@@ -27,7 +27,7 @@ const RUN = '0d000000-0000-4000-8000-0000000000c1'
 const TOP_PRIORITY = 2_000_000
 
 const NEW_FNS = [
-  'public.claim_jobs(text, integer, integer)',
+  'public.claim_jobs(text, integer, integer, integer, jsonb)',
   'public.renew_job_leases(text, uuid[], integer)',
   'public.recover_expired_jobs(integer)',
   'public.complete_leased_job(uuid, text, jsonb)',

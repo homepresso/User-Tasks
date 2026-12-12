@@ -122,7 +122,7 @@ describe.skipIf(!DB_URL)('nav counts and form drafts (local stack)', () => {
     await q('INSERT INTO public.user_teams (user_id, team_id) VALUES ($1, $2), ($3, $2)', [TEAMER, TEAM, ME])
     await q(`INSERT INTO public.forms (id, tenant_id, name, fields) VALUES ($1, $3, 'Leave request', $5::jsonb), ($2, $4, 'B form', '[]')`, [FORM, FORM_B, A, B, JSON.stringify(FIELDS)])
 
-    // ME: 3 open (one in progress, one blocked), 1 pending acceptance (queue), 1 completed, 1 subtask (never counted).
+    // ME: 3 open (one in progress, one blocked), 1 pending acceptance (in My tasks, counted in awaiting), 1 completed, 1 subtask (never counted).
     await task(id(0x501), { assignee: ME, assigner: TEAMER })
     await task(id(0x502), { assignee: ME, status: 'in_progress' })
     await task(id(0x503), { assignee: ME, status: 'blocked' })
@@ -150,15 +150,17 @@ describe.skipIf(!DB_URL)('nav counts and form drafts (local stack)', () => {
 
   /* ── nav counts ────────────────────────────────────────────────────── */
 
-  it('my_tasks and queue equal the Home My tasks card for everyone', async () => {
+  it('my_tasks, awaiting and queue equal the Home My tasks card for everyone', async () => {
     for (const user of [ME, TEAMER, OTHER]) {
       const [nav, card] = await Promise.all([home.getNavCounts(ctx(A, user)), home.getTaskMetrics(ctx(A, user))])
       expect(nav.my_tasks, user).toBe(card.open)
+      expect(nav.awaiting, user).toBe(card.awaiting)
       expect(nav.queue, user).toBe(card.queue)
     }
-    expect(await home.getNavCounts(ctx(A, ME))).toEqual({ my_tasks: 4, queue: 2, tracker: 2, unread: expect.any(Number) })
-    expect(await home.getNavCounts(ctx(A, TEAMER))).toMatchObject({ my_tasks: 1, queue: 1, tracker: 1 })
-    expect(await home.getNavCounts(ctx(A, OTHER))).toEqual({ my_tasks: 1, queue: 0, tracker: 0, unread: expect.any(Number) })
+    // ME: 4 accepted open (0x501, 0x502, 0x503, 0x50c) + 1 awaiting acceptance (0x504); queue = the team task (0x507).
+    expect(await home.getNavCounts(ctx(A, ME))).toEqual({ my_tasks: 5, awaiting: 1, queue: 1, tracker: 2, unread: expect.any(Number) })
+    expect(await home.getNavCounts(ctx(A, TEAMER))).toMatchObject({ my_tasks: 1, awaiting: 0, queue: 1, tracker: 1 })
+    expect(await home.getNavCounts(ctx(A, OTHER))).toEqual({ my_tasks: 1, awaiting: 0, queue: 0, tracker: 0, unread: expect.any(Number) })
   })
 
   it('unread (20270115300000) = task_unread_count: the top-level tasks I hold and have not opened', async () => {
@@ -174,18 +176,36 @@ describe.skipIf(!DB_URL)('nav counts and form drafts (local stack)', () => {
   })
 
   it('a count drops when a task is completed (and the Home card with it)', async () => {
+    const before = await home.getNavCounts(ctx(A, ME))
+    expect(before).toMatchObject({ my_tasks: 5, awaiting: 1 })
     await q(`UPDATE public.tasks SET status = 'completed', completed_at = now() WHERE id = $1`, [id(0x502)])
     try {
-      expect((await home.getNavCounts(ctx(A, ME))).my_tasks).toBe(3)
-      expect((await home.getTaskMetrics(ctx(A, ME))).open).toBe(3)
+      expect(await home.getNavCounts(ctx(A, ME))).toMatchObject({ my_tasks: 4, awaiting: 1 })
+      expect(await home.getTaskMetrics(ctx(A, ME))).toMatchObject({ open: 4, awaiting: 1 })
     } finally {
       await q(`UPDATE public.tasks SET status = 'in_progress', completed_at = NULL WHERE id = $1`, [id(0x502)])
     }
+    // A task awaiting acceptance that closes leaves my_tasks and awaiting together; accepting it moves it, not the total.
+    await q(`UPDATE public.tasks SET status = 'cancelled' WHERE id = $1`, [id(0x504)])
+    try {
+      expect(await home.getNavCounts(ctx(A, ME))).toMatchObject({ my_tasks: 4, awaiting: 0, queue: 1 })
+      expect(await home.getTaskMetrics(ctx(A, ME))).toMatchObject({ open: 4, awaiting: 0, queue: 1 })
+    } finally {
+      await q(`UPDATE public.tasks SET status = 'todo' WHERE id = $1`, [id(0x504)])
+    }
+    await q(`UPDATE public.tasks SET acceptance_status = 'accepted' WHERE id = $1`, [id(0x504)])
+    try {
+      expect(await home.getNavCounts(ctx(A, ME))).toMatchObject({ my_tasks: 5, awaiting: 0, queue: 1 })
+    } finally {
+      await q(`UPDATE public.tasks SET acceptance_status = 'pending' WHERE id = $1`, [id(0x504)])
+    }
+    expect(await home.getNavCounts(ctx(A, ME))).toEqual(before)
   })
 
   it('tenant isolation: another workspace counts nothing; signed-in callers can only ask for themselves', async () => {
-    expect(await home.getNavCounts(ctx(B, ME))).toEqual({ my_tasks: 0, queue: 0, tracker: 0, unread: 0 })
-    expect(await home.getNavCounts(ctx(B, OUTSIDER))).toEqual({ my_tasks: 1, queue: 0, tracker: 0, unread: 1 })
+    expect(await home.getNavCounts(ctx(B, ME))).toEqual({ my_tasks: 0, awaiting: 0, queue: 0, tracker: 0, unread: 0 })
+    expect(await home.getNavCounts(ctx(B, OUTSIDER))).toEqual({ my_tasks: 1, awaiting: 0, queue: 0, tracker: 0, unread: 1 })
+    // The raw RPC keeps its own shape (accepted only in my_tasks, pending in queue); getNavCounts folds awaiting in.
     const own = await as(ME, 'SELECT public.nav_task_counts($1, $2) AS c', [A, ME])
     expect(own.error).toBeNull()
     expect(own.rows[0].c).toEqual({ my_tasks: 4, queue: 2, tracker: 2, unread: expect.any(Number) })
@@ -199,8 +219,8 @@ describe.skipIf(!DB_URL)('nav counts and form drafts (local stack)', () => {
   })
 
   it('permissions: no tasks.view_all → no tracker count; neither permission → zeros; a person is needed', async () => {
-    expect(await home.getNavCounts(ctx(A, ME, ['tasks.view_own']))).toEqual({ my_tasks: 4, queue: 2, tracker: 0, unread: expect.any(Number) })
-    expect(await home.getNavCounts(ctx(A, ME, ['forms.submit']))).toEqual({ my_tasks: 0, queue: 0, tracker: 0, unread: 0 })
+    expect(await home.getNavCounts(ctx(A, ME, ['tasks.view_own']))).toEqual({ my_tasks: 5, awaiting: 1, queue: 1, tracker: 0, unread: expect.any(Number) })
+    expect(await home.getNavCounts(ctx(A, ME, ['forms.submit']))).toEqual({ my_tasks: 0, awaiting: 0, queue: 0, tracker: 0, unread: 0 })
     await expect(home.getNavCounts(ctx(A, null))).rejects.toThrow(/bound to a user/)
   })
 

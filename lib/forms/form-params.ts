@@ -43,6 +43,7 @@
  * Pure and isomorphic.
  */
 
+import { compileUserRegex } from '@/lib/safe-regex'
 import { isPlainObject } from '@/lib/utils/guards'
 
 export const FORM_PARAMS_KEY = '__form_params'
@@ -160,11 +161,20 @@ function bound(raw: unknown, type: FormVariableType): number | string | undefine
   return Number.isFinite(n) ? n : undefined
 }
 
-/** A safe author pattern (compiles, bounded), or undefined. */
+/**
+ * A safe author pattern, or null: it must compile and pass the ReDoS guard
+ * (lib/safe-regex.ts: length cap, no nested quantifiers such as `(a+)+`).
+ * Used both when the form is saved (an unsafe pattern is dropped) and when a
+ * value is checked, so a pattern stored before the guard never runs
+ * (pen test 2026-12-09 INJ-2).
+ */
 export function compilePattern(pattern: string | undefined): RegExp | null {
-  if (!pattern) return null
-  try { return new RegExp(`^(?:${pattern})$`) } catch { return null }
+  if (!pattern || pattern.length > FORM_PARAM_LIMITS.pattern) return null
+  try { return compileUserRegex(`^(?:${pattern})$`) } catch { return null }
 }
+
+/** Longest value a pattern is tested against (longer values fail the format check). */
+export const FORM_PARAM_PATTERN_INPUT_MAX = FORM_PARAM_LIMITS.text
 
 /* ── Declarations ───────────────────────────────────────────────────── */
 
@@ -321,7 +331,7 @@ export function formParamConstraintError(param: Pick<FormParam, 'type' | 'allowe
   }
   const re = compilePattern(param.pattern)
   if (re && (param.type === 'text' || param.type === 'text_list')) {
-    const bad = items.find((v) => !re.test(v))
+    const bad = items.find((v) => v.length > FORM_PARAM_PATTERN_INPUT_MAX || !re.test(v))
     if (bad !== undefined) return `"${bad.slice(0, 40)}" does not have the expected format`
   }
   const { min, max } = param

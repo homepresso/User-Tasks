@@ -114,14 +114,15 @@ const membership = (id: string, name: string, extra: Record<string, unknown> = {
 describe('the workspace switcher (avatar menu)', () => {
   const memberships = [membership('t1', 'Northwind', { is_home: true }), membership('t2', 'Acme Corp', { tenant: { id: 't2', name: 'Acme Corp', slug: 'acme', branding: { primary_color: '#123456' } } }), { id: 'gone', tenant: null } as any]
 
-  it('lists All organizations then every readable workspace, marking the current one', () => {
+  it('lists every readable workspace (no "All organizations"), marking the current one', () => {
     const entries = workspaceMenuEntries(memberships, 't2')
-    expect(entries.map((e) => e.name)).toEqual(['All organizations', 'Northwind', 'Acme Corp'])
-    expect(entries.map((e) => e.current)).toEqual([false, false, true])
-    expect(entries[1]).toMatchObject({ tenantId: 't1', isHome: true, initials: 'N' })
-    expect(entries[2]).toMatchObject({ initials: 'AC', color: '#123456' })
+    expect(entries.map((e) => e.name)).toEqual(['Northwind', 'Acme Corp'])
+    expect(entries.map((e) => e.current)).toEqual([false, true])
+    expect(entries[0]).toMatchObject({ tenantId: 't1', isHome: true, initials: 'N' })
+    expect(entries[1]).toMatchObject({ initials: 'AC', color: '#123456' })
+    // No current workspace stored: the home workspace is the current one.
     expect(workspaceMenuEntries(memberships, null)[0].current).toBe(true)
-    expect(workspaceMenuEntries(undefined, null)).toHaveLength(1)
+    expect(workspaceMenuEntries(undefined, null)).toHaveLength(0)
   })
 
   it('switching calls switch_tenant, then clears the caches and refreshes', async () => {
@@ -153,10 +154,10 @@ describe('the workspace switcher (avatar menu)', () => {
       createElement(DropdownMenu.Trigger, {}, 'me'),
       createElement(DropdownMenu.Content, {}, createElement(WorkspaceMenuItems, { currentTenantId: 't1' }))), client)
     expect(html).toContain('Workspaces')
-    expect(html).toContain('data-workspace-option="all"')
+    expect(html).not.toContain('data-workspace-option="all"')
     expect(html).toContain('data-workspace-option="t1"')
     expect(html).toContain('data-workspace-option="t2"')
     expect(html).toMatch(/data-workspace-option="t1"[^>]*>|aria-current="true"[^>]*data-workspace-option="t1"/)
-    expect(html.match(/role="menuitem"/g)).toHaveLength(3)
+    expect(html.match(/role="menuitem"/g)).toHaveLength(2)
   })
 })

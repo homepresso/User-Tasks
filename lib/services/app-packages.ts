@@ -15,9 +15,10 @@
  *  - objects are remapped through the import's id maps, and links to other
  *    apps follow their slug here (lib/apps/references.ts — the one walker);
  *  - people (users, teams, roles) that are not in this workspace are dropped;
- *  - uploaded SVG icons are sanitised again (lib/apps/icon-svg.ts) and added
- *    to the icon library (a library icon with the same markup is reused);
- *    an icon that fails sanitising falls back to the default icon;
+ *  - uploaded icons (SVG markup, PNG / WebP base64) are checked and cleaned
+ *    again (lib/apps/media.ts) and added to the icon library (a library icon
+ *    with the same content is reused); an icon that fails falls back to the
+ *    default icon;
  *  - a Card view's "Allow app viewers" (API data for viewers without
  *    integration access) is only kept when the installer holds Manage
  *    references;
@@ -34,12 +35,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- manifests are free-form JSON */
 
 import { manifestTags } from '@/lib/tags/normalize'
+import { readsReference } from '@/lib/apps/reference-source'
 import { isMissingTagsColumn } from './tags-column'
 import { createHash } from 'node:crypto'
-import { cleanAppIconSvg, customIconToken, MAX_LIBRARY_ICONS } from '@/lib/apps/icon-svg'
+import { customIconToken, MAX_LIBRARY_ICONS } from '@/lib/apps/icon-svg'
 import { rewriteAppReferences, collectAppReferences, type AppDocument } from '@/lib/apps/references'
 import { MAX_LAYOUT_BYTES, MAX_PAGES, RESERVED_APP_SLUGS, SLUG_RE, slugFrom, uniqueSlug, COLOR_RE } from '@/lib/apps/schema'
-import { portableAppSettings, remapAppAsset, isRetiredAppAsset, type AppIconAsset } from '@/lib/portability/apps'
+import { cleanIconAsset, portableAppSettings, remapAppAsset, isRetiredAppAsset, type AppIconAsset } from '@/lib/portability/apps'
 import type { AssetIdMaps } from '@/lib/portability/id-maps'
 import { hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient } from './_shared'
@@ -89,13 +91,13 @@ async function importIcons(ctx: ServiceContext, db: AnySupabaseClient, icons: Ap
   for (const icon of icons) {
     const sourceId = String(icon?.id ?? '').toLowerCase()
     if (!UUID_RE.test(sourceId)) continue
-    const clean = cleanAppIconSvg(String(icon?.svg ?? ''))
+    const clean = cleanIconAsset(icon)
     if (!clean) {
       out.set(sourceId, null)
-      warnings.push(`Icon "${icon?.name ?? 'Icon'}" is not a safe SVG and was replaced with the default icon`)
+      warnings.push(`Icon "${icon?.name ?? 'Icon'}" is not a safe SVG, PNG or WebP icon and was replaced with the default icon`)
       continue
     }
-    const sha = createHash('sha256').update(clean).digest('hex')
+    const sha = createHash('sha256').update(clean.bytes).digest('hex')
     const existing = library.find((entry) => entry?.sha256 === sha) ?? library.find((entry) => String(entry?.id ?? '').toLowerCase() === sourceId)
     if (existing) { out.set(sourceId, String(existing.id)); continue }
     if (library.length >= MAX_LIBRARY_ICONS) {
@@ -104,11 +106,16 @@ async function importIcons(ctx: ServiceContext, db: AnySupabaseClient, icons: Ap
       continue
     }
     const id = crypto.randomUUID()
-    const path = `app-icons/${ctx.tenantId}/${id}.svg`
+    const path = `app-icons/${ctx.tenantId}/${id}.${clean.ext}`
     const storage = await getStorageProvider()
-    await storage.put('task-files', path, new TextEncoder().encode(clean), { contentType: 'image/svg+xml' })
+    await storage.put('task-files', path, clean.bytes, { contentType: clean.contentType })
     const ref = fileRefFields('task-files', path, storage.id).ref
-    library.push({ id, token: customIconToken(id), name: String(icon?.name || 'Icon').slice(0, 60), url: ref ?? storage.publicUrl('task-files', path), tint: Boolean(icon?.tint), sha256: sha, created_at: new Date().toISOString() })
+    const raster = clean.format !== 'svg'
+    library.push({
+      id, token: customIconToken(id), name: String(icon?.name || 'Icon').slice(0, 60), url: ref ?? storage.publicUrl('task-files', path),
+      tint: raster ? false : Boolean(icon?.tint), ...(raster ? { format: clean.format } : {}), ...(icon?.fill || (raster && icon?.fill !== false) ? { fill: true } : {}),
+      sha256: sha, created_at: new Date().toISOString(),
+    })
     out.set(sourceId, id)
     changed = true
   }
@@ -131,7 +138,7 @@ function gateCardViewers(ctx: ServiceContext, pages: any[], warnings: string[]):
       layout: {
         ...page.layout,
         widgets: widgets.map((w: any) => {
-          if (w?.type !== 'card_view' || w?.config?.allow_viewers !== true) return w
+          if (!readsReference(String(w?.type ?? ''), w?.config) || w?.config?.allow_viewers !== true) return w
           dropped++
           return { ...w, config: { ...w.config, allow_viewers: false } }
         }),

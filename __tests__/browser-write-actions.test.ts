@@ -17,7 +17,7 @@ vi.mock('@/lib/providers/db/session', () => ({
 const actorWrites = vi.hoisted(() => ({ db: null as any }))
 vi.mock('@/lib/cron-auth', async (orig) => ({ ...(await orig() as object), createActorServiceClient: () => actorWrites.db }))
 vi.mock('@/lib/permissions-server', () => ({ getUserPermissions: async () => new Set(['data.manage_rows', 'settings.edit']), requirePermission: async () => {} }))
-const storage = vi.hoisted(() => ({ put: vi.fn(async () => {}), publicUrl: vi.fn((b: string, p: string) => `http://s/${b}/${p}`) }))
+const storage = vi.hoisted(() => ({ ensureBucket: vi.fn(async () => {}), put: vi.fn(async () => {}), publicUrl: vi.fn((b: string, p: string) => `http://s/${b}/${p}`) }))
 vi.mock('@/lib/providers/storage', () => ({ getStorageProvider: async () => storage }))
 
 import { runAction } from '@/lib/actions/run-action'

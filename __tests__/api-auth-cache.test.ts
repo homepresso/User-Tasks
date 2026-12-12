@@ -55,7 +55,12 @@ vi.mock('@supabase/supabase-js', () => ({
       }
       return builder
     },
-    rpc: async () => ({ data: null, error: null }),
+    // The acting-tenant / membership RPCs follow the database rules (lib/acting-tenant.ts).
+    rpc: async (name: string, args: Record<string, unknown> = {}) => {
+      const { actingTenantRpcs } = await import('./helpers/acting-tenant-rpc')
+      const handler = actingTenantRpcs(db)[name]
+      return { data: handler ? handler(args).data : null, error: null }
+    },
   }),
 }))
 // API key writes from a session run with the service role (lib/services/api-keys,
@@ -82,6 +87,7 @@ import { updateRole } from '@/lib/services/roles'
 import { hashOAuthToken } from '@/lib/oauth/tokens'
 import { POST as revokeOAuthToken } from '@/app/api/oauth/revoke/route'
 import type { ServiceContext } from '@/lib/services/context'
+import { hashApiKey } from '@/lib/api-key-secret'
 
 const API_KEY = 'ut_cache_0123456789abcdef0123456789'
 const OAUTH_TOKEN = 'uoa_cache_test_access_token'
@@ -108,7 +114,7 @@ const count = (call: string) => calls.filter((c) => c === call).length
 
 function seedApiKey(overrides: Row = {}) {
   db.api_keys = [{
-    id: 'key-1', tenant_id: 'tenant-1', key_hash: keyHash, key_prefix: API_KEY.slice(0, 8), key_type: 'tenant', name: 'CI',
+    id: 'key-1', tenant_id: 'tenant-1', key_hash: keyHash, key_sha256: hashApiKey(API_KEY), key_prefix: API_KEY.slice(0, 12), key_type: 'tenant', name: 'CI',
     permissions: ['workflows.view'], scopes: {}, expires_at: null, created_by: 'u-1', user_id: null, is_revoked: false,
     ...overrides,
   }]
@@ -139,7 +145,8 @@ describe('validateApiKey credential cache', () => {
     const first = await validateApiKey(request(API_KEY))
     const second = await validateApiKey(request(API_KEY))
     expect(first.success && second.success).toBe(true)
-    expect(bcryptCompare).toHaveBeenCalledTimes(1)
+    // SHA-256 keys are found by digest: no bcrypt at all (SC-F1).
+    expect(bcryptCompare).not.toHaveBeenCalled()
     expect(count('select:api_keys')).toBe(1)
     if (!second.success || !first.success) return
     expect(second.permissions).toEqual(['workflows.view'])
@@ -151,10 +158,13 @@ describe('validateApiKey credential cache', () => {
   })
 
   it('does not cache failures', async () => {
-    seedApiKey({ key_hash: await bcrypt.hash('ut_cache_something_else', 4) })
+    seedApiKey({ key_hash: await bcrypt.hash('ut_cache_something_else', 4), key_sha256: hashApiKey('ut_cache_something_else') })
     expect((await validateApiKey(request(API_KEY))).success).toBe(false)
+    const perAttempt = count('select:api_keys')
+    expect(perAttempt).toBeGreaterThan(0)
     expect((await validateApiKey(request(API_KEY))).success).toBe(false)
-    expect(count('select:api_keys')).toBe(2)
+    // The second attempt goes back to the DB (audit lookups may be deduplicated).
+    expect(count('select:api_keys')).toBeGreaterThan(perAttempt)
     expect(credentialCacheSize()).toBe(0)
   })
 

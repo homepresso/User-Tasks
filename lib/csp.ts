@@ -144,6 +144,29 @@ export function isAppPagePath(pathname: string): boolean {
   return pathname === '/apps' || pathname.startsWith('/apps/') || pathname.startsWith('/embed/apps/')
 }
 
+/**
+ * Routes that set their OWN Content-Security-Policy (a sandbox for stored
+ * files and user images, a strict policy for control frames and webhook
+ * replies). The proxy must not set the app policy on them: Next keeps the
+ * header the proxy set over the route's, so the app policy (inline scripts
+ * allowed) would silently replace the sandbox (pen test 2026-12-09
+ * SURF-GX-1). __tests__/csp-route-owned.test.ts checks that every route
+ * serving through a sandboxing helper is listed here.
+ */
+export const ROUTE_OWNED_CSP: readonly RegExp[] = [
+  /^\/files\//, // lib/storage/serve.ts
+  /^\/form-controls\/frame\//, // lib/services/form-control-frame.ts, lib/gallery/control-preview.ts
+  /^\/attachments\/[^/]+$/, // lib/services/form-file-download.ts
+  /^\/api\/(?:v1\/)?jobs\/[^/]+\/download$/, // lib/user-jobs/download.ts
+  /^\/api\/gallery\/(?:community|submissions)\/[^/]+\/screenshots\/[^/]+$/, // user-uploaded screenshots (SVG)
+  /^\/api\/webhooks\/inbound$/, // lib/webhook-response.ts
+]
+
+/** True when the route at `pathname` sets its own CSP (see ROUTE_OWNED_CSP). */
+export function routeOwnsCsp(pathname: string): boolean {
+  return ROUTE_OWNED_CSP.some((re) => re.test(pathname))
+}
+
 /** frame-src: `'self'` followed by origins only — anything else is just `'self'`. */
 export function frameSrcSource(value: string | undefined): string {
   // App pages (/apps, /embed/apps): any https frame — which sites render is the workspace's list, enforced server-side (lib/apps/embed-origins.ts).

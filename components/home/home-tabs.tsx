@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, CheckSquare, ChevronRight, Clock, ClipboardList, Eye, FileText, GitBranch, Inbox, ListChecks, Star } from "lucide-react"
@@ -34,19 +34,20 @@ import { showsUnread } from "@/lib/tasks/unread"
 import { SortButton } from "@/components/tasks/sortable-header"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { DialogBody } from "@/components/ui/dialog"
-import { useListSort } from "@/hooks/use-list-sort"
-import { usePersistedSwitch } from "@/hooks/use-status-filter"
+import { useTaskListView } from "@/hooks/use-task-list-view"
+import { TaskListToolbar, optionListPicker } from "@/components/tasks/task-list-toolbar"
+import { IN_PROGRESS_STATUSES, hasFilters, type TaskListSortField } from "@/lib/tasks/list-query"
 import type { SortState } from "@/lib/tasks/list-sort"
 import { favoriteFormsView } from "@/lib/home/favorites"
 import { formHref } from "@/lib/forms/form-paths"
 import type { FollowedRun, HomeTask, MySubmission } from "@/lib/services/home"
-import { QueuedTaskActions, TaskStatusPill } from "@/components/tasks/queued-task-actions"
+import { QueuedTaskActions, TaskListStatus } from "@/components/tasks/queued-task-actions"
 import { ProcessViewIconLink, TaskQuickActions, TaskQuickActionsToggle } from "@/components/tasks/task-quick-actions"
 import { TimelineIconButton } from "@/components/timeline/timeline-sheet"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { ListRefreshButton } from "@/components/tasks/list-refresh-button"
 import { QueueRulesButton } from "@/components/tasks/queue-rules-button"
-import { QUEUED_STATUS } from "@/lib/tasks/unified-list"
+import { OutOfOfficeButton } from "@/components/out-of-office/out-of-office-button"
 
 export type HomeTab = "tasks" | "following" | "submissions" | "favorites"
 
@@ -299,63 +300,63 @@ const TASK_LIST = listColumns([[16, 2.2], [10, 1.2], [9, 1.1], [8, 1], 6, [9, 1.
 const TASK_COLS = TASK_LIST.cols
 
 /**
- * My tasks: everything assigned to me plus what waits for my response —
- * shown with status Queued and inline Accept / Decline (Claim for a team's
- * unclaimed task). The Task queue tab it replaced is gone.
+ * My tasks: everything assigned to me — those waiting for my acceptance
+ * included, with the "Waiting for you to accept" chip and inline Accept /
+ * Decline — and my pending collaborations. "Show: Queued" lists what waits
+ * for me: those plus my teams' unclaimed tasks (Claim). The Task queue tab
+ * it replaced is gone.
  */
-type HomeSortKey = "title" | "status" | "priority" | "due" | "assigned"
-const HOME_SORT_KEYS: readonly HomeSortKey[] = ["title", "status", "priority", "due", "assigned"]
-/** Header label index → sort key (Task, Due, Priority, Status, Assigned). */
-const HOME_SORT_COLUMNS: Partial<Record<number, HomeSortKey>> = { 0: "title", 3: "due", 4: "priority", 5: "status", 6: "assigned" }
-const HOME_SORT_OPTIONS = [
-  { value: "", label: "Due date (default)" },
-  { value: "due", label: "Due date ↑" }, { value: "-due", label: "Due date ↓" },
-  { value: "priority", label: "Priority" }, { value: "status", label: "Status" },
-  { value: "title", label: "Task A–Z" }, { value: "-assigned", label: "Newest" },
-]
+/** Header label index → sort field (Task, Process, Due, Priority, Status, Assigned). */
+const HOME_SORT_COLUMNS: Partial<Record<number, TaskListSortField>> = { 0: "title", 1: "workflow", 3: "due", 4: "priority", 5: "status", 6: "created" }
+/** Home's My tasks starts on open, active work ("In progress": to do, in progress, blocked); the person can clear or change it. */
+export const HOME_TASK_DEFAULTS = { filters: { status: [...IN_PROGRESS_STATUSES] } }
+/** Filters that mean something on a list of the person's own tasks (no assignee / claimed: they're all theirs). */
+const HOME_FILTER_SECTIONS = ["status", "priority", "due", "created", "team", "workflow", "form", "sla", "conditions"] as const
+
+/** Home's pickers: the choices tasks.queueRuleOptions returns (already trimmed to what the person may see). */
+function useHomeTaskPickers() {
+  const { data } = useQuery({ queryKey: [...HOME_QUERY_KEY, "task-filter-options"], queryFn: () => serverQuery("tasks.queueRuleOptions"), staleTime: 5 * 60_000 })
+  return useMemo(() => ({
+    ...(data?.workflows?.length ? { workflow: optionListPicker(data.workflows, "Any process") } : {}),
+    ...(data?.forms?.length ? { form: optionListPicker(data.forms, "Any form") } : {}),
+    ...(data?.teams?.length ? { team: optionListPicker(data.teams, "Any team") } : {}),
+    ...(data?.people?.length ? { user: optionListPicker(data.people, "Anyone") } : {}),
+  }), [data])
+}
 
 export function MyTasksTab() {
-  const [search, setSearch] = useState("")
-  // Column sort (headers on wide lists, a select on narrow ones); paging follows it (server-side).
-  const { sort, toggle: toggleSort, setSort } = useListSort<HomeSortKey>("home-my-tasks", HOME_SORT_KEYS)
+  // Search, sort (the toolbar's menu and the column headers) and the advanced filters: the shared task list view.
+  const view = useTaskListView("home-my-tasks", HOME_TASK_DEFAULTS)
+  const pickers = useHomeTaskPickers()
   const [show, setShow] = useState<"all" | "queued">("all")
-  // Completed tasks hidden by default; "Show completed" brings them back (remembered per user).
-  const [showCompleted, setShowCompleted] = usePersistedSwitch("home-my-tasks:show-completed")
   const [offset, setOffset] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
-  const q = useDebounced(search)
-  useEffect(() => setOffset(0), [q, sort?.key, sort?.dir, show, showCompleted])
-  const { data, isPending, isError, error } = useHomeList<{ tasks: HomeTask[] }>("home.myTasks", {
-    search: q || undefined, limit: LIMIT, offset, includeQueued: true, ...(show === "queued" ? { queuedOnly: true } : {}),
-    ...(sort ? { columnSort: sort } : {}), ...(showCompleted && show === "all" ? { includeClosed: true } : {}),
+  const q = view.view.search ?? ""
+  const viewKey = JSON.stringify(view.view)
+  useEffect(() => setOffset(0), [viewKey, show])
+  const sort: SortState<TaskListSortField> | null = view.sort ? { key: view.sort.field, dir: view.sort.dir } : null
+  const toggleSort = (key: TaskListSortField) => view.setSort(!sort || sort.key !== key ? { field: key, dir: "asc" } : sort.dir === "asc" ? { field: key, dir: "desc" } : null)
+  const filtered = hasFilters(view.filters)
+  const { data, isPending, isError, error } = useHomeList<{ tasks: HomeTask[]; filter_labels?: Record<string, string> }>("home.myTasks", {
+    search: q || undefined, limit: LIMIT, offset, includePending: true, ...(show === "queued" ? { queuedOnly: true } : { view: view.view }),
   })
   return (
     <ListFrame minWidth={TASK_LIST.minWidth} label="My tasks"
       footer={data && <Pager offset={offset} limit={LIMIT} total={data.total} onChange={setOffset} />}
       toolbar={<>
-        <SearchBox value={search} onChange={setSearch} placeholder="Search my tasks" label="Search my tasks" />
+        <TaskListToolbar state={view} allowSort={show === "all"} allowFilter={show === "all"} sections={HOME_FILTER_SECTIONS} pickers={pickers}
+          labels={data?.filter_labels} searchPlaceholder="Search my tasks" className="min-w-0 flex-1" />
         {notice && <p role="status" className="text-xs text-success">{notice}</p>}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 self-start">
           <MarkAllReadButton unreadCount={(data?.tasks ?? []).filter((t) => showsUnread(t)).length} onDone={setNotice} />
           <QueueRulesButton />
+          <OutOfOfficeButton />
           <ListRefreshButton queryKeys={[[...HOME_QUERY_KEY, "home.myTasks"]]} />
           <label className="flex items-center gap-2 text-xs text-fg-muted">
             Show
             <Select size="sm" wrapperClassName="w-32" value={show} onChange={(e) => setShow(e.target.value as typeof show)}
               options={[{ value: "all", label: "All" }, { value: "queued", label: "Queued" }]} />
           </label>
-          {show === "all" && (
-            <Switch size="sm" checked={showCompleted} onCheckedChange={setShowCompleted} data-show-completed
-              label={<span className="whitespace-nowrap text-xs text-fg-muted">Show completed</span>} />
-          )}
-          {show === "all" && (
-            <label className="flex items-center gap-2 text-xs text-fg-muted md:hidden">
-              Sort
-              <Select size="sm" wrapperClassName="w-40" value={sort ? `${sort.dir === "desc" ? "-" : ""}${sort.key}` : ""}
-                onChange={(e) => { const v = e.target.value; setSort(v ? { key: v.replace(/^-/, "") as HomeSortKey, dir: v.startsWith("-") ? "desc" : "asc" } : null) }}
-                options={HOME_SORT_OPTIONS} />
-            </label>
-          )}
         </div>
       </>}
       header={<HeaderRow cols={TASK_COLS} labels={["Task", "Process", "Stage / team", "Due / SLA", "Priority", "Status", "Assigned", ""]}
@@ -363,14 +364,17 @@ export function MyTasksTab() {
       {isPending ? <Span><RowsSkeleton /></Span> : isError ? <ErrorRow message={(error as Error).message} /> : !data?.tasks.length ? (
         q ? (
           <Span><EmptyState headingLevel={4} size="sm" variant="no-results" title={`No tasks match “${q}”`} description="Try another search."
-            action={{ label: "Clear search", onClick: () => setSearch("") }} /></Span>
+            action={{ label: "Clear search", onClick: () => view.setSearch("") }} /></Span>
+        ) : filtered && show === "all" ? (
+          <Span><EmptyState headingLevel={4} size="sm" variant="no-results" title="No tasks match these filters" description="Change or clear the filters to see more of your tasks."
+            action={{ label: "Clear filters", onClick: () => view.setFilters({}) }} /></Span>
         ) : show === "queued" ? (
           <Span><EmptyState headingLevel={4} size="sm" variant="first-run" icon={ListChecks} title="Nothing queued for you"
-            description="Tasks sent to you for acceptance, and unclaimed tasks of your teams, show here with status Queued."
+            description="Tasks waiting for you to accept, and unclaimed tasks of your teams (status Queued), show here."
             action={{ label: "Show all my tasks", onClick: () => setShow("all") }} /></Span>
         ) : (
           <Span><EmptyState headingLevel={4} size="sm" variant="first-run" icon={CheckSquare} title="You’re all caught up"
-            description="Nothing is assigned to you right now. Tasks waiting for you to accept or claim show here too, with status Queued."
+            description="Nothing is assigned to you right now. Tasks waiting for you to accept show here too; your teams’ unclaimed tasks are under Show: Queued."
             action={{ label: "Open all tasks", href: "/tasks" }} /></Span>
         )
       ) : (
@@ -382,7 +386,7 @@ export function MyTasksTab() {
               <span className="whitespace-nowrap"><Mobile label="Due" /><DueCell task={t} /></span>
               <span><PriorityBadge priority={t.priority} /></span>
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <TaskStatusPill status={t.action ? QUEUED_STATUS : t.status} />
+                <TaskListStatus status={t.status} action={t.action} />
                 {t.action && <QueuedTaskActions task={t} action={t.action} onDone={setNotice} />}
               </span>
               <span className="whitespace-nowrap"><Mobile label="Assigned" /><When at={t.assigned_at} /></span>

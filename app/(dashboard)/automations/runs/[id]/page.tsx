@@ -16,6 +16,7 @@ import { usePermissions } from '@/lib/permissions-context'
 import { formatAbsolute, formatRelative } from '@/lib/format/date'
 import { FollowButton } from '@/components/home/shared'
 import { RunWaitingChip } from '@/components/automations/run-task-links'
+import { PersonEmail } from '@/components/people/person-email'
 import { RunAskAgentFix } from '@/components/automations/run-ask-agent-fix'
 import { mergeProcessView, processViewKnown, processViewPollMs } from '@/lib/automations/process-view-poll'
 import { RUN_VIEW_TABS, type RunViewTab } from '@/lib/automations/run-view-tabs'
@@ -95,6 +96,12 @@ export default function ProcessViewPage({ params }: { params: Promise<{ id: stri
             <Tooltip content={formatAbsolute(run.started_at)}>
               <span>{formatRelative(run.started_at)}</span>
             </Tooltip>
+            {data.startedBy && (
+              <span className="inline-flex min-w-0 items-center gap-1" data-run-started-by>
+                {' · '}Started by <span className="font-medium text-fg">{data.startedBy.name}</span>
+                <PersonEmail person={data.startedBy} />
+              </span>
+            )}
             {live && can('workflows.manage_runs') && data.versionNumber != null && <> · Running on v{data.versionNumber}</>}
           </>
         ) : 'No run data'}

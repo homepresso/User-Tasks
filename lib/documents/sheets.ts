@@ -10,6 +10,7 @@ import { attr, descendants, elements, parseXml, textOf, type XmlElement } from '
 import { readOfficeProperties, type OfficeProperties } from './docx'
 import { uniqueHeaders, type Block } from './model'
 import { DOCUMENT_LIMITS, DocumentLimitError } from './limits'
+import { toCsvText } from '@/lib/csv-writer'
 
 export type Cell = string | number | boolean | null
 
@@ -282,15 +283,9 @@ export function readCsv(text: string, options: SheetOptions & { delimiter?: stri
   return matrixToSheet(options.name ?? 'Sheet1', 1, matrix, options, 0, { top: range?.top ?? 1, left: range?.left ?? 1 })
 }
 
+/** Rows as CSV through the guarded writer (lib/csv-writer.ts: text cells that would run as formulas get an apostrophe). */
 export function toCsv(rows: Cell[][], delimiter = ','): string {
-  const q = (v: Cell) => {
-    if (v === null || v === undefined) return ''
-    const s = typeof v === 'string' ? v : String(v)
-    // Spreadsheet formula injection: prefix cells that would run as formulas.
-    const safe = /^[=+\-@\t\r]/.test(s) && typeof v === 'string' ? `'${s}` : s
-    return /["\r\n]/.test(safe) || safe.includes(delimiter) ? `"${safe.replace(/"/g, '""')}"` : safe
-  }
-  return rows.map((r) => r.map(q).join(delimiter)).join('\r\n')
+  return toCsvText(rows, { delimiter })
 }
 
 /* ── ODS / ODF ──────────────────────────────────────────────────────── */

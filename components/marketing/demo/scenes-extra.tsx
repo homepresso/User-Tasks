@@ -119,7 +119,7 @@ export function CliScene({ onAct }: SceneProps) {
   ]
   return (
     <div className="ut-window h-full">
-      <div className="ut-titlebar" aria-hidden="true"><div className="ut-dots"><i /><i /><i /></div><div className="ut-url">~/acme-processes — zsh</div><div style={{ width: 52 }} /></div>
+      <div className="ut-titlebar" aria-hidden="true"><div className="ut-dots"><i /><i /><i /></div><div className="ut-url">~/acme-processes · zsh</div><div style={{ width: 52 }} /></div>
       <div className="relative" style={{ height: "calc(100% - 36px)" }}>
         <div className="ut-term !rounded-none">
           <p><span className="p">❯ </span><Typed text={first} delay={t1} speed={0.03} caret={false} /></p>

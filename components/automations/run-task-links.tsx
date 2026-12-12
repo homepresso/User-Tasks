@@ -10,6 +10,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { TakeOwnershipButton } from "@/components/tasks/assign-task"
 import { formatAbsolute, formatRelative } from "@/lib/format/date"
+import { PersonEmail, PersonEmailButton, nameWithEmail } from "@/components/people/person-email"
 import {
   RUN_TASK_PERSON_STATUS_LABEL, runOutcomeLabel, runOutcomeTone, runTaskAllNames, runTaskWho,
   type RunTask, type RunTaskHistoryEntry, type RunTaskPerson,
@@ -20,8 +21,16 @@ import {
  * the full run view and Home's run progress). Everything here is decided by
  * the server (lib/services/run-tasks.ts): a task only has an href / title /
  * outcomes / comments when the viewer may open it; the task page and its
- * actions re-check on every request.
+ * actions re-check on every request. People carry an `email` only for
+ * viewers who may see members' details (lib/services/member-emails.ts).
  */
+
+/** Mail buttons for the people of a line that have an email (at most `max`). */
+function EmailButtons({ people, max = 3 }: { people: ReadonlyArray<{ id: string; name: string; email?: string | null }>; max?: number }) {
+  const withEmail = people.filter((p) => p.email).slice(0, max)
+  if (!withEmail.length) return null
+  return <span className="inline-flex items-center">{withEmail.map((p) => <PersonEmailButton key={p.id} person={p} />)}</span>
+}
 
 function Ago({ at }: { at: string | null | undefined }) {
   if (!at) return null
@@ -90,20 +99,24 @@ export function RunTaskPeople({ task, showStatus = true, size = "sm" }: { task: 
   }
   const shown = task.assignees.slice(0, 3)
   const more = Math.max(0, (task.assignee_total ?? 0) - task.assignees.length)
-  const detail = task.assignees.map((a) => `${a.name}${a.role === "candidate" ? " (can claim)" : ""} — ${RUN_TASK_PERSON_STATUS_LABEL[a.status]}`).join("\n") + (more ? `\nand ${more.toLocaleString("en-US")} more` : "")
+  const detail = task.assignees.map((a) => `${nameWithEmail(a)}${a.role === "candidate" ? " (can claim)" : ""} — ${RUN_TASK_PERSON_STATUS_LABEL[a.status]}`).join("\n") + (more ? `\nand ${more.toLocaleString("en-US")} more` : "")
   const single = task.assignees.length === 1 ? task.assignees[0] : null
   return (
-    <Tooltip content={<span className="whitespace-pre-line">{detail}</span>}>
-      <span data-task-people={task.id} tabIndex={0} className="inline-flex min-w-0 items-center gap-1.5 text-xs">
-        <span className="flex -space-x-1.5">
-          {shown.map((a) => <Avatar key={a.id} name={a.name} src={a.avatar_url} size={size} ring />)}
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+      <Tooltip content={<span className="whitespace-pre-line">{detail}</span>}>
+        <span data-task-people={task.id} tabIndex={0} className="inline-flex min-w-0 items-center gap-1.5 text-xs">
+          <span className="flex -space-x-1.5">
+            {shown.map((a) => <Avatar key={a.id} name={a.name} src={a.avatar_url} size={size} ring />)}
+          </span>
+          <span className="truncate font-medium text-fg">{runTaskWho(task)}</span>
+          {showStatus && single && (
+            <Badge tone={PERSON_TONE[single.status]} pill className="shrink-0">{RUN_TASK_PERSON_STATUS_LABEL[single.status]}</Badge>
+          )}
         </span>
-        <span className="truncate font-medium text-fg">{runTaskWho(task)}</span>
-        {showStatus && single && (
-          <Badge tone={PERSON_TONE[single.status]} pill className="shrink-0">{RUN_TASK_PERSON_STATUS_LABEL[single.status]}</Badge>
-        )}
-      </span>
-    </Tooltip>
+      </Tooltip>
+      {/* One person: the address beside the name (wide) or behind the mail button; several: a mail button each. */}
+      {single ? (showStatus ? <PersonEmail person={single} /> : <PersonEmailButton person={single} />) : <EmailButtons people={task.assignees} />}
+    </span>
   )
 }
 
@@ -129,7 +142,7 @@ function HistoryLine({ entry }: { entry: RunTaskHistoryEntry }) {
       <li className="text-xs text-fg-muted" data-history-kind="took_ownership">
         <span className="inline-flex flex-wrap items-center gap-1">
           <ArrowRight className="size-3" aria-hidden />
-          <span className="text-fg">{who}</span> took ownership{entry.from.length ? <> from <span className="text-fg">{entry.from.join(", ")}</span></> : null}
+          <span className="text-fg">{who}</span>{entry.actor && <PersonEmailButton person={entry.actor} />} took ownership{entry.from.length ? <> from <span className="text-fg">{entry.from.join(", ")}</span></> : null}
           <span>· <Ago at={entry.at} /></span>
         </span>
         {entry.comment && <Comment text={entry.comment} />}
@@ -144,7 +157,8 @@ function HistoryLine({ entry }: { entry: RunTaskHistoryEntry }) {
           <ArrowRight className="size-3" aria-hidden />
           {verb}{entry.from.length ? <> from <span className="text-fg">{entry.from.join(", ")}</span></> : null}
           {entry.to.length ? <> to <span className="text-fg">{entry.to.join(", ")}</span></> : null}
-          {entry.kind !== "redirected" && entry.actor ? <> by {who}</> : null}
+          {entry.to_people && <EmailButtons people={entry.to_people} />}
+          {entry.kind !== "redirected" && entry.actor ? <> by {who}{entry.actor && <PersonEmailButton person={entry.actor} />}</> : null}
           <span>· <Ago at={entry.at} /></span>
         </span>
         {entry.comment && <Comment text={entry.comment} />}
@@ -157,7 +171,8 @@ function HistoryLine({ entry }: { entry: RunTaskHistoryEntry }) {
       <div className="min-w-0 flex-1 text-xs">
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span className="font-medium text-fg">{who}</span>
-          {entry.on_behalf_of && <span className="text-fg-muted">on behalf of {entry.on_behalf_of.name}</span>}
+          {entry.actor && <PersonEmail person={entry.actor} />}
+          {entry.on_behalf_of && <span className="inline-flex items-center gap-1 text-fg-muted">on behalf of {entry.on_behalf_of.name}<PersonEmailButton person={entry.on_behalf_of} /></span>}
           {entry.kind === "declined"
             ? <Badge tone="danger" pill>Declined</Badge>
             : entry.outcome
@@ -177,8 +192,8 @@ export function RunTaskHistory({ task }: { task: RunTask }) {
     if (task.status === "completed" && task.completed_by) {
       return (
         <p className="text-xs text-fg-muted" data-task-history={task.id}>
-          Completed by <span className="font-medium text-fg">{task.completed_by.name}</span>
-          {task.completed_on_behalf_of ? <> on behalf of {task.completed_on_behalf_of.name}</> : null} · <Ago at={task.completed_at} />
+          Completed by <span className="font-medium text-fg">{task.completed_by.name}</span> <PersonEmail person={task.completed_by} />
+          {task.completed_on_behalf_of ? <> on behalf of {task.completed_on_behalf_of.name} <PersonEmailButton person={task.completed_on_behalf_of} /></> : null} · <Ago at={task.completed_at} />
         </p>
       )
     }
@@ -232,6 +247,7 @@ export function RunStepBadge({ tasks }: { tasks: readonly RunTask[] }) {
         <span className="inline-flex min-w-0 items-center gap-1 text-xs">
           <Avatar name={focus.completed_by.name} src={focus.completed_by.avatar_url} size="sm" />
           <span className="truncate text-fg">{focus.completed_by.name}</span>
+          <PersonEmailButton person={focus.completed_by} />
         </span>
       ) : <RunTaskPeople task={focus} showStatus={false} />}
       {open.map((t) => <RunTaskOpenLink key={t.id} task={t} showWaitingText={false} className="size-5" />)}
@@ -255,6 +271,7 @@ export function RunWaitingChip({ tasks }: { tasks: readonly RunTask[] | null | u
       {open.map((t) => (
         <span key={t.id} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel py-0.5 pl-2.5 pr-1 text-xs text-fg">
           <span>Waiting at: <span className="font-medium">{t.step_name}</span> · {runTaskWho(t)}</span>
+          {t.assignees.length === 1 ? <PersonEmail person={t.assignees[0]} /> : <EmailButtons people={t.assignees} />}
           {t.can_open ? <RunTaskOpenLink task={t} className="size-5" /> : <Clock className="mr-1 size-3.5 text-fg-muted" aria-label={`Waiting for ${runTaskWho(t)}`} />}
         </span>
       ))}

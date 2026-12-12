@@ -6,6 +6,7 @@ import { MCP_CORE_TOOL_DESCRIPTIONS } from '@/lib/mcp/descriptions'
 import { fromMcpContext, type ServiceContext } from '@/lib/services/context'
 import * as activities from '@/lib/services/workflow-activities'
 import * as formControls from '@/lib/services/form-controls'
+import { supportsTarget } from '@/lib/forms/custom-controls/manifest'
 import { messageOf } from './_util'
 
 /*
@@ -161,15 +162,18 @@ export function registerExtensibilityTools(server: McpToolServer, ctx: McpContex
 
   // ── Custom form controls (web components) ──────────────────────────────
 
-  server.tool('form_controls_list', 'List custom form controls (web components) in the workspace library, with versions, checksums and approved network hosts. Enabled controls appear in the form designer\'s Custom palette group; place one on a form with a field { type: "custom", custom: { tag, version, value_type, props } } (forms_create / forms_update).', {
+  server.tool('form_controls_list', 'List custom form controls (web components) in the workspace library, with versions, checksums and approved network hosts. Enabled controls appear in the form designer\'s Custom palette group; place one on a form with a field { type: "custom", custom: { tag, version, value_type, props } } (forms_create / forms_update). Every control is also usable as an app widget unless its manifest says targets: ["form"] (no targets = forms and apps; target: "app" lists those): { type: "custom_component", config: { tag, version, props, bindings, context_map, value_variable, on_event } } (apps_apply_spec / apps_page_update).', {
     search: z.string().optional().describe('Name, tag or description contains'),
+    target: z.enum(['form', 'app']).optional().describe('Only components placeable on a form (form) or as an app widget (app) — the manifest\'s targets'),
     enabled: z.boolean().optional().describe('Only enabled (true) or disabled (false) controls'),
     limit: z.number().optional().describe('Maximum results (default 50, cap 200)'),
     tagged: z.string().optional().describe('Only controls carrying this tag (a label; not the element tag)'),
   }, async (args) => run(async () => {
     const limit = Math.max(1, Math.min(args.limit ?? 50, 200))
-    const { form_controls: rows, total } = await formControls.listFormControls(readCtx(), { search: args.search, enabled: args.enabled, tag: args.tagged }, { limit, offset: 0 })
-    return { form_controls: rows, count: rows.length, total }
+    const { form_controls: all, total } = await formControls.listFormControls(readCtx(), { search: args.search, enabled: args.enabled, tag: args.tagged }, { limit: args.target ? 500 : limit, offset: 0 })
+    if (!args.target) return { form_controls: all, count: all.length, total }
+    const rows = all.filter((r) => supportsTarget(r.manifest, args.target!)).slice(0, limit)
+    return { form_controls: rows, count: rows.length, total: rows.length }
   }))
 
   server.tool('form_controls_get', 'Get a custom form control by id or tag: the latest manifest (value type, props schema, capabilities, display template), every version and its SHA-256 / signature.', {

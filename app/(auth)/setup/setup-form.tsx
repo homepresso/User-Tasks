@@ -1,5 +1,6 @@
 "use client"
 
+import { PASSWORD_MIN_LENGTH, PASSWORD_RULE_TEXT } from "@/lib/providers/auth/password-policy"
 import { useRef, useState } from "react"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
@@ -125,11 +126,11 @@ export function SetupForm() {
         <Field label="Email address" error={fieldError("email")}>
           <Input id="setup-email" type="email" size="lg" value={values.email} onChange={set("email")} placeholder="you@company.com" required autoComplete="email" />
         </Field>
-        <Field label="Password" error={fieldError("password")} description="At least 8 characters.">
-          <Input id="setup-password" type="password" size="lg" value={values.password} onChange={set("password")} required minLength={8} autoComplete="new-password" />
+        <Field label="Password" error={fieldError("password")} description={PASSWORD_RULE_TEXT}>
+          <Input id="setup-password" type="password" size="lg" value={values.password} onChange={set("password")} required minLength={PASSWORD_MIN_LENGTH} autoComplete="new-password" />
         </Field>
         <Field label="Confirm password" error={fieldError("confirmPassword")}>
-          <Input id="setup-confirmPassword" type="password" size="lg" value={values.confirmPassword} onChange={set("confirmPassword")} required minLength={8} autoComplete="new-password" />
+          <Input id="setup-confirmPassword" type="password" size="lg" value={values.confirmPassword} onChange={set("confirmPassword")} required minLength={PASSWORD_MIN_LENGTH} autoComplete="new-password" />
         </Field>
         <Field
           label="Setup code"

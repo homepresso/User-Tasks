@@ -89,7 +89,7 @@ export interface HomeLink {
 /** "Start here" cards on the docs home. */
 export const START_HERE: HomeLink[] = [
   { icon: 'laptop', title: 'Quick start on your computer', body: 'Run UserTasks locally in a few commands, then sign in with the setup code.', href: '/docs/self-hosting/quick-start' },
-  { icon: 'cloud', title: 'Cloud quick start', body: 'Sign in, build and publish a first workflow, and run it.', href: '/docs/quickstart/cloud' },
+  { icon: 'cloud', title: 'Sandbox quick start', body: 'Sign in to the free sandbox, build and publish a first workflow, and run it.', href: '/docs/quickstart/cloud' },
   { icon: 'workflow', title: 'Build your first workflow', body: 'An approval with a form, a decision and an email, step by step.', href: '/docs/tutorials/approval-workflow' },
   { icon: 'terminal', title: 'CLI', body: 'Log in, edit workflows as files, tail logs and promote config.', href: '/docs/cli' },
   { icon: 'code', title: 'API', body: 'Authenticate and call every endpoint the app uses, or try them in the explorer.', href: '/docs/api' },

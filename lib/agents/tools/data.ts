@@ -17,6 +17,7 @@
  * vouches. Nobody vouching → a restricted table is "not found".
  */
 import { agentTableAllows, type AgentTableOperation } from '@/lib/agent-knowledge'
+import { ceilingAllowsTable } from '@/lib/agents/ceiling'
 import { AgentToolError, requireActingPermission, type AgentToolRuntime, type ToolResult } from './runtime'
 import { mergeRowData, RowMergeConflictError } from '@/lib/data-table-row-merge'
 import { userMayAccess } from '@/lib/services/object-access'
@@ -42,6 +43,8 @@ async function resolveTable(runtime: AgentToolRuntime, tableName: unknown, op: A
   const db = runtime.db() as any
   const { data: table } = await db.from('custom_tables').select('id, name, columns').eq('name', name).eq('tenant_id', runtime.tenantId).maybeSingle()
   if (!table) throw new AgentToolError(`Table "${name}" not found`, 404)
+  // A table-scoped credential: other tables don't exist for this run.
+  if (!ceilingAllowsTable(runtime.ceiling, String(table.id))) throw new AgentToolError(`Table "${name}" not found`, 404)
   if (!agentTableAllows(runtime.outputConfig.data_access, table.id, op)) {
     throw new AgentToolError(`This agent may not ${OPERATION_LABEL[op]} table "${table.name}" — grant it on the agent's Tools tab`, 403)
   }
@@ -51,6 +54,7 @@ async function resolveTable(runtime: AgentToolRuntime, tableName: unknown, op: A
 
 /** Object grants on the table, for the acting person or (no person) the agent's creator. See the header. */
 export async function agentMayUseTable(runtime: AgentToolRuntime, tableId: string, op: AgentTableOperation): Promise<boolean> {
+  if (!ceilingAllowsTable(runtime.ceiling, tableId)) return false
   const db = runtime.db() as any
   const capability = op === 'read' ? 'view' : 'edit'
   if (runtime.actingUserId) {

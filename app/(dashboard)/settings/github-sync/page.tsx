@@ -120,7 +120,7 @@ export default function GitHubSyncPage() {
   const activeRun = (data?.syncRuns ?? []).find(isRunActive) ?? null
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2">
           <GitBranch size={22} />

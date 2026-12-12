@@ -120,22 +120,22 @@ describe('getNodeConfigSummary', () => {
   it('summarizes add_user_to_role', () => {
     expect(getNodeConfigSummary({
       type: 'add_user_to_role',
-      config: { user_label: 'Andy Hayes', role_label: 'Approver' },
-    })).toBe('Andy Hayes → Approver')
+      config: { user_label: 'Sam Taylor', role_label: 'Approver' },
+    })).toBe('Sam Taylor → Approver')
   })
 
   it('summarizes remove_user_from_role', () => {
     expect(getNodeConfigSummary({
       type: 'remove_user_from_role',
-      config: { user_label: 'Andy Hayes', role_label: 'Approver' },
-    })).toBe('Andy Hayes × Approver')
+      config: { user_label: 'Sam Taylor', role_label: 'Approver' },
+    })).toBe('Sam Taylor × Approver')
   })
 
   it('summarizes check_permission', () => {
     expect(getNodeConfigSummary({
       type: 'check_permission',
-      config: { user_label: 'Andy Hayes', permission: 'team.change_roles' },
-    })).toBe('Andy Hayes · team.change_roles')
+      config: { user_label: 'Sam Taylor', permission: 'team.change_roles' },
+    })).toBe('Sam Taylor · team.change_roles')
   })
 
   it('summarizes user_task', () => {

@@ -1,3 +1,5 @@
+import { normalizeAgentParameters, type AgentParameterSpec } from '@/lib/agents/parameters'
+
 /** What an agent may do with one data table. */
 export interface AgentTableGrant {
   table_id: string
@@ -116,6 +118,11 @@ export interface NormalizedAgentOutputConfig {
   workflow_scope: AgentWorkflowAccessScope
   task_access: boolean
   task_scope: AgentTaskAccessScope
+  /**
+   * Typed inputs the agent takes (lib/agents/parameters.ts) — present only
+   * when it declares some, so agents without parameters keep their shape.
+   */
+  parameters?: AgentParameterSpec[]
 }
 
 export interface AgentMediaAccess {
@@ -275,6 +282,8 @@ export function normalizeAgentOutputConfig(value: any): NormalizedAgentOutputCon
     : []
 
   const approvalTools = stringList(value?.approval?.tools)
+  // Lenient: the valid declarations (a save refuses invalid ones: lib/services/agents validateAgentFields).
+  const parameters = normalizeAgentParameters(value?.parameters).parameters
   return {
     variables,
     strict_outputs: value?.strict_outputs === true,
@@ -316,6 +325,7 @@ export function normalizeAgentOutputConfig(value: any): NormalizedAgentOutputCon
       team_ids: taskAccessMode === 'selected' ? Array.from(new Set(taskScopeTeamIds)) : [],
       workflow_ids: taskAccessMode === 'selected' ? Array.from(new Set(taskScopeWorkflowIds)) : [],
     },
+    ...(parameters.length ? { parameters } : {}),
   }
 }
 

@@ -16,11 +16,18 @@ site the app serves at `/docs`).
 | `SHA256SUMS`, `SHA256SUMS.sig`, `signing-key.pub.pem` | Checksums of every file, their ed25519 signature, the public key |
 
 ```sh
-./bundle.sh verify --fingerprint <published fingerprint>   # checksums + signature
-./bundle.sh load                                           # docker load every image
-./bundle.sh load --registry registry.corp.example/usertasks --push   # for Kubernetes
+./bundle.sh verify --fingerprint <published fingerprint>   # checksums + signature (required first)
+./bundle.sh load                                           # docker load, each image checked against its signed digests
+./bundle.sh load --registry registry.corp.example/usertasks --push   # for Kubernetes (prints the Helm image digests)
 ./bundle.sh up && ./bundle.sh smoke                        # on-premises Compose profile + checks
 ```
+
+`--fingerprint` (or `USERTASKS_BUNDLE_FINGERPRINT`) is required: official
+bundles are signed by the UserTasks Release key,
+`cb:bb:05:85:25:9a:d7:2d:28:2e:e8:f5:5c:f2:6c:14`. `load`, `up` and `smoke`
+refuse to run until `verify` has passed for this copy (`.verified`).
+Bundles made before digest pinning (no digests in `images/images.txt`) are
+refused: make a new one.
 
 Requirements on the offline host: a POSIX shell, `sha256sum`, OpenSSL 3,
 Docker with the compose plugin; Helm and kubectl for Kubernetes; Node.js 20+

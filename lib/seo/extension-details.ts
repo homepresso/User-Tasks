@@ -102,7 +102,7 @@ export const EXTENSION_DETAILS: Record<DetailId, ExtensionDetail> = {
       { file: 'infrastructure-switch-log.webp', alt: 'The switch log listing a storage switch, a database switch and a rollback, each with who made it and a Rollback button', caption: 'The switch log: every change, who made it, and Rollback.' },
     ],
     faqs: [
-      { question: 'Can I buy the Infrastructure add-on today?', answer: 'Not yet. It is in early access while the Enterprise edition is prepared for release. Request early access and tell us about your deployment; we will be in touch.', earlyAccess: true },
+      { question: 'Can I buy the Infrastructure add-on today?', answer: 'Not yet. It is in early access while the Enterprise edition is prepared for release. Talk to us and tell us about your deployment; we will be in touch.', earlyAccess: true },
       { question: 'Is it available for usertasks.com cloud workspaces?', answer: 'No. Paid extensions are for self-hosted UserTasks: the Infrastructure add-on runs in the Enterprise edition on your own servers, on premises or air-gapped.' },
       { question: 'What stays free?', answer: 'The standard stacks (a Supabase project, or the bundled PostgreSQL stack), email over SMTP or Resend, identity providers on built-in sign-in, the health checks and status page, and running any configuration you already have. The add-on is for changing where services run.' },
       { question: 'What happens if the licence expires?', answer: 'Changes stop 24 hours after the licence expires. Everything you already moved keeps running and keeps upgrading; renew the licence to change providers again.' },
@@ -152,7 +152,7 @@ export const EXTENSION_DETAILS: Record<DetailId, ExtensionDetail> = {
       { file: 'processing-settings-card.webp', alt: 'Settings → Infrastructure → Processing card: processing in the web app, queue counts (waiting, processing, stuck, retrying or failed) and the Processing add-on', caption: 'Settings → Infrastructure → Processing: where work runs, and the queue at a glance.' },
     ],
     faqs: [
-      { question: 'Can I buy the Processing add-on today?', answer: 'Not yet. It is in early access while the Enterprise edition is prepared for release. Request early access and tell us about your workload; we will be in touch.', earlyAccess: true },
+      { question: 'Can I buy the Processing add-on today?', answer: 'Not yet. It is in early access while the Enterprise edition is prepared for release. Talk to us and tell us about your workload; we will be in touch.', earlyAccess: true },
       { question: 'Is it available for usertasks.com cloud workspaces?', answer: 'No. Paid extensions are for self-hosted UserTasks: the Processing add-on runs in the Enterprise edition on your own servers.' },
       { question: 'What stays free?', answer: 'Processing in the web app, and the reliability features in every mode: leases, stuck-job recovery, checkpoints and the stuck-job controls. The add-on moves processing to separate workers.' },
       { question: 'What happens if the licence expires?', answer: 'The web app processes the queue again by itself, 24 hours after the licence expires. Queued work is not lost.' },

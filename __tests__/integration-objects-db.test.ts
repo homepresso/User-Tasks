@@ -182,6 +182,15 @@ describe.skipIf(!DB_URL)('composite objects (local DB, RLS)', () => {
     expect(stored.sources).toHaveLength(2)
   })
 
+  it('flat rows (R2): config round-trips through the real schema; the own reference returns flat rows', async () => {
+    const updated = await objects.updateObject(owner, objectId, { shape: 'flat', columns: [{ alias: 't1', field: 'name', name: 'customer' }, { alias: 't2', field: 'order_no', name: 'order_no' }] })
+    expect(updated.config).toEqual({ version: 2, shape: 'flat', columns: [{ alias: 't1', field: 'name', name: 'customer' }, { alias: 't2', field: 'order_no', name: 'order_no' }] })
+    const result = await executeReference({ supabase: owner.supabase as any, referenceId: ownReferenceId, inputValues: {}, expectedTenantId: TENANT.A })
+    expect((result.data as any).rows).toEqual([{ customer: 'Acme Corp', order_no: 'O-101' }, { customer: 'Acme Corp', order_no: 'O-100' }, { customer: 'Globex', order_no: 'O-102' }])
+    const back = await objects.updateObject(owner, objectId, { shape: 'nested' })
+    expect(back.config).toEqual({ version: 2, shape: 'nested' })
+  })
+
   it('a viewer cannot create, edit or test; another workspace cannot see the object', async () => {
     const viewer = ctxFor(VIEWER, TENANT.A, ['integrations.view'])
     await expect(objects.createObject(viewer, { name: 'x', sources: uiSources as any })).rejects.toMatchObject({ code: 'forbidden' })

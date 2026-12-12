@@ -50,6 +50,7 @@ import { requiredParamsWithoutDefault, reservedFormContextNames } from '@/lib/fo
 import { getDb, hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { applyPage, audit, dbError, ilikeTerm, serviceRoleClient, syncChange, type Page } from './_shared'
 import { assertFormObjectsBindable } from './object-bindings'
+import { applyIdFilter, deniedObjectIds, requireObjectAccess } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables are not in the generated Database types */
 
@@ -169,6 +170,8 @@ export interface FormWriteOptions {
    * in `checks` either way.
    */
   wireButtons?: boolean
+  /** The version the caller read (read-modify-write callers): a conflict, nothing saved, when the form is on another one. */
+  expectedVersion?: number
 }
 
 /**
@@ -473,9 +476,11 @@ export async function listForms(ctx: ServiceContext, filters: { search?: string;
     query = query.or(`name.ilike.%${term}%,description.ilike.%${term}%`)
   }
   if (filters.tag?.trim()) query = query.contains('tags', [filters.tag.trim().toLowerCase()])
+  // Personal builder: only their own forms and the ones shared with them (lib/asset-scope.ts).
+  query = applyIdFilter(query, await deniedObjectIds(ctx, 'form'))
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
-  const usage = await usageIndex(db, ctx.tenantId)
+  const usage = await visibleUsages(ctx, await usageIndex(db, ctx.tenantId))
   const drafted = await (await import('./form-design-drafts')).draftedFormIds(ctx, ((data ?? []) as any[]).map((row) => String(row.id)))
   const forms: FormSummary[] = ((data ?? []) as any[]).map((row) => ({
     ...summarize(row), usage_count: (usage.get(row.id) ?? []).length,
@@ -534,9 +539,10 @@ async function menuFormFacts(ctx: ServiceContext, ids: string[]): Promise<{ bloc
 export async function getForm(ctx: ServiceContext, formId: string, options: { version?: 'published' | 'draft' } = {}) {
   requirePerm(ctx, 'forms.view')
   if (options.version === 'draft') requirePerm(ctx, 'forms.edit')
+  await requireObjectAccess(ctx, 'form', formId, options.version === 'draft' ? 'edit' : 'view')
   const db = getDb(ctx)
   const form = await loadForm(db, ctx.tenantId, formId)
-  const usages = (await usageIndex(db, ctx.tenantId)).get(formId) ?? []
+  const usages = (await visibleUsages(ctx, await usageIndex(db, ctx.tenantId))).get(formId) ?? []
   if (!hasPerm(ctx, 'forms.edit')) return { ...form, usages }
   const drafts = await import('./form-design-drafts')
   const draft = await drafts.loadDesignDraft(ctx, formId)
@@ -549,6 +555,7 @@ export async function getForm(ctx: ServiceContext, formId: string, options: { ve
 
 export async function listFormVersions(ctx: ServiceContext, formId: string, page: Page) {
   requirePerm(ctx, 'forms.view')
+  await requireObjectAccess(ctx, 'form', formId)
   const db = getDb(ctx) as any
   await loadForm(db, ctx.tenantId, formId)
   const select = (columns: string) => applyPage(db.from('form_versions').select(columns, { count: 'exact' })
@@ -562,6 +569,7 @@ export async function listFormVersions(ctx: ServiceContext, formId: string, page
 
 export async function getFormVersion(ctx: ServiceContext, formId: string, version: number) {
   requirePerm(ctx, 'forms.view')
+  await requireObjectAccess(ctx, 'form', formId)
   const db = getDb(ctx) as any
   const { data, error } = await db.from('form_versions').select('id, form_id, version, name, fields, layout, theme, buttons, header, created_by, created_at')
     .eq('tenant_id', ctx.tenantId).eq('form_id', formId).eq('version', version).maybeSingle()
@@ -573,9 +581,25 @@ export async function getFormVersion(ctx: ServiceContext, formId: string, versio
 /** Where a form is used: workflow drafts (linked nodes / start form) and active published versions (pinned). */
 export async function getFormUsages(ctx: ServiceContext, formId: string): Promise<FormUsage[]> {
   requirePerm(ctx, 'forms.view')
+  await requireObjectAccess(ctx, 'form', formId)
   const db = getDb(ctx)
   await loadForm(db, ctx.tenantId, formId)
-  return (await usageIndex(db, ctx.tenantId)).get(formId) ?? []
+  return (await visibleUsages(ctx, await usageIndex(db, ctx.tenantId))).get(formId) ?? []
+}
+
+/**
+ * Usages in workflows the caller can't see (a Personal builder's form used
+ * by someone else's workflow) keep counting — a used form still can't be
+ * deleted — but don't name the workflow or its steps.
+ */
+async function visibleUsages(ctx: ServiceContext, index: Map<string, FormUsage[]>): Promise<Map<string, FormUsage[]>> {
+  const hidden = await deniedObjectIds(ctx, 'workflow')
+  if (!hidden.size) return index
+  const out = new Map<string, FormUsage[]>()
+  for (const [formId, usages] of index) {
+    out.set(formId, usages.map((u) => hidden.has(String(u.workflow_id)) ? { ...u, workflow_name: 'A workflow you can’t see', node_label: 'a step', node_id: '' } : u))
+  }
+  return out
 }
 
 /** Workflows queued for deletion (deleteWorkflow defers the hard delete): not usages any more. */
@@ -707,8 +731,12 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.
 
 export async function updateForm(ctx: ServiceContext, formId: string, input: FormUpdateInput, options: FormWriteOptions = {}): Promise<FormRow & { version_changed: boolean; checks?: FormWriteCheck }> {
   requirePerm(ctx, 'forms.edit')
+  await requireObjectAccess(ctx, 'form', formId, 'edit')
   const db = await serviceRoleClient(ctx)
   const existing = await loadForm(db, ctx.tenantId, formId)
+  if (options.expectedVersion !== undefined && existing.version !== options.expectedVersion) {
+    throw new ServiceError('conflict', `The form is now on version ${existing.version} (you read version ${options.expectedVersion}). Read it again and retry.`, { status: 409, details: { version: existing.version } })
+  }
   const updates: Record<string, unknown> = {}
   if (input.name !== undefined) updates.name = cleanName(input.name)
   if (input.description !== undefined) updates.description = cleanDescription(input.description)
@@ -783,6 +811,7 @@ export async function updateForm(ctx: ServiceContext, formId: string, input: For
 /** A copy is an ordinary form: a form page's link to its workflow's start form is not copied. */
 export async function duplicateForm(ctx: ServiceContext, formId: string, name?: string | null): Promise<FormRow> {
   requirePerm(ctx, 'forms.edit')
+  await requireObjectAccess(ctx, 'form', formId)
   const db = await serviceRoleClient(ctx)
   const source = await loadForm(db, ctx.tenantId, formId)
   const copyName = String(name ?? '').trim() || `${source.name} (copy)`.slice(0, FORM_LIMITS.name)
@@ -795,9 +824,10 @@ export async function duplicateForm(ctx: ServiceContext, formId: string, name?: 
 
 export async function deleteForm(ctx: ServiceContext, formId: string) {
   requirePerm(ctx, 'forms.delete')
+  await requireObjectAccess(ctx, 'form', formId, 'delete')
   const db = await serviceRoleClient(ctx)
   const existing = await loadForm(db, ctx.tenantId, formId)
-  const usages = (await usageIndex(db, ctx.tenantId)).get(formId) ?? []
+  const usages = (await visibleUsages(ctx, await usageIndex(db, ctx.tenantId))).get(formId) ?? []
   if (usages.length) {
     const list = [...new Set(usages.map((u) => `${u.workflow_name} › ${u.node_label}${u.where === 'published' ? ' (published)' : ''}`))]
     throw new ServiceError('conflict', `Form "${existing.name}" is used by ${list.length} step${list.length === 1 ? '' : 's'}: ${list.slice(0, 10).join('; ')}. Detach or remove it there first.`, { details: { usages } })

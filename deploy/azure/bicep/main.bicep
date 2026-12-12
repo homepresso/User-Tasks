@@ -527,6 +527,8 @@ var dbEnv = [
 var appEnvAll = concat(dbEnv, [
   { name: 'DEPLOYMENT_MODE', value: 'self_hosted' }
   { name: 'APP_URL', value: effectiveAppUrl }
+  // Behind Container Apps ingress (appends X-Forwarded-For): lib/client-ip.ts.
+  { name: 'TRUSTED_PROXY_HOPS', value: '1' }
   { name: 'INSTANCE_ADMIN_EMAILS', value: instanceAdminEmails }
   { name: 'AUTH_PROVIDER', value: authProvider }
   { name: 'AUTH_SSO_PROVIDERS', value: authSsoProviders }

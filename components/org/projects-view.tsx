@@ -21,7 +21,7 @@ export function ProjectCard({ project, teamNames }: { project: ProjectSummaryRow
       style={{ borderTop: `3px solid ${project.colour ?? 'var(--ds-border-strong)'}` }}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate font-semibold text-fg">{project.name}</p>
+          <p className="truncate font-semibold text-fg" title={project.name}>{project.name}</p>
           <p className="font-mono text-2xs text-fg-subtle">{project.key}</p>
         </div>
         <ProjectStatusBadge status={project.status} />
@@ -37,7 +37,7 @@ export function ProjectCard({ project, teamNames }: { project: ProjectSummaryRow
       </div>
       {project.team_ids.length > 0 && (
         <ul className="mt-2 flex flex-wrap gap-1" aria-label="Teams">
-          {project.team_ids.map((id) => teamNames.get(id) ? <li key={id}><Badge tone="neutral">{teamNames.get(id)}</Badge></li> : null)}
+          {project.team_ids.map((id) => teamNames.get(id) ? <li key={id} className="max-w-full"><Badge tone="neutral" title={teamNames.get(id)}>{teamNames.get(id)}</Badge></li> : null)}
         </ul>
       )}
     </Link>
@@ -115,8 +115,8 @@ function ProjectsTable({ projects }: { projects: ProjectSummaryRow[] }) {
             <TD className="font-mono text-xs">{p.key}</TD>
             <TD><ProjectStatusBadge status={p.status} /></TD>
             <TD>{p.owner ? personName(p.owner) : <span className="text-fg-subtle">—</span>}</TD>
-            <TD>{p.start_date ?? '—'}</TD>
-            <TD>{p.end_date ?? '—'}</TD>
+            <TD>{p.start_date ?? <span className="text-fg-subtle">—</span>}</TD>
+            <TD>{p.end_date ?? <span className="text-fg-subtle">—</span>}</TD>
             <TD numeric>{p.people_count}</TD>
           </TR>
         ))}

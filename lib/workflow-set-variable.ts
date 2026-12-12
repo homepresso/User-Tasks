@@ -94,17 +94,18 @@ export interface SetVariableRowIssue {
   message: string
 }
 
-/** Unbalanced `{{` / `}}` — an expression the resolver would leave half-resolved. */
+/**
+ * An unclosed `{{` — an expression the resolver would leave half-resolved.
+ * A `}}` outside any `{{ … }}` is plain text (the end of a nested JSON object,
+ * `{"a":{"b":1}}`), never an error: the resolver leaves it as written.
+ */
 export function expressionSyntaxError(expression: unknown): string | null {
-  if (typeof expression !== 'string' || (!expression.includes('{{') && !expression.includes('}}'))) return null
+  if (typeof expression !== 'string' || !expression.includes('{{')) return null
   let depth = 0
   for (let i = 0; i < expression.length - 1; i++) {
     const pair = expression.slice(i, i + 2)
     if (pair === '{{') { depth++; i++ }
-    else if (pair === '}}') {
-      if (depth === 0) return 'has "}}" without a matching "{{"'
-      depth--; i++
-    }
+    else if (pair === '}}' && depth > 0) { depth--; i++ }
   }
   if (depth > 0) return 'has "{{" without a matching "}}"'
   return null

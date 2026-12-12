@@ -21,12 +21,19 @@
 
 import { getCellValue } from '@/lib/data-table-cells'
 import { valueAtPath } from '@/lib/response-schema'
+import { collectionAt } from '@/lib/response-collections'
 import { isPlainObject } from '@/lib/utils/guards'
 import {
   OBJECT_LIMITS,
+  effectiveObjectColumns,
+  flattenObjectRow,
+  normalizeObjectConfig,
   orderObjectSources,
-  referenceObjectFields,
+  referenceOutputsLevel,
+  referenceRowFields,
+  usesDeclaredLevels,
   tableObjectFields,
+  type ObjectField,
   type ObjectSource,
 } from './model'
 
@@ -54,6 +61,8 @@ export interface ObjectRunOptions {
    */
   inputs?: Record<string, unknown>
   runReference: (referenceId: string, inputs: Record<string, unknown>) => Promise<ObjectRunReferenceResult>
+  /** The object's config (shape, columns, levels) for unsaved sources; a saved object's is read with it. */
+  config?: unknown
 }
 
 export interface ObjectRunSourceReport {
@@ -72,7 +81,10 @@ export interface ObjectRunSourceReport {
 }
 
 export interface ObjectRunResult {
-  rows: ObjectRow[]
+  /** Nested by source alias, or flat (one key per column) for a flat object. */
+  rows: Array<Record<string, unknown>>
+  /** 'flat' when the rows are flat. */
+  shape?: 'flat' | 'nested'
   count: number
   truncated: boolean
   warnings: string[]
@@ -112,11 +124,17 @@ export function fieldValue(record: ObjectRecord | null | undefined, field: strin
   return valueAtPath(record, field)
 }
 
-/** The rows of a reference result: the list itself, a well-known list field, the first list of objects, else the one object. */
-export function referenceRows(data: unknown): ObjectRecord[] {
+/**
+ * The rows of a reference result. With a level (the object's chosen level
+ * for this source, or the one the reference's outputs declare) the rows are
+ * read there; otherwise: the list itself, a well-known list field, the first
+ * list of objects, else the one object.
+ */
+export function referenceRows(data: unknown, level?: string | null): ObjectRecord[] {
   const asRecords = (list: unknown[]) => list.map((item) => (isPlainObject(item) ? item : { value: item }))
   if (data === undefined || data === null) return []
   if (Array.isArray(data)) return asRecords(data)
+  if (level) return asRecords(collectionAt(data, level))
   if (!isPlainObject(data)) return [{ value: data }]
   for (const key of LIST_KEYS) if (Array.isArray(data[key])) return asRecords(data[key] as unknown[])
   for (const key of LIST_KEYS) {
@@ -187,20 +205,23 @@ export async function runObject(options: ObjectRunOptions): Promise<ObjectRunRes
 
   // ── Sources ────────────────────────────────────────────────────────────
   let sources: ObjectSource[]
+  let rawConfig: unknown = options.config
   if (options.sources) {
     sources = orderObjectSources(options.sources)
   } else {
     if (!options.objectId) throw new Error('Object id or sources are required')
-    const { data: object, error: objectError } = await db.from('integration_objects').select('id')
+    const { data: object, error: objectError } = await db.from('integration_objects').select('id, config')
       .eq('id', options.objectId).eq('tenant_id', tenantId).maybeSingle()
     if (objectError) throw new Error(objectError.message)
     if (!object) throw new Error('Object not found')
+    if (rawConfig === undefined) rawConfig = (object as any).config
     const { data: rows, error } = await db.from('integration_object_sources').select('*')
       .eq('object_id', options.objectId).order('sort_order')
     if (error) throw new Error(error.message)
     sources = orderObjectSources((rows ?? []) as unknown[])
   }
   if (!sources.length || !sources[0].isPrimary) throw new Error('The object has no primary source')
+  const config = normalizeObjectConfig(rawConfig)
 
   const tableIds = [...new Set(sources.filter((s) => s.sourceType === 'table' && s.tableId).map((s) => s.tableId as string))]
   const referenceIds = [...new Set(sources.filter((s) => s.sourceType === 'reference' && s.referenceId).map((s) => s.referenceId as string))]
@@ -213,7 +234,7 @@ export async function runObject(options: ObjectRunOptions): Promise<ObjectRunRes
 
   const declaredFields = (source: ObjectSource): string[] => source.sourceType === 'table'
     ? tableObjectFields(tables.get(String(source.tableId))?.columns).map((f) => f.key)
-    : referenceObjectFields(references.get(String(source.referenceId))?.outputs).map((f) => f.key)
+    : referenceRowFields(references.get(String(source.referenceId))?.outputs).map((f) => f.key)
 
   const report = (source: ObjectSource, records: ObjectRecord[], ms: number, error?: string) => {
     const fields = declaredFields(source)
@@ -238,7 +259,13 @@ export async function runObject(options: ObjectRunOptions): Promise<ObjectRunRes
     const result = await options.runReference(String(source.referenceId), referenceInputs(inputs, source.alias))
     const status = result.status ?? 200
     if (status >= 400) throw new ObjectSourceError(`The reference returned ${status}${result.error_message ? `: ${result.error_message}` : ''}`)
-    return referenceRows(result.data)
+    // The level chosen on the object wins; else (R2 objects only) the one the reference's outputs
+    // declare, when it holds rows; else the guess — what objects made before R2 always do.
+    const chosen = config.levels?.[source.alias]
+    if (chosen) return referenceRows(result.data, chosen)
+    const declared = usesDeclaredLevels(config) ? referenceOutputsLevel(references.get(String(source.referenceId))?.outputs) : null
+    const atDeclared = declared ? referenceRows(result.data, declared) : []
+    return atDeclared.length ? atDeclared : referenceRows(result.data)
   }
 
   const tableQuery = (tableId: string) => () => db.from('custom_table_rows').select('id, data, created_at')
@@ -380,6 +407,13 @@ export async function runObject(options: ObjectRunOptions): Promise<ObjectRunRes
   }
   if (working.length >= OBJECT_LIMITS.maxResultRows) warnings.push(`Stopped at ${OBJECT_LIMITS.maxResultRows} rows after joining`)
 
+  if (config.shape === 'flat') {
+    // Flat rows: each picked column from its source (defaults: every field, the join keys once).
+    const fieldsByAlias = new Map<string, ObjectField[]>(reports.map((r) => [r.alias, r.fields.map((key) => ({ key, label: key, type: 'string' }))]))
+    const columns = effectiveObjectColumns(config, sources, fieldsByAlias)
+    const flat = working.map((row) => flattenObjectRow(row, columns))
+    return { rows: flat, shape: 'flat', count: flat.length, truncated, warnings, errors, sources: reports, timing: { total_ms: Date.now() - started } }
+  }
   return { rows: working, count: working.length, truncated, warnings, errors, sources: reports, timing: { total_ms: Date.now() - started } }
 }
 

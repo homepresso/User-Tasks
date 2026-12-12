@@ -29,7 +29,11 @@ import { assigneesLabel } from '@/lib/tasks/multi-assignee'
 export type RunTaskPersonStatus = 'queued' | 'in_progress' | 'on_hold' | 'done' | 'declined' | 'closed'
 export type RunTaskAccess = 'assignee' | 'manager' | 'workflow_manager' | 'assigner' | 'admin'
 
-export interface RunTaskPersonRef { id: string; name: string; avatar_url: string | null }
+/**
+ * email: only when the caller may see members' details (View members, or
+ * themselves — lib/services/member-emails.ts); absent otherwise, never sent.
+ */
+export interface RunTaskPersonRef { id: string; name: string; avatar_url: string | null; email?: string | null }
 
 export interface RunTaskPerson extends RunTaskPersonRef {
   role: 'assignee' | 'collaborator' | 'candidate'
@@ -48,6 +52,8 @@ export interface RunTaskHistoryEntry {
   /** Redirect / reassign / escalate: from whom, to whom (names). */
   from: string[]
   to: string[]
+  /** The people (not teams) it went to, with their email when the caller may see it. */
+  to_people?: RunTaskPersonRef[]
   /** A reassignment that was someone taking the task themselves ("took ownership"). */
   took_ownership?: boolean
 }
@@ -94,8 +100,9 @@ export interface RunTask {
   history: RunTaskHistoryEntry[]
 }
 
+/** 'queued' = assigned, waiting for this person to accept (or, as a claim candidate, to claim). */
 export const RUN_TASK_PERSON_STATUS_LABEL: Record<RunTaskPersonStatus, string> = {
-  queued: 'Queued',
+  queued: 'Waiting to accept',
   in_progress: 'In progress',
   on_hold: 'On hold',
   done: 'Done',

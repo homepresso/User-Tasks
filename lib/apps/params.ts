@@ -74,6 +74,41 @@ export interface ValueContext {
   now?: Date
 }
 
+/**
+ * A rule event as the flat { key → text } a value source reads (F6): the
+ * clicked row's / card's values by column (`id` — what saved mappings use)
+ * and by path (`row.id`, `card.id`), plus the event's own values (`value`,
+ * `label`, `widget`…). A column wins over an event value of the same name.
+ */
+export function eventParams(event: Record<string, unknown> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!event || typeof event !== 'object') return out
+  const scalar = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : null)
+  for (const part of ['row', 'card'] as const) {
+    const rec = event[part]
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue
+    for (const [k, v] of Object.entries(rec as Record<string, unknown>)) {
+      const t = scalar(v)
+      if (t === null) continue
+      out[`${part}.${k}`] = t
+      if (!(k in out)) out[k] = t
+    }
+  }
+  for (const [k, v] of Object.entries(event)) {
+    const t = scalar(v)
+    if (t !== null && !(k in out)) out[k] = t
+  }
+  return out
+}
+
+/** An event key: as given, else a `row.` / `card.` path read from a flat row record (saved maps and older callers pass the row itself). */
+export function eventValue(event: Record<string, string> | null | undefined, key: string): string | undefined {
+  if (!event) return undefined
+  if (key in event) return event[key]
+  const m = /^(?:row|card)\.(.+)$/.exec(key)
+  return m ? event[m[1]] : undefined
+}
+
 /** One source's value as text (null: nothing to pass). */
 export function resolveValue(source: ValueSource, ctx: ValueContext): string | null {
   const text = (v: unknown) => (v === null || v === undefined || v === '' ? null : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : null)
@@ -91,7 +126,7 @@ export function resolveValue(source: ValueSource, ctx: ValueContext): string | n
     case 'variable': return text(ctx.variables?.[source.name])
     case 'param': return null
     case 'expression': return null
-    case 'event': return text(ctx.event?.[source.key])
+    case 'event': return text(eventValue(ctx.event, source.key))
     case 'system': {
       const now = ctx.now ?? new Date()
       switch (source.key) {

@@ -71,6 +71,7 @@ export function goLiveTools(deps: GoLiveDeps): AssistantToolDef[] {
   if (ticketDeps && holds(deps, 'workflows_publish')) {
     tools.push({
       name: 'workflows_publish',
+      requires: { anyOf: [requiredToolPermission('workflows_publish') ?? 'workflows.activate'] },
       description: 'Make a workflow live: publish its draft and turn it on (the person confirms on a card). Refused while a step has errors or a BLOCKING problem — fix those first. Use after a build when the person wants it live (the build report\'s "Not live yet").',
       parameters: { type: 'object', properties: { workflow_id: { type: 'string' }, notes: { type: 'string', description: 'Publish notes' } }, required: ['workflow_id'] },
       mode: 'write',
@@ -108,6 +109,7 @@ export function goLiveTools(deps: GoLiveDeps): AssistantToolDef[] {
     const grantees = (args: Record<string, any>) => (Array.isArray(args.grantees) ? args.grantees : []).map((g: any) => ({ type: String(g?.type ?? ''), id: String(g?.id ?? '') })).filter((g: any) => ['team', 'role', 'user'].includes(g.type) && g.id)
     tools.push({
       name: 'forms_access_grant',
+      requires: { anyOf: [requiredToolPermission('object_permissions_set') ?? 'team.change_roles'] },
       description: 'Let teams, roles or people open and submit a form (View + Submit; it shows in their Forms menu when the form is listed there). The person confirms on a card; needs Manage roles. Look ids up first (teams_list / roles_list / users_list).',
       parameters: {
         type: 'object',
@@ -156,6 +158,7 @@ export function goLiveTools(deps: GoLiveDeps): AssistantToolDef[] {
   if (ticketDeps && holds(deps, 'agents_update')) {
     tools.push({
       name: 'agents_activate',
+      requires: { anyOf: [requiredToolPermission('agents_update') ?? 'agents.edit'] },
       description: 'Turn on an agent so workflows\' Run agent steps can use it (the person confirms; test it in the playground first).',
       parameters: { type: 'object', properties: { agent_id: { type: 'string' } }, required: ['agent_id'] },
       mode: 'write',
@@ -190,6 +193,7 @@ export function goLiveTools(deps: GoLiveDeps): AssistantToolDef[] {
     const svc = deps.svc
     tools.push({
       name: 'workflows_test_run',
+      requires: { anyOf: ['workflows.edit'], grant: 'workflow' },
       description: 'Test a workflow\'s draft in a SANDBOX: steps that would send email, write rows, call APIs, run agents or sub-workflows are simulated (nothing leaves the run); User Tasks are answered with the outcome you pick (default: the first). Returns the steps reached, the path, errors, warnings and the variables. values: sample form values (default: generated from the form). Run one test per path you want to check.',
       parameters: {
         type: 'object',
@@ -218,6 +222,7 @@ export function goLiveTools(deps: GoLiveDeps): AssistantToolDef[] {
     const svc = deps.svc
     tools.push({
       name: 'forms_test_submission',
+      requires: { anyOf: ['forms.edit'], grant: 'form' },
       description: 'Dry-run a submission against a SAVED form: the values are checked as a real submit would check them (required fields, validation, rules); nothing is stored and nothing is triggered. values default to generated sample values.',
       parameters: { type: 'object', properties: { form_id: { type: 'string' }, values: { type: 'object' } }, required: ['form_id'] },
       mode: 'read',

@@ -57,7 +57,9 @@ export async function POST(request: NextRequest) {
         failed(error instanceof AttachmentError ? error.message : 'Could not read this file')
       }
     }
-    return NextResponse.json({ attachments, errors }, { headers: { 'Cache-Control': 'no-store' } })
+    // The host's request body limit, so the panel keeps its uploads and chat requests under it (B1).
+    const { maxRequestBytes } = await import('@/lib/assistants/chat-body')
+    return NextResponse.json({ attachments, errors, max_request_bytes: maxRequestBytes() }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     if (isServiceError(error)) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('[assistants] attachments failed', error)

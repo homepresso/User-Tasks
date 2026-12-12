@@ -43,6 +43,7 @@
  * before it ran — fails as "outcome unknown"; nothing is repeated that was
  * not repeatable before. Records are snapshots taken when the step ends.
  */
+import { scrubForRun } from "./workflow-secrets"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { truncateForStorage } from "@/lib/truncate"
 
@@ -369,7 +370,8 @@ export class CheckpointRuntime {
       const { error } = await (this.supabase.rpc as any)("checkpoint_run_step", {
         p_run_id: this.runId,
         p_segment: this.checkpoint.segment,
-        p_completed: patch.p_completed ?? null,
+        // Echoes of the run's sensitive values never reach the checkpoint (lib/workflow-secrets.ts).
+        p_completed: patch.p_completed ? scrubForRun(this.runId, patch.p_completed) : null,
         p_started: patch.p_started ?? null,
       })
       // Before the migration: no checkpoints (the run behaves as before).
@@ -408,7 +410,7 @@ export async function recordStepEffect(
       run_id: input.runId ?? null,
       node_id: input.nodeId,
       kind: input.kind,
-      result: truncateForStorage(input.result ?? null, 16 * 1024),
+      result: truncateForStorage(scrubForRun(input.runId, input.result ?? null), 16 * 1024),
     }, { onConflict: "key", ignoreDuplicates: true })
     .then(() => undefined, () => undefined)
 }

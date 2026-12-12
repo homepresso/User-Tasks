@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingTenantIdForUser } from '@/lib/acting-tenant'
 import { generateOAuthToken, hashOAuthToken } from './tokens'
 
 /**
@@ -37,31 +38,17 @@ export async function resolveConsentTenant(
   client: { tenant_id: string | null; is_dynamic: boolean },
   userId: string,
 ): Promise<string | null> {
-  const { data: userRow } = await (supabase as any)
-    .from('users')
-    .select('id, tenant_id, current_tenant_id')
-    .eq('id', userId)
-    .maybeSingle()
-  if (!userRow) return null
-  const homeTenant = (userRow as any).current_tenant_id ?? (userRow as any).tenant_id
-
   if (!client.tenant_id) {
-    // Tenant-less client: the consenting user's active workspace.
-    return homeTenant ? String(homeTenant) : null
+    // Tenant-less client: the consenting user's acting workspace
+    // (lib/acting-tenant.ts — none while that membership is inactive or the
+    // workspace is suspended).
+    return actingTenantIdForUser(supabase, userId)
   }
 
-  // Tenant-bound client: require active membership (or it being the home tenant).
+  // Tenant-bound client: an active member of a workspace that isn't suspended.
   const target = String(client.tenant_id)
-  if (String(homeTenant) === target) return target
-  const { data: membership } = await (supabase as any)
-    .from('user_memberships')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('tenant_id', target)
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle()
-  return membership ? target : null
+  const { data, error } = await (supabase as any).rpc('user_is_active_member', { p_user_id: userId, p_tenant_id: target })
+  return !error && data === true ? target : null
 }
 
 /** Store a validated authorize request; return the opaque request id. */

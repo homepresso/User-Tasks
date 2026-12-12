@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { requireSessionTenantId, sessionTenantId } from '@/lib/acting-tenant'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
@@ -23,9 +24,7 @@ export async function createWorkflow(formData: FormData) {
   // (or vice versa), so run them concurrently instead of round-tripping twice.
   const [, user] = await Promise.all([requirePermission('workflows.create'), getCachedUser()])
   if (!user) throw new Error('Not authenticated')
-  const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant')
+  const tenantId = await requireSessionTenantId(supabase)
 
   const name = formData.get('name') as string
   const triggerType = formData.get('trigger_type') as string || 'task_created'
@@ -229,8 +228,7 @@ export async function publishWorkflow(workflowId: string, notes?: string, onConf
   const user = await getCachedUser()
   if (!user) throw new Error('Not authenticated')
 
-  const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
+  const tenantId = await requireSessionTenantId(supabase)
 
   // Load current workflow
   const { data: workflow } = await supabase.from('workflows').select('*').eq('id', workflowId).single()
@@ -388,8 +386,7 @@ export async function toggleWorkflow(workflowId: string, active: boolean) {
   const { error } = await supabase.from('workflows').update({ is_active: active }).eq('id', workflowId)
   if (error) throw error
   if (user) {
-    const { data: profile } = await supabase.from('users').select('current_tenant_id').eq('id', user.id).single()
-    const tenantId = (profile as any)?.current_tenant_id
+    const tenantId = await sessionTenantId(supabase)
     if (tenantId) {
       await writeAudit({
         supabase, tenantId, actorId: user.id,

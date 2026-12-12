@@ -74,7 +74,7 @@ async function startFakeServer(): Promise<FakeServer> {
         scopes_supported: ['tasks:read', 'workflows:read', 'config:write', 'keys:write', 'mcp', 'admin'],
         code_challenge_methods_supported: ['S256'],
         ...(state.options.firstParty ? { usertasks_cli_client_id: 'usertasks-cli' } : {}),
-        ...(state.options.signup ? { usertasks_signup_url: `${base}/start` } : {}),
+        ...(state.options.signup ? { usertasks_signup_url: `${base}/try` } : {}),
       })
     }
     if (url.pathname === '/api/oauth/authorize') {
@@ -316,7 +316,7 @@ describe('usertasks login (browser)', () => {
     fake.options.signup = true
     const c = cli(tempConfigPath(), { loginTimeoutMs: 200 })
     await c.run('login', '--url', fake.url, '--no-browser')
-    expect(c.stderr()).toContain(`No account yet? Create one free at ${fake.url}/start\nWaiting for the login to finish`)
+    expect(c.stderr()).toContain(`No account yet? Create one free at ${fake.url}/try\nWaiting for the login to finish`)
   })
 
   it('the loopback listener is gone after a timeout', async () => {
@@ -501,9 +501,9 @@ describe('ConfigStore.withLock', () => {
 
 describe('signupUrl / signupHint', () => {
   it('cloud hosts: usertasks.com and its subdomains', () => {
-    expect(signupHint('https://usertasks.com')).toBe('No account yet? Create one free at https://usertasks.com/start')
-    expect(signupUrl('https://usertasks.com/')).toBe('https://usertasks.com/start')
-    expect(signupUrl('https://acme.usertasks.com')).toBe('https://usertasks.com/start')
+    expect(signupHint('https://usertasks.com')).toBe('No account yet? Create one free at https://usertasks.com/try')
+    expect(signupUrl('https://usertasks.com/')).toBe('https://usertasks.com/try')
+    expect(signupUrl('https://acme.usertasks.com')).toBe('https://usertasks.com/try')
   })
 
   it('other hosts get no hint unless the server advertises self-signup', () => {
@@ -516,9 +516,9 @@ describe('signupUrl / signupHint', () => {
   })
 
   it('uses the advertised URL only when it is on the same origin', () => {
-    expect(signupUrl('http://localhost:3000', { usertasks_signup_url: 'http://localhost:3000/start' })).toBe('http://localhost:3000/start')
-    expect(signupUrl('http://localhost:3000', { usertasks_signup_url: 'https://evil.test/start' })).toBe('http://localhost:3000/start')
-    expect(signupUrl('http://localhost:3000', { usertasks_signup_url: 'javascript:alert(1)' })).toBe('http://localhost:3000/start')
+    expect(signupUrl('http://localhost:3000', { usertasks_signup_url: 'http://localhost:3000/try' })).toBe('http://localhost:3000/try')
+    expect(signupUrl('http://localhost:3000', { usertasks_signup_url: 'https://evil.test/start' })).toBe('http://localhost:3000/try')
+    expect(signupUrl('http://localhost:3000', { usertasks_signup_url: 'javascript:alert(1)' })).toBe('http://localhost:3000/try')
     expect(signupUrl('https://tasks.example.com', { usertasks_signup_url: 42 })).toBeNull()
   })
 })

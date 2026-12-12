@@ -19,7 +19,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/audit-log', () => ({ writeAudit: vi.fn(async () => {}) }))
 vi.mock('@/lib/github-sync/enqueue', () => ({ recordAssetChange: vi.fn(async () => {}) }))
-const storage = vi.hoisted(() => ({ put: vi.fn(async () => ({})), publicUrl: vi.fn((bucket: string, path: string) => `http://storage.test/${bucket}/${path}`) }))
+const storage = vi.hoisted(() => ({ ensureBucket: vi.fn(async () => {}), put: vi.fn(async () => ({})), publicUrl: vi.fn((bucket: string, path: string) => `http://storage.test/${bucket}/${path}`) }))
 vi.mock('@/lib/providers/storage', () => ({ getStorageProvider: async () => storage }))
 
 import { createMemorySupabase } from './fixtures/supabase-memory'

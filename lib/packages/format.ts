@@ -21,7 +21,7 @@
  */
 
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
-import { readZip, writeZip, type ZipEntry } from './zip'
+import { DEFAULT_ZIP_LIMITS, readZip, writeZip, type ZipEntry } from './zip'
 
 export const PACKAGE_FORMAT_VERSION = 1
 export const PACKAGE_KIND = 'usertasks.package'
@@ -107,6 +107,14 @@ export interface PackageFileManifest {
   requirements: PackageRequirement[]
   dependencies: PackageDependency[]
   files: PackageFileIndexEntry[]
+  /**
+   * The workspace that built (and signed) the package, as an opaque tag:
+   * sha256 of `<signing key fingerprint>:<tenant id>` (lib/packages/signing.ts
+   * workspaceTag). Covered by the checksum, so by the signature: on an
+   * instance shared by many workspaces, "signed by this instance" is shown
+   * only to the workspace that built it (pen test 2026-12-09 SURF-GX-2).
+   */
+  source_workspace?: string
   checksum: string
   signature?: PackageSignature
 }
@@ -214,6 +222,9 @@ export function archivePackage(manifest: PackageFileManifest, files: Array<{ pat
   return writeZip(entries)
 }
 
+/** Decoded file content one package may materialise (the archive's extracted-size cap). */
+export const PACKAGE_MAX_MATERIALISED_BYTES = DEFAULT_ZIP_LIMITS.maxTotalBytes
+
 export interface PackageVerification {
   /** Header checksum matches the recomputed one and every file matches its hash. */
   valid: boolean
@@ -239,6 +250,9 @@ export interface UnpackResult {
 export function unpackPackage(bytes: Uint8Array): UnpackResult {
   const entries = readZip(bytes)
   const byPath = new Map(entries.map((entry) => [entry.path, entry.data]))
+  // One entry per path (pen test 2026-12-09 IMP-2): a repeated name would let
+  // the index point at a different body than the one that was counted.
+  if (byPath.size !== entries.length) throw new Error('Not a UserTasks package: the archive has duplicate file names')
   const rawManifest = byPath.get(PACKAGE_MANIFEST_FILE)
   if (!rawManifest) throw new Error('Not a UserTasks package: manifest.json is missing')
   let manifest: PackageFileManifest
@@ -260,10 +274,22 @@ function verifyFiles(manifest: PackageFileManifest, byPath: Map<string, Uint8Arr
   const errors: string[] = []
   const files: UnpackResult['files'] = []
   const index = Array.isArray(manifest.files) ? manifest.files : []
-  const listed = new Set(index.map((entry) => entry.path))
+  const listed = new Set(index.map((entry) => entry?.path))
+  // The index and the archive entries match one to one (pen test 2026-12-09
+  // IMP-2): a path listed N times was hashed and decoded N times, turning a
+  // 33 KB upload into gigabytes of strings. Each body is materialised once,
+  // so the decoded total can never exceed the archive's extracted-size cap.
+  if (listed.size !== index.length) throw new Error('Not a UserTasks package: manifest.json lists a file more than once')
+  if (index.length > byPath.size) throw new Error('Not a UserTasks package: manifest.json lists more files than the archive holds')
   let filesOk = true
+  let materialised = 0
   for (const entry of index) {
+    if (!entry || typeof entry.path !== 'string' || entry.path === PACKAGE_MANIFEST_FILE) throw new Error('Not a UserTasks package: invalid files index entry')
     const data = byPath.get(entry.path)
+    if (data) {
+      materialised += data.byteLength
+      if (materialised > PACKAGE_MAX_MATERIALISED_BYTES) throw new Error('Not a UserTasks package: the files are too large when extracted')
+    }
     if (!data) { filesOk = false; errors.push(`Missing file ${entry.path}`); continue }
     if (sha256Hex(data) !== entry.sha256) { filesOk = false; errors.push(`File ${entry.path} was modified (sha256 mismatch)`) }
     files.push({ path: entry.path, content: Buffer.from(data).toString('utf8') })

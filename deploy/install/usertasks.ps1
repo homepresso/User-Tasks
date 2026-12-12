@@ -24,7 +24,8 @@ $ProgressPreference = 'SilentlyContinue'
 $script:WrapperMark = 'usertasks-host-wrapper'
 $script:DefaultReleaseBase = 'https://github.com/homepresso/User-Tasks/releases'
 $script:VerifyImage = 'node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a'
-$script:PgClientImage = 'postgres:17-alpine'
+# pg_dump / pg_restore for an external database: pinned by digest (deploy/images.lock.json, pg-client).
+$script:PgClientImage = 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0'
 $script:AssumeYes = $false
 
 # Windows PowerShell 5.1 turns anything a native program writes to stderr into a
@@ -94,6 +95,19 @@ function Confirm-Step([string]$prompt, [bool]$default) {
 }
 
 # -- helpers -----------------------------------------------------------------
+
+# Memory sizing for docker-compose.yml (lib/install/sizing.ts hostSizeFor):
+# small under 6 GB of Docker memory, large from 14 GB, standard otherwise.
+# USERTASKS_HOST_SIZE=small|standard|large overrides the measurement.
+function Get-HostSize {
+  if ($env:USERTASKS_HOST_SIZE -in 'small', 'standard', 'large') { return $env:USERTASKS_HOST_SIZE }
+  $m = [int64]0
+  try { $m = [int64](& docker info --format '{{.MemTotal}}' 2>$null) } catch { $m = 0 }
+  if ($m -le 0) { return 'standard' }
+  if ($m -lt 6442450944) { return 'small' }
+  if ($m -ge 15032385536) { return 'large' }
+  return 'standard'
+}
 
 function Get-RandomHex([int]$bytes) {
   $b = New-Object byte[] $bytes
@@ -173,6 +187,9 @@ function Get-EnvValue([string]$key, [string]$file) {
   foreach ($l in [IO.File]::ReadAllLines($file)) { if ($l.StartsWith("$key=")) { $v = $l.Substring($key.Length + 1) } }
   return $v.Trim('"')
 }
+# Set-EnvValue: replace or append KEY=value. The new file is protected before it takes the
+# old one's place, and again after: a replaced .env must never fall back to the folder's
+# inherited ACL (pen test INST-2).
 function Set-EnvValue([string]$key, [string]$value, [string]$file) {
   $lines = New-Object System.Collections.Generic.List[string]
   $done = $false
@@ -185,15 +202,36 @@ function Set-EnvValue([string]$key, [string]$value, [string]$file) {
   if (-not $done) { $lines.Add("$key=$value") }
   $tmp = "$file.tmp"
   [IO.File]::WriteAllText($tmp, (($lines -join "`n") + "`n"))
-  Move-Item -Force $tmp $file
+  Protect-File $tmp
+  # File.Replace keeps the replaced file's own ACL on Windows ([NullString]: no backup copy).
+  if (Test-Path $file) { [IO.File]::Replace($tmp, $file, [NullString]::Value) } else { Move-Item -Force $tmp $file }
+  Protect-File $file
 }
+# The current user as an icacls principal (*SID: no name lookup, any language or domain).
+function Get-UserPrincipal {
+  try { return '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { return $env:USERNAME }
+}
+# Protect-File: only this user may read or write it (.env, licences, backups of .env).
 function Protect-File([string]$file) {
   if ($env:OS -ne 'Windows_NT') { & chmod 600 $file; return }
-  try { & icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W)" *> $null } catch { }
+  try { & icacls $file /inheritance:r /grant:r "$(Get-UserPrincipal):(R,W)" *> $null } catch { }
+  if ($LASTEXITCODE -ne 0) { Warn "could not restrict access to $file (icacls): only your user should be able to read it" }
+}
+# Protect-Dir: no inherited access; the installing user, SYSTEM and Administrators only.
+function Protect-Dir([string]$dir) {
+  if ($env:OS -ne 'Windows_NT') { & chmod 700 $dir; return }
+  try { & icacls $dir /inheritance:r /grant:r "$(Get-UserPrincipal):(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /remove:g '*S-1-1-0' '*S-1-5-11' '*S-1-5-32-545' *> $null } catch { }
+  if ($LASTEXITCODE -ne 0) { Warn "could not restrict access to $dir (icacls)" }
 }
 
 # -- state -------------------------------------------------------------------
 
+# Assert-SafeUrl: downloads are HTTPS only. Plain http:// is refused, except to this machine
+# (127.0.0.1, localhost, [::1]: local test servers), and file:// (a local copy).
+function Assert-SafeUrl([string]$url, [string]$what) {
+  if ($url -match '^(https|file)://' -or $url -match '^http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)') { return }
+  Fail "$what must be https:// (got: $url)"
+}
 function Initialize-State([string]$dir) {
   $script:Dir = $dir
   $script:StateFile = Join-Path $dir 'state.env'
@@ -208,6 +246,7 @@ function Initialize-State([string]$dir) {
   $rb = $env:USERTASKS_RELEASE_BASE
   if (-not $rb) { $rb = Get-EnvValue 'USERTASKS_RELEASE_BASE' $script:StateFile }
   if (-not $rb) { $rb = $script:DefaultReleaseBase }
+  Assert-SafeUrl $rb 'USERTASKS_RELEASE_BASE'
   $script:ReleaseBase = $rb
   $script:Rel = Join-Path $dir "releases\$($script:Version)"
   $p = Get-EnvValue 'APP_PORT' $script:EnvFile; if (-not $p) { $p = '3000' }
@@ -301,6 +340,7 @@ function Exit-Lock { if ($script:LockDir) { Remove-Item -Force -Recurse $script:
 # -- docker compose ----------------------------------------------------------
 
 function Invoke-ComposeFor([string]$rel, [string]$image, [string[]]$composeArgs) {
+  Set-DepImageEnv $rel
   $a = @('compose', '-p', $script:Project)
   foreach ($p in ($script:Profiles -split ',')) { if ($p) { $a += @('--profile', $p) } }
   $a += @('--project-directory', $rel, '-f', (Join-Path $rel 'docker-compose.yml'), '--env-file', $script:EnvFile)
@@ -311,6 +351,63 @@ function Invoke-ComposeFor([string]$rel, [string]$image, [string[]]$composeArgs)
   return $LASTEXITCODE
 }
 function Invoke-Compose([string[]]$composeArgs) { return (Invoke-ComposeFor $script:Rel $script:Image $composeArgs) }
+
+# -- dependency images (pinned by digest in the signed release) ---------------
+# The release manifest lists the third-party images docker-compose.yml runs:
+#   "<ENV>=<name:tag@sha256:index> linux/amd64=<manifest>,<config> linux/arm64=<manifest>,<config>"
+# Online, Compose pulls them by digest. An offline bundle carries them tagged name:tag
+# (docker load drops digests on Docker's classic image store): each is checked against
+# the signed digests after loading, and only then run by tag.
+function Get-DepImages([string]$rel) {
+  $f = Join-Path $rel 'manifest.json'
+  if (-not (Test-Path $f)) { return @() }
+  $m = Get-Content -Raw $f | ConvertFrom-Json
+  $out = @()
+  foreach ($l in @($m.dependencyImages)) {
+    if ([string]$l -notmatch '^([A-Z][A-Z0-9_]*_IMAGE)=(\S+@(sha256:[0-9a-f]{64}))((?: linux/[a-z0-9]+=sha256:[0-9a-f]{64},sha256:[0-9a-f]{64})+)$') { continue }
+    $allowed = @($Matches[3])
+    foreach ($p in ($Matches[4].Trim() -split ' ')) { $allowed += (($p -split '=', 2)[1] -split ',') }
+    $out += [pscustomobject]@{ Env = $Matches[1]; Ref = $Matches[2]; Tag = ($Matches[2] -replace '@sha256:[0-9a-f]{64}$', ''); Allowed = $allowed }
+  }
+  return $out
+}
+function Get-ImageId([string]$image) {
+  $id = & docker image inspect --format '{{.Id}}' $image 2>$null | Select-Object -First 1
+  if ($LASTEXITCODE -ne 0 -or -not $id) { return '' }
+  return "$id".Trim()
+}
+# Set-DepImageEnv <release dir>: ENV=name:tag for each dependency image that is here only by tag
+# (loaded from an offline bundle) and matches its signed digests. Variables set in .env or
+# the environment are left alone.
+$script:DepEnvSet = @()
+function Set-DepImageEnv([string]$rel) {
+  foreach ($v in $script:DepEnvSet) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+  $script:DepEnvSet = @()
+  foreach ($d in (Get-DepImages $rel)) {
+    if ([Environment]::GetEnvironmentVariable($d.Env)) { continue }
+    if ($script:EnvFile -and (Get-EnvValue $d.Env $script:EnvFile)) { continue }
+    if (Get-ImageId $d.Ref) { continue }
+    $id = Get-ImageId $d.Tag
+    if ($id -and ($d.Allowed -contains $id)) { Set-Item "Env:$($d.Env)" $d.Tag; $script:DepEnvSet += $d.Env }
+  }
+}
+# Test-LoadedImages: every image `docker load` reported is the edition image or a dependency
+# image of the signed release, with a digest it pins.
+function Test-LoadedImages([string]$rel, $loadOutput, [string]$editionImage) {
+  $deps = Get-DepImages $rel
+  foreach ($line in @($loadOutput)) {
+    $s = "$line".Trim()
+    if ($s -match '^Loaded image ID: ') { Fail "the bundle loaded an untagged image ($s): not a UserTasks bundle. Nothing was started." }
+    if ($s -notmatch '^Loaded image: (.+)$') { continue }
+    $i = $Matches[1].Trim()
+    if ($i -eq $editionImage) { continue }
+    $d = $deps | Where-Object { $_.Tag -eq $i -or $_.Ref -eq $i } | Select-Object -First 1
+    if (-not $d) { Fail "the bundle loaded $i, which the signed release does not list. Nothing was started." }
+    $id = Get-ImageId $i
+    if (-not $id -or -not ($d.Allowed -contains $id)) { Fail "the loaded image $i ($id) is not the one the signed release pins. Nothing was started." }
+    Ok "image $i verified against the signed release"
+  }
+}
 function Test-UsesBundledPostgres { return (",$($script:Profiles)," -like '*,standalone,*') }
 function Test-AppRunning {
   $env:USERTASKS_ENV_FILE = $script:EnvFile; $env:USERTASKS_IMAGE = $script:Image
@@ -358,10 +455,17 @@ function Build-FromSource([string]$version) {
   $src = Join-Path $script:Dir "build\usertasks-$version"
   if (Test-Path $src) { Remove-Item -Recurse -Force $src }
   Step "Building UserTasks $version from source (10 to 20 minutes)"
+  # The commit the signed release names (manifest.json gitCommit): a moved tag is refused.
+  $want = [string](Get-Content -Raw (Join-Path $script:Dir "releases\$version\manifest.json") | ConvertFrom-Json).gitCommit
+  if ($want -notmatch '^[0-9a-f]{40}$') { Fail "release $version names no source commit (manifest.json gitCommit): can't build it from source safely" }
   $repo = $env:USERTASKS_SOURCE_REPO; if (-not $repo) { $repo = 'https://github.com/homepresso/User-Tasks.git' }
+  Assert-SafeUrl $repo 'USERTASKS_SOURCE_REPO'
   & git clone --depth 1 --branch "v$version" $repo $src | Out-Host; if ($LASTEXITCODE -ne 0) { Fail 'git clone failed' }
+  $have = "$(& git -C $src rev-parse HEAD)".Trim()
+  if ($have -ne $want) { Remove-Item -Recurse -Force $src; Fail "tag v$version of $repo is commit $have, but the signed release was built from ${want}: not building it" }
+  Ok "source v$version is the signed release's commit ($want)"
   $img = "usertasks:$version-local"
-  & docker build -t $img $src | Out-Host; if ($LASTEXITCODE -ne 0) { Fail 'docker build failed' }
+  & docker build -t $img --build-arg "GIT_COMMIT=$have" $src | Out-Host; if ($LASTEXITCODE -ne 0) { Fail 'docker build failed' }
   Remove-Item -Recurse -Force $src
   return $img
 }
@@ -406,14 +510,31 @@ function Test-Signature([string]$data, [string]$sig, [string]$key) {
     return ($LASTEXITCODE -eq 0)
   } finally { Remove-Item -Recurse -Force $vd -ErrorAction SilentlyContinue }
 }
+# Get-LatestVersion: the newest version from latest/download/release.json. The file is kept
+# (releases\.latest.json) and Get-Release checks it against the signed SHA256SUMS of the
+# version it names, so a changed release.json can't pick an unsigned version.
 function Get-LatestVersion {
-  try { $v = (Invoke-RestMethod -UseBasicParsing "$($script:ReleaseBase)/latest/download/release.json").version } catch { Fail "could not read the latest release from $($script:ReleaseBase)" }
-  if (-not (Test-Version $v)) { Fail 'the latest release has no valid version' }
+  $f = Join-Path $script:Dir 'releases\.latest.json'
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f) | Out-Null
+  try { Invoke-WebRequest -UseBasicParsing "$($script:ReleaseBase)/latest/download/release.json" -OutFile $f } catch { Fail "could not read the latest release from $($script:ReleaseBase)" }
+  $v = [string](Get-Content -Raw $f | ConvertFrom-Json).version
+  if (-not (Test-Version $v)) { Remove-Item -Force $f -ErrorAction SilentlyContinue; Fail 'the latest release has no valid version' }
   return $v
+}
+function Test-LatestJson([string]$sums, [string]$v) {
+  $f = Join-Path $script:Dir 'releases\.latest.json'
+  if (-not (Test-Path $f)) { return }
+  try {
+    if ([string](Get-Content -Raw $f | ConvertFrom-Json).version -ne $v) { return }
+    $want = $null
+    foreach ($l in Get-Content $sums) { if ($l -match '^([0-9a-f]{64}) [ *](.+)$' -and $Matches[2] -eq 'release.json') { $want = $Matches[1] } }
+    if ($want -and (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant() -ne $want) { Fail "latest/download/release.json is not the signed release.json of ${v}: the download was changed. Nothing was changed." }
+    if ($want) { Ok 'latest release.json (signed in SHA256SUMS)' }
+  } finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
 }
 function Get-RelFile([string]$src, [string]$url, [string]$name, [string]$dest) {
   if ($src) { if (-not (Test-Path (Join-Path $src $name))) { throw "$name is not in $src" }; Copy-Item (Join-Path $src $name) $dest }
-  else { Invoke-WebRequest -UseBasicParsing "$url/$name" -OutFile $dest }
+  else { Assert-SafeUrl $url 'the download address'; Invoke-WebRequest -UseBasicParsing "$url/$name" -OutFile $dest }
 }
 # Get-Release <version> [folder]: download (or copy from [folder]: an offline bundle's release\), verify, unpack.
 function Get-Release([string]$v, [string]$src = '') {
@@ -432,6 +553,7 @@ function Get-Release([string]$v, [string]$src = '') {
   } catch { Fail "release v$v not found at $url" }
   if (-not (Test-Signature (Join-Path $dl 'SHA256SUMS') (Join-Path $dl 'SHA256SUMS.sig') $key)) { Fail "signature check FAILED for v${v}: SHA256SUMS was not signed by the UserTasks release key. Nothing was changed." }
   Ok 'signature of SHA256SUMS'
+  Test-LatestJson (Join-Path $dl 'SHA256SUMS') $v
   $want = $null
   foreach ($l in Get-Content (Join-Path $dl 'SHA256SUMS')) { if ($l -match '^([0-9a-f]{64}) [ *](.+)$' -and $Matches[2] -eq $bundle) { $want = $Matches[1] } }
   if (-not $want) { Fail "SHA256SUMS does not list $bundle" }
@@ -525,6 +647,7 @@ function Request-Edition([string]$e, [string]$licence, [string]$version, [string
   New-Item -ItemType Directory -Force -Path $work | Out-Null
   $body = @{ licence = [Convert]::ToBase64String([IO.File]::ReadAllBytes($licence)); version = $version; purpose = $purpose } | ConvertTo-Json -Compress
   Step "Checking the licence with usertasks.com ($(Get-EditionName $e))"
+  Assert-SafeUrl $script:EditionApi 'USERTASKS_EDITION_API'
   try {
     $r = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$($script:EditionApi)/$e/pull-token" -ContentType 'application/json' -Body $body -UserAgent 'usertasks-installer/ps1'
   } catch {
@@ -722,10 +845,13 @@ function Import-Bundle([string]$dir) {
   if (-not $m) { Fail "$($script:EditionError). Nothing was installed." }
   if ($m.edition_version -ne $b.edition_version -or $m.core_version -ne $b.core_version) { Fail 'bundle.json does not match the signed edition manifest' }
   if (-not ([string]$b.image).EndsWith(":$($b.edition_version)")) { Fail "bundle.json names an unexpected image: $($b.image)" }
+  $rel = Join-Path $script:Dir "releases\$($b.core_version)"
+  if (-not (Test-Path (Join-Path $rel '.verified'))) { Fail "release $($b.core_version) from the bundle was not verified first" }
   Step 'Loading the images (docker load)'
-  & docker load -i (Join-Path $dir 'images.tar') | Out-Null; if ($LASTEXITCODE -ne 0) { Fail 'docker load failed' }
+  $loaded = & docker load -i (Join-Path $dir 'images.tar'); if ($LASTEXITCODE -ne 0) { Fail 'docker load failed' }
   if (-not (Test-EditionImage ([string]$b.image) (Join-Path $dir 'edition.json'))) { Fail "the loaded image $($b.image) is not the one the signed edition manifest names. Nothing was started." }
   Ok "image $($b.image) verified against the signed manifest"
+  Test-LoadedImages $rel $loaded ([string]$b.image)
   $keep = Join-Path $script:Dir "editions\$($b.edition_version)"
   New-Item -ItemType Directory -Force -Path $keep | Out-Null
   Copy-Item -Force (Join-Path $dir 'edition.json'), (Join-Path $dir 'edition.json.sig') $keep
@@ -760,6 +886,7 @@ function Invoke-BundleDownload([string[]]$rest) {
   if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
   $s = Join-Path $stage $name; New-Item -ItemType Directory -Force -Path (Join-Path $s 'release') | Out-Null
   $url = "$($script:ReleaseBase)/download/v$($ed.core)"
+  Assert-SafeUrl $url 'the download address'
   Step "Downloading UserTasks $($ed.core) (release files)"
   try {
     Invoke-WebRequest -UseBasicParsing "$url/SHA256SUMS" -OutFile (Join-Path $s 'release\SHA256SUMS')
@@ -782,11 +909,17 @@ function Invoke-BundleDownload([string[]]$rest) {
     & tar -xzf (Join-Path $s "release\usertasks-$($ed.core).tar.gz") -C $x
     $rel = Join-Path $x "usertasks-$($ed.core)"
     $env:USERTASKS_IMAGE = $img
+    # The signed release's own image pins (not overrides from this session).
+    foreach ($v in 'POSTGRES_IMAGE', 'PGBOUNCER_IMAGE', 'MINIO_IMAGE', 'VALKEY_IMAGE', 'MAILPIT_IMAGE', 'NODE_IMAGE') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
     foreach ($i in (& docker compose -f (Join-Path $rel 'docker-compose.yml') --env-file (Join-Path $rel 'env.template') --profile standalone config --images 2>$null | Sort-Object -Unique)) {
       if (-not $i -or $i -eq $img) { continue }
       Step "Pulling $i ($plat)"; & docker pull --platform $plat $i | Out-Null
       if ($LASTEXITCODE -ne 0) { Fail "could not pull $i" }
-      $imgs += $i
+      # Saved by tag (docker load keeps tags, not digests); the offline host checks the loaded
+      # image against the digests the signed release pins.
+      $t = $i -replace '@sha256:[0-9a-f]{64}$', ''
+      if ($t -ne $i) { & docker tag $i $t | Out-Null; if ($LASTEXITCODE -ne 0) { Fail "could not tag $i" } }
+      $imgs += $t
     }
     Remove-Item -Recurse -Force $x
   }
@@ -890,7 +1023,7 @@ function Write-ProfileJson {
     'smtp' { $o = [ordered]@{ smtp_host = $a.SmtpHost; smtp_port = $a.SmtpPort; from = $a.From }; if ($a.SmtpUser) { $o.smtp_user = $a.SmtpUser; $o.smtp_password = $a.SmtpPass }; $em = [ordered]@{ provider = 'smtp'; options = $o } }
     'console' { $em = [ordered]@{ provider = 'console' } }
   }
-  $doc = [ordered]@{ version = 1; placement = 'env'; app = [ordered]@{ url = (Get-EnvValue 'APP_URL' $e); port = [int](Get-EnvValue 'APP_PORT' $e) }; database = $db; storage = $st; email = $em }
+  $doc = [ordered]@{ version = 1; placement = 'env'; app = [ordered]@{ url = (Get-EnvValue 'APP_URL' $e); port = [int](Get-EnvValue 'APP_PORT' $e) }; sizing = @{ host = (Get-HostSize) }; database = $db; storage = $st; email = $em }
   if ($a.Db -eq 'supabase') {
     $doc.auth = @{ provider = 'supabase' }; $doc.realtime = @{ provider = 'supabase' }; $doc.cache = @{ provider = 'postgres' }
     $doc.scheduler = [ordered]@{ provider = 'worker'; options = @{ in_process = 'true' } }
@@ -1005,6 +1138,7 @@ function Write-EnvFile([string]$rel, [string]$port, [string]$url) {
   [IO.File]::WriteAllText($script:EnvFile, (($out -join "`n") + "`n"))
   Protect-File $script:EnvFile
   Set-EnvValue 'APP_URL' $url $script:EnvFile; Set-EnvValue 'NEXT_PUBLIC_APP_URL' $url $script:EnvFile; Set-EnvValue 'APP_PORT' $port $script:EnvFile
+  Set-EnvValue 'TRUSTED_PROXY_HOPS' (Read-ProxyHops $url) $script:EnvFile
   Set-EnvValue 'USERTASKS_SETUP_CODE' (New-SetupCode) $script:EnvFile
   $mp = 8025; if ($env:USERTASKS_MAILPIT_PORT) { $mp = [int]$env:USERTASKS_MAILPIT_PORT }
   $mc = 9001; if ($env:USERTASKS_MINIO_CONSOLE_PORT) { $mc = [int]$env:USERTASKS_MINIO_CONSOLE_PORT }
@@ -1019,6 +1153,28 @@ function Add-MissingEnv([string]$rel) {
       if (-not (Select-String -Quiet -Pattern "^$k=" -Path $script:EnvFile)) { Set-EnvValue $k (Get-RandomHex 32) $script:EnvFile; Ok "added a new secret: $k" }
     }
   }
+  # Installs from before TRUSTED_PROXY_HOPS defaulted to 0: keep a proxy in
+  # front working (an https address means one terminates TLS).
+  if (-not (Select-String -Quiet -Pattern '^TRUSTED_PROXY_HOPS=' -Path $script:EnvFile)) {
+    $h = Get-ProxyHopsDefault (Get-EnvValue 'APP_URL' $script:EnvFile)
+    Set-EnvValue 'TRUSTED_PROXY_HOPS' $h $script:EnvFile
+    Ok "TRUSTED_PROXY_HOPS=$h (client addresses for rate limits; 1 = behind a reverse proxy, 0 = exposed directly). Change it in $($script:EnvFile) if that is wrong."
+  }
+}
+
+# Client addresses for per-IP rate limits and audit (lib/client-ip.ts,
+# TRUSTED_PROXY_HOPS): 1 per reverse proxy / load balancer in front that
+# appends X-Forwarded-For; 0 = exposed directly (the socket address).
+function Get-ProxyHopsDefault([string]$url) { if ($url -like 'https://*') { '1' } else { '0' } }
+# USERTASKS_BEHIND_PROXY (yes | no | a hop count) answers it unattended.
+function Read-ProxyHops([string]$url) {
+  $v = "$env:USERTASKS_BEHIND_PROXY"
+  if ($v -match '^(y|yes|true)$') { return '1' }
+  if ($v -match '^(n|no|false)$') { return '0' }
+  if ($v -match '^[0-9]$') { return $v }
+  $d = Get-ProxyHopsDefault $url
+  if ($script:AssumeYes -or -not (Test-Interactive)) { return $d }
+  if (Confirm-Step 'Is UserTasks behind a reverse proxy or load balancer (nginx, Caddy, Traefik, IIS, a cloud load balancer)?' ($d -eq '1')) { return '1' } else { return '0' }
 }
 
 # -- PATH --------------------------------------------------------------------
@@ -1149,7 +1305,7 @@ function Invoke-Install([string[]]$rest) {
       if (Test-Path $script:EnvFile) { Remove-Item -Force $script:EnvFile }
       Write-EnvFile $script:Rel $port $url
       Apply-Profile $script:Image
-      Move-Item -Force $script:EnvFile $final; $script:EnvFile = $final
+      Move-Item -Force $script:EnvFile $final; $script:EnvFile = $final; Protect-File $final
     } else { Add-MissingEnv $script:Rel }
     Save-State
     Initialize-State $dir
@@ -1193,13 +1349,18 @@ function Invoke-VolumeTar([string]$volume, [string]$dir, [string]$file, [string]
 function Invoke-BackupTo([string]$dir) {
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $dir = (Resolve-Path $dir).Path
+  # A backup holds the database and .env (ENCRYPTION_KEY): this user, SYSTEM and Administrators only.
+  Protect-Dir $dir
   Step "Backing up to $dir"
   if (Test-BundledDb) {
     if ((Invoke-Compose @('exec', '-T', 'postgres', 'sh', '-c', 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc -f /tmp/usertasks-backup.dump')) -ne 0) { Fail 'database dump failed (is the postgres container running? usertasks start)' }
     Invoke-Compose @('cp', 'postgres:/tmp/usertasks-backup.dump', (Join-Path $dir 'database.dump')) | Out-Null
     Invoke-Compose @('exec', '-T', 'postgres', 'rm', '-f', '/tmp/usertasks-backup.dump') | Out-Null
   } elseif (Get-DbUrl) {
-    & docker run --rm --network "$($script:Project)_default" -v "${dir}:/backup" $script:PgClientImage pg_dump -Fc -f /backup/database.dump (Get-DbUrl)
+    # The connection string (it holds the password) goes in through the environment, never on a command line.
+    $env:UT_DB_URL = Get-DbUrl
+    try { & docker run --rm --network "$($script:Project)_default" -e UT_DB_URL -v "${dir}:/backup" $script:PgClientImage sh -c 'exec pg_dump -Fc -f /backup/database.dump "$UT_DB_URL"' }
+    finally { Remove-Item Env:UT_DB_URL -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { Fail 'database dump failed' }
   } else { Fail 'no database connection string in .env (MIGRATION_DATABASE_URL): back up the database with your provider''s tools' }
   Ok 'database'
@@ -1248,14 +1409,18 @@ function Invoke-Restore([string[]]$rest) {
       $restoreSh = 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres -c ''DROP DATABASE IF EXISTS ''$POSTGRES_DB'' WITH (FORCE)'' -c ''CREATE DATABASE ''$POSTGRES_DB >/dev/null && pg_restore -U $POSTGRES_USER -d $POSTGRES_DB --no-owner --exit-on-error /tmp/usertasks-restore.dump; rc=$?; rm -f /tmp/usertasks-restore.dump; exit $rc'
       if ((Invoke-Compose @('exec', '-T', 'postgres', 'sh', '-c', $restoreSh)) -ne 0) { Fail-Restore 'database restore failed' }
     } else {
-      & docker run --rm --network "$($script:Project)_default" -v "${b}:/backup:ro" $script:PgClientImage pg_restore --clean --if-exists --no-owner -d (Get-DbUrl) /backup/database.dump
+      $env:UT_DB_URL = Get-DbUrl
+      try { & docker run --rm --network "$($script:Project)_default" -e UT_DB_URL -v "${b}:/backup:ro" $script:PgClientImage sh -c 'exec pg_restore --clean --if-exists --no-owner -d "$UT_DB_URL" /backup/database.dump' }
+      finally { Remove-Item Env:UT_DB_URL -ErrorAction SilentlyContinue }
       if ($LASTEXITCODE -ne 0) { Fail-Restore 'database restore failed' }
     }
     Ok 'database restored'
     $vol = Get-FileVolume
     if ($vol -and (Test-Path (Join-Path $b 'files.tar.gz'))) { Invoke-Compose @('stop', 'minio') | Out-Null; Invoke-VolumeTar $vol $b 'files.tar.gz' 'extract'; Ok 'files restored' }
     if ((Test-Path (Join-Path $b 'env')) -and ((Get-FileHash (Join-Path $b 'env')).Hash -ne (Get-FileHash $script:EnvFile).Hash)) {
-      Copy-Item $script:EnvFile (Join-Path $script:Dir "backups\env.before-restore-$(Get-Stamp)"); Copy-Item -Force (Join-Path $b 'env') $script:EnvFile; Ok '.env restored'
+      $prev = Join-Path $script:Dir "backups\env.before-restore-$(Get-Stamp)"
+      Copy-Item $script:EnvFile $prev; Protect-File $prev
+      Copy-Item -Force (Join-Path $b 'env') $script:EnvFile; Protect-File $script:EnvFile; Ok '.env restored'
     }
     if (-not (Start-Stack $script:Image 600)) { Fail 'UserTasks did not become healthy after the restore: usertasks logs' }
     Say "Restored from $b."
@@ -1424,7 +1589,7 @@ function Invoke-Config([string[]]$rest) {
       exit 1
     }
     New-Item -ItemType Directory -Force -Path (Join-Path $script:Dir 'backups') | Out-Null
-    $bk = Join-Path $script:Dir "backups\env.$(Get-Stamp)"; Copy-Item $script:EnvFile $bk
+    $bk = Join-Path $script:Dir "backups\env.$(Get-Stamp)"; Copy-Item $script:EnvFile $bk; Protect-File $bk
     Apply-Profile $script:Image
     Save-State; Initialize-State $script:Dir
     if (-not (Start-Stack $script:Image 600)) { Fail "UserTasks did not become healthy with the new choices. The previous .env is $bk" }

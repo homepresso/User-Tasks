@@ -6,12 +6,15 @@
  *  - On usertasks.com (community gallery enabled) the community entries
  *    come from this instance's database.
  *  - Elsewhere (self-hosted) they come from a public gallery index,
- *    GALLERY_INDEX_URL — by default https://usertasks.com/api/gallery/index —
- *    fetched server-side (egress-guarded, 5 s timeout, 2 MB cap, cached for
+ *    GALLERY_INDEX_URL, fetched server-side (egress-guarded, 5 s timeout, 2 MB cap, cached for
  *    five minutes). Only community entries are taken from it, and only those
- *    whose download URL is on the index's own origin. GALLERY_INDEX_URL=off
- *    turns the remote gallery off (air-gapped instances); a failed fetch
- *    simply shows the official packages with a note.
+ *    whose download URL is on the index's own origin. Self-hosted
+ *    installs make no outbound calls by default: with GALLERY_INDEX_URL unset
+ *    the remote gallery is off unless DEPLOYMENT_MODE=cloud (where the
+ *    default is DEFAULT_GALLERY_INDEX_URL). Set GALLERY_INDEX_URL to a URL
+ *    (e.g. https://usertasks.com/api/gallery/index) to turn it on; `off`
+ *    always turns it off. A failed fetch simply shows the official packages
+ *    with a note.
  *
  * Downloads of remote community packages go through the same server
  * (fetchRemotePackage: same origin as the index, 5 MB cap), so the browser
@@ -19,7 +22,7 @@
  */
 
 import officialIndexJson from '@/public/gallery/index.json'
-import { readEnv } from '@/lib/config/bootstrap'
+import { getBootstrapConfig, readEnv } from '@/lib/config/bootstrap'
 import type { GalleryIndex, GalleryIndexEntry } from './types'
 
 export const DEFAULT_GALLERY_INDEX_URL = 'https://usertasks.com/api/gallery/index'
@@ -41,10 +44,17 @@ export function officialIndex(): GalleryIndex {
   return { ...index, packages: index.packages.map((entry) => ({ ...entry, source: entry.source ?? 'official' })) }
 }
 
-/** GALLERY_INDEX_URL (null = off). */
-export function galleryIndexUrl(env: string | undefined = readEnv('GALLERY_INDEX_URL')): string | null {
+/**
+ * GALLERY_INDEX_URL (null = off). Unset: DEFAULT_GALLERY_INDEX_URL in cloud
+ * mode, off when self-hosted (no outbound calls by default).
+ */
+export function galleryIndexUrl(
+  env: string | undefined = readEnv('GALLERY_INDEX_URL'),
+  mode: 'cloud' | 'self_hosted' = getBootstrapConfig().deploymentMode,
+): string | null {
   const raw = String(env ?? '').trim()
   if (/^(off|none|false|0)$/i.test(raw)) return null
+  if (!raw && mode !== 'cloud') return null
   const url = raw || DEFAULT_GALLERY_INDEX_URL
   try {
     const parsed = new URL(url)
@@ -154,7 +164,7 @@ export async function instanceGallery(): Promise<InstanceGallery> {
 /** Download a remote community package listed by the configured index (same origin only). */
 export async function fetchRemotePackage(slug: string): Promise<{ bytes: Uint8Array; file_name: string }> {
   const url = galleryIndexUrl()
-  if (!url) throw new Error('The community gallery is off on this instance (GALLERY_INDEX_URL=off)')
+  if (!url) throw new Error('The community gallery is off on this instance (set GALLERY_INDEX_URL to turn it on)')
   const { entries } = await remoteCommunityEntries(url)
   const entry = entries.find((e) => e.slug === slug)
   if (!entry) throw new Error('That community package is not in the gallery index')

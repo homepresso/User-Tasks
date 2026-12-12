@@ -27,6 +27,13 @@ function fakeDb(tables: Record<string, Row[]>) {
       order: () => q,
       limit: () => q,
       update: (v: Row) => { op = 'update'; values = v; return q },
+      upsert: (v: Row) => {
+        const list = (tables[table] ??= [])
+        const hit = list.find((r) => r.user_id === v.user_id && r.tenant_id === v.tenant_id)
+        if (hit) Object.assign(hit, v); else list.push({ ...v })
+        writes.push({ table, op: 'upsert', values: v })
+        return Promise.resolve({ data: null, error: null })
+      },
       insert: (v: Row) => { op = 'insert'; values = v; writes.push({ table, op, values: v }); (tables[table] ??= []).push(v); return q },
       single: async () => { const r = rows(); return r.length === 1 ? { data: r[0], error: null } : { data: null, error: { code: 'PGRST116' } } },
       maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
@@ -81,6 +88,17 @@ describe('joinInvitedTenant', () => {
     t.invitations.push({ id: 'i2', email: 'bob@acme.test', tenant_id: T, role: 'viewer', accepted_at: null, expires_at: '2999-01-01T00:00:00Z' })
     const { db } = fakeDb(t)
     expect((await joinInvitedTenant({ id: U, email: 'bob@acme.test' }, 'acme', null, db)).ok).toBe(true)
+    expect(t.user_memberships.filter((m) => m.user_id === U && m.tenant_id === T)).toEqual([expect.objectContaining({ is_active: true })])
+  })
+
+  it('an invited non-member gets an active membership (else the switcher shows "Unavailable workspace")', async () => {
+    const t = base()
+    t.users[0].tenant_id = 'other'
+    t.users[0].current_tenant_id = 'other'
+    t.invitations.push({ id: 'i3', email: 'bob@acme.test', tenant_id: T, role: 'admin', accepted_at: null, expires_at: '2999-01-01T00:00:00Z' })
+    const { db } = fakeDb(t)
+    expect((await joinInvitedTenant({ id: U, email: 'bob@acme.test' }, 'acme', null, db)).ok).toBe(true)
+    expect(t.user_memberships).toEqual([expect.objectContaining({ user_id: U, tenant_id: T, role: 'admin', is_active: true })])
   })
 
   it('still lets an active member and a legacy home-tenant user (no membership row) in', async () => {

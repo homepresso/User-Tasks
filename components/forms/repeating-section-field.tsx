@@ -217,7 +217,7 @@ export function RepeatingSectionField({ field, value, onChange, formValues, onFo
                       <IconButton size="sm" variant="ghost" icon={isCollapsed ? <ChevronRight /> : <ChevronDown />} label={`${isCollapsed ? 'Expand' : 'Collapse'} ${title}`}
                         aria-expanded={!isCollapsed} aria-controls={bodyId} onClick={() => toggle(itemId)} data-item-tool="collapse" />
                     )}
-                    <span id={`${id}-item-${itemId}-title`} tabIndex={-1} className="min-w-0 flex-1 truncate px-1 text-ui font-medium text-fg outline-none">{title}</span>
+                    <span id={`${id}-item-${itemId}-title`} tabIndex={-1} className="min-w-0 flex-1 truncate px-1 text-ui font-medium text-fg outline-none" data-form-heading>{title}</span>
                     {hasErrors && <span id={`${id}-item-${itemId}-errors`} className="shrink-0 text-2xs font-medium text-(--status-blocked)">{Object.keys(own).length === 1 ? '1 problem' : `${Object.keys(own).length} problems`}</span>}
                     {reorder && (
                       <>

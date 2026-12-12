@@ -3,8 +3,10 @@
 import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { SseParser } from '@/lib/agents/stream'
-import { announceChange, currentFormBridge } from '@/lib/assistants/client-registry'
-import { ATTACHMENT_LIMITS, attachmentForStorage } from '@/lib/assistants/attachments-core'
+import { announceChange, appScreenContext, currentFormBridge, currentScreenFocus } from '@/lib/assistants/client-registry'
+import { ATTACHMENT_LIMITS } from '@/lib/assistants/attachments-core'
+import { DEFAULT_MAX_REQUEST_BYTES, TOO_LARGE_MESSAGE, fitChatBody, requestErrorText, uploadBatches } from '@/lib/assistants/chat-body'
+import { shrinkImageFile } from '@/lib/assistants/image-downscale'
 import {
   AGENT_OPEN_EVENT, AGENT_RESET_EVENT, OPEN_STATE_KEY, choiceAnswer, choiceStatus, emptyConversation, loadConversation, newConversationId, saveConversation, storageKey, withMergedTurn,
   type ChatItem,
@@ -43,6 +45,13 @@ export interface RequestContext {
   admin?: { area: AdminArea } | null
   /** Read the live form (only when form help may read it here). */
   readForm: boolean
+  /** The standalone form page (no app screens there). */
+  standalone?: boolean
+}
+
+/** A screen snapshot never stops a message from being sent. */
+function safeSnapshot<T>(read: () => T | null): T | null {
+  try { return read() } catch { return null }
 }
 
 interface AgentState {
@@ -229,6 +238,9 @@ export function registerAgentDock(): () => void {
 
 /* ── Attachments ── */
 
+/** The request body limit the server announced (upload response); until then Vercel's, less headroom. */
+let requestLimit = DEFAULT_MAX_REQUEST_BYTES
+
 export async function attachFiles(files: File[]): Promise<void> {
   if (!files.length || state.uploading) return
   const room = ATTACHMENT_LIMITS.maxFilesPerMessage - state.pending.length
@@ -236,28 +248,36 @@ export async function attachFiles(files: File[]): Promise<void> {
   if (room <= 0) { setItems((p) => [...p, { kind: 'error', id: uid('e'), text: `At most ${ATTACHMENT_LIMITS.maxFilesPerMessage} files per message` }], false); return }
   const chosen = files.slice(0, room)
   if (files.length > room) errors.push(`Only ${ATTACHMENT_LIMITS.maxFilesPerMessage} files per message — the rest were left out`)
-  const form = new FormData()
-  for (const f of chosen) {
-    // PDFs may be larger for a model that reads PDFs itself (the server decides).
-    const max = /\.pdf$/i.test(f.name) || f.type === 'application/pdf' ? ATTACHMENT_LIMITS.maxPdfBytes : ATTACHMENT_LIMITS.maxFileBytes
-    if (f.size > max) { errors.push(`${f.name}: larger than ${max / 1024 / 1024} MB`); continue }
-    form.append('files', f, f.name)
-  }
-  if (form.has('files')) {
-    set({ uploading: true, status: 'Reading the files…' })
-    try {
-      const res = await fetch('/api/assistants/attachments', { method: 'POST', body: form, credentials: 'same-origin' })
-      const body = await res.json().catch(() => null) as { attachments?: ChatAttachment[]; errors?: Array<{ name: string; error: string }>; error?: string } | null
-      if (!res.ok) errors.push(body?.error ?? `The files could not be read (${res.status})`)
-      else {
-        set({ pending: [...state.pending, ...(body?.attachments ?? [])] })
-        for (const e of body?.errors ?? []) errors.push(`${e.name}: ${e.error}`)
-      }
-    } catch {
-      errors.push('Could not upload the files — check your connection')
-    } finally {
-      set({ uploading: false, status: '' })
+  set({ uploading: true, status: 'Reading the files…' })
+  try {
+    const ready: File[] = []
+    for (const original of chosen) {
+      // Images are reduced in the browser first (≈1568 px, ≤ 1.5 MB): what vision models read anyway (B1).
+      const f = await shrinkImageFile(original)
+      // PDFs may be larger for a model that reads PDFs itself (the server decides).
+      const max = /\.pdf$/i.test(f.name) || f.type === 'application/pdf' ? ATTACHMENT_LIMITS.maxPdfBytes : ATTACHMENT_LIMITS.maxFileBytes
+      if (f.size > max) { errors.push(`${f.name}: larger than ${max / 1024 / 1024} MB`); continue }
+      ready.push(f)
     }
+    // Several requests when the files together would pass the host's body limit.
+    for (const batch of uploadBatches(ready, requestLimit)) {
+      const form = new FormData()
+      for (const f of batch) form.append('files', f, f.name)
+      try {
+        const res = await fetch('/api/assistants/attachments', { method: 'POST', body: form, credentials: 'same-origin' })
+        const body = await res.json().catch(() => null) as { attachments?: ChatAttachment[]; errors?: Array<{ name: string; error: string }>; error?: string; max_request_bytes?: number } | null
+        if (!res.ok) errors.push(`${batch.length === 1 ? `${batch[0].name}: ` : ''}${requestErrorText(res.status, body?.error, `The files could not be read (${res.status})`)}`)
+        else {
+          if (typeof body?.max_request_bytes === 'number' && body.max_request_bytes > 0) requestLimit = body.max_request_bytes
+          set({ pending: [...state.pending, ...(body?.attachments ?? [])] })
+          for (const e of body?.errors ?? []) errors.push(`${e.name}: ${e.error}`)
+        }
+      } catch {
+        errors.push('Could not upload the files — check your connection')
+      }
+    }
+  } finally {
+    set({ uploading: false, status: '' })
   }
   if (errors.length) setItems((p) => [...p, ...errors.map((text) => ({ kind: 'error' as const, id: uid('e'), text }))], false)
 }
@@ -577,22 +597,31 @@ async function run(body: { text?: string; display?: string; decision?: { tool_ca
   let unanswered = false
   try {
     const bridge = ctx.readForm ? currentFormBridge() : null
-    const res = await fetch('/api/assistants/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      credentials: 'same-origin',
-      signal: controller.signal,
-      body: JSON.stringify({
-        messages: withRecentImages(state.messages),
-        context: { form_id: ctx.form_id, task_id: ctx.task_id, form: bridge ? bridge.snapshot() : null, designer: ctx.designer, screen: ctx.screen, admin: ctx.admin ?? null },
-        ...(body.decision ? { decision: body.decision } : {}),
-        turn_id: turnId,
-        conversation_id: conversationId,
-      }),
-    })
+    // Within the host's body limit: earlier messages' files go as their stored form first (B1).
+    const fitted = fitChatBody(state.messages, {
+      context: {
+        form_id: ctx.form_id, task_id: ctx.task_id, form: bridge ? bridge.snapshot() : null, designer: ctx.designer, screen: ctx.screen, admin: ctx.admin ?? null,
+        // What the person is looking at: an app page's current values / record / selections, or a row drawer (lib/assistants/screen-context.ts).
+        app_screen: ctx.standalone ? null : safeSnapshot(appScreenContext), focus: ctx.standalone ? null : currentScreenFocus(),
+      },
+      ...(body.decision ? { decision: body.decision } : {}),
+      turn_id: turnId,
+      conversation_id: conversationId,
+    }, requestLimit)
+    const res = fitted.ok
+      ? await fetch('/api/assistants/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        credentials: 'same-origin',
+        signal: controller.signal,
+        body: fitted.body,
+      })
+      : new Response(JSON.stringify({ error: fitted.error }), { status: 413, headers: { 'Content-Type': 'application/json' } })
     if (!res.ok || !res.body) {
       const err = await res.json().catch(() => null) as { error?: string; failure?: AgentFailureView } | null
-      const failure = err?.failure ?? describeSimpleFailure('unknown', `The Agent is unavailable right now (${res.status}) — please try again.`)
+      const failure = err?.failure ?? describeSimpleFailure('unknown', res.status === 413
+        ? requestErrorText(413, err?.error, '', TOO_LARGE_MESSAGE)
+        : `The Agent is unavailable right now (${res.status}) — please try again.`)
       // The message wasn't answered: keep the conversation consistent for the next try (Retry sends it again, with its files).
       let resend: { mode: 'resend'; text: string; display?: string } | { mode: 'resume' } = { mode: 'resume' }
       if (body.text !== undefined) {
@@ -603,7 +632,7 @@ async function run(body: { text?: string; display?: string; decision?: { tool_ca
       } else if (body.decision) {
         resend = { mode: 'resume' }
       }
-      const item = errorItem(err?.error ?? failure.message, failure, resend)
+      const item = errorItem(res.status === 413 ? failure.message : (err?.error ?? failure.message), failure, resend)
       // A refused decision can't be re-sent from here (the card is still there to use).
       setItems((prev) => [...prev, body.decision ? { ...item, retry: undefined } as ChatItem : item])
       if (item.kind === 'error' && item.retry === 'resend') unsentFor = item.id
@@ -657,32 +686,6 @@ function newTurnId(): string {
     const h = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')
     return `${h()}${h()}-${h()}-4${h().slice(1)}-8${h().slice(1)}-${h()}${h()}${h()}`
   }
-}
-
-/**
- * Image bytes go with the latest two user messages that carry images; PDF
- * bytes (and page images) with the latest user message that carries a PDF,
- * so follow-up questions in this session still see it (the provider caches
- * it). Older ones are sent as their stored form: a PDF's text, or "no longer
- * available — re-attach it". Nothing of this is in the stored history.
- */
-function withRecentImages(messages: ChatMessage[]): ChatMessage[] {
-  let keptImages = 0
-  let keptPdf = false
-  const out = [...messages]
-  for (let i = out.length - 1; i >= 0; i--) {
-    const m = out[i]
-    if (m.role !== 'user' || !m.attachments?.some((a) => a.kind === 'image' || a.kind === 'document')) continue
-    const hasImage = m.attachments.some((a) => a.kind === 'image')
-    const hasPdf = m.attachments.some((a) => a.kind === 'document')
-    const keepImages = hasImage && keptImages < 2
-    const keepPdf = hasPdf && !keptPdf
-    if (hasImage && keepImages) keptImages++
-    if (hasPdf && keepPdf) keptPdf = true
-    if ((!hasImage || keepImages) && (!hasPdf || keepPdf)) continue
-    out[i] = { ...m, attachments: m.attachments.map((a) => ((a.kind === 'image' && !keepImages) || (a.kind === 'document' && !keepPdf) ? attachmentForStorage(a) : a)) }
-  }
-  return out
 }
 
 export function sendAgentMessage(text: string, options: { display?: string } = {}) {

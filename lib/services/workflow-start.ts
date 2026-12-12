@@ -25,6 +25,7 @@
  */
 
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { dbError, serviceRoleClient } from './_shared'
 import { QueuedRunTimeoutError, startRun, type RunOutcome } from '@/lib/processing/dispatch'
 import { initiatorFromContext, stripInitiatorVariables, withQueuedInitiator, type StartedVia } from '@/lib/workflow-initiator'
@@ -67,15 +68,22 @@ interface LoadedWorkflow {
 
 async function loadWorkflowInputs(ctx: ServiceContext, workflowId: string): Promise<LoadedWorkflow> {
   requireWorkflowScope(ctx, workflowId)
-  const { data: workflow, error } = await (ctx.supabase as any).from('workflows')
-    .select('id, name, is_active, published_version_id, user_variables, nodes')
-    .eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
+  // Personal builder: their own workflows and the ones shared with them only (lib/asset-scope.ts).
+  await requireObjectAccess(ctx, 'workflow', workflowId, 'view')
+  // One round trip: the workflow with its published version embedded (by the published_version_id foreign key);
+  // a database that can't embed it answers the plain select, and the version is read on its own.
+  const base = 'id, name, is_active, published_version_id, user_variables, nodes'
+  const select = (columns: string) => (ctx.supabase as any).from('workflows').select(columns).eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
+  let { data: workflow, error } = await select(`${base}, published:workflow_versions!workflows_published_version_id_fkey(id, version_number, user_variables, nodes)`)
+  if (error && !/invalid input syntax/i.test(error.message ?? '')) ({ data: workflow, error } = await select(base))
   if (error && !/invalid input syntax/i.test(error.message ?? '')) throw dbError(error)
   if (!workflow) throw ServiceError.notFound('Workflow not found')
 
   const publishedVersionId: string | null = workflow.published_version_id ?? null
   let version: { id: string; version_number: number | null; user_variables: unknown; nodes: unknown } | null = null
-  if (publishedVersionId) {
+  const embedded = workflow.published && !Array.isArray(workflow.published) && workflow.published.id === publishedVersionId ? workflow.published : null
+  if (embedded) version = embedded
+  else if (publishedVersionId) {
     const { data, error: versionError } = await (ctx.supabase as any).from('workflow_versions')
       .select('id, version_number, user_variables, nodes').eq('id', publishedVersionId).maybeSingle()
     if (versionError) throw dbError(versionError)
@@ -139,6 +147,13 @@ export interface StartWorkflowInput {
   workflow_id: string
   variables?: Record<string, unknown> | null
   async?: boolean
+  /**
+   * Start now without holding the request (app actions' run "background"):
+   * web mode runs it in this process after the response (next/server after),
+   * answering as soon as the run row exists; queue mode hands it to the
+   * workers. Either way the caller gets the run id (or the job id) at once.
+   */
+  background?: boolean
   task_id?: string | null
   priority?: number | null
 }
@@ -162,6 +177,8 @@ export async function startWorkflow(ctx: ServiceContext, input: StartWorkflowInp
   submission?: SubmissionMeta
 } = {}): Promise<StartWorkflowResult> {
   requirePerm(ctx, 'workflows.activate')
+  // Personal builder: running someone else's workflow needs a Run (Execute) grant on it.
+  if (!options.submission) await requireObjectAccess(ctx, 'workflow', input.workflow_id, 'execute')
   const { schema, publishedVersionId, startForm } = await loadWorkflowInputs(ctx, input.workflow_id)
   if (!schema.is_active) throw ServiceError.validation('Workflow is not active')
 
@@ -212,6 +229,15 @@ export async function startWorkflow(ctx: ServiceContext, input: StartWorkflowInp
     return { mode: 'async', job_id: String(jobId), workflow_id: input.workflow_id, published_version_id: publishedVersionId, ...warnings }
   }
 
+  if (input.background) {
+    const started = await startInBackground({
+      workflowId: input.workflow_id, tenantId: ctx.tenantId, taskId: input.task_id ?? null, variables: checked.values,
+      versionId: publishedVersionId ?? null, initiator, priority: Math.max(priority, 90),
+    })
+    // Inline (web mode): the run id and no queue job (job_id ""); queue mode: the job (its run id comes later).
+    return { mode: 'async', job_id: started.job_id ?? '', ...(started.run_id ? { run_id: started.run_id } : {}), workflow_id: input.workflow_id, published_version_id: publishedVersionId, ...warnings }
+  }
+
   // Synchronous: in this process, or (processing on separate workers) on a
   // worker while this request waits for the result, bounded.
   let result: RunOutcome
@@ -248,9 +274,47 @@ export async function startWorkflow(ctx: ServiceContext, input: StartWorkflowInp
  * is still queued). The Run dialog polls this briefly to link to the run.
  */
 export async function queuedRunId(ctx: ServiceContext, jobId: string): Promise<{ status: string; run_id: string | null } | null> {
-  const { data } = await (ctx.supabase as any).from('workflow_queue')
-    .select('status, result').eq('id', jobId).eq('tenant_id', ctx.tenantId).maybeSingle()
+  // run_id is written as soon as the worker creates the run (attachRun); result.run_id when the job completes.
+  let { data, error } = await (ctx.supabase as any).from('workflow_queue')
+    .select('status, result, run_id').eq('id', jobId).eq('tenant_id', ctx.tenantId).maybeSingle()
+  if (error) {
+    // Before migration 20270124090000 (no run_id column): the completed result only.
+    ({ data } = await (ctx.supabase as any).from('workflow_queue')
+      .select('status, result').eq('id', jobId).eq('tenant_id', ctx.tenantId).maybeSingle())
+  }
   if (!data) return null
-  const runId = data.result && typeof data.result === 'object' ? (data.result as any).run_id ?? null : null
+  const runId = data.run_id ?? (data.result && typeof data.result === 'object' ? (data.result as any).run_id ?? null : null)
   return { status: String(data.status), run_id: runId ? String(runId) : null }
+}
+
+/**
+ * A run started without holding the request. Web mode: the engine runs in
+ * this process — kept alive past the response by next/server `after()` — and
+ * this resolves as soon as its run row exists (no queue, no kick, no claim);
+ * its outcome is registered for the run status endpoint (lib/apps/run-registry.ts),
+ * which a long-polling page on this instance hears at once. Queue mode (or
+ * outside a request scope with workers): an engine-call job, its id.
+ */
+export async function startInBackground(input: { workflowId: string; tenantId: string; taskId: string | null; variables: Record<string, unknown>; versionId: string | null; initiator: ReturnType<typeof initiatorFromContext>; priority: number }): Promise<{ run_id: string | null; job_id: string | null }> {
+  const { handsOff } = await import('@/lib/processing/dispatch')
+  if (await handsOff()) {
+    const outcome = await startRun({ ...input, wait: false })
+    return { run_id: outcome.run_id ?? null, job_id: outcome.queued?.job_id ?? null }
+  }
+  const { trackRun } = await import('@/lib/apps/run-registry')
+  let created: (id: string | null) => void = () => undefined
+  const runCreated = new Promise<string | null>((resolve) => { created = resolve })
+  // onRunCreated may come before startRun returns: the registry entry is added once `run` exists.
+  const run: Promise<RunOutcome> = startRun({ ...input, onRunCreated: (id) => { created(id); queueMicrotask(() => trackRun(id, run)) } })
+  // The run's own errors after its row exists belong to the run (it records them); before it, to this start.
+  const early = run.then((o) => { created(o.run_id ?? null); return o.run_id ?? null })
+  void run.catch(() => undefined)
+  try {
+    const { after } = await import('next/server')
+    after(() => run.catch(() => undefined))
+  } catch {
+    // Outside a request scope (scripts, tests): the promise runs on its own.
+  }
+  const runId = await Promise.race([runCreated, early])
+  return { run_id: runId, job_id: null }
 }

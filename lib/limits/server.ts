@@ -98,6 +98,7 @@ export const CLIENT_LIMIT_KEYS = [
   'imports.max_rows',
   'imports.max_columns',
   'packages.library_max',
+  'references.max_rows_ceiling',
 ] as const
 export type ClientLimitKey = (typeof CLIENT_LIMIT_KEYS)[number]
 export type ClientLimits = Record<ClientLimitKey, number>

@@ -75,12 +75,21 @@ export function serviceHost(service: string, authCfg: Record<string, any>): stri
   return `${service}.${universeOf(authCfg)}`
 }
 
+/**
+ * OAuth scopes to mint: cloud-platform, unless the caller's auth config names
+ * its own (the firebase connector adds the Realtime Database and FCM scopes).
+ */
+export function scopesOf(authCfg: Record<string, any>): string[] {
+  const own = Array.isArray(authCfg?.scopes) ? authCfg.scopes.map(String).filter((s: string) => /^https:\/\/www\.googleapis\.com\/auth\/[\w.-]+$/.test(s)) : []
+  return own.length ? own : [CLOUD_PLATFORM_SCOPE]
+}
+
 async function mintBase(authCfg: Record<string, any>, tenantId: string | null): Promise<{ token: string; key: string }> {
   parseServiceAccount(authCfg.service_account_json)
   try {
     // impersonate_email is the shared mint's domain-wide-delegation subject:
     // never set for Cloud APIs.
-    const minted = await mintGoogleServiceAccountToken({ service_account_json: authCfg.service_account_json, scopes: [CLOUD_PLATFORM_SCOPE] }, tenantId)
+    const minted = await mintGoogleServiceAccountToken({ service_account_json: authCfg.service_account_json, scopes: scopesOf(authCfg) }, tenantId)
     return { token: minted.token, key: minted.cacheKey }
   } catch (error: any) {
     const detail = String(error?.message ?? error)
@@ -101,7 +110,7 @@ export async function getGcpAccessToken(
   if (!target) return { token: base.token, keys: [base.key] }
   if (!/^[^\s@/]+@[^\s@/]+$/.test(target)) throw new GcpAuthError('Impersonated service account must be an email address (name@project.iam.gserviceaccount.com).', 'INVALID_IMPERSONATION', 400)
   const delegates = String(authCfg.impersonation_delegates ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-  const key = `gcp-imp:${tenantId ?? '-'}:${digest([base.key, target, delegates, universeOf(authCfg)])}`
+  const key = `gcp-imp:${tenantId ?? '-'}:${digest([base.key, target, delegates, universeOf(authCfg), scopesOf(authCfg)])}`
   const hit = impersonated.get(key)
   if (hit && hit.expiresAt - SKEW_MS > Date.now()) return { token: hit.token, keys: [base.key, key] }
   let pending = inflight.get(key)
@@ -112,7 +121,7 @@ export async function getGcpAccessToken(
         const res = await connectorFetch(url, {
           method: 'POST',
           headers: { Authorization: `Bearer ${base.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ scope: [CLOUD_PLATFORM_SCOPE], lifetime: '3600s', ...(delegates.length ? { delegates: delegates.map((d) => `projects/-/serviceAccounts/${d}`) } : {}) }),
+          body: JSON.stringify({ scope: scopesOf(authCfg), lifetime: '3600s', ...(delegates.length ? { delegates: delegates.map((d) => `projects/-/serviceAccounts/${d}`) } : {}) }),
         }, { timeoutMs: TOKEN_TIMEOUT_MS, maxAttempts: 2, fetchImpl })
         const raw = await readCappedText(res, 1024 * 1024)
         let payload: any = null

@@ -18,6 +18,7 @@
  * path's acting_user_id). A new caller must do the same.
  */
 
+import { privilegedDb } from "@/lib/providers/db/user-scoped";
 import { resolveTransportFetch } from "@/lib/integrations/transports";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -101,6 +102,44 @@ interface ExecuteReferenceOptions {
   previewRequest?: boolean;
   /** Internal (composite objects): how many objects deep this call is. */
   objectDepth?: number;
+  /**
+   * The signed-in UserTasks person the call runs for — the app viewer, the
+   * workflow run's initiator (or the person who completed the task that
+   * resumed it), the direct caller. Set by the server from its own trusted
+   * context, NEVER from a request body or reference inputs; omitted / null
+   * when no person is behind the call (webhooks, schedules, triggers).
+   * Connectors that act as the person use it (Firebase "Act as: signed-in
+   * person"); the call log records it with the identity acted as.
+   */
+  actor?: { userId: string } | null;
+  /**
+   * Whether the caller may choose who a call acts as (Firebase as_uid /
+   * as_user / auth). Omitted: yes (workflow steps, editors' tests, direct
+   * runs by people who can edit the reference or connector). `{ fixed }`:
+   * the inputs come from someone who may not (app viewers, form visitors,
+   * agents); only the input names listed in `fixed` hold a value saved by a
+   * designer, so only they are trusted.
+   */
+  inputTrust?: { fixed: readonly string[] };
+  /**
+   * The caller's own row limit for a custom list reference (an app widget's
+   * max_rows, a report's source_max_rows): at most the reference's own row
+   * limit, within the workspace ceiling (lib/custom-references/row-limits).
+   */
+  maxRows?: number | null;
+}
+
+/** The input names whose value the caller supplied and may not vouch for (inputTrust). */
+export function untrustedInputNames(inputValues: Record<string, any> | null | undefined, trust: ExecuteReferenceOptions["inputTrust"]): Set<string> {
+  const out = new Set<string>();
+  if (!trust) return out;
+  const fixed = new Set(trust.fixed);
+  for (const [k, v] of Object.entries(inputValues ?? {})) {
+    if (fixed.has(k)) continue;
+    if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) continue;
+    out.add(k);
+  }
+  return out;
 }
 
 /** An object's reference source may itself be an object's reference, this many levels deep. */
@@ -123,7 +162,15 @@ export interface ExecuteReferenceResult {
     responseHeaders?: Record<string, any> | null;
     /** A masked copy of data for integration_call_logs (secret values a provider returned). */
     responseBodyForLog?: unknown;
+    /** Who the call acted as (the UserTasks person, the provider identity): logged under request_body._acting. Never a token. */
+    acting?: Record<string, unknown> | null;
   };
+}
+
+/** The logged inputs, with who the call acted as. */
+function loggedRequestBody(inputValues: Record<string, any>, acting: Record<string, unknown> | null | undefined): Record<string, any> {
+  const body = redactInputs(inputValues);
+  return acting ? { ...body, _acting: acting } : body;
 }
 
 /** Headers that always get redacted before being written to integration_call_logs */
@@ -199,9 +246,16 @@ function redactInputs(values: Record<string, any>): Record<string, any> {
 const truncate = (value: any, maxBytes = 64 * 1024): any => truncateForStorage(value, maxBytes);
 
 /** The log as callers see it: the masked call-log copy of the body stays internal. */
-function withoutLogOnlyBody<T extends { responseBodyForLog?: unknown }>(log: T): Omit<T, "responseBodyForLog"> {
-  const { responseBodyForLog: _logOnly, ...rest } = log;
+function withoutLogOnlyBody<T extends { responseBodyForLog?: unknown; acting?: unknown }>(log: T): Omit<T, "responseBodyForLog" | "acting"> {
+  const { responseBodyForLog: _logOnly, acting: _acting, ...rest } = log;
   return rest;
+}
+
+/** The Firebase connector's actor: the person's email and whether the auth provider verified it. */
+async function firebaseActor(userId: string): Promise<{ userId: string; email: string | null; emailVerified: boolean }> {
+  const { verifiedEmailOf } = await import("@/lib/identity/verified-email");
+  const found = await verifiedEmailOf(userId);
+  return { userId, email: found?.email ?? null, emailVerified: found?.verified === true };
 }
 
 /** Fire-and-forget write to integration_call_logs. Never throws. */
@@ -210,7 +264,8 @@ async function writeCallLog(
   row: Record<string, any>,
 ): Promise<void> {
   try {
-    await (supabase as any).from("integration_call_logs").insert(row);
+    // End users may not write call logs (migration 20270216100100): a session client is swapped for the service role.
+    await (privilegedDb(supabase) as any).from("integration_call_logs").insert(row);
   } catch (err) {
     console.warn("[reference-executor] call log write failed:", err);
   }
@@ -252,7 +307,7 @@ export async function executeReference(
         request_headers: truncate(
           logRequestHeaders ? redactHeaders(logRequestHeaders) : null,
         ),
-        request_body: truncate(redactInputs(inputValues)),
+        request_body: truncate(loggedRequestBody(inputValues, result.log?.acting ?? (opts.actor?.userId ? { usertasks_user_id: opts.actor.userId } : null))),
         response_status: result.status,
         response_headers: truncate(
           logResponseHeaders ? redactHeaders(logResponseHeaders) : null,
@@ -316,7 +371,7 @@ export async function executeReference(
         method: logMethod,
         url: logUrl,
         request_headers: null,
-        request_body: truncate(redactInputs(inputValues)),
+        request_body: truncate(loggedRequestBody(inputValues, opts.actor?.userId ? { usertasks_user_id: opts.actor.userId } : null)),
         response_status: null,
         response_headers: null,
         response_body: null,
@@ -401,11 +456,13 @@ async function loadReferenceRow(opts: ExecuteReferenceOptions): Promise<any> {
       integration,
     };
   }
-  const { data: ref } = await supabase
+  // Within one request (a page's widgets and lookups) a reference's row is loaded once (lib/request-scope).
+  const { requestMemo } = await import("@/lib/request-scope");
+  const { data: ref } = await requestMemo(`exec-ref:${expectedTenantId ?? "-"}:${referenceId}`, async () => await supabase
     .from("integration_references")
     .select("*, integration:integrations(*)")
     .eq("id", referenceId)
-    .single();
+    .single());
   return ref;
 }
 
@@ -448,6 +505,7 @@ async function executeReferenceInner(opts: ExecuteReferenceOptions): Promise<Exe
   // the result (lib/custom-references/run).
   if (isCustomReference(ref)) {
     const { runCustomReference } = await import("./custom-references/run");
+    const { rowLimitSettings } = await import("./custom-references/row-limits");
     return runCustomReference({
       ref,
       integrationConfig,
@@ -455,6 +513,8 @@ async function executeReferenceInner(opts: ExecuteReferenceOptions): Promise<Exe
       sourceOnly: Boolean(opts.draft?.sourceOnly),
       writeMode: opts.writeMode,
       readOnly: opts.readOnly,
+      maxRows: opts.maxRows ?? null,
+      limits: rowLimitSettings(integrationTenantId),
       idempotency: ref.id
         ? (key: string) => idempotencyStore(String(ref.id), integrationTenantId, key)
         : undefined,
@@ -911,6 +971,26 @@ async function executeLoadedReference(
     };
   }
 
+  // Firebase (lib/connectors/firebase): Firestore / Auth / Storage / Realtime
+  // Database / FCM / Functions / Remote Config on the gcp token runtime; the
+  // original Firestore REST templates render against the documents URL.
+  if (integrationConfig?.auth_config?._executor === "firebase") {
+    const { executeFirebaseReference } = await import("@/lib/connectors/firebase/executor");
+    const actorId = typeof opts.actor?.userId === "string" ? opts.actor.userId.trim() : "";
+    const fb = await executeFirebaseReference({
+      integrationConfig, reqConfig, method: effectiveMethod, rawPathTemplate, rawBodyTemplate, values, queryParams, contentType, inputTypes, timeout, tenantId: integrationTenantId, integrationId: integration?.id ?? null,
+      // The person (email + verification from the auth provider), looked up only when a Cloud Functions call runs.
+      actor: actorId ? () => firebaseActor(actorId) : null,
+      untrustedInputs: untrustedInputNames(inputValues, opts.inputTrust),
+    });
+    return {
+      status: fb.status,
+      data: fb.data,
+      ...(fb.error_message ? { error_message: fb.error_message } : {}),
+      log: { ...logContext, method: fb.method, url: fb.url, responseHeaders: fb.responseHeaders ?? null, ...(fb.responseBodyForLog !== undefined ? { responseBodyForLog: fb.responseBodyForLog } : {}), acting: fb.acting ? { ...fb.acting } : actorId ? { usertasks_user_id: actorId } : null },
+    };
+  }
+
   // AWS S3 executor — requires Signature V4 signing (it encodes the key itself)
   const isS3 = integrationConfig?.auth_config?._executor === "aws_s3";
   if (isS3) {
@@ -1160,17 +1240,25 @@ async function loadTemplateVars(
   const stored = integrationConfig?.template_vars;
   if (stored && typeof stored === "object" && !Array.isArray(stored)) return { ...stored };
   if (!integration?.id || !integration?.type) return {};
+  const { requestMemo } = await import("@/lib/request-scope");
+  return { ...(await requestMemo(`exec-vars:${tenantId}:${integration.id}`, () => loadConnectorTemplateVars(supabase, integration, tenantId))) };
+}
+
+async function loadConnectorTemplateVars(supabase: SupabaseClient, integration: any, tenantId: string): Promise<Record<string, any>> {
   const { getConnectorDefinition } = await import("@/lib/connectors/registry");
   const definition = getConnectorDefinition(String(integration.type));
   if (!definition) return {};
   try {
     const { data } = await (supabase as any)
       .from("tenant_connectors")
-      .select("config, credentials")
+      .select("id, config")
       .eq("integration_id", integration.id)
       .eq("tenant_id", tenantId)
       .maybeSingle();
     if (!data) return {};
+    // Credentials are not granted to end users: loaded for this row (found with the caller's client) by the service role.
+    const { loadConnectorCredentials } = await import("@/lib/connectors/secrets");
+    data.credentials = (await loadConnectorCredentials(tenantId, [String(data.id)])).get(String(data.id)) ?? {};
     const { connectorTemplateVars } = await import("@/lib/connectors/template-vars");
     return connectorTemplateVars(definition, decryptSensitiveFields(data.config ?? {}), decryptSensitiveFields(data.credentials ?? {}));
   } catch {

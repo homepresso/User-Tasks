@@ -1,16 +1,20 @@
 import type { CSSProperties } from "react"
+import { CtaBand } from "@/components/site/cta-band"
+import { PAGE_CLOSES } from "@/lib/site-copy/closing"
 import Link from "next/link"
-import { ArrowRight, Check, FileStack, Lock, Minus, X } from "lucide-react"
+import { Check, FileStack, Lock, Minus, X } from "lucide-react"
 import { ProductHero } from "@/components/marketing/product-hero"
-import { MarketingFooter, MarketingHeader, SectionHeading } from "@/components/marketing/marketing-ui"
+import { CheckList, DocLinks, MarketingFooter, MarketingHeader, SectionHeading } from "@/components/marketing/marketing-ui"
 import { InfoPathPreview } from "@/components/marketing/infopath-preview"
 import { INFOPATH_PAGE } from "@/lib/marketing-pages"
 import { publicBaseUrl } from "@/lib/deployment"
 import { breadcrumbNode, displayDate, faqNode, howToNode, jsonLdHtml, webPageNode } from "@/lib/seo/site"
 import { MS } from "@/lib/seo/sharepoint-facts"
+import { GradientText, Heading, Section, Split } from "@/components/site/primitives"
+import { FaqAccordion } from "@/components/site/faq"
 
 /**
- * /infopath — "Migrate from InfoPath": drop an .xsn into the hero for an
+ * /infopath: "Migrate from InfoPath": drop an .xsn into the hero for an
  * analyze-only preview (POST /api/public/infopath/analyze, nothing stored),
  * then what maps, what doesn't, how it works, privacy and an FAQ.
  */
@@ -24,11 +28,11 @@ const THEME = {
 } as CSSProperties
 
 const MAPS: Array<[string, string]> = [
-  ["Each view", "A form of its own, “Expense Report — Approval”. Or all views as steps of one form."],
+  ["Each view", "A form of its own, “Expense Report: Approval”. Or all views as steps of one form."],
   ["Text boxes, date pickers, drop-downs, option buttons, check boxes", "Text, number, currency, date, choice, radio and yes / no fields, typed from your data source"],
   ["Repeating tables", "List fields: an editable table with a column per control, nested tables as nested Lists, row arithmetic as calculated columns"],
   ["Repeating sections", "Repeating sections: a card per item with the same controls and layout, nested up to 3 levels"],
-  ["Pictures, signatures and ink", "Image fields (camera on phones), display images for logos, electronic signature fields — also per row of a repeating table (a signature column) and per item of a repeating section"],
+  ["Pictures, signatures and ink", "Image fields (camera on phones), display images for logos, electronic signature fields, also per row of a repeating table (a signature column) and per item of a repeating section"],
   ["Rich text, list boxes, people pickers, bulleted lists", "Rich text, multi-select list boxes, people pickers and text lists"],
   ["Choice groups", "Choice groups: one alternative section at a time, with a switch"],
   ["Sections and optional sections", "Sections and optional sections, with their show conditions"],
@@ -83,7 +87,7 @@ const FAQS = [
   { question: "What happens to rules that don't convert?", answer: "Each one becomes a turned-off rule on the form, named after the InfoPath rule, with the original XPath in its notes, and is listed in the import report. You finish it in the Rules tab. Nothing is dropped silently." },
   { question: "My form reads a SharePoint list. Will that work?", answer: "Data connections don't move by themselves. Export the list from SharePoint as CSV or Excel and import it straight into a data table with the same name (Create from file infers the columns), or add an integration for the service. Then import the form again: query rules use it. Until then the report says what each connection was for." },
   { question: "How big can the file be?", answer: "Up to 4 MB here and in the app. Images make most templates large: export the source files from InfoPath Designer, zip them without the images and upload the .zip. Self-hosted instances accept up to 20 MB through the API and CLI." },
-  { question: "What does it cost?", answer: "The preview is free and needs no account. UserTasks is open source (Apache-2.0): run it on your own servers, or use the cloud edition, free during the beta." },
+  { question: "What does it cost?", answer: "The preview is free and needs no account. UserTasks is open source (Apache-2.0): run it on your own servers, or evaluate it first in the free Try UserTasks sandbox." },
 ]
 
 export function InfoPathPage() {
@@ -97,141 +101,121 @@ export function InfoPathPage() {
 
   return (
     <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)" style={THEME}>
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-(color:--mkt-paper)" aria-hidden="true" />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
       <MarketingHeader tone="night" />
-      <main>
+      <main id="main">
         <ProductHero
           crumb="Migrate from InfoPath"
           eyebrow={INFOPATH_PAGE.eyebrow}
           icon={FileStack}
-          title={<>Bring your InfoPath forms <span className="mkt-gradient-text">to UserTasks.</span></>}
-          intro={<>InfoPath is retired, but your forms still do real work. Drop in an .xsn and see it rebuilt: every view a form, repeating tables as Lists, repeating sections, pictures, signatures, conditional formatting, and the rules, validation and formulas — <strong className="text-white">converted for you</strong>. What doesn't is listed plainly, never lost.</>}
+          title={<>Bring your InfoPath forms <GradientText>to UserTasks.</GradientText></>}
+          intro={<>InfoPath is retired, but your forms still do real work. Drop in an .xsn and see it rebuilt: every view a form, repeating tables as Lists, repeating sections, pictures, signatures, conditional formatting, and the rules, validation and formulas, <strong className="text-(color:--site-dark-fg)">converted for you</strong>. What doesn&apos;t is listed plainly, never lost.</>}
           primary={{ href: "#try", label: "Try it with your form" }}
           secondary={{ href: "/docs/tasks/import-infopath", label: "Read how it maps" }}
           bullets={["Free preview, no account", "Nothing stored", "One form per view, or views as steps"]}
           visual={<div id="try" className="scroll-mt-24"><InfoPathPreview /></div>}
         />
 
-        <section id="summary" aria-labelledby="summary-title" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-(color:--mkt-bronze)">In short</p>
-            <h2 id="summary-title" className="mt-3 font-display text-2xl font-bold tracking-tight sm:text-3xl">An InfoPath replacement that starts from your .xsn.</h2>
-            <p className="mt-4 mkt-body text-(color:--mkt-text)">
-              UserTasks is an open-source (Apache-2.0) forms and workflow platform with a built-in InfoPath importer. Upload an InfoPath form template (.xsn, from InfoPath 2007, 2010 or 2013) and it rebuilds each view as a web form, with repeating tables, rules, validation and formulas converted where they translate and a report of anything that needs a person. The preview on this page is free, needs no account and stores nothing; on SharePoint Server, the <Link href="/sharepoint" className="font-semibold text-(color:--mkt-bronze) hover:underline">SharePoint extension</Link> makes the imported forms the list&apos;s own forms.
+        <section id="summary" aria-labelledby="summary-title" className="s-section" data-tone="light">
+          <div className="s-container">
+            <div className="s-stack max-w-3xl">
+            <Heading id="summary-title">An InfoPath replacement that starts from your .xsn.</Heading>
+            <p className="s-lead">
+              UserTasks is an open-source (Apache-2.0) forms and workflow platform with a built-in InfoPath importer. Upload an InfoPath form template (.xsn, from InfoPath 2007, 2010 or 2013) and it rebuilds each view as a web form, with repeating tables, rules, validation and formulas converted where they translate and a report of anything that needs a person. The preview on this page is free, needs no account and stores nothing; on SharePoint Server, the <Link href="/sharepoint" className="s-link">SharePoint extension</Link> makes the imported forms the list&apos;s own forms.
             </p>
-            <p className="mt-3 text-xs text-(color:--mkt-muted)">Last updated <time dateTime={INFOPATH_FACTS_CHECKED}>{displayDate(INFOPATH_FACTS_CHECKED)}</time></p>
+            <p className="s-caption">Last updated <time dateTime={INFOPATH_FACTS_CHECKED}>{displayDate(INFOPATH_FACTS_CHECKED)}</time></p>
+            </div>
           </div>
         </section>
 
-        <section id="end-of-support" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[1fr_1.1fr]">
-            <div>
+        <Section id="end-of-support" tone="muted" label="InfoPath end of support">
+          <div className="grid gap-10 lg:grid-cols-[1fr_1.1fr]">
+            <div className="s-stack">
               <SectionHeading eyebrow="InfoPath end of support" title="InfoPath is out of support. Your forms don't have to be.">
-                The UserTasks InfoPath importer reads a Microsoft InfoPath form template (.xsn) and rebuilds it as UserTasks forms: one per view, with fields, repeating tables, rules, validation and formulas converted where they translate. UserTasks is open source (Apache-2.0) and runs in our cloud or on your own servers.
+                The UserTasks InfoPath importer reads a Microsoft InfoPath form template (.xsn) and rebuilds it as UserTasks forms: one per view, with fields, repeating tables, rules, validation and formulas converted where they translate. UserTasks is open source (Apache-2.0) and runs on your own servers, even offline.
               </SectionHeading>
-              <p className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                <Link href="/infopath-migration-guide" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Read the InfoPath migration guide <ArrowRight size={14} aria-hidden="true" /></Link>
-                <Link href="/sharepoint-workflow-migration" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">SharePoint workflow migration <ArrowRight size={14} aria-hidden="true" /></Link>
-              </p>
+              <DocLinks links={[{ href: "/infopath-migration-guide", label: "Read the InfoPath migration guide" }, { href: "/sharepoint-workflow-migration", label: "SharePoint workflow migration" }]} />
             </div>
             <div>
               <ol className="space-y-3">
                 {EOL_FACTS.map((fact) => (
-                  <li key={fact.text} className="grid gap-1 rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-4 sm:grid-cols-[8.5rem_1fr] sm:gap-4">
-                    <span className="font-semibold text-(color:--mkt-bronze)">{fact.date}</span>
-                    <span className="text-sm leading-6 text-(color:--mkt-text)">{fact.text}</span>
+                  <li key={fact.text} className="grid gap-1 rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg) p-4 sm:grid-cols-[8.5rem_1fr] sm:gap-4">
+                    <span className="font-semibold text-(color:--site-accent-ink)">{fact.date}</span>
+                    <span className="text-sm leading-6 text-(color:--site-fg-body)">{fact.text}</span>
                   </li>
                 ))}
               </ol>
-              <p className="mt-4 text-xs leading-5 text-(color:--mkt-muted)">
-                Sources: {EOL_SOURCES.map((source, i) => <span key={source.href}>{i > 0 && " · "}<a href={source.href} rel="noopener" className="text-(color:--mkt-bronze) hover:underline">{source.label}</a></span>)}. Last checked <time dateTime={INFOPATH_FACTS_CHECKED}>{displayDate(INFOPATH_FACTS_CHECKED)}</time>.
+              <p className="s-caption">
+                Sources: {EOL_SOURCES.map((source, i) => <span key={source.href}>{i > 0 && " · "}<a href={source.href} rel="noopener" className="s-link">{source.label}</a></span>)}. Last checked <time dateTime={INFOPATH_FACTS_CHECKED}>{displayDate(INFOPATH_FACTS_CHECKED)}</time>.
               </p>
             </div>
           </div>
-        </section>
+        </Section>
 
-        <section id="how" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="how" label="How it works">
             <SectionHeading eyebrow="How it works" title="Three steps, about ten minutes.">
               The same importer runs here, in the app, through the REST API and MCP, from the CLI and in the Agent panel.
             </SectionHeading>
-            <ol className="mt-10 grid gap-4 md:grid-cols-3">
+            <ol className="grid gap-4 md:grid-cols-3">
               {STEPS.map((s, i) => (
-                <li key={s.title} className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-6" data-reveal>
-                  <span className="flex size-8 items-center justify-center rounded-full bg-(color:--mkt-ink) font-semibold text-white">{i + 1}</span>
-                  <h3 className="mt-4 text-lg font-semibold">{s.title}</h3>
-                  <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">{s.body}</p>
+                <li key={s.title} className="s-card" data-reveal>
+                  <span className="flex size-8 items-center justify-center rounded-full bg-(color:--site-fg) font-semibold text-(color:--site-bg)">{i + 1}</span>
+                  <h3 className="s-heading mt-2" data-size="h4">{s.title}</h3>
+                  <p className="s-small">{s.body}</p>
                 </li>
               ))}
             </ol>
-          </div>
-        </section>
+        </Section>
 
-        <section id="maps" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="maps" tone="muted" label="What maps">
             <SectionHeading eyebrow="What maps" title="Fields, repeating tables and sections, formatting, rules, validation and formulas.">
               The importer reads the template&apos;s data source for types and required fields, each view for controls, labels and layout, and the manifest for rules, validation and calculations. XPath conditions and formulas become UserTasks conditions and expression functions.
             </SectionHeading>
-            <div className="mt-10 overflow-hidden rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)">
+            <div className="overflow-hidden rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg)">
               <table className="w-full text-left text-sm">
-                <thead className="bg-(color:--mkt-sand) text-xs uppercase tracking-wider text-(color:--mkt-muted)"><tr><th scope="col" className="px-4 py-3">In InfoPath</th><th scope="col" className="px-4 py-3">In UserTasks</th></tr></thead>
+                <thead className="bg-(color:--site-bg-muted) text-(color:--site-fg)"><tr><th scope="col" className="px-4 py-3 font-semibold">In InfoPath</th><th scope="col" className="px-4 py-3 font-semibold">In UserTasks</th></tr></thead>
                 <tbody>
                   {MAPS.map(([from, to]) => (
-                    <tr key={from} className="border-t border-(color:--mkt-ink)/[0.06] align-top">
-                      <td className="px-4 py-3 font-semibold">{from}</td>
-                      <td className="px-4 py-3 text-(color:--mkt-text)"><Check size={14} className="mr-1.5 inline text-(color:--mkt-green)" aria-hidden="true" />{to}</td>
+                    <tr key={from} className="border-t border-(color:--site-line) align-top">
+                      <td className="px-4 py-3 font-semibold text-(color:--site-fg)">{from}</td>
+                      <td className="px-4 py-3 text-(color:--site-fg-body)"><Check size={14} className="mr-1.5 inline text-(color:--site-accent-ink)" aria-hidden="true" />{to}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="mt-10 grid gap-6 lg:grid-cols-2">
-              <div className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-6" data-reveal>
-                <h3 className="flex items-center gap-2 text-lg font-semibold"><Minus size={18} className="text-(color:--mkt-bronze)" aria-hidden="true" />What still needs a person</h3>
-                <ul className="mt-4 space-y-2 text-sm leading-6 text-(color:--mkt-text)">
-                  {LEFT_OUT.map((t) => <li key={t} className="flex gap-2"><X size={16} className="mt-1 shrink-0 text-(color:--mkt-coral)" aria-hidden="true" />{t}</li>)}
+              <div className="s-card" data-reveal>
+                <h3 className="s-heading flex items-center gap-2" data-size="h4"><Minus size={18} className="text-(color:--site-accent-ink)" aria-hidden="true" />What still needs a person</h3>
+                <ul className="mt-2 grid gap-2 text-sm leading-6 text-(color:--site-fg-body)">
+                  {LEFT_OUT.map((t) => <li key={t} className="flex gap-2"><X size={16} className="mt-1 shrink-0 text-(color:--site-fg-muted)" aria-hidden="true" />{t}</li>)}
                 </ul>
-                <p className="mt-4 text-sm text-(color:--mkt-muted)">Each one is in the report, and behaviour is kept as a turned-off rule with the original expression, so you finish it rather than rediscover it.</p>
+                <p className="s-small mt-2">Each one is in the report, and behaviour is kept as a turned-off rule with the original expression, so you finish it rather than rediscover it.</p>
               </div>
-              <div className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-6" data-reveal>
-                <h3 className="flex items-center gap-2 text-lg font-semibold"><Lock size={18} className="text-(color:--mkt-bronze)" aria-hidden="true" />Privacy</h3>
-                <ul className="mt-4 space-y-2 text-sm leading-6 text-(color:--mkt-text)">
-                  {[
+              <div className="s-card" data-reveal>
+                <h3 className="s-heading flex items-center gap-2" data-size="h4"><Lock size={18} className="text-(color:--site-accent-ink)" aria-hidden="true" />Privacy</h3>
+                <CheckList items={[
                     "The preview reads your file in memory and forgets it: nothing is stored",
                     "Only a summary comes back: no raw expressions, list addresses or file contents",
                     "Logs keep counts only, never names or content",
                     "Form code in a template is never run",
                     "Templates are checked before they are read: size, file count and unpacked size, with no external XML entities",
-                  ].map((t) => <li key={t} className="flex gap-2"><Check size={16} className="mt-1 shrink-0 text-(color:--mkt-green)" aria-hidden="true" />{t}</li>)}
-                </ul>
+                  ]} />
               </div>
             </div>
-          </div>
-        </section>
+        </Section>
 
-        <section id="faq" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-4xl px-4 py-16 sm:px-6 sm:py-20">
-            <SectionHeading eyebrow="FAQ" title="Questions people ask before they migrate." />
-            <div className="mt-10 space-y-3">
-              {FAQS.map((faq) => (
-                <details key={faq.question} className="group rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-sand) p-5">
-                  <summary className="cursor-pointer list-none"><h3 className="inline font-semibold">{faq.question}</h3></summary>
-                  <p className="mt-3 text-sm leading-7 text-(color:--mkt-muted)">{faq.answer}</p>
-                </details>
-              ))}
-            </div>
-            <p className="mt-10 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-              <Link href="/docs/tasks/import-infopath" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Import InfoPath forms (docs) <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/docs/tutorials/migrate-infopath" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Tutorial: migrate an expense report <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/infopath-migration-guide" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">InfoPath migration guide <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/sharepoint-workflow-migration" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Replace SharePoint workflows <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/sharepoint" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">InfoPath list forms on SharePoint Server <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/docs/sharepoint/forms" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">SharePoint list forms (docs) <ArrowRight size={14} aria-hidden="true" /></Link>
-            </p>
-            <p className="mt-8 text-xs leading-5 text-(color:--mkt-muted)">UserTasks is an independent open-source project and is not affiliated with or endorsed by Microsoft. InfoPath and SharePoint are trademarks of the Microsoft group of companies.</p>
+        <Section id="faq" label="Questions people ask before they migrate.">
+          <Split ratio="wide-right">
+            <Heading>Questions people ask before they migrate.</Heading>
+            <FaqAccordion faqs={FAQS} />
+          </Split>
+          <div className="s-follow">
+            <DocLinks links={[{ href: "/docs/tasks/import-infopath", label: "Import InfoPath forms (docs)" }, { href: "/docs/tutorials/migrate-infopath", label: "Tutorial: migrate an expense report" }, { href: "/infopath-migration-guide", label: "InfoPath migration guide" }, { href: "/sharepoint-workflow-migration", label: "Replace SharePoint workflows" }, { href: "/sharepoint", label: "InfoPath list forms on SharePoint Server" }, { href: "/docs/sharepoint/forms", label: "SharePoint list forms (docs)" }]} />
+            <p className="s-caption">UserTasks is an independent open-source project and is not affiliated with or endorsed by Microsoft. InfoPath and SharePoint are trademarks of the Microsoft group of companies.</p>
           </div>
-        </section>
+        </Section>
+        <CtaBand heading={PAGE_CLOSES.infopath.heading} intro={PAGE_CLOSES.infopath.intro} actions={[PAGE_CLOSES.infopath.primary, PAGE_CLOSES.infopath.secondary]} />
       </main>
       <MarketingFooter />
     </div>

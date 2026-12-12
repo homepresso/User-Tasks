@@ -1,9 +1,10 @@
 import {
-  INSTANCE_RECORD_DATASETS, isInstanceAction, isInstanceDataset, type InstanceActionResult,
+  INSTANCE_RECORD_DATASETS, isInstanceAction, isInstanceDataset, isInstanceInventoryDataset, type InstanceActionResult,
 } from '@/lib/instance-admin/schema'
 import { ServiceError, type ServiceContext } from '../context'
 import { instanceDb, isInstanceAdminUser, type InstanceAdmin } from './access'
 import { runInstanceAction } from './actions'
+import { inventoryWorkspace, recordInventoryView } from './inventory'
 import { readDataset, type InstancePage } from './reads'
 import { instanceDatasetParamsSchema } from '@/lib/instance-admin/schema'
 import { rateLimit } from '@/lib/rate-limit'
@@ -23,10 +24,13 @@ import { rootViaOfRun } from '@/lib/workflow-initiator'
  *    schedule, a webhook, an event, an anonymous form or a test are refused,
  *    so no one can make a workflow act with an admin's identity.
  *  - Reads: the same, and also for runs started by the system (schedule,
- *    agent_error / workflow_error events) when BOTH the workflow's owner and
- *    the person who published the running version are instance admins — so
- *    a workspace member who can edit workflows can't repoint a digest.
- *    Webhook and anonymous starts are always refused.
+ *    agent_error / workflow_error events). Webhook and anonymous starts are
+ *    always refused.
+ *  - In EVERY mode both the workflow's owner and the person who published
+ *    the running version must be instance admins (pen test F-3), so a
+ *    workspace member who can edit workflows can't repoint a digest or make
+ *    an admin's form submission run an action they wrote. Saving / publishing
+ *    instance steps is for instance admins only (./authoring.ts).
  *
  * Every refusal names the reason; the step fails (the workflow's error
  * handling decides what happens next).
@@ -69,24 +73,32 @@ async function whoRuns(input: InstanceStepInput): Promise<{ admin: InstanceAdmin
       return { admin: null, systemRead: false, reason: `This ${via === 'subworkflow' ? 'sub-workflow' : 'data-table'} run belongs to a run started by ${root ?? 'an unknown trigger'}, which can’t use UserTasks instance steps` }
     }
   }
+  // Every mode: the workflow's owner AND the publisher of the running version
+  // are instance admins (pen test F-3). Otherwise anyone who can edit the
+  // workflow decides what an instance admin's run does (confused deputy).
+  const vouched = await workflowVouched(db, input.tenantId, run)
+  if (!vouched.ok) return { admin: null, systemRead: false, reason: 'UserTasks instance steps run only when the workflow’s owner and the person who published the running version are both instance admins' }
   if (run.started_by && PERSON_VIA.has(via)) {
     const who = await isInstanceAdminUser(run.started_by)
     if (who.ok && who.email) return { admin: { userId: run.started_by, email: who.email, via: 'workflow' }, systemRead: false, reason: '' }
     return { admin: null, systemRead: false, reason: 'Only UserTasks instance admins can run this step: the person who started this run is not one' }
   }
-  if (!run.started_by && SYSTEM_READ_VIA.has(via)) {
-    const [{ data: wf }, { data: version }] = await Promise.all([
-      db.from('workflows').select('created_by').eq('id', run.workflow_id).eq('tenant_id', input.tenantId).maybeSingle(),
-      run.version_id ? db.from('workflow_versions').select('published_by').eq('id', run.version_id).eq('tenant_id', input.tenantId).maybeSingle() : Promise.resolve({ data: null }),
-    ])
-    const owner = wf?.created_by ? await isInstanceAdminUser(wf.created_by) : { ok: false, email: null }
-    const publisher = version?.published_by ? await isInstanceAdminUser(version.published_by) : { ok: false, email: null }
-    if (owner.ok && publisher.ok && owner.email) {
-      return { admin: { userId: wf.created_by, email: owner.email, via: 'workflow' }, systemRead: true, reason: '' }
-    }
-    return { admin: null, systemRead: false, reason: 'A scheduled or event-started run reads UserTasks instance data only when the workflow’s owner and the person who published it are both instance admins' }
+  if (!run.started_by && SYSTEM_READ_VIA.has(via) && vouched.ownerId && vouched.ownerEmail) {
+    return { admin: { userId: vouched.ownerId, email: vouched.ownerEmail, via: 'workflow' }, systemRead: true, reason: '' }
   }
   return { admin: null, systemRead: false, reason: `Runs started by ${via || 'this trigger'} can’t use UserTasks instance steps` }
+}
+
+/** The workflow's owner and the running version's publisher, both instance admins? */
+async function workflowVouched(db: any, tenantId: string, run: { workflow_id?: string | null; version_id?: string | null }): Promise<{ ok: boolean; ownerId: string | null; ownerEmail: string | null }> {
+  if (!run.workflow_id || !run.version_id) return { ok: false, ownerId: null, ownerEmail: null }
+  const [{ data: wf }, { data: version }] = await Promise.all([
+    db.from('workflows').select('created_by').eq('id', run.workflow_id).eq('tenant_id', tenantId).maybeSingle(),
+    db.from('workflow_versions').select('published_by').eq('id', run.version_id).eq('tenant_id', tenantId).maybeSingle(),
+  ])
+  const owner = wf?.created_by ? await isInstanceAdminUser(String(wf.created_by)) : { ok: false, email: null }
+  const publisher = version?.published_by ? await isInstanceAdminUser(String(version.published_by)) : { ok: false, email: null }
+  return { ok: owner.ok && publisher.ok, ownerId: owner.ok ? String(wf.created_by) : null, ownerEmail: owner.email }
 }
 
 const text = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).trim()
@@ -123,6 +135,7 @@ export async function runInstanceStep(input: InstanceStepInput): Promise<Instanc
   if (!limited.ok) throw new ServiceError('rate_limited', 'Too many instance admin reads: try again in a minute')
   const parsed = instanceDatasetParamsSchema.safeParse(resolvedMap(input.config.params, input.resolve))
   if (!parsed.success) throw ServiceError.validation(`Instance step parameters: ${parsed.error.issues[0]?.message ?? 'check them'}`)
+  if (isInstanceInventoryDataset(dataset)) await recordInventoryView(admin, dataset, await inventoryWorkspace(parsed.data.workspace_id), parsed.data)
   const page: InstancePage = await readDataset(dataset, parsed.data)
   return {
     mode: 'read', dataset, rows: page.rows, total: page.total,

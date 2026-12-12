@@ -1,3 +1,4 @@
+import { captionInputs, hasCaption, type CaptionInputs } from '@/lib/apps/metric-caption'
 /**
  * App widget data, Phase 2 widgets (tasks, SLA & performance, workflows,
  * forms, data, charts, people, activity). Same rules as
@@ -25,16 +26,18 @@ import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceConte
 import { dbError } from './_shared'
 import { myTeams, shapeTasks, TASK_COLUMNS, type HomeTask } from './home'
 import {
-  AGGREGATE_ROW_CAP, aggregatable, aggregate, arePeriodKeys, asId, facts, formNames, groupFacts, me, personNames, rangeOf, runAccess, runsQuery, slaBucket,
+  AGGREGATE_ROW_CAP, TIME_BUCKET_CAP, aggregatable, aggregate, howOf, arePeriodKeys, asId, facts, formNames, groupFacts, me, personNames, rangeOf, runAccess, runsQuery, slaBucket,
   submissionsQuery, taskScope, tasksQuery, timeKey, weightOf, withRange, workflowNames, type Common,
 } from './app-widgets'
 import { getDataTable, queryRows, type RowFilter } from './data-tables'
 import { listRowChanges, type RowChange } from './data-table-audit'
 import { cardViewData, toCard, type Card, type CardViewData } from './app-card-sources'
+import { composerPreview, referenceConversation, referenceDetails, referenceGrid, referenceList, referenceMetric, referenceRecordCard } from './app-reference-widgets'
 import { displayRow, instanceList, instanceRowId, widgetColumnType } from './instance-admin/widgets'
 import { INSTANCE_DATASET_COLUMNS, isInstanceDataset } from '@/lib/instance-admin/schema'
 import { rollupFinished } from './app-widget-rollups'
 import { histQuantile, mergeHists } from '@/lib/report-rollups/hist'
+import { agentInsightWidget, type AgentInsightWidgetData } from './app-agent-insights'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows and joins */
 
@@ -43,7 +46,13 @@ const HOUR = 3_600_000
 const DAY = 86_400_000
 
 /** Per-read view state from the browser (search text, page number, month), validated per widget. */
-export interface WidgetParams { q?: string; page?: number; month?: string; row?: string; tab?: number; sort?: string; dir?: 'asc' | 'desc'; cols?: string[]; eq?: Array<{ column: string; value: string }> }
+export interface WidgetParams { q?: string; page?: number; month?: string; row?: string; tab?: number; sort?: string; dir?: 'asc' | 'desc'; cols?: string[]; eq?: Array<{ column: string; value: string }>
+  /** Reference grids paging on the server: the page's cursor (the previous page's next_cursor). */
+  cursor?: string
+  /** Composer: its draft's values by variable ("var.subject" → text, up to 20,000 characters; read only by the composer's preview). */
+  draft?: Record<string, string>
+  /** Server only (grid export, lib/services/app-widget-actions.ts exportGridRows): every row, not one page (capped). Never taken from the browser. */
+  export?: boolean }
 export interface WidgetExtra {
   params: WidgetParams
   filters: FilterValues
@@ -51,6 +60,10 @@ export interface WidgetExtra {
   /** app:page:widget — card view cache / rate-limit key. */
   widgetKey: string
   preview: boolean
+  /** An explicit refresh (the widget's Refresh, a refresh rule, after an action): API reference reads skip their cache. */
+  fresh?: boolean
+  /** Record keys the page's rules read from a click (lib/apps/rules.ts eventKeysRead): API reference cards carry them. */
+  eventKeys?: readonly string[]
 }
 
 type Point = { key: string; label: string }
@@ -72,14 +85,21 @@ export type MoreWidgetData =
   | { type: 'submission_trend'; total: number; previous: number | null; change_pct: number | null; points: Array<Point & { value: number }>; truncated: boolean }
   | { type: 'my_submissions'; items: Array<{ id: string; form: string; at: string; outcome: string | null; status: string | null; href: string | null; title?: string | null }> }
   | { type: 'field_analytics'; form: { id: string; name: string }; total: number; stats: unknown[] }
-  | { type: 'data_grid'; table: { id: string; name: string }; columns: Array<{ key: string; label: string; type: string; options?: string[]; currency?: string }>; grid_columns: Array<{ key: string; label: string; type: string }>; sort: string | null; dir: 'asc' | 'desc'; personal_views: boolean; rows: Array<{ id: string; data: Record<string, unknown>; updated_at: string | null }>; total: number; page: number; page_size: number; editable: boolean; group_by: string | null; truncated: boolean; can_delete?: boolean; row_actions?: Array<{ label: string }>
-      /** The built-in "UserTasks instance" source: no table to open (sort, saved views and filters run on the server like a table's). */
-      source?: 'instance'; note?: string | null }
-  | { type: 'record_card'; history?: RowChange[] | null; table: { id: string; name: string }; columns: Array<{ key: string; label: string; type: string }>; row: { id: string; data: Record<string, unknown>; created_at: string } | null }
-  | { type: 'filtered_list'; table: { id: string; name: string }; items: Array<{ id: string; title: string; subtitle: string | null; value: string | null }>; total: number }
+  | { type: 'data_grid'; table: { id: string; name: string }; columns: Array<{ key: string; label: string; type: string; options?: string[]; currency?: string; width?: number }>; grid_columns: Array<{ key: string; label: string; type: string }>; sort: string | null; dir: 'asc' | 'desc'; personal_views: boolean; rows: Array<{ id: string; data: Record<string, unknown>; updated_at: string | null }>; total: number; page: number; page_size: number; editable: boolean; group_by: string | null; truncated: boolean; can_delete?: boolean; export?: boolean; row_actions?: Array<{ label: string; inline?: boolean; icon?: string | null; style?: string; show_if?: unknown }>
+      /** The built-in "UserTasks instance" source: no table to open (sort, saved views and filters run on the server like a table's). reference: an API reference's rows (read-only). */
+      source?: 'instance' | 'reference'; note?: string | null
+      /** Reference grids paging on the server: pages follow cursors (no total). */
+      paging?: 'cursor'; next_cursor?: string | null; has_more?: boolean
+      /** Reference grids: a drawer with every field of a clicked row; alternate row shading. */
+      row_detail?: boolean; zebra?: boolean; cached?: boolean }
+  | { type: 'record_card'; source?: 'reference'; history?: RowChange[] | null; table: { id: string; name: string }; columns: Array<{ key: string; label: string; type: string }>; row: { id: string; data: Record<string, unknown>; created_at: string } | null }
+  | { type: 'filtered_list'; table: { id: string; name: string }; items: Array<{ id: string; title: string; subtitle: string | null; value: string | null; row?: Record<string, unknown> }>; total: number; source?: 'reference' }
   | { type: 'pivot'; row_label: string; col_label: string | null; rows: Point[]; cols: Point[]; cells: Record<string, Record<string, number>>; row_totals: Record<string, number | null>; col_totals: Record<string, number | null>; total: number | null; truncated: boolean }
   | CardViewData
-  | { type: 'kpi'; value: number | null; previous: number | null; change_pct: number | null; points: Array<{ key: string; value: number }>; unit: string; truncated: boolean }
+  | { type: 'record_details'; name: string; found: boolean; cached?: boolean; title: string | null; badge: string | null; sections: Array<{ title: string | null; columns: 1 | 2 | 3; fields: Array<{ key: string; label: string; value: unknown }> }>; published: Record<string, string> }
+  | { type: 'composer'; preview: { kind: 'html' | 'text' | 'push' | 'sms'; html: string | null; text: string | null; subject: string | null; title: string | null; body: string | null } | null; name: string | null; cached: boolean; reason?: string }
+  | { type: 'conversation'; mode: 'chat' | 'timeline'; name: string; truncated: boolean; items: Array<{ id: string; sender: string | null; role: string | null; side: 'left' | 'right'; at: unknown; body: string; attachments: Array<{ name: string; url: string }>; title: string | null; icon: string | null; tone?: string | null; details: string | null; link?: { page: string; app?: string; filters?: Record<string, string> } }>; merged?: boolean; group_by_date?: boolean }
+  | { type: 'kpi'; value: number | null; previous: number | null; change_pct: number | null; points: Array<{ key: string; value: number }>; unit: string; truncated: boolean; truncated_note?: string; caption_inputs?: CaptionInputs }
   | { type: 'goal'; value: number | null; target: number; pct: number; unit: string }
   | { type: 'gauge'; value: number | null; unit: string }
   | { type: 'heatmap'; cells: number[][]; max: number; total: number; truncated: boolean }
@@ -88,6 +108,7 @@ export type MoreWidgetData =
   | { type: 'people_directory'; people: Array<OrgCard>; total: number; next: number | null }
   | { type: 'activity_feed'; items: Array<{ id: string; kind: 'task' | 'run' | 'submission' | 'audit'; title: string; subtitle: string | null; at: string; href: string | null }> }
   | { type: 'badges'; counts: Partial<Record<BadgeSource, number>> }
+  | AgentInsightWidgetData
 
 interface OrgCard { id: string; name: string; email: string | null; avatar: string | null; job_title: string | null; department: string | null }
 
@@ -96,9 +117,10 @@ export const MORE_TYPES: ReadonlySet<WidgetType> = new Set<WidgetType>([
   'sla_trend', 'sla_breakdown', 'cycle_time', 'bottleneck', 'throughput',
   'run_status', 'recent_failures', 'run_timeline',
   'submission_trend', 'my_submissions', 'field_analytics',
-  'data_grid', 'record_card', 'filtered_list', 'pivot', 'card_view',
+  'data_grid', 'record_card', 'filtered_list', 'pivot', 'card_view', 'record_details', 'conversation', 'composer',
   'kpi', 'goal', 'gauge', 'heatmap',
   'team_members', 'org_chart', 'people_directory', 'activity_feed',
+  'agent_kpis', 'agent_trend', 'agent_breakdown', 'agent_leaderboard', 'agent_recent_runs',
 ])
 
 export async function moreWidgetData(ctx: ServiceContext, type: WidgetType, config: WidgetConfig, extra: WidgetExtra): Promise<any> {
@@ -125,14 +147,18 @@ export async function moreWidgetData(ctx: ServiceContext, type: WidgetType, conf
     case 'filtered_list': return filteredList(ctx, c, extra)
     case 'pivot': return pivot(ctx, c)
     case 'card_view': return cardViewData(ctx, c, extra)
-    case 'kpi': return kpi(ctx, c)
-    case 'goal': return goal(ctx, c)
-    case 'gauge': return gauge(ctx, c)
+    case 'record_details': return referenceDetails(ctx, c, extra)
+    case 'conversation': return referenceConversation(ctx, c, extra)
+    case 'composer': return composerPreview(ctx, c, extra)
+    case 'kpi': return c.source === 'reference' ? refKpi(ctx, c, extra, 'kpi') : kpi(ctx, c)
+    case 'goal': return c.source === 'reference' ? refKpi(ctx, c, extra, 'goal') : goal(ctx, c)
+    case 'gauge': return c.source === 'reference' ? refKpi(ctx, c, extra, 'gauge') : gauge(ctx, c)
     case 'heatmap': return heatmap(ctx, c)
     case 'team_members': return teamMembers(ctx, c)
     case 'org_chart': return orgChart(ctx, c)
     case 'people_directory': return peopleDirectory(ctx, c, extra)
     case 'activity_feed': return activityFeed(ctx, c)
+    case 'agent_kpis': case 'agent_trend': case 'agent_breakdown': case 'agent_leaderboard': case 'agent_recent_runs': return agentInsightWidget(ctx, type, c)
     default: return { type: 'empty', reason: 'This widget has no data' }
   }
 }
@@ -171,7 +197,7 @@ export function heatmapCells(times: readonly string[]): { cells: number[][]; max
   return { cells, max }
 }
 
-/** Every time bucket from `from` to `to` (so empty periods show as zero), at most 60. */
+/** Every time bucket from `from` to `to` (so empty periods show as zero), at most TIME_BUCKET_CAP (the newest). */
 export function timeBuckets(range: ResolvedRange, interval: 'day' | 'week' | 'month', now = new Date()): string[] {
   const end = range.to ?? now
   const start = range.from ?? new Date(end.getTime() - (interval === 'month' ? 365 : interval === 'week' ? 84 : 30) * DAY)
@@ -183,7 +209,7 @@ export function timeBuckets(range: ResolvedRange, interval: 'day' | 'week' | 'mo
     if (out[out.length - 1] !== key) out.push(key)
     d.setUTCDate(d.getUTCDate() + 1)
   }
-  return out.slice(-60)
+  return out.slice(-TIME_BUCKET_CAP)
 }
 
 /** A bucket key → a short label (day: "Nov 21", week: "Wk of Nov 17", month: "Nov 2026"). */
@@ -263,7 +289,7 @@ async function tableBoard(ctx: ServiceContext, c: WidgetConfig<'kanban'>, extra:
     type: 'kanban', source: 'table', table_id: tableId, lane_column: c.lane_column, sum_format: c.sum_format ?? 'number', currency: c.currency ?? 'USD', truncated: !!result.truncated,
     columns: lanes.map((lane) => {
       const rows = byLane.get(lane) ?? []
-      return { status: lane, label: lane, tasks: [], total: rows.length, sum: sumOf(rows), cards: rows.slice(0, c.per_column).map((r) => toCard({ ...(r.data ?? {}), id: r.id }, String(r.id), { template, actions: [], click_key: null }, Array.isArray(table?.columns) ? table.columns : [], { currency: c.currency })) }
+      return { status: lane, label: lane, tasks: [], total: rows.length, sum: sumOf(rows), cards: rows.slice(0, c.per_column).map((r) => toCard({ ...(r.data ?? {}), id: r.id }, String(r.id), { template, actions: [], click_key: null }, Array.isArray(table?.columns) ? table.columns : [], { currency: c.currency, rowKeys: 'all' })) }
     }),
     can_drag: c.allow_drag && extra.role !== 'viewer' && hasPerm(ctx, 'data.manage_rows'),
   } as MoreWidgetData
@@ -274,7 +300,7 @@ async function kanban(ctx: ServiceContext, c: WidgetConfig<'kanban'>, extra: Wid
   const db = getDb(ctx)
   const scope = await taskScope(ctx, db)
   const columns = await Promise.all(c.columns.map(async (status) => {
-    let q = tasksQuery(ctx, db, scope, { ...c, status: 'all' }, `${TASK_COLUMNS}, assignee_id`, { count: true }).eq('status', status)
+    let q = tasksQuery(ctx, db, scope, { ...c, status: 'all' }, `${TASK_COLUMNS}, assignee_id`, { count: 'display' }).eq('status', status)
     if (status === 'completed' || status === 'cancelled') q = q.gte('updated_at', new Date(Date.now() - 14 * DAY).toISOString())
     const { data, count, error } = await q.order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false }).range(0, c.per_column - 1)
     if (error) throw dbError(error)
@@ -320,7 +346,7 @@ async function myWorkload(ctx: ServiceContext, c: WidgetConfig<'my_workload'>) {
   if (error) throw dbError(error)
   const rows = (data ?? []) as any[]
   const t = (r: any) => (r.due_date ? new Date(r.due_date).getTime() : null)
-  const done = await tasksQuery(ctx, db, scope, { ...mine, status: 'completed' }, 'id', { count: true }).gte('completed_at', startWeek.toISOString()).limit(1)
+  const done = await tasksQuery(ctx, db, scope, { ...mine, status: 'completed' }, 'id', { count: 'display' }).gte('completed_at', startWeek.toISOString()).limit(1)
   return {
     type: 'my_workload',
     open: rows.length,
@@ -335,7 +361,7 @@ async function myWorkload(ctx: ServiceContext, c: WidgetConfig<'my_workload'>) {
 async function overdueList(ctx: ServiceContext, c: WidgetConfig<'overdue_list'>) {
   const db = getDb(ctx)
   const scope = await taskScope(ctx, db)
-  const { data, count, error } = await tasksQuery(ctx, db, scope, { ...c, status: 'open' }, `${TASK_COLUMNS}, assignee_id`, { count: true })
+  const { data, count, error } = await tasksQuery(ctx, db, scope, { ...c, status: 'open' }, `${TASK_COLUMNS}, assignee_id`, { count: 'display' })
     .lt('due_date', new Date().toISOString()).order('due_date', { ascending: true }).range(0, c.limit - 1)
   if (error) throw dbError(error)
   const rows = (data ?? []) as any[]
@@ -530,7 +556,7 @@ async function bottleneck(ctx: ServiceContext, c: WidgetConfig<'bottleneck'>) {
   let runsWaiting = 0
   try {
     const access = await runAccess(ctx)
-    const { count } = await runsQuery(ctx, db, access, { workflow_id: c.workflow_id }, 'id', { count: true }).in('status', ['paused', 'waiting_for_event', 'waiting']).limit(1)
+    const { count } = await runsQuery(ctx, db, access, { workflow_id: c.workflow_id }, 'id', { count: 'display' }).in('status', ['paused', 'waiting_for_event', 'waiting']).limit(1)
     runsWaiting = count ?? 0
   } catch { runsWaiting = 0 }
   return {
@@ -674,6 +700,9 @@ const INSTANCE_EQ_PARAMS: Record<string, 'status' | 'plan' | 'workspace_id' | 'u
  * grid's own machinery (lib/apps/grid-views.ts): the viewer's header sort and saved views (columns
  * shown, "equals" filters on filterable columns) — all applied on the server by the instance services.
  */
+/** Rows an instance grid exports at most. */
+const INSTANCE_EXPORT_MAX = 2000
+
 async function instanceGrid(ctx: ServiceContext, c: WidgetConfig<'data_grid'>, extra: WidgetExtra) {
   const page = Math.max(0, Math.min(1000, Math.floor(Number(extra.params.page ?? 0)) || 0))
   const search = SAFE_SEARCH(extra.params.q) || SAFE_SEARCH(c.search)
@@ -689,8 +718,17 @@ async function instanceGrid(ctx: ServiceContext, c: WidgetConfig<'data_grid'>, e
     const key = INSTANCE_EQ_PARAMS[f.column]
     if (key) params[key] = String(f.value).trim()
   }
-  const result = await instanceList(ctx, { dataset, params: params as never, filters: extra.filters, page, size: c.page_size, q: search || undefined, sort: sortKey, dir: sortDir })
+  const result = await instanceList(ctx, { dataset, params: params as never, filters: extra.filters, page: extra.params.export ? 0 : page, size: extra.params.export ? 200 : c.page_size, q: search || undefined, sort: sortKey, dir: sortDir })
   if (!result) return { type: 'empty', reason: 'Choose a UserTasks instance dataset' }
+  // Export: every row the grid shows (its search and sort), page by page on the server, up to INSTANCE_EXPORT_MAX.
+  if (extra.params.export) {
+    for (let p = 1; result.page.rows.length < Math.min(result.page.total, INSTANCE_EXPORT_MAX); p++) {
+      const more = await instanceList(ctx, { dataset, params: params as never, filters: extra.filters, page: p, size: 200, q: search || undefined, sort: sortKey, dir: sortDir })
+      if (!more || !more.page.rows.length) break
+      result.page.rows.push(...more.page.rows)
+    }
+    if (result.page.total > result.page.rows.length) result.page.truncated = true
+  }
   const gridColumns = gridKeys.map((k) => all.find((col) => col.key === k)!).map((col) => ({ key: col.key, label: col.label, type: widgetColumnType(col) }))
   const shown = viewColumns(gridKeys, { columns: extra.params.cols })
   const columns = shown.map((k) => gridColumns.find((col) => col.key === k)!).filter(Boolean)
@@ -701,11 +739,13 @@ async function instanceGrid(ctx: ServiceContext, c: WidgetConfig<'data_grid'>, e
     rows: result.page.rows.map((r, i) => ({ id: instanceRowId(r, i), data: displayRow(result.columns, r), updated_at: null })),
     total: result.page.total, page, page_size: c.page_size, truncated: !!result.page.truncated, editable: false, can_delete: false,
     row_actions: c.row_actions ?? [], group_by: c.group_by ?? null, note: result.page.note ?? null,
+    export: !!(c as { export?: boolean }).export,
   }
 }
 
 async function dataGrid(ctx: ServiceContext, c: WidgetConfig<'data_grid'>, extra: WidgetExtra) {
   if (c.source === 'instance') return instanceGrid(ctx, c, extra)
+  if (c.source === 'reference') return referenceGrid(ctx, c as any, extra)
   const tableId = asId(c.table_id)
   if (!tableId) return { type: 'empty', reason: 'Choose a data table' }
   const { table, columns: gridColumns, groupBy } = await tableAndColumns(ctx, tableId, c.view_id, c.columns)
@@ -720,7 +760,21 @@ async function dataGrid(ctx: ServiceContext, c: WidgetConfig<'data_grid'>, extra
   const search = SAFE_SEARCH(extra.params.q) || SAFE_SEARCH(c.search)
   const viewFilters: RowFilter[] = (extra.params.eq ?? []).filter((f) => own.has(f.column) && String(f.value ?? '').trim()).slice(0, MAX_VIEW_FILTERS).map((f) => ({ field: f.column, operator: 'equals', value: String(f.value).trim() }))
   const filters = [...(rowFiltersOf(c.where) as RowFilter[]), ...viewFilters]
-  const result = await queryRows(ctx, tableId, { ...(search ? { search } : {}), ...(filters.length ? { filters } : {}), ...(sortKey ? { sort_field: sortKey, sort_direction: sortDir } : {}) }, { limit: c.page_size, offset: page * c.page_size })
+  const query = { ...(search ? { search } : {}), ...(filters.length ? { filters } : {}), ...(sortKey ? { sort_field: sortKey, sort_direction: sortDir } : {}) }
+  let result: Awaited<ReturnType<typeof queryRows>>
+  if (extra.params.export) {
+    // Export: every row the grid would show (search, filters, sort), page after page up to the cap.
+    const { GRID_EXPORT_MAX } = await import('./app-widget-actions')
+    const all: any[] = []
+    let total = 0
+    for (let offset = 0; offset < GRID_EXPORT_MAX; offset += 500) {
+      const got = await queryRows(ctx, tableId, query, { limit: Math.min(500, GRID_EXPORT_MAX - offset), offset })
+      total = got.total
+      all.push(...(got.rows as any[]))
+      if ((got.rows as any[]).length < 500) break
+    }
+    result = { rows: all, total, truncated: total > all.length } as any
+  } else result = await queryRows(ctx, tableId, query, { limit: c.page_size, offset: page * c.page_size })
   return {
     type: 'data_grid', table: { id: tableId, name: String(table?.name ?? 'Data table') }, columns,
     /** Every column the grid may show (the view editor's choices) and the order applied. */
@@ -732,10 +786,12 @@ async function dataGrid(ctx: ServiceContext, c: WidgetConfig<'data_grid'>, extra
     can_delete: !!c.allow_delete && extra.role !== 'viewer' && hasPerm(ctx, 'data.manage_rows'),
     row_actions: c.row_actions ?? [],
     group_by: c.group_by ?? groupBy,
+    export: !!(c as { export?: boolean }).export,
   }
 }
 
 async function recordCard(ctx: ServiceContext, c: WidgetConfig<'record_card'>, extra: WidgetExtra) {
+  if (c.source === 'reference') return referenceRecordCard(ctx, c as any, extra)
   const tableId = asId(c.table_id)
   if (!tableId) return { type: 'empty', reason: 'Choose a data table' }
   const { table, columns } = await tableAndColumns(ctx, tableId, null, c.fields)
@@ -757,6 +813,7 @@ const text = (v: unknown): string | null => {
 }
 
 async function filteredList(ctx: ServiceContext, c: WidgetConfig<'filtered_list'>, extra: WidgetExtra) {
+  if (c.source === 'reference') return referenceList(ctx, c as any, extra)
   const tableId = asId(c.table_id)
   if (!tableId) return { type: 'empty', reason: 'Choose a data table' }
   const table = await getDataTable(ctx, tableId) as any
@@ -777,7 +834,7 @@ export const humanColumn = (key: string) => { const t = key.replace(/_/g, ' ').t
 async function pivot(ctx: ServiceContext, c: WidgetConfig<'pivot'>) {
   const range = rangeOf(c)
   const { rows, truncated } = await facts(ctx, c.source, c as Common, range, { dims: [c.rows, c.columns].filter((d) => d !== 'none') })
-  const how = aggregatable(c.source) ? c.aggregate : 'count'
+  const how = howOf(c.source, c.aggregate)
   const keyOf = (dim: string, field: string | null | undefined) => (f: (typeof rows)[number]) =>
     dim === 'time' ? timeKey(f.at, c.interval) : dim === 'status' ? (f.status ?? 'none') : dim === 'workflow' ? (f.workflow ?? 'none') : dim === 'form' ? (f.form ?? 'none') : dim === 'assignee' ? (f.person ?? 'none') : dim === 'none' ? 'all' : String(f.data?.[field ?? ''] ?? '—')
   // A sum / average over cells with no numbers (blank values) has no value: the cell is left out (shown as —), never 0.
@@ -811,9 +868,19 @@ async function pivot(ctx: ServiceContext, c: WidgetConfig<'pivot'>) {
 const UNIT: Record<string, string> = { tasks: 'tasks', runs: 'runs', submissions: 'submissions', table_rows: 'rows' }
 
 async function metricValue(ctx: ServiceContext, c: any, range: ResolvedRange) {
-  const how = aggregatable(c.source) ? c.aggregate : 'count'
+  const how = howOf(c.source, c.aggregate)
   const r = await facts(ctx, c.source, c, range, { dims: ['time'] })
   return { value: aggregate(r.rows, how, c.field), rows: r.rows, truncated: r.truncated, how }
+}
+
+/** KPI / goal / gauge over an API reference: one number (a field of the response, the row count, a sum / average); no trend. */
+async function refKpi(ctx: ServiceContext, c: any, extra: WidgetExtra, type: 'kpi' | 'goal' | 'gauge') {
+  const m = await referenceMetric(ctx, c, extra)
+  if ('type' in m) return m
+  if (type === 'goal') return { type, value: m.value, target: c.target, pct: m.value === null ? 0 : Math.round((m.value / c.target) * 1000) / 10, unit: 'rows' }
+  if (type === 'gauge') return { type, value: m.value, unit: '' }
+  const caption_inputs = captionInputs(c, m.record, m.rows)
+  return { type, value: m.value, previous: null, change_pct: null, points: [], unit: c.aggregate === 'count' && !c.ratio_of ? 'rows' : '', truncated: m.truncated, ...(m.truncated_note ? { truncated_note: m.truncated_note } : {}), ...(caption_inputs ? { caption_inputs } : {}) }
 }
 
 async function kpi(ctx: ServiceContext, c: WidgetConfig<'kpi'>) {
@@ -822,11 +889,11 @@ async function kpi(ctx: ServiceContext, c: WidgetConfig<'kpi'>) {
   const cur = await metricValue(ctx, c, effective)
   const prev = previousRange(effective)
   const before = prev ? (await metricValue(ctx, c, prev)).value : null
-  const points = groupFacts(cur.rows, { by: 'time', interval: c.interval, how: cur.how, valueField: c.field, maxGroups: 60 })
+  const points = groupFacts(cur.rows, { by: 'time', interval: c.interval, how: cur.how, valueField: c.field, maxGroups: TIME_BUCKET_CAP })
   const keys = timeBuckets(effective, c.interval)
   const byKey = new Map(points.map((p) => [p.key, p.value]))
   return {
-    type: 'kpi', value: cur.value, previous: before, unit: UNIT[c.source], truncated: cur.truncated,
+    type: 'kpi', value: cur.value, previous: before, unit: UNIT[c.source], truncated: cur.truncated, ...(hasCaption(c) ? { caption_inputs: captionInputs(c, null, null) } : {}),
     change_pct: before && cur.value !== null ? Math.round(((cur.value - before) / Math.abs(before)) * 1000) / 10 : null,
     points: keys.map((k) => ({ key: k, value: byKey.get(k) ?? 0 })),
   }
@@ -979,7 +1046,7 @@ export async function badgeCounts(ctx: ServiceContext, wanted: readonly BadgeSou
     try {
       if (source === 'my_tasks' || source === 'overdue' || source === 'queue') {
         const scope = await taskScope(ctx, db)
-        let q = tasksQuery(ctx, db, scope, { scope: source === 'queue' ? 'all' : 'mine', status: 'open' }, 'id', { count: true })
+        let q = tasksQuery(ctx, db, scope, { scope: source === 'queue' ? 'all' : 'mine', status: 'open' }, 'id', { count: 'display' })
         if (source === 'overdue') q = q.lt('due_date', new Date().toISOString())
         if (source === 'queue') {
           const parts = [`and(assignee_id.eq.${scope.userId},acceptance_status.eq.pending)`]
@@ -989,11 +1056,11 @@ export async function badgeCounts(ctx: ServiceContext, wanted: readonly BadgeSou
         const { count } = await q.limit(1)
         counts[source] = count ?? 0
       } else if (source === 'my_submissions') {
-        const { count } = await submissionsQuery(ctx, db, { person: 'me' }, 'id', { count: true }).limit(1)
+        const { count } = await submissionsQuery(ctx, db, { person: 'me' }, 'id', { count: 'display' }).limit(1)
         counts[source] = count ?? 0
       } else if (source === 'running_runs') {
         const access = await runAccess(ctx)
-        const { count } = await runsQuery(ctx, db, access, { status: 'open' }, 'id', { count: true }).limit(1)
+        const { count } = await runsQuery(ctx, db, access, { status: 'open' }, 'id', { count: 'display' }).limit(1)
         counts[source] = count ?? 0
       }
     } catch { /* not readable for this viewer: no badge */ }

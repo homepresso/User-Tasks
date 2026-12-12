@@ -13,6 +13,10 @@
  *  - data_tables_get: columns (key, name, type and the settings that matter).
  *  - workflows_catalog: one line per node type (the configs come from
  *    workflow_node_reference), no recipes.
+ *  - `outline: true` (workflows_get_definition, forms_get): the canvas / layout only —
+ *    step ids, labels and positions, sections, lanes; a form's grid rows,
+ *    sections, pages, buttons, header and theme — for the layout and patch
+ *    tools, so big items are never read whole to move things around.
  * Noise is dropped everywhere: canvas positions, sizes, styles, cached copies
  * of a linked form's fields, private `_…` keys, timestamps.
  */
@@ -21,6 +25,14 @@
 
 export const DETAIL_PARAM = { type: 'boolean', description: 'Return the full item with every setting (needed to edit it with its update tool). Default: a compact summary.' }
 export const NODE_IDS_PARAM = { type: 'array', items: { type: 'string' }, description: 'Also return the full config of these step ids (with the summary)' }
+
+export const OUTLINE_PARAM = {
+  workflow: { type: 'boolean', description: 'Canvas outline: ids, labels, positions' },
+  form: { type: 'boolean', description: 'Layout outline: grid, sections, theme' },
+} as const
+
+/** Reads that take `outline` (layout / patch work on big items). */
+export const OUTLINE_READ_TOOLS = new Set(['workflows_get_definition', 'forms_get'])
 
 /** Read tools that summarise by default. */
 export const COMPACT_READ_TOOLS = new Set(['workflows_get', 'workflows_get_definition', 'forms_get', 'decision_tables_get', 'data_tables_get'])
@@ -98,7 +110,7 @@ export function summarizeWorkflow(payload: any, nodeIds: string[] = []): any {
     ...(Array.isArray(wf?.sections) && wf.sections.length ? { sections: wf.sections.map((s: any) => String(s?.label ?? s?.id)).slice(0, 20) } : {}),
     ...(Array.isArray(payload.recent_runs) ? { recent_runs: payload.recent_runs } : {}),
     summary: true,
-    note: 'Compact summary: settings are shortened, canvas positions and cached form copies left out. Pass node_ids for some steps\' full config, or detail: true for the whole definition (needed to edit it with workflows_update).',
+    note: 'Compact summary: settings are shortened, canvas positions and cached form copies left out. Pass node_ids for some steps\' full config, outline: true for positions, or detail: true for the whole definition (only needed to replace it with workflows_update; edit steps by id with workflows_patch and the canvas with workflows_layout).',
   }
 }
 
@@ -136,7 +148,7 @@ export function summarizeForm(payload: any): any {
       ...(form?.rules_count === undefined && Array.isArray(layout?.rules) ? { rules: layout.rules.length } : {}),
     },
     summary: true,
-    note: 'Compact summary of the form. Pass detail: true for every field setting, the layout and the theme (needed to edit it with forms_update).',
+    note: 'Compact summary of the form. Pass outline: true for the layout grid (for forms_patch), or detail: true for every field setting, the layout and the theme (needed to replace them with forms_update).',
   }
 }
 
@@ -200,9 +212,70 @@ export function compactCatalog(payload: any): any {
   }
 }
 
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0)
+
+/** A workflow's canvas: where each step sits and how they connect, without settings (for workflows_layout / workflows_patch). */
+export function outlineWorkflow(payload: any): any {
+  if (!payload || typeof payload !== 'object' || payload.error) return payload
+  const wf = payload.definition ?? payload.workflow ?? payload
+  const nodes: any[] = Array.isArray(wf?.nodes) ? wf.nodes : []
+  const edges: any[] = Array.isArray(wf?.edges) ? wf.edges : []
+  const sections = nodes.filter((n) => n?.type === 'section_group')
+  const steps = nodes.filter((n) => n?.type !== 'section_group')
+  const boxes = nodes.map((n) => {
+    const x = num(n?.position?.x); const y = num(n?.position?.y)
+    return n?.type === 'section_group' ? { x, y, r: x + num(n?.config?.width ?? 500), b: y + num(n?.config?.height ?? 300) } : { x, y, r: x + 224, b: y + 88 }
+  })
+  const bounds = boxes.length ? (() => { const x = Math.min(...boxes.map((b) => b.x)); const y = Math.min(...boxes.map((b) => b.y)); return { x, y, width: Math.max(...boxes.map((b) => b.r)) - x, height: Math.max(...boxes.map((b) => b.b)) - y } })() : { x: 0, y: 0, width: 0, height: 0 }
+  return {
+    workflow_id: payload.workflow_id ?? wf?.id ?? null,
+    name: wf?.name ?? null,
+    trigger_type: wf?.trigger_type ?? null,
+    steps: steps.map((n) => ({ id: n?.id, type: n?.type, ...(n?.label ? { label: n.label } : {}), x: num(n?.position?.x), y: num(n?.position?.y), ...(n?.sectionId ? { section: n.sectionId } : {}), ...(n?.collapsed ? { collapsed: true } : {}) })),
+    edges: edges.map((e) => `${String(e?.source)} → ${String(e?.target)}${e?.label ? ` (${e.label})` : ''}`),
+    ...(sections.length ? { sections: sections.map((s) => ({ id: s.id, label: s.label, steps: steps.filter((n) => n?.sectionId === s.id).length, ...(s.collapsed ? { collapsed: true } : {}) })) } : {}),
+    ...(Array.isArray(wf?.swimlanes) && wf.swimlanes.length ? { swimlanes: wf.swimlanes.map((l: any) => ({ id: l?.id, label: l?.label, y: num(l?.y), height: num(l?.height) })) } : {}),
+    bounds,
+    outline: true,
+    note: 'Canvas outline (positions are top-left corners; cards are about 224 × 88, the grid is 20). workflows_layout { mode: "auto" } tidies it in one call; workflows_patch edits steps by id. Pass node_ids / detail: true for settings.',
+  }
+}
+
+const cellText = (c: any) => `${String(c?.field_key)}${num(c?.span) > 1 ? `(${num(c.span)})` : ''}`
+const rowText = (r: any) => `${(Array.isArray(r?.cells) ? r.cells : []).map(cellText).join(' | ') || '(empty)'}  [${num(r?.columns) || 1} col]${r?.section ? ` §${r.section}` : ''}`
+
+/** A form's layout: the grid as text rows, sections, pages, buttons, header and theme (for forms_patch). */
+export function outlineForm(payload: any): any {
+  if (!payload || typeof payload !== 'object' || payload.error) return payload
+  const form = payload.form ?? payload
+  const fields: any[] = Array.isArray(form?.fields) ? form.fields : []
+  const layout = form?.layout && typeof form.layout === 'object' ? form.layout : null
+  const pages: any[] = Array.isArray(layout?.pages) && layout.pages.length ? layout.pages : []
+  const grid = pages.length
+    ? { mode: layout.mode, pages: pages.map((p) => ({ id: p?.id, title: p?.title, rows: (Array.isArray(p?.rows) ? p.rows : []).map(rowText) })) }
+    : { rows: Array.isArray(layout?.rows) && layout.rows.length ? layout.rows.map(rowText) : fields.map((f) => `${String(f?.key)}  [1 col]`) }
+  return {
+    form: {
+      id: form?.id ?? null,
+      name: form?.name ?? null,
+      ...(form?.version !== undefined ? { version: form.version } : {}),
+      ...(form?.content ? { content: form.content } : {}),
+      fields: fields.map((f) => `${String(f?.key)}: ${String(f?.label ?? '')} (${String(f?.type ?? '')}${f?.required ? ', required' : ''})`),
+      grid,
+      ...(Array.isArray(layout?.sections) && layout.sections.length ? { sections: layout.sections.map((s: any) => ({ key: s?.key, title: s?.title, ...(s?.style ? { style: s.style } : {}), ...(s?.collapsible ? { collapsible: true } : {}), ...(s?.optional ? { optional: true } : {}) })) } : {}),
+      ...(Array.isArray(form?.buttons) && form.buttons.length ? { buttons: form.buttons.map((b: any) => ({ id: b?.id, label: b?.label, kind: b?.kind, style: b?.style })) } : {}),
+      ...(form?.header ? { header: form.header } : {}),
+      theme: form?.theme ?? { source: 'workspace' },
+    },
+    outline: true,
+    note: 'Layout outline: each row lists its field keys left to right (span in brackets when wider than 1 column), its column count and §section. forms_patch moves fields, sets columns / spans, groups sections and patches theme keys without resending the form.',
+  }
+}
+
 /** A read tool's result for the model: the summary unless the full item was asked for. */
 export function compactRead(name: string, args: Record<string, any>, payload: any): any {
   if (name === 'workflows_catalog') return compactCatalog(payload)
+  if (args?.outline === true && OUTLINE_READ_TOOLS.has(name)) return name === 'forms_get' ? outlineForm(payload) : outlineWorkflow(payload)
   if (!COMPACT_READ_TOOLS.has(name) || args?.detail === true) return payload
   switch (name) {
     case 'workflows_get':

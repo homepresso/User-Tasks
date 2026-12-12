@@ -166,7 +166,7 @@ More fixes: [Troubleshooting](/docs/self-hosting/troubleshooting).
     title: 'Choose how to run it',
     description: 'The ways to run UserTasks yourself — a laptop trial, Docker Compose, Kubernetes with Helm, an air-gapped bundle, or your own PostgreSQL without Supabase — and when to pick each.',
     body: `
-Self-hosted UserTasks is the same app as the cloud edition at usertasks.com: you run it, and the data stays on your servers. Just want to try it on your own computer? Follow the [Quick start on your computer](/docs/self-hosting/quick-start). There are six ways to run it. Every one of them ends the same way: open the app in a browser, [create your admin account](/docs/self-hosting/admin-account) at \`/setup\`, and [invite your team](/docs/self-hosting/invite-people).
+Self-hosted UserTasks is the same app as the Try UserTasks sandbox at usertasks.com: you run it, and the data stays on your servers. Just want to try it on your own computer? Follow the [Quick start on your computer](/docs/self-hosting/quick-start). There are six ways to run it. Every one of them ends the same way: open the app in a browser, [create your admin account](/docs/self-hosting/admin-account) at \`/setup\`, and [invite your team](/docs/self-hosting/invite-people).
 
 | Option | Pick it when | Install guide |
 |---|---|---|
@@ -205,7 +205,7 @@ Check the [requirements](/docs/self-hosting/requirements), then follow [Install 
     title: 'Requirements',
     description: 'What you need before you install: Node.js 22 LTS (20.9 or later works) for source installs, Docker with Compose v2 and about ${DOCKER_BUILD_MEMORY_GB} GB of memory for building the image, Kubernetes 1.27+ and Helm 3, PostgreSQL 15+, and the ports and app address UserTasks uses.',
     body: `
-What you need depends on [how you run it](/docs/self-hosting/choose). Nothing in UserTasks needs outbound internet at runtime; it only calls out to services you configure (integrations, an email provider, an AI provider).
+What you need depends on [how you run it](/docs/self-hosting/choose). Nothing in UserTasks needs outbound internet at runtime; it only calls out to services you configure (integrations, an email provider, an AI provider). The two optional downloads, Google Fonts and the community gallery index, are off by default on a self-hosted instance ([turn them on](/docs/self-hosting#outbound-calls-off-by-default) with \`FONTS_REMOTE=on\` and \`GALLERY_INDEX_URL\`).
 
 ## Software
 
@@ -416,7 +416,7 @@ Emails (invitations, password resets) land in Mailpit at http://localhost:8025.
 | Stop it and delete the data | \`npm run stack -- down --volumes\` |
 | Create the admin account from the command line instead of \`/setup\` | \`npm run stack -- up --email admin@example.com --org "Acme Inc"\` (prints a generated password once) |
 | Build the image from your copy of the code instead of downloading it (after changing the code, say) | \`npm run stack -- up --build\` |
-| Run a particular image (your registry's copy, or one you built) | \`USERTASKS_IMAGE=registry.example.com/usertasks:0.1.0 npm run stack -- up\` |
+| Run a particular image (your registry's copy, or one you built) | \`USERTASKS_IMAGE=registry.example.com/usertasks:1.0.0 npm run stack -- up\` |
 
 The published image is built without a fixed app address and in self-hosted mode; the server reads \`APP_URL\` when it starts. If you need the few pages generated at build time (robots.txt, the sitemap) to carry your own address, build locally with \`--build\`.
 
@@ -482,8 +482,8 @@ The chart in \`deploy/helm/usertasks\` deploys the web app (two replicas by defa
 1. Build the image and push it to a registry your cluster can pull from:
 
    \`\`\`bash
-   docker build -t registry.example.com/usertasks:0.1.0 .
-   docker push registry.example.com/usertasks:0.1.0
+   docker build -t registry.example.com/usertasks:1.0.0 .
+   docker push registry.example.com/usertasks:1.0.0
    \`\`\`
 
 2. Start your values file from an example in \`deploy/helm/usertasks/examples/\`:
@@ -517,15 +517,15 @@ For a network with no internet access. On a connected machine, build a signed bu
 On the connected machine:
 
 \`\`\`bash
-docker build --build-arg TYPECHECK=true -t usertasks:0.1.0 .
+docker build --build-arg TYPECHECK=true -t usertasks:1.0.0 .
 npm ci
-npm run bundle -- create --image usertasks:0.1.0 --signing-key ~/keys/usertasks-bundle.pem
+npm run bundle -- create --image usertasks:1.0.0 --signing-key ~/keys/usertasks-bundle.pem
 \`\`\`
 
 On the offline host (the last command prints a setup code for /setup):
 
 \`\`\`bash
-tar -xf usertasks-bundle-0.1.0-linux-amd64.tar && cd usertasks-bundle-0.1.0-linux-amd64
+tar -xf usertasks-bundle-1.0.0-linux-amd64.tar && cd usertasks-bundle-1.0.0-linux-amd64
 ./bundle.sh verify --fingerprint <the signer fingerprint>
 ./bundle.sh load
 ./bundle.sh up
@@ -621,7 +621,7 @@ A new self-hosted install has no workspaces and no users, and there's no public 
 - Only on a self-hosted install (\`DEPLOYMENT_MODE=self_hosted\`, the default) that has no workspaces and no users yet.
 - While setup is needed, \`/\`, \`/login\` and the app's pages all redirect to \`/setup\`. Just open the app's address.
 - Once the admin account exists, \`/setup\` is gone: it redirects to \`/login\`.
-- The cloud edition has no \`/setup\` page.
+- The Try UserTasks sandbox has no \`/setup\` page.
 
 ## Fill in the form
 
@@ -630,7 +630,7 @@ A new self-hosted install has no workspaces and no users, and there's no public 
 | Organisation name | Your company or team, for example \`Acme Inc\`. The URL slug (\`acme-inc\`) is made from it and shown underneath; you can edit it. People type the slug in the **Organisation** field on the login page. |
 | Your name | Shown on tasks, comments and the audit log |
 | Email | Your sign-in email |
-| Password and confirm | At least 8 characters and at most 72 bytes |
+| Password and confirm | At least 10 characters, mixing letters with numbers or symbols, and at most 72 bytes |
 | Setup code | The code from the server's log (below) |
 
 When you submit, UserTasks:
@@ -824,7 +824,7 @@ Both use the same engine as \`usertasks-admin switch\`, with the same checks, ba
 
 A service set in the server environment (for example \`EMAIL_PROVIDER\` in the configuration file) can't be changed from the page, because the environment wins. The wizard says so. Installers that use the install profile (\`usertasks-admin install profile\`, described in \`docs/install-profile.md\` in the source) with placement \`settings\` keep email, files, sign-in and background jobs changeable here.
 
-Changing providers from the page can be turned off with \`INFRA_UI_SWITCHING=false\`. In the cloud edition it's locked until an instance admin unlocks it (\`usertasks-admin ui-switching on\`).
+Changing providers from the page can be turned off with \`INFRA_UI_SWITCHING=false\`. In the hosted sandbox (\`DEPLOYMENT_MODE=cloud\`) it's locked until an instance admin unlocks it (\`usertasks-admin ui-switching on\`).
 
 ### Moving off Supabase
 
@@ -931,7 +931,7 @@ Workspace roles don't include the server's own settings. To let someone open **S
 - with \`INSTANCE_ADMIN_EMAILS=ops@example.com\` in the environment, or
 - with \`usertasks-admin instance-admins add ops@example.com\`.
 
-**Settings → Requests** lists what people send the team: contact messages, in-app feedback, docs feedback, beta signups and trial signups, with filters for kind and status (Open = new and in progress), search by name, email, company or title, and a detail panel to change the status, keep a note and reply by email. Every status change is recorded. A self-hosted server keeps these requests only with \`TEAM_REQUESTS_ENABLED=true\`.
+**Settings → Requests** lists what people send the team: contact messages, in-app feedback, docs feedback, sandbox sign-ups and trial signups, with filters for kind and status (Open = new and in progress), search by name, email, company or title, and a detail panel to change the status, keep a note and reply by email. Every status change is recorded. A self-hosted server keeps these requests only with \`TEAM_REQUESTS_ENABLED=true\`.
 
 ## Next
 
@@ -1199,7 +1199,8 @@ With Supabase Auth, the cloud project's own settings decide where people are sen
    - **Site URL**: \`https://tasks.yourcompany.com\`.
    - **Redirect URLs**: add \`https://tasks.yourcompany.com/auth/callback\`. UserTasks sends people back there after a password reset, an email confirmation or Google / Microsoft sign-in; Supabase refuses return addresses that aren't on this list.
 2. **Email**: Supabase Auth sends the password-reset and confirmation emails itself. Its built-in mailer is meant for trying things out and sends only a few emails an hour, so set up your own SMTP server in the project's **Authentication** email settings. UserTasks' own emails (invitations, notifications, reminders) go through its email provider instead, such as \`RESEND_API_KEY\` or SMTP: see [Email](/docs/services/email).
-3. **Google or Microsoft sign-in**: turn the provider on in the cloud project (**Authentication → Providers**), and in Google Cloud or Microsoft Entra ID add the callback URL that page shows, \`https://your-project-ref.supabase.co/auth/v1/callback\`. For **Sign in with Microsoft**, set \`NEXT_PUBLIC_SSO_MICROSOFT=1\` too. See [SSO and directory sync](/docs/governance/sso).
+3. **Google or Microsoft sign-in**: turn the provider on in the cloud project (**Authentication → Providers**), and in Google Cloud or Microsoft Entra ID add the callback URL that page shows, \`https://your-project-ref.supabase.co/auth/v1/callback\`. For **Sign in with Microsoft**, set \`NEXT_PUBLIC_SSO_MICROSOFT=1\` too; for **Sign in with Google**, set \`SSO_GOOGLE=1\` (the button is hidden until you do). See [SSO and directory sync](/docs/governance/sso).
+4. **Sign-in links** ("Email me a link" on the login page): paste the repository's \`supabase/templates/magic_link.html\` into **Authentication → Email templates → Magic Link**. Its link, \`{{ .SiteURL }}/sign-in-link?token_hash={{ .TokenHash }}&redirect_to={{ .RedirectTo }}\`, works in any browser; Supabase's default link works only in the browser that asked for it. Supabase sends this email through its own SMTP, so if the project has none, set \`AUTH_MAGIC_LINK=0\` to hide the option. See [Sign-in links](/docs/governance/sso#sign-in-links).
 
 ## 7. Check it
 
@@ -1331,7 +1332,7 @@ dig +short test.tasks.yourcompany.com
 UserTasks itself speaks plain http on port 3000. Put a **reverse proxy** in front of it: a small web server that holds the certificate, answers on \`https://\` (port 443) and passes each request on to the app. Whichever you use, it must:
 
 - pass the original \`Host\` header (the app reads the address, and the workspace, from it, and sign-in forms check it);
-- send \`X-Forwarded-Proto\` and \`X-Forwarded-For\` (appending, as the examples do). The app takes the client address from the right end of \`X-Forwarded-For\`, one hop per proxy: with more than one proxy in front (a CDN and nginx, say) set \`TRUSTED_PROXY_HOPS\` to their number, or rate limits see the inner proxy's address for everyone;
+- send \`X-Forwarded-Proto\` and \`X-Forwarded-For\` (appending, as the examples do), and tell UserTasks it is there: \`TRUSTED_PROXY_HOPS=1\` (the installers ask "Is UserTasks behind a reverse proxy or load balancer?" and write it; the setup wizard asks too and stores it as the instance limit \`api.trusted_proxy_hops\`). The app then takes the client address from the right end of \`X-Forwarded-For\`, one entry per proxy: with a CDN and nginx in front set \`2\`. The default, \`0\`, is for a server reached directly: the client address is the connection's own, and forwarding headers are ignored so nobody can choose their own address for rate limits. Left at \`0\` behind a proxy, every visitor shares the proxy's address and trips per-IP limits together. A proxy that instead sets one header to the client address (nginx \`proxy_set_header X-Real-IP $remote_addr\`) can be named with \`TRUSTED_CLIENT_IP_HEADER=x-real-ip\`;
 - not buffer streamed responses (live updates and run progress are Server-Sent Events) and allow long reads;
 - accept uploads of at least 50 MB, the app's default limit (\`FORM_UPLOAD_MAX_BODY_MB\`; see [file upload limits](/docs/self-hosting#file-uploads-and-request-size-limits)).
 
@@ -1681,7 +1682,7 @@ On usertasks.com there's nothing to do: we upgrade the cloud service for you.
 1. **Check what you run now.** Open \`https://tasks.yourcompany.com/api/version\` (no sign-in needed). It shows the version, the git commit and the build time:
 
    \`\`\`json
-   { "version": "0.1.0", "commit": "0da2dba09", "buildTime": "2026-11-14T02:10:00Z" }
+   { "version": "1.0.0", "commit": "0da2dba09", "buildTime": "2026-11-14T02:10:00Z" }
    \`\`\`
 
    \`usertasks-admin db status\` lists the migrations already applied and any that are pending.
@@ -1933,7 +1934,7 @@ There isn't one on a self-hosted install. That's on purpose: nobody can create a
 - **New install:** open the app. While no workspace exists, every page redirects to \`/setup\`, where you [create your admin account](/docs/self-hosting/admin-account).
 - **Everyone else:** they join by [invitation, SSO or directory sync](/docs/self-hosting/invite-people).
 
-The **Create a free workspace** link on the login page only exists in the cloud edition at usertasks.com.
+The **Create a free sandbox workspace** link on the login page only exists on the hosted Try UserTasks site at usertasks.com.
 
 If someone without an invitation tries to sign in, they see "Invalid email or password. If you're new, ask an admin to invite you first."
 

@@ -1,4 +1,4 @@
-import { BarChart3, ClipboardPen, Database, FileText, SquareCheck, Workflow, type LucideIcon } from 'lucide-react'
+import { BarChart3, ClipboardPen, Database, FileText, Palette, Paintbrush, SquareCheck, Workflow, type LucideIcon } from 'lucide-react'
 import type { Permission } from '@/lib/permissions'
 import { NEW_FORM_HREF } from '@/lib/forms/designer-links'
 
@@ -8,7 +8,7 @@ import { NEW_FORM_HREF } from '@/lib/forms/designer-links'
  * (the page owns the dialog; without support it simply lands on the list).
  */
 export interface CreateAction {
-  id: 'task' | 'workflow' | 'form' | 'form_wizard' | 'table' | 'report'
+  id: 'task' | 'workflow' | 'form' | 'form_wizard' | 'table' | 'report' | 'theme' | 'form_theme'
   /** Menu label ("Workflow"). */
   label: string
   /** Palette label ("Create workflow"). */
@@ -26,4 +26,7 @@ export const CREATE_ACTIONS: readonly CreateAction[] = [
   { id: 'form', label: 'Form', paletteLabel: 'Create form', keywords: 'new form', href: NEW_FORM_HREF, icon: FileText, requires: 'forms.edit' },
   { id: 'table', label: 'Data table', paletteLabel: 'Create data table', keywords: 'new data table records', href: '/data?new=1', icon: Database, requires: 'data.create' },
   { id: 'report', label: 'Report', paletteLabel: 'Create report', keywords: 'new report chart dashboard builder', href: '/reports/builder', icon: BarChart3, requires: 'reports.create' },
+  // B2: the workspace theme designer opens "New theme…" on ?new=1; the Forms library's Themes tab its editor on ?new_theme=1.
+  { id: 'theme', label: 'Theme', paletteLabel: 'Create theme', keywords: 'new theme brand colours colors fonts workspace look', href: '/settings/theme?new=1', icon: Palette, requires: 'settings.edit' },
+  { id: 'form_theme', label: 'Form theme', paletteLabel: 'Create form theme', keywords: 'new form theme style colours colors', href: '/automations/forms?tab=themes&new_theme=1', icon: Paintbrush, requires: 'forms.edit' },
 ]

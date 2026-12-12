@@ -1,5 +1,7 @@
 'use server'
 
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
+import { requireSessionTenantId } from '@/lib/acting-tenant'
 import { revalidatePath } from 'next/cache'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { requirePermission } from '@/lib/permissions-server'
@@ -18,9 +20,7 @@ async function getAuthContext() {
   const supabase = await createClient()
   const user = await getCachedUser()
   if (!user) throw new Error('Not authenticated')
-  const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant')
+  const tenantId = await requireSessionTenantId(supabase)
   return { supabase, tenantId, userId: user.id }
 }
 
@@ -192,8 +192,9 @@ export async function bulkDeleteRetentionPolicies(policyIds: string[]) {
 
   const [{ data: policies }, { data: tableCounts }, { data: rowCounts }, { data: roleCounts }, { data: formCounts }] = await Promise.all([
     (supabase as any).from('retention_policies').select('id, name').eq('tenant_id', tenantId).in('id', uniqueIds),
-    (supabase as any).from('custom_tables').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', uniqueIds),
-    (supabase as any).from('custom_table_rows').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', uniqueIds),
+    // Every use counts, not just the rows the caller may read (data tables need data.view).
+    (privilegedDb(supabase) as any).from('custom_tables').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', uniqueIds),
+    (privilegedDb(supabase) as any).from('custom_table_rows').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', uniqueIds),
     (supabase as any).from('roles').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', uniqueIds),
     (supabase as any).from('forms').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', uniqueIds),
   ])

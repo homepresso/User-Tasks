@@ -23,6 +23,7 @@
  * MCP query_settings_get / _update / query_rollups_run; `usertasks query-settings`.
  */
 
+import { eligibleCaller } from './instance-admin/access'
 import {
   DEFAULT_QUERY_SETTINGS, INSTANCE_QUERY_SETTING, QUERY_SERVICE_INFO, QUERY_SERVICES, forgetQuerySettings, queryConfigIsInstanceWide, queryTimings,
   querySettingsFromInstanceSetting, querySettingsFromTenantSettings, querySettingsSchema, resolveFromSettings,
@@ -52,11 +53,15 @@ export function setQueryAdminCheckForTests(fn: AdminCheck | null): void {
 
 /** Whether the caller is an instance admin (a signed-in person with a verified email on the instance admin list). */
 export async function isQueryInstanceAdmin(ctx: ServiceContext): Promise<boolean> {
-  if (!ctx.actorId || !UUID_RE.test(ctx.actorId) || ctx.keyType === 'tenant' || ctx.authKind === 'anonymous') return false
+  // The same caller rule as the instance admin API (pen test F-6): never the
+  // in-app Agent, a tenant key or a public form visitor, and an API key /
+  // OAuth token only with the instance.admin capability.
+  const actorId = eligibleCaller(ctx)
+  if (!actorId || !UUID_RE.test(actorId)) return false
   try {
     const db = await serviceRoleClient(ctx) as any
-    const { data } = await db.from('users').select('email').eq('id', ctx.actorId).maybeSingle()
-    return await adminCheck({ id: ctx.actorId, email: data?.email ?? null })
+    const { data } = await db.from('users').select('email').eq('id', actorId).maybeSingle()
+    return await adminCheck({ id: actorId, email: data?.email ?? null })
   } catch {
     return false
   }

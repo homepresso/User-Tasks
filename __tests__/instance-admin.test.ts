@@ -133,8 +133,15 @@ const inputsFor: Record<string, Record<string, unknown>> = {
   extend_trial: { workspace_id: ACME, extension_id: 'sharepoint', days: 14, ...REASON },
   reactivate_licence: { workspace_id: ACME, extension_id: 'sharepoint', ...REASON },
   resume_paused_runs: { workspace_id: ACME, ...REASON },
+  schedule_workspace_deletion: { workspace_id: ACME, confirm_slug: 'acme', ...REASON },
+  restore_workspace: { workspace_id: ACME, ...REASON },
+  purge_workspace: { workspace_id: ACME, confirm_slug: 'acme', acknowledge: true, ...REASON },
+  force_delete_workspace: { workspace_id: ACME, confirm_slug: 'acme', confirm: 'DELETE', acknowledge: true, ...REASON },
+  remove_user_from_workspace: { workspace_id: ACME, user_id: MEMBER, ...REASON },
+  delete_user: { user_id: MEMBER, confirm_email: 'member@acme.example', ...REASON },
+  force_delete_user: { user_id: MEMBER, confirm_email: 'member@acme.example', confirm: 'DELETE', acknowledge: true, ...REASON },
 }
-const paramsFor = (d: string) => (d === 'workspace' || d === 'workspace_audit' || d === 'memberships' ? { workspace_id: ACME } : d === 'user' ? { user_id: MEMBER } : {})
+const paramsFor = (d: string) => (d === 'workspace' || d === 'workspace_audit' || d === 'memberships' || d.startsWith('inventory_') ? { workspace_id: ACME } : d === 'user' ? { user_id: MEMBER } : {})
 
 describe('who may use it', () => {
   it('only a person: tenant keys, anonymous visitors and the in-app Agent are never considered', () => {
@@ -143,6 +150,23 @@ describe('who may use it', () => {
     expect(eligibleCaller(ctxFor(ADMIN, { authKind: 'anonymous' }))).toBeNull()
     expect(eligibleCaller(ctxFor(ADMIN, { via: 'agent' }))).toBeNull()
     expect(eligibleCaller(ctxFor(null))).toBeNull()
+  })
+
+  it('pen test F-6: an API key / OAuth token / MCP credential needs the instance.admin capability, a session does not', async () => {
+    for (const authKind of ['api_key', 'oauth', 'mcp'] as const) {
+      expect(eligibleCaller(ctxFor(ADMIN, { authKind, keyType: 'user' }))).toBeNull()
+      expect(eligibleCaller(ctxFor(ADMIN, { authKind, keyType: 'user', capabilities: [] }))).toBeNull()
+      // Workspace permissions — even all of them — are no stand-in for the capability.
+      expect(eligibleCaller(ctxFor(ADMIN, { authKind, keyType: 'user', permissions: new Set(['settings.edit', 'team.change_roles']) }))).toBeNull()
+      expect(eligibleCaller(ctxFor(ADMIN, { authKind, keyType: 'user', capabilities: ['instance.admin'] }))).toBe(ADMIN)
+      await expect(requireInstanceAdmin(ctxFor(ADMIN, { authKind, keyType: 'user' }))).rejects.toMatchObject({ status: 404 })
+    }
+    // The capability never lifts a non-admin, a tenant key or the Agent.
+    await expect(requireInstanceAdmin(ctxFor(OWNER, { authKind: 'api_key', keyType: 'user', capabilities: ['instance.admin'] }))).rejects.toMatchObject({ status: 404 })
+    expect(eligibleCaller(ctxFor(ADMIN, { authKind: 'api_key', keyType: 'tenant', capabilities: ['instance.admin'] }))).toBeNull()
+    expect(eligibleCaller(ctxFor(ADMIN, { authKind: 'api_key', keyType: 'user', via: 'agent', capabilities: ['instance.admin'] }))).toBeNull()
+    await expect(requireInstanceAdmin(ctxFor(ADMIN, { authKind: 'api_key', keyType: 'user', capabilities: ['instance.admin'] }))).resolves.toMatchObject({ userId: ADMIN })
+    await expect(requireInstanceAdmin(ctxFor(ADMIN))).resolves.toMatchObject({ userId: ADMIN })
   })
 
   it('a workspace owner gets 404 — or, in an app, the access message', async () => {
@@ -186,7 +210,9 @@ describe('operational data only', () => {
     for (const s of cols('agent_runs')) expect(s).not.toMatch(/\binput\b|\boutput\b|\berror\b/)
     for (const s of cols('api_keys')) expect(s).not.toMatch(/key_hash/)
     // Content tables are only ever counted.
-    for (const t of ['form_submissions', 'custom_table_rows']) for (const s of cols(t)) expect(s).toBe('id')
+    // (and a form's latest submission time, for the asset inventory).
+    for (const s of cols('custom_table_rows')) expect(s).toBe('id')
+    for (const s of cols('form_submissions')) expect(['id', 'created_at']).toContain(s)
   })
 })
 
@@ -321,6 +347,63 @@ describe('the workflow step', () => {
     fake.tables.workflow_runs[fake.tables.workflow_runs.length - 1] = { id: 'run-1', tenant_id: HOME, workflow_id: 'wf-1', started_by: null, started_via: 'webhook', version_id: 'v-1' }
     fake.tables.workflow_versions = [{ id: 'v-1', tenant_id: HOME, published_by: ADMIN }]
     await expect(step({ config: { mode: 'read', dataset: 'overview' } })).rejects.toMatchObject({ status: 403 })
+  })
+})
+
+describe('confused deputy: instance power needs an instance admin author (pen test F-3)', () => {
+  const step = (over: Partial<Parameters<typeof runInstanceStep>[0]> = {}) => runInstanceStep({
+    tenantId: HOME, runId: 'run-1', workflowId: 'wf-1', isTest: false,
+    config: { mode: 'action', action: 'unlock_user', inputs: { user_id: MEMBER, reason: REASON.reason } }, resolve: (v) => v, ...over,
+  })
+  beforeEach(() => {
+    fake.tables.workflows = [{ id: 'wf-1', tenant_id: HOME, created_by: ADMIN }]
+    fake.tables.workflow_versions = [{ id: 'v-1', tenant_id: HOME, published_by: ADMIN }]
+    fake.tables.workflow_runs.push({ id: 'run-1', tenant_id: HOME, workflow_id: 'wf-1', started_by: ADMIN, started_via: 'form', version_id: 'v-1' })
+  })
+
+  it('an admin-started run of a version a non-admin published is refused, for actions and reads', async () => {
+    fake.tables.workflow_versions = [{ id: 'v-1', tenant_id: HOME, published_by: OWNER }]
+    await expect(step()).rejects.toMatchObject({ status: 403 })
+    await expect(step({ config: { mode: 'read', dataset: 'overview' } })).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('an admin-started run of a workflow a non-admin owns is refused', async () => {
+    fake.tables.workflows = [{ id: 'wf-1', tenant_id: HOME, created_by: OWNER }]
+    await expect(step()).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('saving or publishing instance steps / rules needs an instance admin; unchanged ones pass a save', async () => {
+    const { assertInstanceSave, assertInstancePublish } = await import('@/lib/services/instance-admin/authoring')
+    const node = { id: 'n1', type: 'instance_admin', config: { mode: 'action', action: 'force_delete_workspace' } }
+    await expect(assertInstanceSave(ctxFor(OWNER), [], [node], 'workflow')).rejects.toMatchObject({ status: 403 })
+    await expect(assertInstanceSave(ctxFor(OWNER), [node], [{ ...node, config: { mode: 'read', dataset: 'overview' } }], 'workflow')).rejects.toMatchObject({ status: 403 })
+    await expect(assertInstanceSave(ctxFor(OWNER), [node], [node, { id: 'n2', type: 'set_variable' }], 'workflow')).resolves.toBeUndefined()
+    await expect(assertInstancePublish(ctxFor(OWNER), [node], 'workflow')).rejects.toMatchObject({ status: 403 })
+    await expect(assertInstancePublish(ctxFor(ADMIN), [node], 'workflow')).resolves.toBeUndefined()
+    const rule = { id: 'r1', actions: [{ type: 'instance_action', action: 'change_role', inputs: {} }] }
+    await expect(assertInstanceSave(ctxFor(OWNER), [], [rule], 'app')).rejects.toMatchObject({ status: 403 })
+    await expect(assertInstancePublish(ctxFor(OWNER), { pages: [{ layout: { rules: [rule] } }] }, 'app')).rejects.toMatchObject({ status: 403 })
+    await expect(assertInstanceSave(ctxFor(ADMIN), [], [rule], 'app')).resolves.toBeUndefined()
+  })
+
+  it('an app rule\'s instance action runs only when an instance admin published the app', async () => {
+    const { assertAppVouchedForInstance } = await import('@/lib/services/instance-admin/authoring')
+    fake.tables.apps = [{ id: 'app-1', tenant_id: HOME, published_by: OWNER, draft_updated_by: ADMIN }]
+    await expect(assertAppVouchedForInstance(HOME, 'app-1', false)).rejects.toMatchObject({ status: 403 })
+    await expect(assertAppVouchedForInstance(HOME, 'app-1', true)).resolves.toBeUndefined()
+    fake.tables.apps = [{ id: 'app-1', tenant_id: HOME, published_by: ADMIN, draft_updated_by: OWNER }]
+    await expect(assertAppVouchedForInstance(HOME, 'app-1', false)).resolves.toBeUndefined()
+    await expect(assertAppVouchedForInstance(HOME, 'app-1', true)).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('every save / publish path of workflows and apps calls the gate', async () => {
+    const { readFileSync } = await import('node:fs')
+    const wf = readFileSync('lib/services/workflows.ts', 'utf8')
+    expect(wf.match(/assertInstanceSave\(/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(wf.match(/assertInstancePublish\(/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(readFileSync('lib/services/app-versions.ts', 'utf8')).toMatch(/assertInstancePublish\(ctx, snapshot, 'app'\)/)
+    expect(readFileSync('lib/services/apps.ts', 'utf8')).toMatch(/assertInstanceSave\(ctx, before, after, 'app'\)/)
+    expect(readFileSync('lib/services/app-rule-actions.ts', 'utf8')).toMatch(/assertAppVouchedForInstance\(/)
   })
 })
 

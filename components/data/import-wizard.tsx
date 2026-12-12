@@ -422,7 +422,7 @@ export function ImportWizard({ open, onOpenChange, table, createName }: {
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
-        size="xl"
+        size="wide"
         title={creating ? 'Create a table from a file' : `Import into ${table?.name}`}
         description={limitsText()}
         data-testid="import-wizard"

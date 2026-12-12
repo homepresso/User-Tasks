@@ -34,7 +34,7 @@ import { boundForm } from './forms'
 import { rollupRunStats, rollupSubmissionStats, rollupsAllowed } from '@/lib/services/report-rollups'
 import { recordQueryTiming, resolveDataSource } from '@/lib/reports/data-source'
 import '@/lib/services/query-settings-loader'
-import { asExtensionError, serviceContext } from './objects-host'
+import { asExtensionError, serviceContext, visibleTo } from './objects-host'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- supabase rows */
 
@@ -94,7 +94,7 @@ async function ownWorkflows(host: InsightsHost, trigger: string | undefined, ids
   if (wanted) q = q.in('id', wanted.slice(0, 500))
   const { data, error } = await q.order('updated_at', { ascending: false }).limit(500)
   if (error) throw new Error(`workflows lookup failed: ${error.message}`)
-  return (data ?? []) as Array<Record<string, any>>
+  return visibleTo(host as any, 'workflow', (data ?? []) as Array<Record<string, any>>)
 }
 
 /** The period: `days` whole UTC days ending today (1–90, default 30). */

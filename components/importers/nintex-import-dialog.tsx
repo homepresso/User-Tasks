@@ -185,7 +185,7 @@ export function NintexImportDialog({ open, onOpenChange, onImported, presets = {
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (step !== 'busy') onOpenChange(o) }}>
-      <DialogContent size="xl" title="Import from Nintex" description="Nintex for SharePoint workflow exports (.nwf), Nintex for Office 365 packages (.nwp, with their Nintex Forms) or a zip of them." data-testid="nintex-import-dialog">
+      <DialogContent size="wide" title="Import from Nintex" description="Nintex for SharePoint workflow exports (.nwf), Nintex for Office 365 packages (.nwp, with their Nintex Forms) or a zip of them." data-testid="nintex-import-dialog">
         <DialogBody className="space-y-4">
           <ol className="flex flex-wrap gap-3 text-xs text-fg-muted" aria-label="Steps">
             {(['Upload', 'Preview', 'Where should this go?', 'Confirm'] as const).map((label, i) => {

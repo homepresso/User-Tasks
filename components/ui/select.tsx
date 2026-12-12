@@ -1,7 +1,7 @@
 import { forwardRef } from "react"
 import { ChevronsUpDown } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { CONTROL_HEIGHT, controlClass, type ControlSize } from "./input"
+import { CONTROL_HEIGHT, controlClass, fieldMaxClass, type ControlSize } from "./input"
 
 export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElement>, "size"> {
   size?: ControlSize
@@ -19,7 +19,7 @@ export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectE
  */
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, wrapperClassName, size = "md", options, placeholder, children, ...props }, ref) => (
-    <div className={cn("relative inline-flex w-full", wrapperClassName)}>
+    <div className={cn("relative inline-flex w-full", fieldMaxClass, wrapperClassName)}>
       <select
         ref={ref}
         className={cn(controlClass, CONTROL_HEIGHT[size], "cursor-pointer appearance-none truncate pl-2.5 pr-8", size === "lg" && "text-sm", className)}

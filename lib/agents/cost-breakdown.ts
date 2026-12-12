@@ -17,6 +17,7 @@
  * (`unknown_calls`) — never guessed.
  */
 import { costOf, resolvePrice, type ModelPrice } from './pricing'
+import { csvCell as writeCsvCell } from '@/lib/csv-writer'
 
 /** Where an AI call came from. */
 export const COST_SOURCES = ['assistant', 'workflow_agent', 'agent', 'pdf_import', 'redact_ai'] as const
@@ -479,12 +480,8 @@ export function rollupBreakdown(input: {
 
 /* ── CSV ── */
 
-const csvCell = (v: unknown) => {
-  const s = v === null || v === undefined ? '' : String(v)
-  // Spreadsheet formula injection: a leading = + - @ (or tab / CR) is quoted with an apostrophe.
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
-  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
-}
+// One cell through the guarded CSV writer (lib/csv-writer.ts: formula guard, quoting).
+const csvCell = (v: unknown) => writeCsvCell(v)
 
 /** One breakdown table as CSV (the main currency's stored + estimated cost, and every currency's stored cost). */
 export function breakdownCsv(rows: readonly BreakdownRow[], by: CostGroupBy, currency: string): string {

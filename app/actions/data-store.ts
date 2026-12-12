@@ -1,6 +1,7 @@
 'use server'
 
 import { normalizeTagList } from '@/lib/tags/normalize'
+import { requireSessionTenantId } from '@/lib/acting-tenant'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { requirePermission } from '@/lib/permissions-server'
@@ -41,9 +42,7 @@ export async function createCustomTable(formData: FormData) {
   await requirePermission('data.create')
   const { supabase, user } = await requireAuth()
 
-  const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant')
+  const tenantId = await requireSessionTenantId(supabase)
 
   const name = formData.get('name') as string
   const description = formData.get('description') as string

@@ -22,6 +22,7 @@
 
 import { deleteFormFileRows } from './form-files'
 import { getDb, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { audit, dbError, serviceRoleClient } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped tables */
@@ -63,6 +64,7 @@ async function submissionCount(db: AnySupabaseClient, tenantId: string, formId: 
 /** A form's retention policy, legal hold and submission count (Details → Retention). */
 export async function getFormGovernance(ctx: ServiceContext, formId: string): Promise<FormGovernance> {
   requirePerm(ctx, 'forms.view')
+  await requireObjectAccess(ctx, 'form', formId, 'view')
   const db = getDb(ctx)
   const form = await loadGovernance(db, ctx.tenantId, formId)
   // Members only read their own submissions (RLS): count with the service role.

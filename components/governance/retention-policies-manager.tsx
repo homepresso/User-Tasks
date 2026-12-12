@@ -14,7 +14,7 @@ import {
   updateRetentionPolicy,
 } from '@/app/actions/retention-policies'
 import type { RetentionPolicy } from '@/lib/retention-policies'
-import { RETENTION_APPLIES_TO, RETENTION_SCOPE_LABELS, type RetentionAppliesTo } from '@/lib/retention-policy-api'
+import { RETENTION_APPLIES_TO, RETENTION_SCOPE_LABELS, type RetentionAppliesTo } from '@/lib/retention-policy-constants'
 import { useAppStore } from '@/stores/app-store'
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'

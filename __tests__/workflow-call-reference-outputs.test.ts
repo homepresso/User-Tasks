@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '93.184.216.34', family: 4 }] }))
 import { __testing } from '@/lib/workflow-engine'
 import { resolveExpression } from '@/lib/expression-resolver'
-import { buildPickExpression } from '@/lib/workflow-data-picker'
+import { buildPickExpression, rootsForNode } from '@/lib/workflow-data-picker'
+import { outputPathFor } from '@/lib/response-schema'
 
 /**
  * Contract: existing output_mappings keep working unchanged, node-level
@@ -38,8 +39,8 @@ const reference = {
 type Ctx = Parameters<typeof __testing.executeNode>[3]
 type Node = Parameters<typeof __testing.executeNode>[0]
 
-function makeCtx() {
-  const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, single: async () => ({ data: structuredClone(reference), error: null }) }
+function makeCtx(ref: unknown = reference) {
+  const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, single: async () => ({ data: structuredClone(ref), error: null }) }
   return {
     supabase: { from: () => chain },
     tenantId: 'tenant-1',
@@ -85,5 +86,64 @@ describe('call_reference outputs', () => {
     expect(resolveExpression(buildPickExpression('get_customers_response.data[].name', { type: 'string' }, { kind: 'first' }), vars)).toBe('Ada')
     expect(resolveExpression(buildPickExpression('get_customers_response.data[].email', { type: 'string' }, { kind: 'pluck' }), vars)).toEqual(['ada@example.com', 'grace@example.com'])
     expect(resolveExpression(buildPickExpression('get_customers_response.data[].email', { type: 'string' }, { kind: 'find', field: 'id', value: '2' }), vars)).toBe('grace@example.com')
+  })
+})
+
+// A connector catalogue reference (Firebase Read Document): outputs name the
+// response's top-level fields and have no path.
+const readDocumentBody = {
+  exists: true, id: 't1', path: 'tickets/t1',
+  data: { subject: 'Refund', status: 'open', customer: { email: 'a@example.com' } },
+  createTime: '2026-12-01T10:00:00Z', updateTime: '2026-12-01T11:00:00Z',
+  row: { _id: 't1', _path: 'tickets/t1', subject: 'Refund', status: 'open', 'customer.email': 'a@example.com' },
+}
+const readDocumentRef = {
+  ...reference,
+  id: 'ref-fb', name: 'Firebase: Read Document',
+  request_config: { method: 'GET', path_template: '/doc', connector_template: { key: 'read_document', hash: 'x' } },
+  outputs: ['exists', 'id', 'path', 'data', 'createTime', 'updateTime', 'row', 'everything'].map((name) => ({ name, path: '', type: name === 'data' || name === 'row' ? 'object' : 'string' })),
+}
+
+describe('call_reference outputs without a path (connector catalogues)', () => {
+  it('Read Document: data is the document fields and row the flat row, not the whole result', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(readDocumentBody), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const mapping = (name: string) => ({ enabled: true, variableName: `doc_${name}` })
+    const node = {
+      id: 'n2', type: 'call_reference', label: 'Read Ticket', position: { x: 0, y: 0 },
+      config: { reference_id: 'ref-fb', output_mappings: { data: mapping('data'), row: mapping('row'), exists: mapping('exists'), id: mapping('id'), everything: mapping('everything') } },
+    } as unknown as Node
+    const ctx = makeCtx(readDocumentRef)
+    await __testing.executeNode(node, [node], [], ctx)
+    expect(ctx.variables.doc_data).toEqual(readDocumentBody.data)
+    expect(ctx.variables.doc_row).toEqual(readDocumentBody.row)
+    expect(ctx.variables.doc_exists).toBe(true)
+    expect(ctx.variables.doc_id).toBe('t1')
+    // An unpathed output the response does not have is null — never the whole response.
+    expect(ctx.variables.doc_everything).toBeNull()
+    expect(ctx.variables.read_ticket_response).toEqual(readDocumentBody)
+  })
+
+  it('a single unpathed output is still the whole response', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [1, 2], total: 2 }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const ref = { ...reference, id: 'ref-one', outputs: [{ name: 'data', path: '', type: 'object' }] }
+    const node = { id: 'n3', type: 'call_reference', label: 'One', position: { x: 0, y: 0 }, config: { reference_id: 'ref-one', output_mappings: { data: { enabled: true, variableName: 'whole' } } } } as unknown as Node
+    const ctx = makeCtx(ref)
+    await __testing.executeNode(node, [node], [], ctx)
+    expect(ctx.variables.whole).toEqual({ data: [1, 2], total: 2 })
+    expect(outputPathFor(ref.outputs, ref.outputs[0])).toBe('')
+    expect(outputPathFor(readDocumentRef.outputs, readDocumentRef.outputs[3])).toBe('data')
+  })
+
+  it('the data picker models the mapped data output as the document fields', () => {
+    const node = {
+      id: 'n2', type: 'call_reference', label: 'Read Ticket',
+      config: {
+        reference_id: 'ref-fb', output_mappings: { data: { enabled: true, variableName: 'doc_data' } },
+        _ref_outputs: readDocumentRef.outputs.filter((o) => o.name !== 'everything'),
+        _ref_response_schema: { version: 1, source: 'sample', root: { type: 'object', fields: [{ name: 'exists', type: 'boolean' }, { name: 'data', type: 'object', fields: [{ name: 'subject', type: 'string' }] }] } },
+      },
+    }
+    const root = rootsForNode(node as any).find((r: any) => r.path === 'doc_data') as any
+    expect(root.schema).toMatchObject({ type: 'object', fields: [{ name: 'subject', type: 'string' }] })
   })
 })

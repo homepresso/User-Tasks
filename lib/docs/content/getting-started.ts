@@ -3,13 +3,13 @@ import type { DocPageDef } from '../types'
 export const GETTING_STARTED_PAGES: DocPageDef[] = [
   {
     slug: 'quickstart/cloud',
-    title: 'Quickstart: cloud',
-    description: 'Sign in to the hosted edition, build and run a first workflow, and drive it from the CLI.',
+    title: 'Quickstart: sandbox',
+    description: 'Sign in to the free Try UserTasks sandbox, build and run a first workflow, and drive it from the CLI.',
     body: `
-The cloud edition at usertasks.com runs the same open-source code as a self-hosted install, operated for you.
+The Try UserTasks sandbox at usertasks.com runs the same open-source code as a self-hosted install, hosted for you so you can evaluate it.
 
 > [!NOTE]
-> **UserTasks Cloud is in beta** and free during the beta. For production today, [self-host UserTasks](/docs/quickstart/self-host): self-hosted UserTasks is production-ready.
+> **The sandbox is for evaluation.** Keep production and confidential data out of it. When you are ready, [self-host UserTasks](/docs/quickstart/self-host) and bring your apps with you.
 
 This page takes you from sign-in to a running workflow in about ten minutes.
 
@@ -278,7 +278,7 @@ Star a form (☆) in the **Forms** menu or in **Build › Forms**, or use the he
 
 One list with four tabs. Home remembers the last tab you used. Every tab has a search box (Favourite forms once you have more than ten), sorts sensibly, pages 25 rows at a time, and stacks each row on a phone.
 
-- **My tasks**: open tasks for you, with the **process** (workflow), the **stage** (the step's name), the status, the due date or SLA, priority and when it reached you. Soonest due first; sort by priority or newest instead. Tasks waiting for your response show the status **Queued**: tasks sent to you for acceptance (and collaborative invitations) have **Accept** and **Decline**, and unassigned tasks of a team you belong to have **Claim**. Claiming makes you its assignee, and only you can complete it from then on; if someone else claims it first, you're told so. Whether a new task is queued or added straight to your list follows your [task queue rules](/docs/tasks#task-queue-rules). A Home tab saved as the old **Task queue** opens **My tasks**.
+- **My tasks**: open tasks for you, with the **process** (workflow), the **stage** (the step's name), the status, the due date or SLA, priority and when it reached you. Soonest due first, filtered to work **In progress** (to do, in progress, blocked); search, sort and filter as described below. Tasks waiting for your response show the status **Queued**: tasks sent to you for acceptance (and collaborative invitations) have **Accept** and **Decline**, and unassigned tasks of a team you belong to have **Claim**. Claiming makes you its assignee, and only you can complete it from then on; if someone else claims it first, you're told so. Whether a new task is queued or added straight to your list follows your [task queue rules](/docs/tasks#task-queue-rules). A Home tab saved as the old **Task queue** opens **My tasks**.
 - **Following**: processes you follow, active first. Each row shows the current stage, status, start and update dates, and the people it is with. Use **Process view** or **Unfollow**. **Auto-follow processes I start** is on by default: every process you start, including the ones your form submissions start, is followed for you. Turn it off to follow by hand. Processes you already follow stay followed.
 - **My submissions**: every form you submitted, newest first. Each row shows the process it started, its status (*Starting*, *Running*, *Waiting*, *Completed*, *Failed*, *Cancelled*), the current stage, the people involved and the last update. Each row has three actions:
   - **View submission** (👁) shows the values you sent, read-only.
@@ -287,6 +287,16 @@ One list with four tabs. Home remembers the last tab you used. Every tab has a s
 
   Task-form answers are task completions, so they appear under your tasks, not here.
 - **Favourite forms**: the forms you starred, with **Open**. See [Favourite forms](#favourite-forms).
+
+### Search, sort and filter My tasks
+
+**My tasks** has the same controls as the app task lists (see [Apps › Search, sort and filter task lists](/docs/tasks/apps#search-sort-and-filter-task-lists)):
+
+- **Search** matches the task title, its description, the process name and the task ID (paste it, or its first 8 characters).
+- **Sort** offers due date (no due date last), priority, created, updated, title, status, process and assignee, each ascending or descending. The column headers sort too.
+- **Filters** opens a panel: status, priority, due (overdue, today, this week, no due date or between dates), created between dates, team, process, form, **SLA breached** and run variable conditions. Each active filter shows as a chip under the search box. Remove one with its **×**, or use **Clear all**.
+
+The status filter starts on **In progress**, which covers your open, active work: *To do*, *In progress* and *Blocked*. To see completed tasks too, remove the chip, or tick **Completed** in the panel. Home remembers your sort and filters in this browser. **Reset to default** in the panel brings back **In progress**.
 
 ### View stage
 
@@ -300,9 +310,43 @@ Select **Edit layout** at the top right of Home. Every card, the list, each char
 
 - **Move:** drag a widget by its handle. The other widgets make room as you drag. Widgets fill each row from left to right, in your order. Make widgets narrower or wider to change how many fit on a row, for example three cards at 4 columns each.
 - **Resize:** drag a widget's right edge (width), bottom edge (height) or corner button (both). Sizes snap to the grid. Each widget has a smallest and largest size, for example the list is at least 4 columns wide and the cards are at most 6.
-- **Hide:** select the eye button on the widget. **Add widget** lists everything you've hidden, grouped into cards, lists and charts. A widget you add back returns to its default place and size.
+- **Hide:** select the eye button on the widget. **Add widget** lists everything you've hidden, grouped into cards, lists, charts, report widgets and agents. A widget you add back returns to its default place and size.
 - **Reset to default** puts back the default order and sizes and shows every widget.
 - **Done** saves your layout. **Cancel** throws your changes away.
+
+### Report widgets on Home
+
+Any chart, number card or table of a saved report can sit on your Home. On the report, open the widget's **⋮** menu and choose **Add to my dashboard**: give it a title if you like, pick a size and choose its filters. The widget stays linked to the report — it runs the report's own query, filters and formatting each time you open Home, with your own access — and says **From report: <name>** with a link to the full report. Its **⋮** menu has **Refresh**, **Rename** and **Remove from Home**.
+
+**Filters:** **All** uses the report's saved filters unchanged. **Filtered by** adds conditions on the report's fields. Each value can be a fixed value or list, the logged-in user (you, your email, your name or your teams), a date (today, yesterday, this week, month, quarter or year, N days ago, or a set date) or a date range (the same periods, the last N days, or from–to). In apps a value can also come from a page filter, parameter or variable. Conditions only narrow what the report already shows you, and relative dates follow your time zone. On a workspace widget, the admin can let viewers change the filters from the widget's filter button.
+
+If the report or the widget is deleted, or you lose access to it, the card only says the widget is no longer available, with **Remove**. It never shows the report's name or data.
+
+**Add widget** in edit mode has two report sections: **From my reports** (report widgets you added and then hid) and **Workspace widgets** (widgets your admins shared, for reports you can open). Report widgets move, resize and hide like any other widget. On a phone they appear under **Dashboard widgets**, where each one's arrange menu moves it up or down, hides it or removes it.
+
+**Admins** (**Edit settings**, \`settings.edit\`) can choose **Share to workspace dashboards** from the same **⋮** menu on a report shared with the workspace. That puts the widget in the workspace widget library. They can also put it on **everyone's Home by default**, for new and existing people, and **lock** it so nobody can hide it. **Workspace widgets** in Home's edit bar renames, reorders, sets default and lock, and removes library widgets. Sharing and removing are recorded in the report's audit history. Each person sees only the data their own report access allows, and people who can't open the report never see the widget.
+
+API: \`/api/v1/home/report-widgets\` (yours) and \`/api/v1/home/workspace-widgets\` (the library). MCP: \`home_report_widgets\`, \`home_report_widget_add\`, \`home_report_widget_data\`, \`home_workspace_widget_share\` and related tools.
+
+### Agent insights on Home
+
+The agent insight widgets from app pages can sit on your Home too: **Agent KPIs** (runs, people, success rate, average duration, tokens and estimated cost in USD, with the change from the period before), **Agent runs over time**, **Agent usage breakdown** (top agents, use cases, entry points, models or providers), **Agent usage leaderboard** and **Recent agent runs**. In edit mode, **Add widget** → **Agents** adds one. Its settings (the gear on its handle, or **Settings…** in its **⋮** menu) are the same as in the app builder: whose runs, the team, the period, one agent, what to count, and each widget's own options such as tiles, measure, interval, stack by, group by and chart type. Charts use your Home's colours, in light and dark.
+
+**Whose runs** decides what you see, and the server checks it every time the widget loads:
+
+| Scope | Who may use it |
+|---|---|
+| **The widest I may see** (default) | Everyone: it picks the widest of the scopes below that you may use. |
+| **My own runs** | Everyone. |
+| **Me and my reports** | Everyone (your reporting line, when you have one). |
+| **Teams I lead** / **A team** | Team leads for their teams; people who may see the whole workspace for any team. |
+| **Whole workspace** | People with **View agents**, **View event stream** or **Manage the Agent**. Figures per person need **View event stream** or **Manage the Agent**. |
+
+If you pick a scope you may not use, or lose the access later, the widget says why instead of showing data.
+
+**The starter tile:** if you ran agents in the last 30 days, or you may see the whole workspace's agent insights and it had agent runs, your **default** Home ends with one **Agent KPIs** tile (the widest scope you may see, the last 30 days). It never appears on a Home you've already arranged. Remove it from its **⋮** menu and it won't come back. You can always add a new one from **Add widget** → **Agents**.
+
+On a phone, agent widgets appear under **Dashboard widgets** with the report widgets. API: \`/api/v1/home/agent-widgets\` (list, add, change, remove, and \`/{id}/data\` to read one with your access). MCP: \`home_agent_widgets\`, \`home_agent_widget_add\`, \`home_agent_widget_update\`, \`home_agent_widget_remove\`, \`home_agent_widget_data\`.
 
 Outside edit mode nothing can be dragged, so clicking and scrolling on Home work as usual. While you edit, the widgets' own buttons and links are switched off.
 
@@ -405,7 +449,7 @@ UserTasks is a **headless workflow engine**: it runs your processes and exposes 
 
 ## Workspaces
 
-Everything belongs to a **workspace** (a tenant). Data is isolated per workspace by Postgres row-level security and server-side checks. People are members of one or more workspaces with **roles** that grant permissions. To switch workspace in the web app, open your **avatar menu** (top right): it lists **All organizations** and every workspace you belong to, with a tick by the current one; pick one to switch. The same menu has your profile, settings and **Sign out**.
+Everything belongs to a **workspace** (a tenant). Data is isolated per workspace by Postgres row-level security and server-side checks. People are members of one or more workspaces with **roles** that grant permissions. To switch workspace in the web app, open your **avatar menu** (top right): it lists every workspace you belong to, with a tick by the current one; pick one to switch. Lists such as **My tasks** always show the current workspace only: switch workspace to see another one's tasks. The same menu has your profile, settings and **Sign out**.
 
 ## Workflows and runs
 

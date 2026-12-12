@@ -21,7 +21,7 @@ export default function OAuthAppsPage() {
   const clients = data ?? []
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">OAuth Apps</h1>
         <p className="text-xs mt-1 text-fg-muted">

@@ -11,13 +11,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import sitemap from '@/app/sitemap'
-import { SiteHeader } from '@/components/marketing/site-header'
-import { MarketingFooter } from '@/components/marketing/marketing-ui'
+import { SiteFooter, SiteNav } from '@/components/site'
 import { ExtensionsPage } from '@/components/marketing/extensions-page'
 import { ExtensionDetailPage } from '@/components/marketing/extension-detail-page'
 import { extensionDetail } from '@/lib/seo/extension-details'
 import { getDocPage } from '@/lib/docs/registry'
-import { GUIDES, PRODUCT_MORE, SOLUTIONS_BY_USE_CASE } from '@/lib/marketing-nav'
+import { MIGRATE_MENU, PLATFORM_MENU } from '@/lib/site-copy'
 import { PUBLIC_PAGES } from '@/lib/seo/public-pages'
 import { getUseCase } from '@/lib/use-cases'
 import { buildLlmsTxt } from '@/lib/seo/llms'
@@ -154,16 +153,16 @@ describe('Extensions section', () => {
     for (const extension of EXTENSIONS) expect(llms).toContain(`](${BASE}${extension.href}): `)
   })
 
-  it('links Extensions from the Product menu, the mobile menu and the footer, and keeps SharePoint where it was', () => {
-    expect(PRODUCT_MORE.some((item) => item.href === '/extensions')).toBe(true)
-    const header = renderToStaticMarkup(createElement(SiteHeader, { repoUrl: null }))
-    const desktop = header.slice(header.indexOf('id="mkt-menu-product"'), header.indexOf('id="mkt-menu-solutions"'))
+  it('links Extensions from the Platform menu, the phone menu and the footer, and SharePoint from the Migrate group', () => {
+    expect(PLATFORM_MENU.some((item) => item.href === '/extensions')).toBe(true)
+    const header = renderToStaticMarkup(createElement(SiteNav))
+    const desktop = header.slice(header.indexOf('class="s-nav-links"'), header.indexOf('class="s-nav-right"'))
     expect(desktop).toContain('href="/extensions"')
-    expect(header.slice(header.indexOf('id="mkt-mobile-menu"'))).toContain('href="/extensions"')
-    expect(renderToStaticMarkup(createElement(MarketingFooter))).toContain('href="/extensions"')
-    // SharePoint keeps its Solutions entry (with its badge), its guide link and the mobile featured card.
-    expect(SOLUTIONS_BY_USE_CASE.find((item) => item.href === '/sharepoint')).toMatchObject({ badge: 'New' })
-    expect(GUIDES.some((guide) => guide.href === '/sharepoint')).toBe(true)
-    expect(header).toMatch(/data-mobile-featured-solutions[\s\S]*href="\/sharepoint"/)
+    expect(header.slice(header.indexOf('id="s-mobile-menu"'))).toContain('href="/extensions"')
+    const footer = renderToStaticMarkup(createElement(SiteFooter))
+    expect(footer).toContain('href="/extensions"')
+    expect(MIGRATE_MENU.some((item) => item.href === '/sharepoint')).toBe(true)
+    expect(desktop).toContain('href="/sharepoint"')
+    expect(footer).toContain('href="/sharepoint"')
   })
 })

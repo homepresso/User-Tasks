@@ -14,14 +14,14 @@ import * as objects from '@/lib/services/objects'
 
 type SourcesInput = objects.ObjectSourceInput[]
 
-export async function createIntegrationObject(input: { name: string; description?: string | null; sources: SourcesInput }): Promise<ActionResult<{ id: string; name: string }>> {
+export async function createIntegrationObject(input: { name: string; description?: string | null; sources: SourcesInput } & objects.ObjectShapeInput): Promise<ActionResult<{ id: string; name: string }>> {
   return runAction('createIntegrationObject', 'Could not create the object.', async () => {
     const result = await objects.createObject(await fromSession(), input)
     return result.object
   })
 }
 
-export async function updateIntegrationObject(objectId: string, input: { name?: string; description?: string | null; sources?: SourcesInput }): Promise<ActionResult<{ id: string; name: string; changed: boolean }>> {
+export async function updateIntegrationObject(objectId: string, input: { name?: string; description?: string | null; sources?: SourcesInput } & objects.ObjectShapeInput): Promise<ActionResult<{ id: string; name: string; changed: boolean }>> {
   return runAction('updateIntegrationObject', 'Could not save the object.', async () => {
     const result = await objects.updateObject(await fromSession(), objectId, input)
     return { id: result.id, name: result.name, changed: result.changed }
@@ -29,9 +29,9 @@ export async function updateIntegrationObject(objectId: string, input: { name?: 
 }
 
 /** Run a saved object, or the builder's unsaved sources (with or without an object id), with sample inputs. */
-export async function testIntegrationObject(input: { objectId?: string | null; sources?: SourcesInput; inputs?: Record<string, unknown> }): Promise<ActionResult<Awaited<ReturnType<typeof objects.testObject>>>> {
+export async function testIntegrationObject(input: { objectId?: string | null; sources?: SourcesInput; inputs?: Record<string, unknown> } & objects.ObjectShapeInput): Promise<ActionResult<Awaited<ReturnType<typeof objects.testObject>>>> {
   return runAction('testIntegrationObject', 'Could not test the object.', async () =>
-    objects.testObject(await fromSession(), input.objectId ?? null, { sources: input.sources, inputs: input.inputs }))
+    objects.testObject(await fromSession(), input.objectId ?? null, { sources: input.sources, inputs: input.inputs, shape: input.shape, columns: input.columns, levels: input.levels }))
 }
 
 export async function deleteIntegrationObject(objectId: string): Promise<ActionResult<{ deleted_reference_count: number }>> {

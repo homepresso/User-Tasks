@@ -26,13 +26,27 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- configs arrive as free-form JSON */
 
+import { displayReferenceName, referenceSourceLabel } from '@/lib/objects/model'
+import { DEFAULT_ROW_LIMIT, ROW_LIMIT_HARD_MAX } from './row-limit-constants'
+
 export const CUSTOM_ORIGIN = 'custom' as const
 
 export const CUSTOM_LIMITS = {
-  /** Rows the server shapes after fetching (anything the API did not do). */
+  /**
+   * Rows the server shapes after fetching (anything the API did not do), at
+   * least: a read whose row limit is higher fetches up to its limit
+   * (lib/custom-references/row-limits).
+   */
   serverRows: 1000,
-  /** Hard cap on the page size / max rows a reference may return. */
-  maxRows: 1000,
+  /**
+   * The largest page size / row limit a config may store (the highest the
+   * workspace ceiling, references.max_rows_ceiling, can be set to). What a
+   * read returns is the effective limit (row-limits.ts): max_rows (default
+   * DEFAULT_ROW_LIMIT, 1,000) within the workspace ceiling.
+   */
+  maxRows: ROW_LIMIT_HARD_MAX,
+  /** Rows a reference returns when its designer never set a row limit. */
+  defaultRows: DEFAULT_ROW_LIMIT,
   defaultPageSize: 100,
   maxInputs: 40,
   maxColumns: 60,
@@ -41,6 +55,15 @@ export const CUSTOM_LIMITS = {
   maxSort: 5,
   /** Nested levels of a column path (`owner.address.city` = 3). */
   columnDepth: 3,
+  /** Pages a list follows through the API's next link or cursor (follow_pages). */
+  defaultPages: 5,
+  maxPages: 100,
+  /** Time budget (ms) for following pages: past it the read stops and is marked truncated. */
+  followMs: 25_000,
+  /** Fields copied next to the rows (paging_meta): paging fields, summaries, totals. */
+  maxPagingMeta: 20,
+  /** Largest object / list a paging_meta field keeps (JSON characters); bigger values become null with a warning. */
+  pagingMetaChars: 16_384,
   /** Shaping time budget (ms) — the pipeline stops with an error past it. */
   shapingMs: 2000,
   /** Largest `in` list. */
@@ -89,9 +112,15 @@ export const WRITE_LIMITS = {
   maxProcedureParams: 60,
 } as const
 
-export type CustomInputType = 'string' | 'number' | 'integer' | 'boolean' | 'date' | 'array' | 'object'
+/**
+ * `json`: any JSON value — an object, a list, a number, true / false or null
+ * (text that parses as JSON is parsed; other text stays text). For inputs
+ * whose shape varies, e.g. a Firestore `where` given as a list of clauses
+ * or an object of field: value.
+ */
+export type CustomInputType = 'string' | 'number' | 'integer' | 'boolean' | 'date' | 'array' | 'object' | 'json'
 
-export const CUSTOM_INPUT_TYPES: readonly CustomInputType[] = ['string', 'number', 'integer', 'boolean', 'date', 'array', 'object']
+export const CUSTOM_INPUT_TYPES: readonly CustomInputType[] = ['string', 'number', 'integer', 'boolean', 'date', 'array', 'object', 'json']
 
 export interface CustomInput {
   name: string
@@ -285,14 +314,43 @@ export interface CustomReferenceConfig {
   filter?: FilterGroup
   sort?: SortSpec[]
   distinct?: boolean
-  /** Rows per call (list). */
+  /**
+   * Rows per page (list): what one source call asks for (api.limit_param),
+   * the rows one page returns to callers with paging inputs, and — when pages
+   * are not followed — the rows one read returns (at most max_rows).
+   */
   page_size?: number
-  /** Upper bound on rows returned (list). */
+  /**
+   * Row limit (list): the most rows a read returns — default 1,000, up to the
+   * workspace ceiling (instance limit references.max_rows_ceiling, default
+   * 50,000). With follow_pages the read pages (page_size × pages) until it
+   * has this many rows or the source has no more; a read that stops at the
+   * limit is marked truncated (shaping.truncated).
+   */
   max_rows?: number
   /** Expose `page` / `limit` inputs to callers. */
   paging_inputs?: boolean
   /** List output becomes `{ rows, total }` instead of the bare rows array. */
   include_total?: boolean
+  /**
+   * Operation list: read further pages until max_rows, `max_pages`, the
+   * read size cap or the time budget; the rows of every page are shaped
+   * together.
+   *  - link (no cursor_param): the API's next-page link at `next_path`
+   *    (`@odata.nextLink`, `links.next`) through the executor's `next_link`
+   *    continuation — same origin and credentials only;
+   *  - cursor (cursor_param): the connector's native cursor — the value at
+   *    `next_path` (Firestore `next_cursor`, a REST `next_cursor` /
+   *    `nextPageToken`) is sent back as the operation parameter
+   *    `cursor_param` (Firestore `start_after`, `page_token`, `cursor`).
+   */
+  follow_pages?: { next_path: string; cursor_param?: string; max_pages?: number }
+  /**
+   * REST list: paging fields of the source response kept next to the rows
+   * (`{ rows, total?, <name>… }`), so re-rooting at a level never drops them.
+   * Read from the last page fetched.
+   */
+  paging_meta?: Array<{ name: string; path: string }>
   api?: ApiMapping
   read?: {
     /** The input that identifies the record (e.g. `id`). */
@@ -344,10 +402,26 @@ export function isWriteReference(ref: { request_config?: any } | null | undefine
 
 export const WRITES_DATA_BADGE = 'Writes data'
 
-/** Picker hint for a reference: its integration, tagged "Custom" for custom references and "Writes data" for write kinds. */
+/**
+ * Picker hint for a reference: its integration ("Object" for an object's
+ * references — never the internal integration), tagged "Custom" for custom
+ * references and "Writes data" for write kinds.
+ */
 export function referencePickerHint(ref: { request_config?: any; integration?: { name?: string | null } | null } | null | undefined): string | undefined {
-  const parts = [ref?.integration?.name ?? undefined, isCustomReference(ref) ? 'Custom' : undefined, isWriteReference(ref) ? WRITES_DATA_BADGE : undefined].filter(Boolean)
+  const parts = [referenceSourceLabel(ref), isCustomReference(ref) ? 'Custom' : undefined, isWriteReference(ref) ? WRITES_DATA_BADGE : undefined].filter(Boolean)
   return parts.length ? parts.join(' · ') : undefined
 }
 
-export const INPUT_TOKEN_RE =/\{\{\s*input\.([A-Za-z_][A-Za-z0-9_]{0,63})\s*\}\}/g
+/** A picker option for a reference: objects by their own name, with the "Object" hint. */
+export function referencePickerOption(ref: { id: unknown; name?: string | null; request_config?: any; integration?: { name?: string | null } | null }): { value: string; label: string; hint?: string } {
+  return { value: String(ref.id), label: displayReferenceName(ref), hint: referencePickerHint(ref) }
+}
+
+/**
+ * `{{input.x}}` in a template, optionally with a JSON filter:
+ * `{{input.x|json}}` inserts a JSON literal (a string with its quotes, a
+ * number / list / object as JSON), `{{input.x|json_inner}}` a string escaped
+ * for use inside quotes — so typed text with quotes or new lines can't break
+ * a JSON body or a callable's data.
+ */
+export const INPUT_TOKEN_RE =/\{\{\s*input\.([A-Za-z_][A-Za-z0-9_]{0,63})\s*(?:\|\s*(json|json_inner)\s*)?\}\}/g

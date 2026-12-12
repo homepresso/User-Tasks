@@ -19,7 +19,7 @@ import { validateWindowsAuthConfig } from '@/lib/integrations/windows-auth/confi
 import { processDeletionQueueBatch } from '@/lib/deletion-queue'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
-import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability, applyIdFilter } from './object-access'
 import {
   applyPage, audit, dbError, ilikeTerm, maskSecrets, queueDeletion, resolveSecretPlaceholders, syncChange, type Page,
 } from './_shared'
@@ -158,7 +158,7 @@ export async function listIntegrations(ctx: ServiceContext, filters: { active?: 
   if (filters.search?.trim()) query = query.ilike('name', `%${ilikeTerm(filters.search)}%`)
   // Security trimming: restricted integrations the caller has no grant on are not listed (nor counted).
   const denied = await deniedObjectIds(ctx, 'integration', 'view')
-  if (denied.size) query = query.not('id', 'in', `(${[...denied].join(',')})`)
+  query = applyIdFilter(query, denied)
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
   // presentIntegration is a no-op for the selected columns; it guards against config ever being selected here.

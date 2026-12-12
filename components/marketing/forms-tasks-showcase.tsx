@@ -1,8 +1,8 @@
 import type { ReactNode } from "react"
 import Image from "next/image"
-import Link from "next/link"
-import { ArrowRight, Check, CheckCircle2, Code2, Globe, Inbox, KeyRound, ListFilter, Paperclip, Zap } from "lucide-react"
+import { CheckCircle2, Code2, Globe, Inbox, KeyRound, ListFilter, Paperclip, Zap } from "lucide-react"
 import { SectionHeading } from "@/components/marketing/marketing-ui"
+import { Button, FactsLine, Heading, Section } from "@/components/site/primitives"
 import { SCREENSHOTS } from "@/lib/docs/screenshots"
 import type { ScreenshotName } from "@/lib/docs/screenshot-names"
 
@@ -19,7 +19,7 @@ type Card = { icon: typeof Inbox; title: string; body: string; href: string; lin
 
 function Frame({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`flex aspect-[16/10] items-center justify-center overflow-hidden border-b border-(color:--mkt-ink)/[0.06] bg-gradient-to-br from-(color:--mkt-primary)/[0.04] to-(color:--mkt-gold)/[0.12] p-5 ${className}`} aria-hidden="true">
+    <div className={`flex aspect-[16/10] items-center justify-center overflow-hidden border-b border-(color:--site-line) bg-(color:--site-bg-muted) p-5 ${className}`} aria-hidden="true">
       {children}
     </div>
   )
@@ -27,7 +27,7 @@ function Frame({ children, className = "" }: { children: ReactNode; className?: 
 
 function ShotVisual({ name, position = "object-left-top" }: { name: ScreenshotName; position?: string }) {
   return (
-    <div className="aspect-[16/10] overflow-hidden border-b border-(color:--mkt-ink)/[0.06] bg-(color:--mkt-white)">
+    <div className="aspect-[16/10] overflow-hidden border-b border-(color:--site-line) bg-(color:--site-bg)">
       <Image src={SCREENSHOTS[name]} alt="" sizes="(min-width: 1024px) 360px, (min-width: 768px) 50vw, 100vw" placeholder="blur" className={`h-full w-full object-cover ${position}`} />
     </div>
   )
@@ -95,7 +95,7 @@ const QueueVisual = (
       ].map((row) => (
         <div key={row.task} className="flex items-center gap-2 px-3 py-2">
           <span className="flex-1 truncate font-medium text-(color:--mkt-ink)">{row.task}</span>
-          <span className={`rounded-full px-1.5 py-0.5 ${row.queued ? "bg-(color:--mkt-gold)/20 text-[#6B5232]" : "bg-(color:--mkt-ink)/[0.06] text-(color:--mkt-muted-strong)"}`}>{row.status}</span>
+          <span className={`rounded-full px-1.5 py-0.5 ${row.queued ? "bg-(color:--site-accent-wash) text-(color:--site-accent-ink)" : "bg-(color:--mkt-ink)/[0.06] text-(color:--mkt-muted-strong)"}`}>{row.status}</span>
           {row.queued && <span className="rounded border border-(color:--mkt-ink)/15 px-1.5 py-0.5 text-(color:--mkt-ink-soft)">Accept</span>}
         </div>
       ))}
@@ -106,7 +106,7 @@ const QueueVisual = (
 const CompletedVisual = (
   <Frame>
     <div className="w-full max-w-xs rounded-lg border border-(color:--mkt-ink)/10 bg-(color:--mkt-white) p-4 text-[11px] shadow-sm">
-      <p className="flex items-center gap-1.5 text-sm font-semibold text-(color:--mkt-ink)"><CheckCircle2 size={16} className="text-(color:--mkt-green)" />Approved: Invoice #1042</p>
+      <p className="flex items-center gap-1.5 text-sm font-semibold text-(color:--mkt-ink)"><CheckCircle2 size={16} className="text-(color:--site-accent-ink)" />Approved: Invoice #1042</p>
       <p className="mt-2 text-(color:--mkt-muted)">What happens next</p>
       <p className="font-medium text-(color:--mkt-ink-soft)">Now with Finance (Priya Shah)</p>
       <div className="mt-3 flex gap-1.5">
@@ -138,12 +138,12 @@ function CardGrid({ cards, columns }: { cards: Card[]; columns: string }) {
   return (
     <div className={`grid grid-cols-1 gap-6 ${columns}`}>
       {cards.map(({ icon: Icon, title, body, href, link, visual }) => (
-        <article key={title} className="flex flex-col overflow-hidden rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper)">
+        <article key={title} className="flex flex-col overflow-hidden rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg) transition-shadow hover:shadow-(--site-shadow-frame)">
           {visual}
           <div className="flex flex-1 flex-col p-5">
-            <h3 className="flex items-center gap-2 text-lg font-semibold"><Icon size={17} className="shrink-0 text-(color:--mkt-bronze)" aria-hidden="true" />{title}</h3>
-            <p className="mt-2 flex-1 text-sm leading-6 text-(color:--mkt-text)">{body}</p>
-            <Link href={href} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-(color:--mkt-bronze) hover:underline">{link} <ArrowRight size={14} aria-hidden="true" /></Link>
+            <h3 className="flex items-center gap-2 text-lg font-semibold text-(color:--site-fg)"><Icon size={17} className="shrink-0 text-(color:--site-accent-ink)" aria-hidden="true" />{title}</h3>
+            <p className="mt-2 flex-1 text-sm leading-6 text-(color:--site-fg-body)">{body}</p>
+            <div className="mt-4"><Button href={href} variant="text">{link}</Button></div>
           </div>
         </article>
       ))}
@@ -153,29 +153,25 @@ function CardGrid({ cards, columns }: { cards: Card[]; columns: string }) {
 
 export function FormsTasksShowcase() {
   return (
-    <section id="forms-and-tasks" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-      <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+    <Section id="forms-and-tasks" label="Forms and tasks">
         <SectionHeading eyebrow="Forms and tasks" title="Share a form anywhere. Work every task from one list.">
           Send a link, put the form on your own website or print a QR code. People sign in on a page that looks like yours, and whatever they are asked to do next lands in one task list.
         </SectionHeading>
-        <div className="mt-10 space-y-6">
+        <div className="space-y-6">
           <CardGrid cards={SHARE} columns="md:grid-cols-3" />
           <CardGrid cards={BUILD} columns="md:grid-cols-2" />
         </div>
-        <h3 className="mt-14 font-display text-2xl font-bold tracking-tight">For the people doing the work</h3>
-        <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-(color:--mkt-text)">
-          {["Accept, decline, hold, redirect or escalate", "SLAs, reminders and escalation", "On desktop and phones"].map((item) => (
-            <li key={item} className="flex items-center gap-1.5"><Check size={15} className="text-(color:--mkt-green)" aria-hidden="true" />{item}</li>
-          ))}
-        </ul>
+        <div className="mt-14 grid gap-3">
+          <Heading level={3}>For the people doing the work</Heading>
+          <FactsLine facts={["Accept, decline, hold, redirect or escalate", "SLAs, reminders and escalation", "On desktop and phones"]} />
+        </div>
         <div className="mt-6">
           <CardGrid cards={TASKS} columns="md:grid-cols-3" />
         </div>
-        <p className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-          <Link href="/forms" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Everything forms can do <ArrowRight size={14} aria-hidden="true" /></Link>
-          <Link href="/docs/tasks" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Tasks guide <ArrowRight size={14} aria-hidden="true" /></Link>
-        </p>
-      </div>
-    </section>
+        <div className="s-actions mt-8">
+          <Button href="/forms" variant="text">Everything forms can do</Button>
+          <Button href="/docs/tasks" variant="text">Tasks guide</Button>
+        </div>
+    </Section>
   )
 }

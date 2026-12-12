@@ -4,7 +4,7 @@ import sitemap from '@/app/sitemap'
 import { ALL_DOC_PAGES, DOC_SECTIONS, getDocPage, sectionOf } from '@/lib/docs/registry'
 import { pageBlocks } from '@/lib/docs/render'
 import { buildLlmsFullTxt, buildLlmsTxt } from '@/lib/seo/llms'
-import { GUIDES } from '@/lib/marketing-nav'
+import { HOME_DEPLOY } from '@/lib/site-copy'
 import { getSeoPage } from '@/lib/seo-pages'
 import { DOCS_UPDATED } from '@/lib/seo/site'
 import { parseMarkdown } from '@/lib/docs/markdown'
@@ -150,11 +150,11 @@ describe('self-hosting guide', () => {
     expect(readFileSync('docker-compose.yml', 'utf8')).toContain('"${APP_PORT:-3000}:3000"')
     expect(readFileSync('lib/log-export/sse.ts', 'utf8')).toContain("'X-Accel-Buffering': 'no'")
 
-    // Linked from the install, requirements, CLI and troubleshooting pages, the Markdown guide, the README and /open-source.
+    // Linked from the install, requirements, CLI and troubleshooting pages, the Markdown guide and the README.
     for (const slug of ['self-hosting/install', 'self-hosting/requirements', 'self-hosting/cli', 'self-hosting/troubleshooting']) {
       expect(text(slug), slug).toContain('/docs/self-hosting/friendly-address')
     }
-    for (const file of ['docs/self-hosting.md', 'README.md', 'components/marketing/open-source-page.tsx']) {
+    for (const file of ['docs/self-hosting.md', 'README.md']) {
       expect(readFileSync(file, 'utf8'), file).toContain('/docs/self-hosting/friendly-address')
     }
   })
@@ -193,7 +193,7 @@ describe('self-hosting guide', () => {
     expect(JSON.parse(readFileSync('package.json', 'utf8')).scripts.admin).toBe('tsx packages/admin/src/bin.ts')
 
     for (const slug of ['self-hosting/quick-start', 'self-hosting/install', 'self-hosting/cli']) expect(text(slug), slug).toContain('/docs/self-hosting/local-to-supabase-cloud')
-    for (const file of ['docs/self-hosting.md', 'README.md', 'components/marketing/open-source-page.tsx']) {
+    for (const file of ['docs/self-hosting.md', 'README.md']) {
       expect(readFileSync(file, 'utf8'), file).toContain('/docs/self-hosting/local-to-supabase-cloud')
     }
   })
@@ -220,7 +220,8 @@ describe('self-hosting guide', () => {
   })
 
   it('is linked from the marketing site', () => {
-    expect(GUIDES.some((link) => link.href.startsWith('/docs/self-hosting'))).toBe(true)
+    // The homepage's deployment options link the self-hosting docs.
+    expect(HOME_DEPLOY.options.some((option) => option.href?.startsWith('/docs/self-hosting'))).toBe(true)
     for (const slug of ['on-premises-workflow-automation', 'open-source-workflow-engine']) {
       expect(getSeoPage(slug)!.links.some((link) => link.href.startsWith('/docs/self-hosting/')), slug).toBe(true)
     }

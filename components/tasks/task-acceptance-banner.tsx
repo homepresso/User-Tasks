@@ -34,7 +34,7 @@ const statusConfig: Record<string, {
 }> = {
   pending: {
     icon: Inbox,
-    label: 'Queued',
+    label: 'Waiting to accept',
     description: 'This task is waiting for the assignee to accept or decline it.',
     boxClass: 'bg-warning-wash border-[color-mix(in_srgb,var(--theme-warning)_30%,var(--ds-border))]',
     iconClass: 'text-warning',

@@ -39,7 +39,7 @@ import type { AssistantToolDef } from '../engine'
 import type { ConfirmCard } from '../types'
 import { mcpPayload } from './designer'
 import { themeCheckError, themeReferenceTool } from './theme-reference'
-import { ADMIN_MCP_READ_TOOLS, allowedAdminToolNames } from '../admin-policy'
+import { ADMIN_MCP_READ_TOOLS, ADMIN_TOOL_PERMISSIONS, allowedAdminToolNames } from '../admin-policy'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- MCP payloads and untyped rows */
 
@@ -236,7 +236,8 @@ export function adminTools({ server, permissions, svc, deactivate }: AdminToolsP
 
   const out: AssistantToolDef[] = []
   const allowed = new Set(allowedAdminToolNames(permissions))
-  const add = (def: AssistantToolDef) => { if (allowed.has(def.name)) out.push(def) }
+  // Every admin tool's requirement is its entry in ADMIN_TOOL_PERMISSIONS (lib/assistants/admin-policy.ts; a test keeps the MCP reads equal to their MCP tool's).
+  const add = (def: AssistantToolDef) => { if (allowed.has(def.name)) out.push({ ...def, requires: { anyOf: [ADMIN_TOOL_PERMISSIONS[def.name]] } }) }
   const changed = (env: Parameters<AssistantToolDef['run']>[1], kind: string, id: string | null, title: string, action: 'created' | 'updated' | 'deleted') => {
     env.emit({ type: 'changed', kind, id, title, href: ADMIN_HREF[kind] ?? null, action })
   }

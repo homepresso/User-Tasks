@@ -115,6 +115,27 @@ export interface LookupConfig {
    * visitor gets nothing from this source (lib/services/anonymous-forms.ts).
    */
   anonymous_read?: boolean
+  /**
+   * How the field shows: a search box with suggestions (default), or `cards`:
+   * the source's records as cards to look at or pick from (one, or several
+   * with `multiple`) — the same source, filters, authorisation and
+   * anonymous opt-in as the search; the first max_results records load
+   * without typing (min_chars is 0).
+   */
+  display?: 'cards'
+  cards?: LookupCards
+}
+
+/** Card display of a lookup (display: "cards"): item fields for the picture, a badge and up to six more lines. */
+export interface LookupCards {
+  image?: string
+  image_style?: 'cover' | 'avatar'
+  badge?: string
+  fields?: string[]
+  /** Cards per row (1–4; default 2). */
+  columns?: number
+  /** false: display only (nothing is picked). Default true. */
+  select?: boolean
 }
 
 /** One suggestion as the browser receives it. */
@@ -282,6 +303,20 @@ export function normalizeLookupConfig(raw: unknown): LookupConfig {
   if (src.multiple === true) out.multiple = true
   if (src.allow_free_text === true) out.allow_free_text = true
   if (src.anonymous_read === true) out.anonymous_read = true
+  if (src.display === 'cards') {
+    out.display = 'cards'
+    const valid = source === 'reference' ? isLookupPath : isLookupColumn
+    const c = isPlainObject(src.cards) ? src.cards : {}
+    const cards: LookupCards = {}
+    if (valid(c.image)) { cards.image = c.image; if (c.image_style === 'avatar') cards.image_style = 'avatar' }
+    if (valid(c.badge)) cards.badge = c.badge
+    const fields = columnList(c.fields, valid).slice(0, 6)
+    if (fields.length) cards.fields = fields
+    const cols = intIn(c.columns, 1, 4)
+    if (cols !== undefined && cols !== 2) cards.columns = cols
+    if (c.select === false) cards.select = false
+    if (Object.keys(cards).length) out.cards = cards
+  }
   if (Array.isArray(src.fill)) {
     const fill: LookupFill[] = []
     for (const f of src.fill) {
@@ -301,6 +336,7 @@ export function lookupMaxResults(config: LookupConfig): number {
 }
 
 export function lookupMinChars(config: LookupConfig): number {
+  if (config.display === 'cards') return 0
   return config.min_chars ?? LOOKUP_LIMITS.defaultMinChars
 }
 
@@ -322,15 +358,21 @@ export function lookupValueField(config: LookupConfig): string {
 /** Every item field the server may return: display + value + fill sources (nothing else leaves the server). */
 export function lookupItemFields(config: LookupConfig): string[] {
   const out: string[] = []
-  for (const f of [...lookupDisplayFields(config), lookupValueField(config), ...displayTemplateFields(config.label_template), ...displayTemplateFields(config.description_template), ...(config.fill ?? []).map((x) => x.from)]) {
+  for (const f of [...lookupDisplayFields(config), lookupValueField(config), ...displayTemplateFields(config.label_template), ...displayTemplateFields(config.description_template), ...(config.fill ?? []).map((x) => x.from), ...lookupCardFields(config)]) {
     if (f && !out.includes(f)) out.push(f)
   }
   return out
 }
 
+/** Item fields a card display reads (picture, badge, lines). */
+export function lookupCardFields(config: LookupConfig): string[] {
+  if (config.display !== 'cards' || !config.cards) return []
+  return [config.cards.image, config.cards.badge, ...(config.cards.fields ?? [])].filter((f): f is string => !!f)
+}
+
 /** Columns the config touches (for validating against the table's columns). */
 export function lookupTableColumns(config: LookupConfig): string[] {
-  const out = new Set<string>([...(config.search_columns ?? []), ...(config.display_columns ?? []), ...displayTemplateFields(config.label_template), ...displayTemplateFields(config.description_template), ...(config.filters ?? []).map((f) => f.column), ...(config.fill ?? []).map((f) => f.from)])
+  const out = new Set<string>([...(config.search_columns ?? []), ...(config.display_columns ?? []), ...displayTemplateFields(config.label_template), ...displayTemplateFields(config.description_template), ...(config.filters ?? []).map((f) => f.column), ...(config.fill ?? []).map((f) => f.from), ...lookupCardFields(config)])
   if (config.value_column) out.add(config.value_column)
   if (config.sort) out.add(config.sort.column)
   out.delete(LOOKUP_ROW_ID)

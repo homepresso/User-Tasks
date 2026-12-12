@@ -42,7 +42,9 @@ describe('Settings sub-nav scrolling', () => {
   })
 
   it('the content column is not a second scroll container (only #main scrolls the page)', () => {
-    const content = frame.slice(frame.indexOf('<div className={cn("min-w-0 flex-1"'))
+    const at = frame.indexOf('<div className="min-w-0 flex-1')
+    expect(at).toBeGreaterThan(-1)
+    const content = frame.slice(at)
     expect(content.split('\n')[0]).not.toMatch(/overflow-(y-)?(auto|scroll|hidden)/)
     const shell = read('components/layout/dashboard-shell.tsx')
     expect(shell).toMatch(/id="main"[\s\S]{0,160}overflow-y-auto/)

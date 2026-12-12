@@ -30,11 +30,12 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import type { TaskFieldDef } from '@/lib/task-field-schema'
 import {
-  csatLabels, formatSurveyValue, isBlankSurveyValue, matrixRows, matrixValue, npsBand, scalePoints, snapToScale, surveyOptions, surveyScale,
+  csatLabels, formatSurveyValue, isBlankSurveyValue, matrixRows, matrixValue, npsBand, scalePoints, snapToScale, surveyOptions, surveyScale, RATING_COLOR_RE,
   type RatingIcon,
 } from '@/lib/forms/survey/controls'
 import { OptionPicture } from './survey-icons'
 import { cn } from '@/lib/utils'
+import { SELECTED_FILL_STYLE, SELECTED_OUTLINE } from '@/lib/forms/selected-style'
 
 export interface SurveyControlProps {
   field: TaskFieldDef
@@ -51,7 +52,7 @@ export interface SurveyControlProps {
 
 const BORDER = 'var(--theme-surface-border)'
 const INVALID = 'var(--status-blocked)'
-const ON = { backgroundColor: 'var(--theme-primary)', borderColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' } as const
+const ON = SELECTED_FILL_STYLE
 const offStyle = (invalid?: boolean) => ({ borderColor: invalid ? INVALID : BORDER, color: 'var(--theme-card-text)' })
 
 function optionText(field: TaskFieldDef, option: string): string {
@@ -142,13 +143,21 @@ function EndLabels({ low, high, className }: { low?: string; high?: string; clas
 /* ── Star rating ─────────────────────────────────────────────────────── */
 
 const RATING_ICON: Record<RatingIcon, LucideIcon> = { star: Star, heart: Heart, thumb: ThumbsUp }
-const RATING_COLOR: Record<RatingIcon, string> = { star: 'var(--theme-warning)', heart: 'var(--theme-danger)', thumb: 'var(--theme-primary)' }
+/**
+ * Filled symbols: the field's own colour (survey.color), else the form
+ * theme's accent where it sets one (--form-rating-color, formThemeVars),
+ * else the symbol's classic colour.
+ */
+const RATING_COLOR: Record<RatingIcon, string> = { star: 'var(--form-rating-color, var(--theme-warning))', heart: 'var(--theme-danger)', thumb: 'var(--form-rating-color, var(--theme-primary))' }
+export function ratingColor(icon: RatingIcon, own?: string): string {
+  return own && RATING_COLOR_RE.test(own) ? own : RATING_COLOR[icon]
+}
 const RATING_NOUN: Record<RatingIcon, [string, string]> = { star: ['star', 'stars'], heart: ['heart', 'hearts'], thumb: ['thumb', 'thumbs'] }
 
 /** One rating symbol, filled to `fill` (0, 0.5 or 1). */
-function RatingGlyph({ icon, fill, size = 28 }: { icon: RatingIcon; fill: number; size?: number }) {
+function RatingGlyph({ icon, fill, size = 28, color: own }: { icon: RatingIcon; fill: number; size?: number; color?: string }) {
   const Icon = RATING_ICON[icon]
-  const color = RATING_COLOR[icon]
+  const color = ratingColor(icon, own)
   return (
     <span className="relative inline-block" style={{ width: size, height: size }} aria-hidden>
       <Icon size={size} strokeWidth={1.5} style={{ color: 'var(--theme-muted-text)' }} className="absolute inset-0" />
@@ -183,7 +192,7 @@ export function RatingControl(p: SurveyControlProps) {
           const halves = field.survey?.half ? [n - 0.5, n] : [n]
           return (
             <span key={n} className="relative inline-flex size-11 items-center justify-center">
-              <RatingGlyph icon={icon} fill={fill} />
+              <RatingGlyph icon={icon} fill={fill} color={field.survey?.color} />
               <span className="absolute inset-0 flex">
                 {halves.map((point) => {
                   const i = points.indexOf(point)
@@ -462,7 +471,7 @@ export function ImageChoiceControl(p: SurveyControlProps) {
             </>
           )
           const className = cn('flex min-h-11 flex-col items-center justify-center gap-2 rounded-lg border-2 p-2 text-center transition-colors', p.readOnly ? 'cursor-default' : 'hover:bg-subtle')
-          const style = on ? { borderColor: 'var(--theme-primary)', backgroundColor: 'var(--theme-primary-light)', color: 'var(--theme-card-text)' } : offStyle(p.invalid)
+          const style = on ? { borderColor: SELECTED_OUTLINE, backgroundColor: 'var(--theme-primary-light)', color: 'var(--theme-card-text)' } : offStyle(p.invalid)
           return multiple ? (
             <button key={o} type="button" role="checkbox" aria-checked={on} aria-readonly={p.readOnly || undefined} disabled={p.disabled}
               onClick={() => { if (!p.readOnly) toggle(o) }} className={className} style={style} data-value={o}>{content}</button>
@@ -580,7 +589,7 @@ export function SurveyAnswerView({ field, value }: { field: TaskFieldDef; value:
         <p className="flex items-center gap-1 text-sm text-fg" data-survey-answer="rating">
           <span className="sr-only">{text}</span>
           <span className="inline-flex" aria-hidden>
-            {Array.from({ length: scale.max }, (_, i) => <RatingGlyph key={i} icon={icon} fill={n >= i + 1 ? 1 : n >= i + 0.5 ? 0.5 : 0} size={18} />)}
+            {Array.from({ length: scale.max }, (_, i) => <RatingGlyph key={i} icon={icon} fill={n >= i + 1 ? 1 : n >= i + 0.5 ? 0.5 : 0} size={18} color={field.survey?.color} />)}
           </span>
           <span className="ml-1 tabular-nums text-fg-muted" aria-hidden>{text}</span>
         </p>

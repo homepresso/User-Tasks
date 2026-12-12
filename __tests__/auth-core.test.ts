@@ -51,8 +51,11 @@ describe('database identity', () => {
 
 describe('password policy and settings', () => {
   it('enforces the minimum length and bcrypt’s 72-byte limit', () => {
-    expect(() => checkPasswordPolicy('short', 8)).toThrow(/at least 8/)
-    expect(() => checkPasswordPolicy('é'.repeat(37), 8)).toThrow(/72 bytes/)
+    // The shared policy: at least 10 (or the instance minimum when higher), mixed classes, not common.
+    expect(() => checkPasswordPolicy('short', 8)).toThrow(/at least 10/)
+    expect(() => checkPasswordPolicy('long-enough-1', 12)).not.toThrow()
+    expect(() => checkPasswordPolicy('long-enough', 12)).toThrow(/at least 12/)
+    expect(() => checkPasswordPolicy('é'.repeat(37) + '1', 8)).toThrow(/72 bytes/)
     expect(() => checkPasswordPolicy('long-enough', 8)).not.toThrow()
   })
 

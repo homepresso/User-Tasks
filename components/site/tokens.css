@@ -1,0 +1,150 @@
+/*
+ * Site design tokens: the one file for the public site's colours, type,
+ * spacing, radii, shadows and widths (site revamp, Phase 2).
+ *
+ * Direction: charcoal and white with one accent. A cool charcoal base reads
+ * as infrastructure software, white content sections keep long pages calm,
+ * and the accent is the UserTasks brand amber (the logo's colour), used only
+ * for primary calls to action, links and key highlights. One sans (Inter,
+ * already bundled as --font-sans) for every heading and body line, one mono
+ * (JetBrains Mono, --font-mono) for code. Glows only where the owner asked:
+ * the nav, the hero splash and screenshot frames. No grain.
+ *
+ * Components read only these variables (components/site/site.css). Every
+ * public root carries `className="site"`; the marketing layout's `.mkt-site` root
+ * carries them too, so the older pages' --mkt-* palette maps onto them
+ * (components/marketing/marketing-tokens.css).
+ */
+.site, .mkt-site {
+  /* Neutral scale: cool charcoal to white */
+  --site-n-950: #0B0E13;
+  --site-n-900: #12161D;
+  --site-n-850: #181D25;
+  --site-n-800: #1F2530;
+  --site-n-700: #2D3440;
+  --site-n-600: #434B58;
+  --site-n-500: #5D6573;
+  --site-n-400: #8A919D;
+  --site-n-300: #B5BBC4;
+  --site-n-200: #D9DDE3;
+  --site-n-100: #ECEEF1;
+  --site-n-50: #F6F7F9;
+  --site-n-0: #FFFFFF;
+
+  /* The one accent (brand amber). `-ink` is the same hue dark enough for text on white (7:1). */
+  --site-accent: #E8B266;
+  --site-accent-hover: #F2C988;
+  --site-accent-ink: #7A4E0F;
+  /* The homepage hero's closing words only (owner request): the old hero's amber-to-pink.
+     Every stop is at least 7.3:1 on --site-n-950. */
+  --site-gradient-accent: linear-gradient(100deg, #F6D49A 0%, #E8B266 35%, #D98E5A 70%, #B98AF0 120%);
+  --site-on-accent: #0B0E13;
+  /* Supporting hues from the gradient's later stops, for illustrations and glows only (never text). */
+  --site-coral: #D98E5A;
+  --site-violet: #B98AF0;
+  /* Accent tints for hover fills and glows */
+  --site-accent-wash: color-mix(in srgb, var(--site-accent) 12%, white);
+  --site-glow-accent: rgba(232, 178, 102, 0.45);
+  --site-glow-violet: rgba(139, 124, 246, 0.35);
+  /* The hero splash (owner request): a warm glow behind the headline, a faint
+     grid that fades out, a violet glow low on the right. CSS only, no images. */
+  --site-splash-glows:
+    radial-gradient(ellipse 36rem 21rem at 40% 6rem, rgba(232, 178, 102, 0.26), transparent),
+    radial-gradient(circle 18rem at calc(100% - 3rem) 88%, rgba(139, 124, 246, 0.2), transparent);
+  --site-splash-grid:
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  --site-splash-grid-size: 44px 44px;
+  --site-splash-grid-mask: radial-gradient(ellipse 80% 70% at 50% 30%, #000 30%, transparent 75%);
+  /* The soft glow behind every screenshot and demo frame */
+  --site-frame-glow:
+    radial-gradient(40% 50% at 20% 30%, rgba(232, 178, 102, 0.40), transparent 70%),
+    radial-gradient(40% 50% at 85% 40%, rgba(139, 124, 246, 0.28), transparent 70%);
+
+  /* Semantic roles, light surfaces */
+  --site-bg: var(--site-n-0);
+  --site-bg-muted: var(--site-n-50);
+  --site-fg: var(--site-n-950);
+  --site-fg-body: var(--site-n-700);
+  --site-fg-muted: var(--site-n-500);
+  --site-line: var(--site-n-200);
+  --site-line-strong: var(--site-n-300);
+  --site-link: var(--site-accent-ink);
+
+  /* Semantic roles, dark surfaces */
+  --site-dark-bg: var(--site-n-950);
+  --site-dark-bg-raised: var(--site-n-850);
+  --site-dark-fg: var(--site-n-0);
+  --site-dark-fg-body: var(--site-n-300);
+  --site-dark-fg-muted: var(--site-n-400);
+  --site-dark-line: rgba(255, 255, 255, 0.12);
+  --site-dark-link: var(--site-accent);
+
+  /* Code */
+  --site-code-bg: var(--site-n-900);
+  --site-code-fg: #E6E9EE;
+  --site-code-muted: var(--site-n-400);
+
+  /* Type: one sans, one mono */
+  --site-font: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --site-font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Type scale (size / line height / tracking). Display and h1 scale with the viewport. */
+  --site-display: clamp(2.5rem, 1.6rem + 3.6vw, 4.25rem);
+  --site-display-lh: 1.04;
+  --site-h1: clamp(2.25rem, 1.7rem + 2.2vw, 3.25rem);
+  --site-h1-lh: 1.08;
+  --site-h2: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  --site-h2-lh: 1.12;
+  --site-h3: 1.375rem;
+  --site-h3-lh: 1.3;
+  --site-h4: 1.0625rem;
+  --site-h4-lh: 1.4;
+  --site-lead: 1.1875rem;
+  --site-lead-lh: 1.6;
+  --site-body: 1.0625rem;
+  --site-body-lh: 1.65;
+  --site-small: 0.9375rem;
+  --site-small-lh: 1.55;
+  --site-xs: 0.8125rem;
+  --site-xs-lh: 1.45;
+  --site-tracking-tight: -0.025em;
+  --site-tracking-heading: -0.015em;
+  --site-weight-heading: 650;
+  --site-weight-strong: 600;
+
+  /* Spacing: 4px base */
+  --site-space-1: 0.25rem;
+  --site-space-2: 0.5rem;
+  --site-space-3: 0.75rem;
+  --site-space-4: 1rem;
+  --site-space-5: 1.25rem;
+  --site-space-6: 1.5rem;
+  --site-space-8: 2rem;
+  --site-space-10: 2.5rem;
+  --site-space-12: 3rem;
+  --site-space-16: 4rem;
+  --site-space-20: 5rem;
+  --site-space-24: 6rem;
+  --site-section-y: clamp(4rem, 2.5rem + 5vw, 7rem);
+
+  /* Widths */
+  --site-max: 76rem;
+  --site-gutter: clamp(1.25rem, 0.5rem + 3vw, 2.5rem);
+  --site-measure: 40rem;
+
+  /* Radii */
+  --site-radius-sm: 6px;
+  --site-radius: 10px;
+  --site-radius-lg: 14px;
+  --site-radius-xl: 20px;
+
+  /* Shadows: screenshots, and floating panels (the nav's mega menus) */
+  --site-shadow-frame: 0 1px 2px rgba(11, 14, 19, 0.06), 0 12px 32px -12px rgba(11, 14, 19, 0.22);
+  --site-shadow-panel: 0 30px 80px -20px rgba(11, 14, 19, 0.45), 0 0 0 1px rgba(11, 14, 19, 0.04);
+
+  /* Motion */
+  --site-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --site-duration: 160ms;
+  --site-duration-slow: 300ms;
+}

@@ -11,7 +11,7 @@ import { ALL_DOC_PAGES, getDocPage } from '@/lib/docs/registry'
 import { USE_CASES, getUseCase } from '@/lib/use-cases'
 import { PUBLIC_PAGES } from '@/lib/seo/public-pages'
 import { AI_CRAWLERS, PRIVATE_PATHS } from '@/lib/seo/robots-config'
-import { GUIDES, SOLUTIONS_BY_USE_CASE } from '@/lib/marketing-nav'
+import { MIGRATE_MENU, PLATFORM_MENU } from '@/lib/site-copy'
 import { jsonLdHtml, pageMetadata, PRODUCT_DEFINITION, siteGraph } from '@/lib/seo/site'
 
 const BASE = 'https://usertasks.com'
@@ -105,8 +105,8 @@ describe('public SEO foundation', () => {
     for (const page of SEO_PAGES) {
       for (const link of [...page.links, ...(page.related ? [page.related] : [])]) expect(resolves(link.href), `${page.slug} → ${link.href}`).toBe(true)
     }
-    for (const link of GUIDES) expect(resolves(link.href), link.href).toBe(true)
-    for (const item of SOLUTIONS_BY_USE_CASE) expect(resolves(item.href), item.href).toBe(true)
+    // The Platform menu and the footer (lib/site-copy).
+    for (const link of [...PLATFORM_MENU, ...MIGRATE_MENU]) expect(resolves(link.href), link.href).toBe(true)
   })
 
   it('gives every page a title, description, canonical URL, Open Graph and Twitter card', () => {

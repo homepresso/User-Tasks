@@ -4,6 +4,9 @@ import { executeReference } from '@/lib/reference-executor'
 import { getCurrentTenantId, getOwnedIntegration, getOwnedReference } from '@/lib/integrations/auth'
 import { getUserPermissions } from '@/lib/permissions-server'
 import { isWriteReference } from '@/lib/custom-references/types'
+import { referenceChangesData } from '@/lib/integrations/reference-changes'
+import { ReadOnlyReferenceError } from '@/lib/integrations/read-only-reference'
+import { identityInputTrust } from '@/lib/integrations/identity-trust'
 
 export async function POST(request: NextRequest) {
   const supabase = await createClient()
@@ -47,18 +50,36 @@ export async function POST(request: NextRequest) {
   if (reference_id) {
     try {
       const owned: any = await getOwnedReference(supabase, tenantId, reference_id, 'id, tenant_id, integration_id, request_config', { userId: user.id, permissions: perms, capability: 'execute' })
-      // A write reference changes real data: its Test runs only after an explicit confirmation.
-      if (isWriteReference(owned) && confirm_write !== true) {
-        return NextResponse.json({ error: 'This reference writes data — confirm to run it for real', code: 'confirm_write' }, { status: 409 })
+      // A reference that changes data (a custom write kind, or a connector template of risk write / destructive)
+      // runs only on an explicit, confirmed "Run test" by someone with Manage references; every other test runs
+      // read-only (the executor refuses a write by method / operation / statement and the person can confirm then).
+      const changes = referenceChangesData(owned) ?? (isWriteReference(owned) ? 'write' : null)
+      const confirmed = confirm_write === true
+      if (changes && !confirmed) {
+        return NextResponse.json({ error: `This reference ${changes === 'destructive' ? 'is destructive' : 'changes data'} — confirm to run it for real`, code: 'confirm_write', risk: changes }, { status: 409 })
       }
-      const result = await executeReference({
-        supabase,
-        referenceId: reference_id,
-        inputValues: inputs ?? {},
-        timeout: 30000,
-        caller: { traceId: '', callerType: 'manual_test', callerId: user.id },
-        expectedTenantId: tenantId,
-      })
+      if (confirmed && !perms.has('integrations.manage_references')) {
+        return NextResponse.json({ error: 'Running a reference that changes data needs the Manage references permission', code: 'forbidden' }, { status: 403 })
+      }
+      let result
+      try {
+        result = await executeReference({
+          supabase,
+          referenceId: reference_id,
+          inputValues: inputs ?? {},
+          timeout: 30000,
+          caller: { traceId: '', callerType: 'manual_test', callerId: user.id },
+          expectedTenantId: tenantId,
+          ...(confirmed ? {} : { readOnly: true }),
+          // The tester is the signed-in person (Firebase "Act as: signed-in person").
+          actor: { userId: user.id },
+          // as_uid / as_user only from people who can edit the reference or its connector.
+          inputTrust: await identityInputTrust(supabase as any, tenantId, user.id, perms, owned?.integration_id ?? null),
+        })
+      } catch (e) {
+        if (e instanceof ReadOnlyReferenceError) return NextResponse.json({ error: `${e.message} — confirm to run it for real`, code: 'confirm_write', risk: 'write' }, { status: 409 })
+        throw e
+      }
       // capture_schema: true folds the response into the reference's model;
       // "auto" only when the model is missing or sample-inferred (first test
       // backfills older references). Needs manage_references; never fails the test.

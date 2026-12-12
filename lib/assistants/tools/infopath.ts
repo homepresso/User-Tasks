@@ -43,6 +43,7 @@ export function infopathTools(ctx: ServiceContext, messages: unknown[]): Assista
   }
   return [{
     name: INFOPATH_TOOL,
+    requires: { anyOf: ['forms.edit'] },
     description: `Import an InfoPath form template (.xsn) the person attached: one UserTasks form per InfoPath view (mode per_view, the default) or one form with the views as steps (mode combined), with its rules, validation and formulas where they translate (the rest kept as turned-off rules with notes). Attached now: ${[...files.keys()].join(', ')}. The attachment's text is the analysis report: use it to explain what converts. existing: update re-imports into the forms made from this file before. create_table also makes a data table for the submissions and a draft save workflow. The person confirms first.`,
     parameters: {
       type: 'object',

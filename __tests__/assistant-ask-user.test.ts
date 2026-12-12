@@ -30,7 +30,7 @@ const PRIYA = '0d000000-0000-4000-8000-000000000002'
 const TEAM = '0d000000-0000-4000-8000-0000000000a1'
 const conn: AssistantConnection = { provider: 'openai', model: 'gpt-4.1', url: 'https://llm.test/v1/chat/completions', headers: {}, baseUrl: 'https://llm.test' }
 const toolCall = (id: string, name: string, args: unknown) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } })
-const names: AssignmentDeps['names'] = async () => ({ users: new Map([[ME, 'Andy Hayes'], [PRIYA, 'Priya Shah']]), teams: new Map([[TEAM, 'Finance']]) })
+const names: AssignmentDeps['names'] = async () => ({ users: new Map([[ME, 'Sam Taylor'], [PRIYA, 'Priya Shah']]), teams: new Map([[TEAM, 'Finance']]) })
 const deps: AssignmentDeps = { meId: ME, names }
 
 const ASSIGN_OPTIONS = [
@@ -246,7 +246,7 @@ describe('"@me": the person building, on the card and when it runs', () => {
       ],
     }
     const card = await tool.confirm!(args)
-    expect(card.lines).toContain('Assignee of “Manager approval”: you (Andy Hayes), for testing · redirect allowed')
+    expect(card.lines).toContain('Assignee of “Manager approval”: you (Sam Taylor), for testing · redirect allowed')
     expect(card.lines).toContain('Assignee of “HR check”: the team Finance · redirect allowed')
     expect(card.warnings[0]).toBe(ASSIGNED_FOR_TESTING_NOTE)
     expect((card as any).confirm_label).toBe('Build all')
@@ -321,7 +321,7 @@ describe('a mocked conversation: ask → "Assign to me for testing" → the writ
     expect(bodies[bodies.length - 1].messages.filter((m: any) => m.role === 'user').pop().content).toBe('Assign to me for testing (@me)')
     expect(t2.r.status).toBe('awaiting_confirmation')
     const confirm = t2.events.find((e) => e.type === 'confirm') as Extract<AssistantEvent, { type: 'confirm' }>
-    expect(confirm.card.lines).toContain('Assignee of “Manager approval”: you (Andy Hayes), for testing · redirect allowed')
+    expect(confirm.card.lines).toContain('Assignee of “Manager approval”: you (Sam Taylor), for testing · redirect allowed')
     expect(confirm.card.warnings).toContain(ASSIGNED_FOR_TESTING_NOTE)
     expect(ran).toEqual([]) // nothing written before the confirmation
     history = [...history, ...t2.r.newMessages]

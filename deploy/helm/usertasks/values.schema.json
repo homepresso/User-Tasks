@@ -66,6 +66,15 @@
         "type": "string"
       }
     },
+    "trustedProxyHops": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 10,
+      "description": "TRUSTED_PROXY_HOPS: proxies in front of the app that append X-Forwarded-For. null = 1 with ingress or gateway enabled, else 0 (the socket address)."
+    },
     "infrastructureUi": {
       "type": "object",
       "additionalProperties": false,

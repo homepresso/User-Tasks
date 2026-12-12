@@ -36,6 +36,8 @@ const INPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 const PARAM_NAME = /^[A-Za-z0-9_.$-]{1,100}$/
 const FIELD_PATH = /^[A-Za-z0-9_$@-]{1,64}(\.[A-Za-z0-9_$@-]{1,64}){0,5}$/
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
+/** A paging field (`next`, `meta.total`, `@odata.nextLink`): dotted names, `@` and `$` allowed. */
+const PAGING_PATH = /^[A-Za-z0-9_$@-]{1,64}(\.[A-Za-z0-9_$@-]{1,64}){0,4}$/
 const OPERATORS = new Set(FILTER_OPERATORS.map((o) => o.value))
 const UNARY = new Set(FILTER_OPERATORS.filter((o) => o.unary).map((o) => o.value))
 
@@ -238,6 +240,37 @@ export function normalizeCustomConfig(raw: unknown, options: NormalizeOptions = 
     if (maxRows) config.max_rows = maxRows
     if (r.paging_inputs) config.paging_inputs = true
     if (r.include_total) config.include_total = true
+    if (source.type === 'operation') {
+      const follow = r.follow_pages && typeof r.follow_pages === 'object' ? r.follow_pages : null
+      if (follow && str(follow.next_path, 200)) {
+        const nextPath = str(follow.next_path, 200)
+        if (!PAGING_PATH.test(nextPath) || nextPath.split('.').some((s) => FORBIDDEN.has(s))) fail(`Next-page link "${nextPath}" is not a valid field path`)
+        const pages = Number(follow.max_pages)
+        // Cursor paging: the value at next_path goes back as this operation parameter (Firestore start_after, page_token …).
+        const cursorParam = str(follow.cursor_param, 100)
+        if (cursorParam && !source.inputs.some((i) => i.name === cursorParam)) fail(`The operation has no parameter "${cursorParam}" to send the next-page cursor to`)
+        config.follow_pages = {
+          next_path: nextPath,
+          ...(cursorParam ? { cursor_param: cursorParam } : {}),
+          ...(Number.isFinite(pages) && pages > 0 ? { max_pages: Math.min(Math.floor(pages), CUSTOM_LIMITS.maxPages) } : {}),
+        }
+      }
+      const meta = Array.isArray(r.paging_meta) ? r.paging_meta : []
+      if (meta.length > CUSTOM_LIMITS.maxPagingMeta) fail(`Keep at most ${CUSTOM_LIMITS.maxPagingMeta} paging fields`)
+      const metaNames = new Set<string>(['rows', ...(config.include_total ? ['total'] : []), ...columns.map(columnName)])
+      const kept: Array<{ name: string; path: string }> = []
+      for (const m of meta) {
+        const path = str(m?.path, 200)
+        const name = str(m?.name, 64) || path.split('.').pop()!.replace(/[^A-Za-z0-9_]/g, '_')
+        if (!path) continue
+        if (!PAGING_PATH.test(path) || path.split('.').some((s) => FORBIDDEN.has(s))) fail(`Paging field "${path}" is not a valid field path`)
+        if (!INPUT_NAME.test(name)) fail(`Paging field name "${name}" must start with a letter and use letters, digits or _`)
+        if (metaNames.has(name)) fail(`"${name}" is already part of the output — rename the paging field`)
+        metaNames.add(name)
+        kept.push({ name, path })
+      }
+      if (kept.length) config.paging_meta = kept
+    }
   }
 
   if (source.type === 'operation' && !writes && r.api && typeof r.api === 'object') {

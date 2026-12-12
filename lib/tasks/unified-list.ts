@@ -1,15 +1,21 @@
 /**
  * The unified task list (My tasks + what used to be the Task queue): which
- * of a person's tasks show as **Queued** and what they can do with them.
+ * of a person's tasks wait for their response and what they can do with them.
  *
- * A task is Queued for someone while it waits for their response:
+ * A task waits for someone's response while:
  *  - assigned to them and awaiting acceptance (tasks.acceptance_status 'pending') → Accept / Decline;
  *  - a collaborative task with their task_assignees row pending → Accept / Decline;
  *  - unassigned and given to one of their teams → Claim;
  *  - unassigned with them as a claim candidate (task_assignees role
  *    'candidate': an AAD group task, lib/tasks/aad-group-runtime.ts) → Claim.
- * Only open tasks (to do / in progress / blocked) can be Queued. Queued is a
- * display status: it is never stored in tasks.status.
+ * Only open tasks (to do / in progress / blocked) can wait.
+ *
+ * The first two are the person's own tasks: they are in My tasks by default,
+ * keep their own status (so any status filter that shows open work shows
+ * them) and carry the "Waiting for you to accept" chip (`awaiting_acceptance`).
+ * The last two are the queue: display status **Queued**, listed only when the
+ * Queued filter is on. The Queued filter matches both kinds (everything that
+ * waits for the person). Queued is a display status: never stored in tasks.status.
  *
  * Pure and client-safe (the list reads, the pages and the tests use it).
  */
@@ -49,17 +55,28 @@ export function queueActionFor(task: QueueableTask, scope: QueueScope): QueueAct
   return null
 }
 
-/** The status the list shows: Queued while it waits for a response, else the task's own. */
+/** Chip text of a task assigned to the person that awaits their acceptance. */
+export const AWAITING_ACCEPTANCE_LABEL = 'Waiting for you to accept'
+
+/** Assigned to me (or a collaboration of mine) and waiting for me to accept: in My tasks, with the chip. */
+export function isAwaitingAcceptance(action: QueueAction | null | undefined): boolean {
+  return action === 'accept'
+}
+
+/** The status the list shows: Queued for the queue (a task to claim), else the task's own. */
 export function displayStatus(task: { status?: string | null }, action: QueueAction | null): string {
-  return action ? QUEUED_STATUS : String(task.status ?? '')
+  return action === 'claim' ? QUEUED_STATUS : String(task.status ?? '')
 }
 
 /**
- * Status filter over display statuses: an empty filter keeps everything; a
- * queued task matches only "queued", any other task its own status.
+ * Status filter over display statuses: an empty filter keeps everything.
+ * "queued" matches everything that waits for the person (to accept or to
+ * claim); a task awaiting acceptance also matches its own status, a task to
+ * claim only "queued".
  */
-export function matchesStatusFilter(display: string, statuses: readonly string[] | null | undefined): boolean {
+export function matchesStatusFilter(display: string, statuses: readonly string[] | null | undefined, action?: QueueAction | null): boolean {
   if (!statuses?.length) return true
+  if (action && statuses.includes(QUEUED_STATUS)) return true
   return statuses.includes(display)
 }
 
@@ -71,13 +88,14 @@ export function storedStatusesFor(statuses: readonly string[] | null | undefined
   return [...stored]
 }
 
-/** Sort weight for the calm default: queued first, then the existing order. */
-export function queuedFirst<T extends { display_status?: string }>(rows: T[]): T[] {
+/** Sort weight for the calm default: what waits for a response (to accept, then to claim) first, then the existing order. */
+export function queuedFirst<T extends { display_status?: string; queue_action?: QueueAction | null }>(rows: T[]): T[] {
+  const weight = (row: T) => row.queue_action === 'accept' ? 0 : row.display_status === QUEUED_STATUS || row.queue_action === 'claim' ? 1 : 2
   return rows
     .map((row, index) => ({ row, index }))
     .sort((a, b) => {
-      const qa = a.row.display_status === QUEUED_STATUS ? 0 : 1
-      const qb = b.row.display_status === QUEUED_STATUS ? 0 : 1
+      const qa = weight(a.row)
+      const qb = weight(b.row)
       return qa - qb || a.index - b.index
     })
     .map(({ row }) => row)

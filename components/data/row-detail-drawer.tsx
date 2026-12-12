@@ -1,6 +1,7 @@
 'use client'
 
 import { useConfirm } from '@/components/ui/use-confirm'
+import { resolveStorageUrl } from '@/lib/storage/refs'
 import { RowChangeHistory } from './change-history'
 import { useState, useEffect, useRef } from 'react'
 import { Trash2, Copy, Check, FileText, Upload, ExternalLink, Loader2, X } from 'lucide-react'
@@ -27,6 +28,7 @@ import { useRouter } from 'next/navigation'
 import type { DataColumn } from './lookup-config'
 import { columnKey, normalizeRowData } from '@/lib/data-table-cells'
 import { useLookupOptions } from './use-lookup-options'
+import { useScreenFocus } from '@/lib/assistants/client-registry'
 import { RetentionPolicyAssignment } from '@/components/governance/retention-policy-assignment'
 import { getRetentionStatus } from '@/lib/retention-policies'
 import { dateTimeFromInput, dateTimeInputText } from '@/lib/forms/date-input'
@@ -98,6 +100,8 @@ export function RowDetailDrawer({ open, onOpenChange, row, columns, tableId }: R
   const [uploading, setUploading] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState(false)
   const router = useRouter()
+  // The Agent knows which row is open ("this row"): its id and the first text value as a title.
+  useScreenFocus(open && row ? { kind: 'data_row', id: String(row.id), parent_id: tableId, title: rowTitle(row.data) } : null)
   const queryClient = useQueryClient()
   const getColumnKey = (column: DataColumn, index: number) => `${column.id || 'col'}:${column.name || 'untitled'}:${index}`
   const retentionStatus = getRetentionStatus({
@@ -420,7 +424,7 @@ function FileEditor({
       <div className="flex h-[var(--ds-control-h)] items-center gap-2 rounded-md border border-border pl-3 pr-1">
         <FileText className="size-4 shrink-0 text-fg-muted" />
         <a
-          href={fileData.url}
+          href={resolveStorageUrl(fileData.url)}
           target="_blank"
           rel="noopener noreferrer"
           className="flex min-w-0 flex-1 items-center gap-1 text-ui text-primary-text hover:underline"
@@ -450,4 +454,11 @@ function FileEditor({
       />
     </>
   )
+}
+
+/** A short title for the open row (the Agent's context): its first non-empty text value. */
+function rowTitle(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null
+  for (const v of Object.values(data as Record<string, unknown>)) if (typeof v === 'string' && v.trim() && v.length <= 200) return v.trim().slice(0, 80)
+  return null
 }

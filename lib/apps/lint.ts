@@ -1,4 +1,5 @@
 import type { ActionButton, AppMenuItem, AppMenuLeaf, AppNav, AppWidget, WidgetConfig } from './schema'
+import { backgroundBlocked, optimisticWidgets } from './optimistic'
 import { displayActionLabel, displayLabel, isPlaceholderLabel, type LabelContext } from './labels'
 import { autoHeightCap, autoTitle, catalogEntry, fitsContent, needsTitle } from './widgets'
 
@@ -28,7 +29,7 @@ export type FixKind = 'complete_nav' | 'dedupe_nav' | 'labels_from_targets' | 'm
 export interface DesignCheck {
   /** Stable per page: `<code>:<widget id>[:<n>]`. */
   key: string
-  code: 'placeholder_label' | 'duplicate_nav' | 'redundant_nav' | 'header_not_first' | 'missing_title' | 'oversized_list' | 'icon_mismatch' | 'empty_page'
+  code: 'placeholder_label' | 'duplicate_nav' | 'redundant_nav' | 'header_not_first' | 'missing_title' | 'oversized_list' | 'icon_mismatch' | 'empty_page' | 'optimistic_target'
   severity: CheckSeverity
   message: string
   widget?: string
@@ -198,6 +199,19 @@ export function pageChecks(app: CheckApp, page: { title: string; widgets: readon
     if (w.type === 'tabs') {
       const tabs = (c.tabs as Array<{ label: string }>).filter((t) => /^tab \d+$/i.test(t.label.trim()))
       if (tabs.length) out.push({ key: `placeholder_label:${w.id}`, code: 'placeholder_label', severity: 'warning', widget: w.id, message: `${named(w)}: ${tabs.map((t) => quote(t.label)).join(', ')} — name each tab after what it shows.` })
+    }
+    // Instant feedback (lib/apps/optimistic.ts): the widgets a change targets must be on this page; a background run that has to wait says why.
+    {
+      const acts: Array<{ label: string; action: unknown }> = [...((w.type === 'actions' ? c.buttons : []) as Array<{ label: string; action: unknown }> ?? []), ...(((w.type === 'data_grid' || w.type === 'card_view') ? c.row_actions : []) as Array<{ label: string; action: unknown }> ?? [])]
+      const ids = new Set(widgets.map((x) => x.id))
+      acts.forEach((b, n) => {
+        const a = b.action as Parameters<typeof backgroundBlocked>[0] & { kind?: string } | null
+        if (!a || a.kind !== 'start_workflow') return
+        const missing = optimisticWidgets(a.optimistic).filter((id) => !ids.has(id))
+        if (missing.length) out.push({ key: `optimistic_target:${w.id}:${n}`, code: 'optimistic_target', severity: 'warning', widget: w.id, message: `${named(w)}: ${quote(b.label)} changes ${missing.map((m) => quote(m)).join(', ')} at once, but ${missing.length === 1 ? 'that widget isn’t' : 'those widgets aren’t'} on this page — nothing shows early.` })
+        const blocked = backgroundBlocked(a)
+        if (blocked) out.push({ key: `optimistic_target:${w.id}:${n}:wait`, code: 'optimistic_target', severity: 'info', widget: w.id, message: `${named(w)}: ${quote(b.label)} — ${blocked}.` })
+      })
     }
     if (needsTitle(w.type) && !w.title?.trim()) {
       out.push({ key: `missing_title:${w.id}`, code: 'missing_title', severity: 'warning', widget: w.id, message: `${catalogEntry(w.type).title} without a title — viewers (and screen readers) see ${quote(autoTitle(w))} for now.`, fix: { kind: 'auto_title', label: `Use ${quote(autoTitle(w))}` } })

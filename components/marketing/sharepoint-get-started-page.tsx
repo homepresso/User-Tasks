@@ -1,9 +1,9 @@
 import type { ReactNode } from "react"
 import Link from "next/link"
 import Image, { type StaticImageData } from "next/image"
-import { ArrowRight, Clock, Download, MousePointerClick, PlugZap, Rocket } from "lucide-react"
+import { Clock } from "lucide-react"
 import { ScreenshotFrame } from "@/components/marketing/screenshot-frame"
-import { BetaBadge, FaqList, InlineCode, MarketingFooter, MarketingHeader, ProductionReadyBadge, Snippet } from "@/components/marketing/marketing-ui"
+import { FaqList, InlineCode, MarketingFooter, MarketingHeader, Snippet } from "@/components/marketing/marketing-ui"
 import { publicBaseUrl } from "@/lib/deployment"
 import { breadcrumbNode, faqNode, howToNode, jsonLdHtml, webPageNode } from "@/lib/seo/site"
 import { SHAREPOINT_GET_STARTED, SHAREPOINT_PRICE, SHAREPOINT_TRIAL, SUPPORTED_VERSIONS } from "@/lib/seo/sharepoint-facts"
@@ -12,6 +12,9 @@ import shotLibrary from "@/public/screenshots/sharepoint-library-button.webp"
 import shotForm from "@/public/screenshots/sharepoint-form-embedded.webp"
 import shotOverview from "@/public/screenshots/sharepoint-dashboard-overview.webp"
 import shotMyTasks from "@/public/screenshots/sharepoint-my-tasks.webp"
+import { FactsLine, GradientText, InlineList, Section } from "@/components/site/primitives"
+import { Hero } from "@/components/site/hero"
+import { CtaBand } from "@/components/site/cta-band"
 
 /**
  * /sharepoint/get-started: from the free trial to the first SharePoint form
@@ -52,29 +55,28 @@ export const GET_STARTED_STEPS: Array<{ title: string; time: string; body: strin
 export const GET_STARTED_FAQS: Array<{ question: string; answer: string }> = [
   { question: "Which SharePoint versions does UserTasks support?", answer: `${SUPPORTED_VERSIONS}, on premises. It is developed and tested on Subscription Edition. The farm needs the App Management Service and the Microsoft SharePoint Foundation Subscription Settings Service running, an app domain and a farm App Catalog.` },
   { question: "Where should I install UserTasks?", answer: "On a machine next to the farm, not on a SharePoint server: a Linux server with Docker, or a Windows machine with Docker Desktop (WSL 2 backend, Linux containers). It needs about 2 GB of memory for the containers (4 GB or more recommended) and 5 GB of disk, and an HTTPS address that SharePoint and your users can reach. Air-gapped networks are supported with the signed offline bundle." },
-  { question: "Is self-hosted UserTasks ready for production?", answer: "Yes. Self-hosted UserTasks and the SharePoint extension are production-ready. UserTasks Cloud, which reaches the farm through an outbound-only gateway, is in beta." },
+  { question: "Where does UserTasks run?", answer: "On your own servers, in the same network as the farm, with Docker or Kubernetes, or fully air-gapped. UserTasks is self-hosted only; the Try UserTasks sandbox at usertasks.com is for evaluation and does not connect to SharePoint farms." },
   { question: "What happens when the trial ends?", answer: "The extension stops 24 hours after the trial expires, with warnings from 7 days before. Lists that use UserTasks forms go back to SharePoint's own forms and workflows started by SharePoint events pause. Nothing is deleted: add a licence and the same forms come back and the paused workflows resume." },
   { question: "How much does it cost after the trial?", answer: `${SHAREPOINT_PRICE.amount} ${SHAREPOINT_PRICE.currency} ${SHAREPOINT_PRICE.unit}, including ${SHAREPOINT_PRICE.includes}. UserTasks itself is open source and free to self-host.` },
   { question: "My server can't reach the internet. Can I still start a trial?", answer: "Yes. Start the trial on any connected computer with your farm ID (or the request code UserTasks shows when it can't reach usertasks.com). On a connected machine with Docker, make the signed offline bundle with your licence (install.sh --bundle-download), carry it to the server and install from it." },
   { question: "Why does the installer ask for my licence?", answer: "The SharePoint extension is commercial, so it comes built into its own UserTasks image, the SharePoint edition, which usertasks.com lets you download with a valid trial or purchased licence. The installer sends only the licence file, nothing from your farm; usertasks.com checks its signature and dates and gives the installer a download pass for 30 minutes. If a licence lapses, new downloads and upgrades are refused, but UserTasks that is already running keeps running." },
 ]
 
-function StepHeader({ n, title, time, icon }: { n: number; title: string; time: string; icon: ReactNode }) {
+function StepHeader({ n, title, time }: { n: number; title: string; time: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-(color:--mkt-primary) text-lg font-bold text-(color:--mkt-paper)" aria-hidden="true">{n}</span>
-      <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl"><span className="sr-only">Step {n}: </span>{title}</h2>
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-(color:--mkt-ink)/[0.05] px-2.5 py-1 text-xs font-semibold text-(color:--mkt-muted)"><Clock size={12} aria-hidden="true" /> {time}</span>
-      <span className="ml-auto hidden text-(color:--mkt-bronze) sm:inline" aria-hidden="true">{icon}</span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <span className="s-card-icon m-0 font-semibold" aria-hidden="true">{n}</span>
+      <h2 className="s-heading" data-size="h2"><span className="sr-only">Step {n}: </span>{title}</h2>
+      <span className="inline-flex items-center gap-1.5 text-sm text-(color:--site-fg-muted)"><Clock size={14} aria-hidden="true" /> {time}</span>
     </div>
   )
 }
 
 function Shot({ src, alt, caption }: { src: StaticImageData; alt: string; caption: string }) {
   return (
-    <figure>
-      <ScreenshotFrame><Image src={src} alt={alt} sizes="(min-width: 1024px) 520px, 100vw" placeholder="blur" className="h-auto w-full" /></ScreenshotFrame>
-      <figcaption className="mt-2 text-center text-xs text-(color:--mkt-muted)">{caption} (real screen, demo data).</figcaption>
+    <figure className="m-0">
+      <div className="s-glow"><ScreenshotFrame><Image src={src} alt={alt} sizes="(min-width: 1024px) 520px, 100vw" placeholder="blur" className="h-auto w-full" /></ScreenshotFrame></div>
+      <figcaption className="s-caption text-center">{caption} (real screen, demo data).</figcaption>
     </figure>
   )
 }
@@ -82,8 +84,8 @@ function Shot({ src, alt, caption }: { src: StaticImageData; alt: string; captio
 function Sub({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <h3 className="font-semibold">{title}</h3>
-      <div className="mt-2 space-y-3 text-sm leading-6 text-(color:--mkt-text)">{children}</div>
+      <h3 className="s-heading" data-size="h4">{title}</h3>
+      <div className="mt-2 space-y-3 text-sm leading-6 text-(color:--site-fg-body)">{children}</div>
     </div>
   )
 }
@@ -100,33 +102,34 @@ export function SharePointGetStartedPage({ trialsAvailable = false }: { trialsAv
   ]
   const trialHref = trialsAvailable ? SHAREPOINT_TRIAL.path : "/contact"
   const trialLabel = trialsAvailable ? `Start the ${SHAREPOINT_TRIAL.days}-day free trial` : "Contact us for a trial"
-  const card = "rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/80 p-5 sm:p-6"
+  const card = "s-card"
 
   return (
-    <div className="relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)">
+    <div className="site">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
       <MarketingHeader />
-      <main className="relative overflow-hidden">
-        <div aria-hidden="true" className="mkt-grid pointer-events-none absolute inset-x-0 top-0 h-[32rem]" />
-        <section className="relative mx-auto max-w-5xl px-4 pb-10 pt-14 sm:px-6 lg:pt-20">
-          <p className="text-sm text-(color:--mkt-muted)"><Link href="/sharepoint" className="hover:underline">SharePoint on-premises</Link> / Get started</p>
-          <h1 className="mt-4 font-display text-display font-bold">From free trial to your first <span className="mkt-gradient-text-ink">SharePoint workflow.</span></h1>
-          <p className="mt-5 max-w-2xl mkt-body text-(color:--mkt-text)">Four steps and about an hour: get a trial licence, install UserTasks next to your farm, connect SharePoint, and put UserTasks forms and workflows on a list. For {SUPPORTED_VERSIONS}.</p>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Link href={trialHref} className="mkt-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-3 font-semibold" data-testid="get-started-trial">{trialLabel} <ArrowRight size={16} aria-hidden="true" /></Link>
-            <span className="flex flex-wrap items-center gap-2 text-sm text-(color:--mkt-muted)">Self-hosted <ProductionReadyBadge /> · UserTasks Cloud <BetaBadge /></span>
-          </div>
-          <ol className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="The four steps">
-            {GET_STARTED_STEPS.map((s, i) => (
-              <li key={s.title}><a href={`#step-${i + 1}`} className="block h-full rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-3 text-sm hover:border-(color:--mkt-bronze)/40"><span className="font-bold text-(color:--mkt-bronze)">{i + 1}.</span> {s.title}<span className="mt-1 block text-xs text-(color:--mkt-muted)">{s.time}</span></a></li>
-            ))}
-          </ol>
-        </section>
+      <main id="main">
+        <Hero
+          crumbs={[{ label: "SharePoint on-premises", href: "/sharepoint" }, "Get started"]}
+          heading={<>From free trial to your first <GradientText>SharePoint workflow.</GradientText></>}
+          intro={<>Four steps and about an hour: get a trial licence, install UserTasks next to your farm, connect SharePoint, and put UserTasks forms and workflows on a list. For {SUPPORTED_VERSIONS}.</>}
+          after={(
+            <>
+              <div className="s-actions">
+                <Link href={trialHref} className="s-button" data-variant="primary" data-size="lg" data-testid="get-started-trial">{trialLabel}</Link>
+              </div>
+              <FactsLine facts={["Self-hosted", "Air-gapped"]} />
+              <nav aria-label="The four steps" className="s-jump">
+                <InlineList items={GET_STARTED_STEPS.map((s, i) => <a key={s.title} href={`#step-${i + 1}`}>{i + 1}. {s.title} ({s.time})</a>)} />
+              </nav>
+            </>
+          )}
+        />
 
         {/* Step 1 */}
-        <section id="step-1" className="scroll-mt-24 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-5xl space-y-6 px-4 py-14 sm:px-6">
-            <StepHeader n={1} title="Start your free trial" time="2 minutes" icon={<Rocket size={22} />} />
+        <Section id="step-1" label="Step 1">
+          <div className="grid gap-8">
+            <StepHeader n={1} title="Start your free trial" time="2 minutes" />
             <div className="grid gap-6 lg:grid-cols-2">
               <Sub title="Find your farm ID">
                 <p>On a SharePoint server, open the <strong>SharePoint Management Shell</strong> and run:</p>
@@ -134,55 +137,55 @@ export function SharePointGetStartedPage({ trialsAvailable = false }: { trialsAv
                 <p>It prints a GUID such as <InlineCode>3f2504e0-4f89-11d3-9a0c-0305e82c3301</InlineCode>. UserTasks recognises the farm by its authentication realm, which is the farm ID unless someone changed it. If yours was changed, use the value from <InlineCode>{REALM_COMMAND}</InlineCode> instead.</p>
               </Sub>
               <div className={card}>
-                <h3 className="font-semibold">What you get</h3>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-(color:--mkt-text)">
+                <h3 className="s-heading" data-size="h4">What you get</h3>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-(color:--site-fg-body)">
                   <li>Every feature of the SharePoint extension for 30 days, on that farm</li>
                   <li>A signed licence on screen and by email (no card)</li>
                   <li>One trial per farm and per company</li>
                 </ul>
-                <Link href={trialHref} className="mkt-btn-primary mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 font-semibold">{trialLabel} <ArrowRight size={16} aria-hidden="true" /></Link>
-                <p className="mt-3 text-xs leading-5 text-(color:--mkt-muted)">Prefer to do it later? Install UserTasks without <InlineCode>--edition</InlineCode> first; <strong>Settings → Extensions → Start a 30-day trial</strong> asks usertasks.com for you (or gives you a request code if the server is offline), and <InlineCode>{EDITION_SWITCH_SH}</InlineCode> then switches it to the SharePoint edition, keeping its data.</p>
+                <Link href={trialHref} className="s-button mt-5 w-full" data-variant="primary" data-size="lg">{trialLabel}</Link>
+                <p className="mt-3 text-xs leading-5 text-(color:--site-fg-muted)">Prefer to do it later? Install UserTasks without <InlineCode>--edition</InlineCode> first; <strong>Settings → Extensions → Start a 30-day trial</strong> asks usertasks.com for you (or gives you a request code if the server is offline), and <InlineCode>{EDITION_SWITCH_SH}</InlineCode> then switches it to the SharePoint edition, keeping its data.</p>
               </div>
             </div>
           </div>
-        </section>
+        </Section>
 
         {/* Step 2 */}
-        <section id="step-2" className="scroll-mt-24 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-5xl space-y-6 px-4 py-14 sm:px-6">
-            <StepHeader n={2} title="Install UserTasks, the fastest way" time="15 minutes" icon={<Download size={22} />} />
-            <p className="max-w-3xl text-sm leading-6 text-(color:--mkt-text)">Use a machine next to the farm, <strong>not a SharePoint server</strong>, with Docker running: about 2 GB of memory for the containers (4 GB or more recommended) and 5 GB of disk. Give it an <strong>HTTPS address</strong> that SharePoint and your users can reach. <Link href="/docs/self-hosting/requirements" className="font-semibold text-(color:--mkt-bronze) hover:underline">Requirements</Link></p>
-            <p className="max-w-3xl text-sm leading-6 text-(color:--mkt-text)">SharePoint support comes in its own edition of UserTasks. Put the <InlineCode>.licence</InlineCode> file from step 1 in the folder you run the installer from: with <InlineCode>--edition sharepoint</InlineCode> it checks the licence with usertasks.com, downloads the SharePoint edition (signed, and checked before it runs) and installs the licence for you. It&apos;s the same one-line installer as UserTasks itself (<InlineCode>{INSTALL_SH}</InlineCode>, <InlineCode>{INSTALL_PS1}</InlineCode>), plus two options.</p>
+        <Section id="step-2" tone="muted" label="Step 2">
+          <div className="grid gap-8">
+            <StepHeader n={2} title="Install UserTasks, the fastest way" time="15 minutes" />
+            <p className="max-w-3xl text-sm leading-6 text-(color:--site-fg-body)">Use a machine next to the farm, <strong>not a SharePoint server</strong>, with Docker running: about 2 GB of memory for the containers (4 GB or more recommended) and 5 GB of disk. Give it an <strong>HTTPS address</strong> that SharePoint and your users can reach. <Link href="/docs/self-hosting/requirements" className="s-link">Requirements</Link></p>
+            <p className="max-w-3xl text-sm leading-6 text-(color:--site-fg-body)">SharePoint support comes in its own edition of UserTasks. Put the <InlineCode>.licence</InlineCode> file from step 1 in the folder you run the installer from: with <InlineCode>--edition sharepoint</InlineCode> it checks the licence with usertasks.com, downloads the SharePoint edition (signed, and checked before it runs) and installs the licence for you. It&apos;s the same one-line installer as UserTasks itself (<InlineCode>{INSTALL_SH}</InlineCode>, <InlineCode>{INSTALL_PS1}</InlineCode>), plus two options.</p>
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <article className={`${card} min-w-0`}>
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-(color:--mkt-bronze)">Windows (PowerShell)</p>
-                <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">A Windows Server or PC with Docker Desktop (WSL 2 backend, Linux containers).</p>
+                <p className="m-0 font-semibold text-(color:--site-fg)">Windows (PowerShell)</p>
+                <p className="mt-2 text-sm leading-6 text-(color:--site-fg-body)">A Windows Server or PC with Docker Desktop (WSL 2 backend, Linux containers).</p>
                 <div className="mt-3 min-w-0"><Snippet code={EDITION_INSTALL_PS1} language="powershell" wrap /></div>
-                <p className="mt-3 text-sm leading-6 text-(color:--mkt-text)">To set the address people will open, use this instead and replace <InlineCode>https://usertasks.corp.example</InlineCode> with yours:</p>
+                <p className="mt-3 text-sm leading-6 text-(color:--site-fg-body)">To set the address people will open, use this instead and replace <InlineCode>https://usertasks.corp.example</InlineCode> with yours:</p>
                 <div className="mt-2 min-w-0"><Snippet code={EDITION_INSTALL_PS1_URL} language="powershell" wrap /></div>
               </article>
               <article className={`${card} min-w-0`}>
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-(color:--mkt-bronze)">Linux server (Docker)</p>
-                <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">Any Linux server with Docker Engine and the Compose plugin; the installer can install Docker on common distributions.</p>
+                <p className="m-0 font-semibold text-(color:--site-fg)">Linux server (Docker)</p>
+                <p className="mt-2 text-sm leading-6 text-(color:--site-fg-body)">Any Linux server with Docker Engine and the Compose plugin; the installer can install Docker on common distributions.</p>
                 <div className="mt-3 min-w-0"><Snippet code={EDITION_INSTALL_SH} wrap /></div>
-                <p className="mt-3 text-sm leading-6 text-(color:--mkt-text)">Add <InlineCode>--url https://usertasks.corp.example</InlineCode> (replace it with yours) for the address people will open.</p>
+                <p className="mt-3 text-sm leading-6 text-(color:--site-fg-body)">Add <InlineCode>--url https://usertasks.corp.example</InlineCode> (replace it with yours) for the address people will open.</p>
               </article>
             </div>
             <ol className="grid gap-4 sm:grid-cols-3">
-              <li className={card}><p className="font-semibold">Create your admin account</p><p className="mt-1 text-sm leading-6 text-(color:--mkt-text)">Open the address the installer prints and enter the <strong>setup code</strong> it shows on the <em>Create your admin account</em> screen.</p></li>
-              <li className={card}><p className="font-semibold">Check the licence</p><p className="mt-1 text-sm leading-6 text-(color:--mkt-text)">The installer installed it: <strong>Settings → Licence</strong> shows it with its expiry. A renewed or purchased licence goes there too (upload the <InlineCode>.licence</InlineCode> file or paste it); upgrades use it.</p></li>
-              <li className={card}><p className="font-semibold">Turn on SharePoint</p><p className="mt-1 text-sm leading-6 text-(color:--mkt-text)"><strong>Settings → Extensions → SharePoint</strong> → Enabled. Don&apos;t see SharePoint there? That install runs plain UserTasks: switch it to the SharePoint edition on the server, keeping all its data, with <InlineCode>{EDITION_SWITCH_SH}</InlineCode> (Windows: <InlineCode>-Edition sharepoint</InlineCode>).</p></li>
+              <li className={card}><p className="font-semibold">Create your admin account</p><p className="mt-1 text-sm leading-6 text-(color:--site-fg-body)">Open the address the installer prints and enter the <strong>setup code</strong> it shows on the <em>Create your admin account</em> screen.</p></li>
+              <li className={card}><p className="font-semibold">Check the licence</p><p className="mt-1 text-sm leading-6 text-(color:--site-fg-body)">The installer installed it: <strong>Settings → Licence</strong> shows it with its expiry. A renewed or purchased licence goes there too (upload the <InlineCode>.licence</InlineCode> file or paste it); upgrades use it.</p></li>
+              <li className={card}><p className="font-semibold">Turn on SharePoint</p><p className="mt-1 text-sm leading-6 text-(color:--site-fg-body)"><strong>Settings → Extensions → SharePoint</strong> → Enabled. Don&apos;t see SharePoint there? That install runs plain UserTasks: switch it to the SharePoint edition on the server, keeping all its data, with <InlineCode>{EDITION_SWITCH_SH}</InlineCode> (Windows: <InlineCode>-Edition sharepoint</InlineCode>).</p></li>
             </ol>
-            <p className="text-sm text-(color:--mkt-muted)">No internet on the server? On a connected machine with Docker, make the signed offline bundle with your licence (<InlineCode>{EDITION_BUNDLE_SH}</InlineCode>), carry it over and install from it: <Link href="/docs/self-hosting/air-gapped" className="font-semibold text-(color:--mkt-bronze) hover:underline">air-gapped installation</Link>. More options: <Link href="/install" className="font-semibold text-(color:--mkt-bronze) hover:underline">the installer</Link>.</p>
+            <p className="text-sm text-(color:--site-fg-muted)">No internet on the server? On a connected machine with Docker, make the signed offline bundle with your licence (<InlineCode>{EDITION_BUNDLE_SH}</InlineCode>), carry it over and install from it: <Link href="/docs/self-hosting/air-gapped" className="s-link">air-gapped installation</Link>. More options: <Link href="/install" className="s-link">the installer</Link>.</p>
           </div>
-        </section>
+        </Section>
 
         {/* Step 3 */}
-        <section id="step-3" className="scroll-mt-24 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-5xl space-y-8 px-4 py-14 sm:px-6">
-            <StepHeader n={3} title="Connect SharePoint" time="20 minutes" icon={<PlugZap size={22} />} />
+        <Section id="step-3" label="Step 3">
+          <div className="grid gap-8">
+            <StepHeader n={3} title="Connect SharePoint" time="20 minutes" />
             <div className="grid gap-8 lg:grid-cols-2">
-              <div className="space-y-6">
+              <div className="grid content-start gap-6">
                 <Sub title="a. Let UserTasks reach the farm">
                   <p>Farms are on private addresses, which UserTasks blocks by default. Allow yours with <InlineCode>EGRESS_PRIVATE_ALLOW</InlineCode> (host names, <InlineCode>*.domain</InlineCode> or CIDRs, for example <InlineCode>*.corp.example</InlineCode>). Prefer HTTPS; add your internal CA in the connection.</p>
                 </Sub>
@@ -200,27 +203,27 @@ export function SharePointGetStartedPage({ trialsAvailable = false }: { trialsAv
                   <p>The script trusts the certificate, adds UserTasks to SharePoint&apos;s outbound allowlist (restarting the Timer Service and recycling the application pools), grants the add-in per site collection and installs it from the farm&apos;s App Catalog. Safe to run again; <InlineCode>-Upgrade</InlineCode> after a newer package, <InlineCode>-Uninstall</InlineCode> to remove it.</p>
                 </Sub>
               </div>
-              <div className="space-y-6">
+              <div className="grid content-start gap-6">
                 <Shot src={shotLibrary} alt="The UserTasks button on the ribbon of a SharePoint document library" caption="The UserTasks button on a library" />
-                <p className="text-sm leading-6 text-(color:--mkt-text)">No route from the farm to UserTasks, or using UserTasks Cloud (beta)? SharePoint&apos;s calls can go through the <Link href="/docs/integrations/gateways" className="font-semibold text-(color:--mkt-bronze) hover:underline">on-premises gateway</Link>.</p>
+                <p className="text-sm leading-6 text-(color:--site-fg-body)">No direct route from the farm to UserTasks? SharePoint&apos;s calls can go through the <Link href="/docs/integrations/gateways" className="s-link">on-premises gateway</Link>.</p>
               </div>
             </div>
           </div>
-        </section>
+        </Section>
 
         {/* Step 4 */}
-        <section id="step-4" className="scroll-mt-24 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-5xl space-y-8 px-4 py-14 sm:px-6">
-            <StepHeader n={4} title="Get going" time="10 minutes" icon={<MousePointerClick size={22} />} />
+        <Section id="step-4" tone="muted" label="Step 4">
+          <div className="grid gap-8">
+            <StepHeader n={4} title="Get going" time="10 minutes" />
             <div className="grid gap-8 lg:grid-cols-2">
-              <ol className="space-y-5 text-sm leading-6 text-(color:--mkt-text)">
-                <li><strong className="text-(color:--mkt-ink)">Click UserTasks on a list.</strong> The first click opens <em>Set up UserTasks for &lt;list&gt;</em>: the API reference, a form set (New, Edit, View) and a workflow, with the events that start it in plain words. One <strong>Create</strong> makes them.</li>
-                <li><strong className="text-(color:--mkt-ink)">SharePoint&apos;s forms are replaced.</strong> The generated forms become the list&apos;s forms and open inside the SharePoint page. <em>Use SharePoint&apos;s forms again</em> restores the originals exactly.</li>
-                <li><strong className="text-(color:--mkt-ink)">See the list dashboard.</strong> Later clicks open <em>UserTasks for &lt;list&gt;</em>: Overview, Runs, Metrics, Assets and Permissions. Edit the form or workflow in its designer without leaving SharePoint.</li>
-                <li><strong className="text-(color:--mkt-ink)">Bring what you have.</strong> Import InfoPath forms, SharePoint Designer 2010 workflows and Nintex workflows (<Link href="/docs/sharepoint/migration" className="font-semibold text-(color:--mkt-bronze) hover:underline">migration</Link>). <em>Import from Nintex</em> in the designer checks the list&apos;s columns and adds any that are missing.</li>
-                <li><strong className="text-(color:--mkt-ink)">Add the My tasks web part</strong> to a classic page so people see their approvals in SharePoint (<Link href="/docs/sharepoint/web-parts" className="font-semibold text-(color:--mkt-bronze) hover:underline">web parts</Link>).</li>
+              <ol className="space-y-5 text-sm leading-6 text-(color:--site-fg-body)">
+                <li><strong className="text-(color:--site-fg)">Click UserTasks on a list.</strong> The first click opens <em>Set up UserTasks for &lt;list&gt;</em>: the API reference, a form set (New, Edit, View) and a workflow, with the events that start it in plain words. One <strong>Create</strong> makes them.</li>
+                <li><strong className="text-(color:--site-fg)">SharePoint&apos;s forms are replaced.</strong> The generated forms become the list&apos;s forms and open inside the SharePoint page. <em>Use SharePoint&apos;s forms again</em> restores the originals exactly.</li>
+                <li><strong className="text-(color:--site-fg)">See the list dashboard.</strong> Later clicks open <em>UserTasks for &lt;list&gt;</em>: Overview, Runs, Metrics, Assets and Permissions. Edit the form or workflow in its designer without leaving SharePoint.</li>
+                <li><strong className="text-(color:--site-fg)">Bring what you have.</strong> Import InfoPath forms, SharePoint Designer 2010 workflows and Nintex workflows (<Link href="/docs/sharepoint/migration" className="s-link">migration</Link>). <em>Import from Nintex</em> in the designer checks the list&apos;s columns and adds any that are missing.</li>
+                <li><strong className="text-(color:--site-fg)">Add the My tasks web part</strong> to a classic page so people see their approvals in SharePoint (<Link href="/docs/sharepoint/web-parts" className="s-link">web parts</Link>).</li>
               </ol>
-              <div className="space-y-6">
+              <div className="grid content-start gap-6">
                 <Shot src={shotSetup} alt="Set up UserTasks for a SharePoint list: API reference, forms and a workflow" caption="The first click: set up a list" />
               </div>
             </div>
@@ -229,25 +232,17 @@ export function SharePointGetStartedPage({ trialsAvailable = false }: { trialsAv
               <Shot src={shotOverview} alt="The Overview tab of the UserTasks list dashboard" caption="The list dashboard" />
               <Shot src={shotMyTasks} alt="The UserTasks My tasks web part on a SharePoint page" caption="The My tasks web part" />
             </div>
-            <div className="rounded-2xl border border-(color:--mkt-bronze)/25 bg-[#FFF8EC] p-5 text-sm leading-6 text-(color:--mkt-ink-soft)">
-              <p><strong>When the trial ends</strong>, the extension stops 24 hours later: lists go back to SharePoint&apos;s own forms and SharePoint-triggered workflows pause. Nothing is deleted, and a licence ({SHAREPOINT_PRICE.amount} {SHAREPOINT_PRICE.currency} per farm per year) brings everything back. <Link href="/docs/sharepoint/trial" className="font-semibold text-(color:--mkt-bronze) hover:underline">Trial guide</Link></p>
+            <div className="rounded-(--site-radius-lg) border border-(color:--site-accent) bg-(color:--site-accent-wash) p-5 text-sm leading-6 text-(color:--site-fg-body)">
+              <p><strong>When the trial ends</strong>, the extension stops 24 hours later: lists go back to SharePoint&apos;s own forms and SharePoint-triggered workflows pause. Nothing is deleted, and a licence ({SHAREPOINT_PRICE.amount} {SHAREPOINT_PRICE.currency} per farm per year) brings everything back. <Link href="/docs/sharepoint/trial" className="s-link">Trial guide</Link></p>
             </div>
           </div>
-        </section>
+        </Section>
 
         <FaqList faqs={GET_STARTED_FAQS} />
 
-        <section className="border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-12 sm:px-6">
-            <p className="font-display text-2xl font-bold">Ready when you are.</p>
-            <div className="flex flex-wrap gap-3">
-              <Link href={trialHref} className="mkt-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-3 font-semibold">{trialLabel} <ArrowRight size={16} aria-hidden="true" /></Link>
-              <Link href="/docs/sharepoint" className="inline-flex items-center gap-2 rounded-xl border border-(color:--mkt-ink)/[0.12] px-5 py-3 font-semibold">SharePoint docs</Link>
-            </div>
-          </div>
-        </section>
+        <CtaBand heading="Ready when you are." actions={[{ href: trialHref, label: trialLabel }, { href: "/docs/sharepoint", label: "SharePoint docs" }]} />
       </main>
-      <MarketingFooter cta={false} />
+      <MarketingFooter />
     </div>
   )
 }

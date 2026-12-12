@@ -95,4 +95,37 @@ describe('openapi document', () => {
   it('matches the checked-in packages/sdk/openapi.json (run `npm run openapi:gen`)', () => {
     expect(readFileSync(join(ROOT, 'packages', 'sdk', 'openapi.json'), 'utf8')).toBe(serializeOpenApiDocument())
   })
+
+  // GET /api/v1/openapi.json is prerendered; Vercel refuses static bodies over
+  // 20 MB (FALLBACK_BODY_TOO_LARGE). Shared subtrees must stay hoisted into
+  // components/schemas.
+  it('stays well under the 20 MB static body limit', () => {
+    expect(Buffer.byteLength(serializeOpenApiDocument())).toBeLessThan(15 * 1024 * 1024)
+  })
+
+  it('hoists shared schemas into components and every $ref resolves', () => {
+    const doc = JSON.parse(serializeOpenApiDocument())
+    expect(serializeOpenApiDocument()).toBe(serializeOpenApiDocument())
+    const names = new Set(Object.keys(doc.components.schemas))
+    expect(names.size).toBeGreaterThan(10)
+    for (const name of names) expect(name).toMatch(/^[A-Za-z0-9._-]+$/)
+    const refs: string[] = []
+    const walk = (value: unknown): void => {
+      if (Array.isArray(value)) value.forEach(walk)
+      else if (value && typeof value === 'object') {
+        const ref = (value as { $ref?: unknown }).$ref
+        if (typeof ref === 'string') refs.push(ref)
+        Object.values(value).forEach(walk)
+      }
+    }
+    walk(doc)
+    for (const ref of refs) {
+      expect(ref.startsWith('#/components/schemas/'), ref).toBe(true)
+      expect(names.has(ref.slice('#/components/schemas/'.length)), ref).toBe(true)
+    }
+    // A hoisted component is used at least twice (single uses are inlined).
+    const counts = new Map<string, number>()
+    for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1)
+    for (const [ref, n] of counts) expect(n, ref).toBeGreaterThanOrEqual(2)
+  })
 })

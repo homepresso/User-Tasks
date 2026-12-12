@@ -20,7 +20,7 @@ import { SubmitButton } from '@/components/ui/submit-button'
 import { useSubmitGuard } from '@/hooks/use-submit-guard'
 import { serverRead } from '@/lib/server-read'
 import { usePermissions } from '@/lib/permissions-context'
-import { compareSemver } from '@/lib/forms/custom-controls/manifest'
+import { compareSemver, controlTargets } from '@/lib/forms/custom-controls/manifest'
 import type { FormControlManifest } from '@/lib/forms/custom-controls/contract'
 import {
   canTrustFormControls, deleteFormControl, exportFormControl, importFormControl, importFormControlFromUrl, updateFormControl, uploadFormControl,
@@ -278,7 +278,7 @@ function ControlCard({ control, canEdit, canDelete, canTrust, act, onTags, onTag
           )}
           {manifest && (
             <p className="mt-1 text-xs text-fg-muted">
-              Stores {manifest.value.type}{manifest.props.length ? ` · ${plural(manifest.props.length, 'property', 'properties')}` : ''}{manifest.capabilities.length ? ` · asks for ${manifest.capabilities.join(', ')}` : ''}{manifest.author ? ` · by ${manifest.author}` : ''}{manifest.license ? ` · ${manifest.license}` : ''}
+              {controlTargets(manifest).length > 1 ? 'Forms and apps · ' : controlTargets(manifest).includes('app') ? 'App widget only · ' : 'Forms only · '}Stores {manifest.value.type}{manifest.props.length ? ` · ${plural(manifest.props.length, 'property', 'properties')}` : ''}{manifest.capabilities.length ? ` · asks for ${manifest.capabilities.join(', ')}` : ''}{manifest.author ? ` · by ${manifest.author}` : ''}{manifest.license ? ` · ${manifest.license}` : ''}
             </p>
           )}
         </div>

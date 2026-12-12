@@ -1,9 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bold, Code, Heading3, Heading4, Italic, Link2, List, ListOrdered, Quote, RemoveFormatting, Strikethrough, Underline, type LucideIcon } from 'lucide-react'
+import { Bold, Code, Heading3, Heading4, Italic, Link2, List, ListOrdered, Palette, Quote, RemoveFormatting, Strikethrough, Table, Underline, type LucideIcon } from 'lucide-react'
 import { safeLinkHref } from '@/lib/html-sanitize'
-import { richTextMaxLength, richTextPlainText, sanitizeRichText, type RichTextConfig } from '@/lib/forms/rich-text'
+import { richTextAllow, richTextMaxLength, richTextPlainText, sanitizeRichText, type RichTextConfig } from '@/lib/forms/rich-text'
 import { controlClass } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
@@ -40,6 +40,8 @@ const COMMANDS: Command[] = [
   { key: 'blockquote', label: 'Quote', icon: Quote, block: 'blockquote', full: true },
   { key: 'code', label: 'Code', icon: Code, state: 'code', full: true },
   { key: 'link', label: 'Link', icon: Link2, shortcut: 'Ctrl+K' },
+  { key: 'color', label: 'Text colour', icon: Palette },
+  { key: 'table', label: 'Table', icon: Table },
   { key: 'clear', label: 'Clear formatting', icon: RemoveFormatting },
 ]
 
@@ -55,7 +57,7 @@ function escape(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-export function RichTextField({ value, onChange, id, labelledBy, describedBy, invalid, disabled, readOnly, config, placeholder, required }: {
+export function RichTextField({ value, onChange, id, labelledBy, describedBy, invalid, disabled, readOnly, config, placeholder, required, tokens }: {
   value: unknown
   onChange: (html: string) => void
   id: string
@@ -68,6 +70,8 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
   config?: RichTextConfig
   placeholder?: string
   required?: boolean
+  /** Merge-tag chips ({{firstName}} …) inserted as text at the cursor. */
+  tokens?: ReadonlyArray<{ token: string; label: string }>
 }) {
   const editorRef = useRef<HTMLDivElement>(null)
   const emitted = useRef<string | null>(null)
@@ -82,6 +86,9 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
   const editable = !disabled && !readOnly
   const max = richTextMaxLength(config)
   const full = config?.toolbar === 'full'
+  // Colours and tables only for a field that offers them (config.colors / config.tables); the sanitiser keeps them only then.
+  const allow = richTextAllow(config)
+  const [colorOpen, setColorOpen] = useState(false)
 
   // The stored value → the editor (on mount and when it changes from outside: a rule, a reset, a draft).
   useEffect(() => {
@@ -89,17 +96,17 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
     if (!el) return
     const html = typeof value === 'string' ? value : ''
     if (html === emitted.current) return
-    el.innerHTML = sanitizeRichText(html)
+    el.innerHTML = sanitizeRichText(html, allow)
     emitted.current = html
   }, [value])
 
   const report = useCallback(() => {
     const el = editorRef.current
     if (!el) return
-    const html = sanitizeRichText(el.innerHTML)
+    const html = sanitizeRichText(el.innerHTML, allow)
     emitted.current = html
     onChange(html)
-  }, [onChange])
+  }, [onChange, allow.colors, allow.tables]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const refreshState = useCallback(() => {
     const el = editorRef.current
@@ -198,11 +205,36 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
         })
       case 'link':
         return openLink()
+      case 'color': {
+        const selection = document.getSelection()
+        savedRange.current = selection && selection.rangeCount && editorRef.current?.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null
+        return setColorOpen((o) => !o)
+      }
+      case 'table':
+        return act(() => exec('insertHTML', '<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>'))
       case 'clear':
         return act(() => { exec('removeFormat'); exec('unlink'); exec('formatBlock', 'p') })
     }
   }
-  const commands = full ? COMMANDS : COMMANDS.filter((c) => !c.full)
+  const commands = (full ? COMMANDS : COMMANDS.filter((c) => !c.full)).filter((c) => (c.key !== 'color' || allow.colors) && (c.key !== 'table' || allow.tables))
+  // Wrap the selection in a named colour (or take the colour off): the name only, styled by the palette below.
+  const applyColor = (name: string | null) => {
+    restoreSelection()
+    const selection = document.getSelection()
+    let span: HTMLElement | null = null
+    for (let node: Node | null = selection?.anchorNode ?? null; node && node !== editorRef.current; node = node.parentNode) if (node instanceof HTMLElement && node.tagName === 'SPAN' && node.dataset.color) { span = node; break }
+    if (span && (!selection || selection.isCollapsed || span.textContent === selection.toString())) {
+      if (name) span.dataset.color = name
+      else span.replaceWith(document.createTextNode(span.textContent ?? ''))
+    } else if (name && selection && !selection.isCollapsed) {
+      exec('insertHTML', `<span data-color="${name}">${escape(selection.toString())}</span>`)
+    }
+    setColorOpen(false)
+    report()
+  }
+  const paletteCss = (config?.colors ?? []).filter((c) => /^[a-z][a-z0-9-]{0,23}$/.test(c.name) && /^#[0-9a-fA-F]{6}$/.test(c.hex))
+    .map((c) => `[data-rich-text-scope="${id.replace(/[^\w-]/g, '')}"] span[data-color="${c.name}"]{color:${c.hex}}`).join('')
+    + (allow.tables ? (() => { const sc = `[data-rich-text-scope="${id.replace(/[^\w-]/g, '')}"]`; return `${sc} table{border-collapse:collapse;margin:4px 0}${sc} th,${sc} td{border:1px solid var(--color-border);padding:2px 8px;text-align:left}${sc} th{font-weight:600}` })() : '')
 
   const onToolbarKey = (e: React.KeyboardEvent) => {
     const last = commands.length - 1
@@ -225,7 +257,7 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
     e.preventDefault()
     const html = e.clipboardData.getData('text/html')
     const text = e.clipboardData.getData('text/plain')
-    exec('insertHTML', html ? sanitizeRichText(html) : sanitizeRichText(text))
+    exec('insertHTML', html ? sanitizeRichText(html, allow) : sanitizeRichText(text, allow))
     report()
   }
 
@@ -234,7 +266,8 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
   const counterId = `${id}-count`
 
   return (
-    <div className={cn(controlClass, 'h-auto p-0 focus-within:border-primary', invalid && 'border-danger', readOnly && 'border-dashed bg-subtle', disabled && 'bg-subtle opacity-60')} data-rich-text>
+    <div className={cn(controlClass, 'h-auto p-0 focus-within:border-primary', invalid && 'border-danger', readOnly && 'border-dashed bg-subtle', disabled && 'bg-subtle opacity-60')} data-rich-text data-rich-text-scope={id.replace(/[^\w-]/g, '')}>
+      {paletteCss && <style>{paletteCss}</style>}
       {!readOnly && (
         <div role="toolbar" aria-label="Formatting" aria-controls={id} onKeyDown={onToolbarKey}
           className="flex flex-wrap items-center gap-0.5 border-b border-border px-1 py-1">
@@ -243,7 +276,7 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
             const Icon = c.icon
             return (
               <button key={c.key} type="button" tabIndex={i === focusIndex ? 0 : -1} aria-label={c.label} title={c.shortcut ? `${c.label} (${c.shortcut})` : c.label}
-                aria-pressed={c.key === 'link' || c.key === 'clear' ? undefined : pressed} aria-keyshortcuts={c.shortcut?.replace('Ctrl', 'Control')}
+                aria-pressed={c.key === 'link' || c.key === 'clear' || c.key === 'table' ? undefined : c.key === 'color' ? colorOpen : pressed} aria-keyshortcuts={c.shortcut?.replace('Ctrl', 'Control')}
                 disabled={!editable}
                 onMouseDown={(e) => e.preventDefault()}
                 onFocus={() => setFocusIndex(i)}
@@ -254,6 +287,24 @@ export function RichTextField({ value, onChange, id, labelledBy, describedBy, in
               </button>
             )
           })}
+        </div>
+      )}
+      {!readOnly && tokens && tokens.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1" role="group" aria-label="Insert a placeholder">
+          {tokens.map((t) => (
+            <button key={t.token} type="button" disabled={!editable} title={t.token} onMouseDown={(e) => e.preventDefault()} onClick={() => act(() => exec('insertText', t.token))}
+              className="rounded-full border border-border px-2 py-0.5 text-2xs text-fg-muted hover:bg-subtle disabled:opacity-50" data-rich-text-token={t.token}>{t.label}</button>
+          ))}
+        </div>
+      )}
+      {colorOpen && allow.colors && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5" role="group" aria-label="Text colour" data-rich-text-colors>
+          {(config?.colors ?? []).map((c) => (
+            <button key={c.name} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyColor(c.name)} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-2xs text-fg hover:bg-subtle" data-rich-text-color={c.name}>
+              <span className="size-3 rounded-full" style={{ background: c.hex }} aria-hidden />{c.name}
+            </button>
+          ))}
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyColor(null)} className="rounded-md px-2 py-0.5 text-2xs text-fg-muted hover:bg-subtle" data-rich-text-color="">No colour</button>
         </div>
       )}
       {linkOpen && (

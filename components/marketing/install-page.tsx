@@ -1,10 +1,13 @@
 import type { CSSProperties } from "react"
+import { CtaBand } from "@/components/site/cta-band"
+import { PAGE_CLOSES } from "@/lib/site-copy/closing"
 import { ArchiveRestore, DownloadCloud, HardDrive, RefreshCw, ShieldCheck, Terminal, Trash2, Undo2 } from "lucide-react"
 import { ProductHero } from "@/components/marketing/product-hero"
 import { DocLinks, FaqList, FeatureCard, InlineCode, MarketingFooter, MarketingHeader, SectionHeading, Snippet } from "@/components/marketing/marketing-ui"
+import { GradientText, Section } from "@/components/site/primitives"
 
 /**
- * /install — the one-line installer (deploy/install/install.sh, install.ps1,
+ * /install: the one-line installer (deploy/install/install.sh, install.ps1,
  * served at /install.sh and /install.ps1) and the `usertasks` command it puts
  * on the server. Commands follow the self-hosting/install and upgrade docs
  * (lib/docs/content/self-hosting-guide.ts); keep them in step. Snippets hold
@@ -89,49 +92,49 @@ export function InstallPage() {
 
   return (
     <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)" style={THEME}>
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-(color:--mkt-paper)" aria-hidden="true" />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <MarketingHeader tone="night" />
 
-      <main>
+      <main id="main">
         <ProductHero
           crumb="Install"
           eyebrow="Self-hosted · Docker"
           icon={DownloadCloud}
-          title={<>Install UserTasks <span className="mkt-gradient-text">with one command.</span></>}
-          intro={<>On any machine with Docker: the installer checks it, downloads a <strong className="text-white">signed release</strong>, asks which services to use, starts everything and prints your setup code. Then <InlineCode>usertasks upgrade</InlineCode> keeps it current.</>}
+          title={<>Install UserTasks <GradientText>with one command.</GradientText></>}
+          intro={<>On any machine with Docker: the installer checks it, downloads a <strong className="text-(color:--site-dark-fg)">signed release</strong>, asks which services to use, starts everything and prints your setup code. Then <InlineCode>usertasks upgrade</InlineCode> keeps it current.</>}
           primary={{ href: "#install", label: "Install now" }}
           secondary={{ href: "#manage", label: "Upgrade and back up" }}
-          bullets={["Production-ready for self-hosting today", "Linux, macOS and Windows", "Signed, pinned releases", "Safe to run again"]}
+          bullets={["Built for your own servers", "Linux, macOS and Windows", "Signed, pinned releases", "Safe to run again"]}
         />
 
-        <section id="install" className="scroll-mt-24 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="install" label="Install">
             <SectionHeading eyebrow="Install" title="Paste one line into a terminal">
               Start Docker first. The installer asks a few questions; press Enter to accept the defaults.
             </SectionHeading>
-            <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <article className="flex min-w-0 flex-col rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-6">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-(color:--mkt-bronze)">Linux and macOS</p>
-                <div className="mt-4 min-w-0"><Snippet code={INSTALL_SH} /></div>
-                <p className="mt-4 text-sm leading-6 text-(color:--mkt-text)">With options: another port, folder or public address. <InlineCode>--non-interactive</InlineCode> takes the defaults; <InlineCode>--version</InlineCode> pins a release.</p>
-                <div className="mt-3 min-w-0"><Snippet code={INSTALL_SH_OPTIONS} /></div>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <article className="s-card min-w-0">
+                <h3 className="s-heading" data-size="h4">Linux and macOS</h3>
+                <div className="mt-2 min-w-0"><Snippet code={INSTALL_SH} /></div>
+                <p className="mt-2 text-sm leading-6 text-(color:--site-fg-body)">With options: another port, folder or public address. <InlineCode>--non-interactive</InlineCode> takes the defaults; <InlineCode>--version</InlineCode> pins a release.</p>
+                <div className="min-w-0"><Snippet code={INSTALL_SH_OPTIONS} /></div>
               </article>
-              <article className="flex min-w-0 flex-col rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-6">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-(color:--mkt-bronze)">Windows (PowerShell, Docker Desktop)</p>
-                <div className="mt-4 min-w-0"><Snippet code={INSTALL_PS1} language="powershell" /></div>
-                <p className="mt-4 text-sm leading-6 text-(color:--mkt-text)">Docker Desktop must use the WSL 2 backend and Linux containers. With options:</p>
-                <div className="mt-3 min-w-0"><Snippet code={INSTALL_PS1_OPTIONS} language="powershell" /></div>
-                <p className="mt-4 text-sm leading-6 text-(color:--mkt-text)" data-windows-msi>Need a native Windows installer (MSI, no Docker) for Windows Server? <a href="/contact" className="font-semibold underline underline-offset-2">Contact support</a> and we&apos;ll provide one. Paid <a href="/extensions/support" className="font-semibold underline underline-offset-2">support plans</a> are available too.</p>
+              <article className="s-card min-w-0">
+                <h3 className="s-heading" data-size="h4">Windows (PowerShell, Docker Desktop)</h3>
+                <div className="mt-2 min-w-0"><Snippet code={INSTALL_PS1} language="powershell" /></div>
+                <p className="mt-2 text-sm leading-6 text-(color:--site-fg-body)">Docker Desktop must use the WSL 2 backend and Linux containers. With options:</p>
+                <div className="min-w-0"><Snippet code={INSTALL_PS1_OPTIONS} language="powershell" /></div>
+                <p className="mt-2 text-sm leading-6 text-(color:--site-fg-body)" data-windows-msi>Need a native Windows installer (MSI, no Docker) for Windows Server? <a href="/contact" className="s-link">Contact support</a> and we&apos;ll provide one. Paid <a href="/extensions/support" className="s-link">support plans</a> are available too.</p>
               </article>
             </div>
-            <ol className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <ol className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {STEPS.map((step, index) => (
-                <li key={step.title} className="flex gap-4 rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/80 p-5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-(color:--mkt-primary) text-sm font-bold text-(color:--mkt-paper)">{index + 1}</span>
-                  <div className="min-w-0">
-                    <h3 className="font-semibold">{step.title}</h3>
-                    <p className="mt-1 text-sm leading-6 text-(color:--mkt-text)">{step.body}</p>
+                <li key={step.title} className="s-card">
+                  <div className="flex gap-4">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-(color:--site-fg) text-sm font-bold text-(color:--site-bg)">{index + 1}</span>
+                    <div className="grid min-w-0 gap-1">
+                      <h3 className="s-heading" data-size="h4">{step.title}</h3>
+                      <p className="s-small">{step.body}</p>
+                    </div>
                   </div>
                 </li>
               ))}
@@ -142,15 +145,13 @@ export function InstallPage() {
               { href: "/docs/self-hosting/admin-account", label: "Create your admin account" },
               { href: "/docs/self-hosting/friendly-address", label: "HTTPS and a friendly address" },
             ]} />
-          </div>
-        </section>
+        </Section>
 
-        <section id="manage" className="scroll-mt-24 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="manage" tone="muted" label="After the install">
             <SectionHeading eyebrow="After the install" title="One command to run it">
               The installer puts a <InlineCode>usertasks</InlineCode> command on the server for everyday care.
             </SectionHeading>
-            <div className="mt-8 max-w-xl"><Snippet code={MANAGE} /></div>
+            <div className="max-w-xl"><Snippet code={MANAGE} /></div>
             <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {COMMANDS.map((item) => <FeatureCard key={item.title} icon={item.icon} title={item.title}>{item.body}</FeatureCard>)}
             </div>
@@ -163,10 +164,10 @@ export function InstallPage() {
               { href: "/docs/self-hosting/infrastructure-add-on", label: "Switch services later (Infrastructure add-on)" },
               { href: "/docs/self-hosting/choose", label: "Other ways to run it" },
             ]} />
-          </div>
-        </section>
+        </Section>
 
         <FaqList faqs={FAQS} />
+        <CtaBand heading={PAGE_CLOSES.install.heading} intro={PAGE_CLOSES.install.intro} actions={[PAGE_CLOSES.install.primary, PAGE_CLOSES.install.secondary]} />
       </main>
 
       <MarketingFooter />

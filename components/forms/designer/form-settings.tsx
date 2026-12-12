@@ -3,6 +3,8 @@
 import { useConfirm } from '@/components/ui/use-confirm'
 import { AnonymousStepToggle } from './anonymous-step-toggle'
 import { TableChangesEditor } from './table-changes-editor'
+import { WorkflowTaskActionEditor } from '@/components/workflows/workflow-task-action-editor'
+import { newTaskActionConfig } from '@/lib/tasks/task-action-config'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Plus, Trash2, Upload, X } from 'lucide-react'
@@ -260,6 +262,14 @@ export function BarActionEditor({ action, onChange, onRemove, workflows, placeho
           )}
         </>
       )}
+      {action.type === 'task_action' && (
+        <>
+          <WorkflowTaskActionEditor value={action.task_action ?? newTaskActionConfig()} placeholders={placeholders} recordHint="{{ticket_id}}" label="After submit"
+            onChange={(task_action) => onChange({ ...action, task_action }, 'action-task')}
+            onStartWorkflow={() => onChange({ type: 'start_workflow' })} />
+          <Hint>Runs on the server after the submission is stored, as the person who submits (never for anonymous visitors). If it can&apos;t, the submission still stands and they see why.</Hint>
+        </>
+      )}
       {action.type === 'redirect' && (
         <>
           <input aria-label="Redirect address" className={inputClass} value={action.url ?? ''} placeholder="/tasks or an allowed https:// address" onChange={(e) => onChange({ ...action, url: e.target.value }, 'action-url')} />
@@ -305,7 +315,7 @@ function ButtonEditor({ button, index, count, outcomes, problem, onChange, onMov
   const isDefault = defaults ? JSON.stringify(normalizeFormButtons([defaults])[0]) === JSON.stringify(normalizeFormButtons([button])[0]) : false
   const connection = useContext(TargetLabelContext)
   // "Save to …" only on forms bound to a record, once per button.
-  const available = allowedActions(button.kind).filter((t) => (t !== 'save_target' || connection !== null) && (!(button.actions ?? []).some((a) => a.type === t) || t === 'message' || t === 'start_workflow' || t === 'apply_table_changes'))
+  const available = allowedActions(button.kind).filter((t) => (t !== 'save_target' || connection !== null) && (!(button.actions ?? []).some((a) => a.type === t) || t === 'message' || t === 'start_workflow' || t === 'task_action' || t === 'apply_table_changes'))
   return (
     <div ref={box} className={cn('space-y-2 rounded-lg border p-2.5', problem ? 'border-danger' : 'border-border', selected && 'ring-2 ring-primary')} data-button-editor={button.id} data-selected={selected || undefined}>
       <div className="flex items-center gap-1">
@@ -397,7 +407,8 @@ function ButtonEditor({ button, index, count, outcomes, problem, onChange, onMov
                 const action: FormAction = type === 'message' ? { type, text: 'Thank you — your answers were sent.' }
                   : type === 'success_screen' ? { type, title: 'Thank you', screen_button: 'submit_another' }
                     : type === 'apply_table_changes' ? { type, table_changes: { field: '', target: 'table', operation: 'auto' } }
-                      : { type }
+                      : type === 'task_action' ? { type, task_action: newTaskActionConfig() }
+                        : { type }
                 // "Save to …" runs first.
                 onChange({ ...button, actions: type === 'save_target' ? [action, ...(button.actions ?? [])] : [...(button.actions ?? []), action] })
               }} />

@@ -195,12 +195,12 @@ describe('formatting and previews', () => {
 
 describe('icons', () => {
   it('the spec rejects icons the app cannot draw, in plain language', () => {
-    const bad = compileAppSpec({ app: { name: 'Ops', icon: 'Robot' }, pages: [{ title: 'Home', icon: 'house', widgets: [{ type: 'metric', title: 'Open', config: { icon: 'Sparkle' } }] }] }, null)
+    const bad = compileAppSpec({ app: { name: 'Ops', icon: 'Robot' }, pages: [{ title: 'Home', icon: 'house', widgets: [{ type: 'metric', title: 'Open', config: { icon: 'Sparklez' } }] }] }, null)
     expect(bad.ok).toBe(false)
     if (bad.ok) return
     expect(bad.errors.some((e) => e.startsWith('app.icon: "Robot" is not an icon'))).toBe(true)
     expect(bad.errors.some((e) => /write it as "House"/.test(e))).toBe(true)
-    expect(bad.errors.some((e) => /metric .*icon: "Sparkle"/.test(e))).toBe(true)
+    expect(bad.errors.some((e) => /metric .*icon: "Sparklez"/.test(e))).toBe(true)
     const ok = compileAppSpec({ app: { name: 'Ops', icon: 'CalendarDays' }, pages: [{ title: 'Home', icon: 'House', widgets: [{ type: 'metric', title: 'Open', config: { icon: 'ListChecks' } }] }] }, null)
     expect(ok.ok).toBe(true)
   })

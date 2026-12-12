@@ -8,5 +8,5 @@ export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
 
 export default function Image() {
-  return renderOgImage({ eyebrow: INTEGRATIONS_PAGE.eyebrow, title: 'Connect to any system and any AI service.', subtitle: `${CONNECTOR_COUNT} connectors, any REST or OData API, databases, webhooks, MCP — and AI agents on the models you choose.` })
+  return renderOgImage({ eyebrow: INTEGRATIONS_PAGE.eyebrow, title: 'Connect to any system and any AI service.', subtitle: `${CONNECTOR_COUNT} connectors, any REST or OData API, databases, webhooks, MCP, and AI agents on the models you choose.` })
 }

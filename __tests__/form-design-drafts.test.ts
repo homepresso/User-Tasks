@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/audit-log', () => ({ writeAudit: vi.fn(async () => {}) }))
 vi.mock('@/lib/github-sync/enqueue', () => ({ recordAssetChange: vi.fn(async () => {}) }))
-vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ ok: true })) }))
+vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ ok: true })), outboundEmailBudget: vi.fn(async () => ({ ok: true, retryAfterMs: 0 })) }))
 
 import { writeAudit } from '@/lib/audit-log'
 import { sendEmail } from '@/lib/email'

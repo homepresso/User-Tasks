@@ -1,13 +1,13 @@
 /**
- * Edition status, stated the same way everywhere: UserTasks Cloud is in beta
- * (a "Beta" badge or wording wherever cloud is offered); self-hosted
- * UserTasks, the SharePoint extension included, is production-ready. Never a
- * fake schema field: structured data says it in description text only.
+ * Edition status, stated the same way everywhere: UserTasks is self-hosted;
+ * usertasks.com is Try UserTasks, a free sandbox for evaluation. No "beta",
+ * "production-ready" or "UserTasks Cloud" wording, and never a fake schema
+ * field: structured data says it in description text only.
  */
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SiteHeader } from '@/components/marketing/site-header'
+import { SiteNav } from '@/components/site'
 import { SharePointPage } from '@/components/marketing/sharepoint-page'
 import { getDocPage } from '@/lib/docs/registry'
 import { buildLlmsFullTxt, buildLlmsTxt } from '@/lib/seo/llms'
@@ -19,50 +19,53 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }), usePa
 vi.mock('next/image', () => ({ default: ({ src, alt }: { src: unknown; alt: string }) => createElement('img', { src: String((src as { src?: string })?.src ?? src), alt }) }))
 
 const BASE = 'https://usertasks.com'
+const OLD_WORDING = /\bbeta\b|production-ready|UserTasks Cloud|cloud edition|\bour cloud\b|Start free/i
 
-describe('edition status: cloud beta, self-hosted production-ready', () => {
+describe('edition status: self-hosted, with a sandbox for evaluation', () => {
   beforeEach(() => {
     vi.stubEnv('DEPLOYMENT_MODE', 'cloud')
     vi.stubEnv('NEXT_PUBLIC_APP_URL', '')
   })
   afterEach(() => vi.unstubAllEnvs())
 
-  it('puts a Beta badge on the header "Start free" (cloud sign-up)', () => {
-    const html = renderToStaticMarkup(createElement(SiteHeader, { repoUrl: null }))
-    const start = html.slice(html.indexOf('href="/start"'), html.indexOf('</a>', html.indexOf('href="/start"')))
-    expect(start).toContain('data-edition="cloud-beta"')
+  it('draws no edition badge in the header', () => {
+    const html = renderToStaticMarkup(createElement(SiteNav))
+    expect(html).not.toContain('data-edition=')
   })
 
-  it('on /sharepoint: the cloud gateway option is Beta, self-hosted is production-ready', () => {
+  it('on /sharepoint: no edition badges and no old wording', () => {
     const html = renderToStaticMarkup(SharePointPage())
-    const gateway = html.slice(html.indexOf('id="gateway"'), html.indexOf('id="air-gapped"'))
-    expect(gateway).toContain('data-edition="cloud-beta"')
-    expect(gateway).toContain('data-edition="self-hosted-ga"')
-    expect(gateway).toMatch(/production-ready today/)
-    expect(SHAREPOINT_KEY_FACTS.find((fact) => fact.label === 'Deployment')!.value).toMatch(/Production-ready self-hosted.*UserTasks Cloud.*is in beta/)
+    expect(html).not.toContain('data-edition=')
+    expect(html).not.toMatch(OLD_WORDING)
+    expect(SHAREPOINT_KEY_FACTS.find((fact) => fact.label === 'Deployment')!.value).toMatch(/^Self-hosted next to the farm/)
   })
 
-  it('every guide that compares cloud and self-hosted labels them Beta and Production-ready', () => {
+  it('guides that compare the sandbox and self-hosted say what each is for', () => {
     for (const slug of ['on-premises-workflow-automation', 'open-source-workflow-engine']) {
-      const rows = SEO_PAGES.find((page) => page.slug === slug)!.comparison!.rows
-      const status = rows.find((row) => row[0] === 'Status')
-      expect(status, slug).toBeDefined()
-      expect([...status!].sort()).toEqual(['Beta', 'Production-ready', 'Status'])
+      const comparison = SEO_PAGES.find((page) => page.slug === slug)!.comparison!
+      expect(comparison.columns, slug).toContain('Try UserTasks sandbox')
+      const purpose = comparison.rows.find((row) => row[0] === 'What it is for')
+      expect(purpose, slug).toBeDefined()
+      expect(purpose!.join(' ')).toMatch(/Evaluation/)
+      expect(JSON.stringify(comparison)).not.toMatch(OLD_WORDING)
     }
   })
 
-  it('says it in the docs: self-hosting overview and the cloud quickstart', () => {
-    expect(getDocPage('self-hosting')!.body).toMatch(/Self-hosted UserTasks is production-ready/)
-    expect(getDocPage('quickstart/cloud')!.body).toMatch(/UserTasks Cloud is in beta/)
+  it('says it in the docs: self-hosting overview and the sandbox quickstart', () => {
+    expect(getDocPage('self-hosting')!.body).toMatch(/UserTasks is self-hosted/)
+    expect(getDocPage('quickstart/cloud')!.body).toMatch(/The sandbox is for evaluation/)
+    expect(getDocPage('quickstart/cloud')!.body).not.toMatch(OLD_WORDING)
   })
 
   it('tells AI assistants the same, and keeps the status out of schema fields', () => {
     for (const text of [buildLlmsTxt(BASE), buildLlmsFullTxt(BASE)]) {
-      expect(text).toContain('UserTasks Cloud is in beta; self-hosted UserTasks is production-ready')
+      expect(text).toContain('Status: UserTasks is self-hosted')
+      expect(text).toContain('free hosted sandbox for evaluation')
     }
-    expect(EDITION_STATUS.short).toBe('UserTasks Cloud is in beta; self-hosted UserTasks is production-ready.')
+    expect(EDITION_STATUS.short).toBe('UserTasks is self-hosted; Try UserTasks is a free sandbox for evaluation.')
     const software = siteGraph(BASE, { description: 'x' }).find((node) => node['@type'] === 'SoftwareApplication')!
     expect(JSON.stringify(software)).not.toMatch(/"(releaseStatus|availability|beta)"\s*:/i)
-    expect((software.offers as { description: string }).description).toMatch(/production-ready.*in beta/)
+    expect(JSON.stringify(software)).not.toMatch(OLD_WORDING)
+    expect((software.offers as { description: string }).description).toMatch(/Apache-2\.0.*self-host.*sandbox/)
   })
 })

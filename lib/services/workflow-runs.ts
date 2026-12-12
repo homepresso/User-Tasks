@@ -23,6 +23,7 @@
  */
 
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { applyScope, requireVisibleRun, resolveRunScope, runScopeFilter } from './run-visibility'
 import { actorServiceClient, audit, dbError, serviceRoleClient } from './_shared'
 import { filterVisibleTaskIds } from '@/lib/task-authz'
@@ -259,6 +260,7 @@ interface Graph { nodes: GraphNode[]; edges: Array<{ source: string; target: str
 
 async function loadOwnedWorkflow(ctx: ServiceContext, workflowId: string) {
   requireWorkflowScope(ctx, workflowId)
+  await requireObjectAccess(ctx, 'workflow', workflowId, 'view')
   const { data, error } = await (ctx.supabase as any).from('workflows')
     .select('id, name, published_version_id, nodes, edges, user_variables')
     .eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()

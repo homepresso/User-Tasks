@@ -91,6 +91,14 @@ export const BootstrapConfigSchema = z.object({
   cronSecret: optional,
   /** Show "Sign in with Microsoft" (Supabase Azure provider configured). */
   ssoMicrosoft: z.boolean(),
+  /** Show "Sign in with Google" (Supabase Google provider configured). Off unless SSO_GOOGLE=1. */
+  ssoGoogle: z.boolean().optional(),
+  /**
+   * "Email me a sign-in link" on the login page (AUTH_MAGIC_LINK). Unset: on
+   * when the instance can deliver email (lib/providers/auth/magic-link.ts);
+   * false: off; true: on even without a detected mail setup.
+   */
+  authMagicLink: z.boolean().optional(),
 })
 export type BootstrapConfig = z.infer<typeof BootstrapConfigSchema>
 

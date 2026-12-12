@@ -1,8 +1,9 @@
 import {
-  INSTANCE_FACT_DATASETS, instanceDatasetParamsSchema, isInstanceDataset, type InstanceDataset, type InstanceFactDataset,
+  INSTANCE_FACT_DATASETS, INSTANCE_INVENTORY_KINDS, instanceDatasetParamsSchema, isInstanceDataset, isInstanceInventoryDataset, type InstanceDataset, type InstanceFactDataset,
 } from '@/lib/instance-admin/schema'
 import { ServiceError, type ServiceContext } from '../context'
 import { instanceDb, requireInstanceAdmin, type InstanceAdmin } from './access'
+import { inventoryWorkspace, recordInventoryView } from './inventory'
 import { readDataset, type InstancePage } from './reads'
 import { dailyCounts, workspaceStats } from './stats'
 
@@ -24,11 +25,31 @@ export async function readInstanceDataset(
   rawParams: unknown,
   options: { via?: InstanceAdmin['via']; refusal?: 'not_found' | 'forbidden' } = {},
 ): Promise<InstancePage> {
-  await requireInstanceAdmin(ctx, { kind: 'read', via: options.via, refusal: options.refusal })
+  const admin = await requireInstanceAdmin(ctx, { kind: 'read', via: options.via, refusal: options.refusal })
   if (!isInstanceDataset(dataset)) throw ServiceError.validation('Unknown dataset')
   const parsed = instanceDatasetParamsSchema.safeParse(rawParams ?? {})
   if (!parsed.success) throw ServiceError.validation(`Invalid parameters: ${parsed.error.issues[0]?.message ?? 'check them'}`, parsed.error.issues)
+  // A workspace's asset inventory: recorded in the instance admin trail before anything is read.
+  if (isInstanceInventoryDataset(dataset)) await recordInventoryView(admin, dataset, await inventoryWorkspace(parsed.data.workspace_id), parsed.data)
   return readDataset(dataset, parsed.data)
+}
+
+/**
+ * A workspace's asset inventory of one kind (URL kind: workflows, forms,
+ * data-tables, …) as an instance admin. The kind is checked AFTER the
+ * instance admin check, so everyone else gets 404 whatever they send.
+ */
+export async function readInstanceWorkspaceInventory(
+  ctx: ServiceContext,
+  workspaceId: string,
+  kind: string,
+  query: Record<string, unknown>,
+  options: { via?: InstanceAdmin['via'] } = {},
+): Promise<InstancePage> {
+  await requireInstanceAdmin(ctx, { kind: 'read', via: options.via })
+  const dataset = Object.prototype.hasOwnProperty.call(INSTANCE_INVENTORY_KINDS, kind) ? INSTANCE_INVENTORY_KINDS[kind] : null
+  if (!dataset) throw ServiceError.notFound(`Unknown asset kind: use ${Object.keys(INSTANCE_INVENTORY_KINDS).join(', ')}`)
+  return readInstanceDataset(ctx, dataset, { ...query, workspace_id: workspaceId }, options)
 }
 
 /** One fact for the app builder's metrics, charts and pivots (same shape as lib/services/app-widgets.ts Fact). */

@@ -47,7 +47,7 @@ export function FormHeaderBlock({ header: own, values, task, overrides, actions 
   const image = src ? resolveStorageUrl(src) ?? src : null
   const title = displayFormTitle(resolveHeaderText(header.title, values, task))
   const subtitle = resolveHeaderText(header.subtitle, values, task)
-  // The banner colour comes from the mini theme (made legible by onColor).
+  // The banner colour and its text colour come from the mini theme (the text kept at WCAG AA on the banner).
   const banner = header.banner ? formHeaderColors(overrides ? { ...overrides, header: { ...overrides.header, enabled: true } } : null) : null
   if (!image && !title && !subtitle) return alone
   const center = header.align === 'center'
@@ -57,6 +57,7 @@ export function FormHeaderBlock({ header: own, values, task, overrides, actions 
       className={cn('mb-5 flex items-center gap-3', banner ? 'rounded-lg px-4 py-3' : 'border-b border-border-subtle pb-4', center ? 'flex-col text-center' : 'max-sm:flex-wrap max-sm:gap-y-1.5')}
       style={banner ? { backgroundColor: banner.background, color: banner.text } : undefined}
       data-form-header
+      data-form-header-banner={banner ? '' : undefined}
     >
       {/* Centred: the icons keep the top-right corner, the logo and title centre below them. */}
       {actions && center && <div className="-mb-3 -mr-2 -mt-1 self-end empty:hidden">{actions}</div>}
@@ -66,8 +67,9 @@ export function FormHeaderBlock({ header: own, values, task, overrides, actions 
       )}
       {/* Phones (left aligned): logo, title and icons share the first row; the subtitle takes the full width below. */}
       <div className={cn('min-w-0', !center && 'flex-1 max-sm:contents')}>
-        {title && <h2 className={cn('break-words text-lg font-semibold leading-tight', !banner && 'text-fg', !center && 'max-sm:min-w-0 max-sm:flex-1')}>{title}</h2>}
-        {subtitle && <p className={cn('mt-0.5 text-sm', banner ? 'opacity-90' : 'text-fg-muted', !center && 'max-sm:order-last max-sm:mt-0 max-sm:basis-full')}>{subtitle}</p>}
+        {/* On a banner the text colour is set on the title itself: headings otherwise take the card text (app/globals.css h1–h4). */}
+        {title && <h2 className={cn('break-words text-lg font-semibold leading-tight', !banner && 'text-fg', !center && 'max-sm:min-w-0 max-sm:flex-1')} style={banner ? { color: banner.text } : undefined} data-form-heading>{title}</h2>}
+        {subtitle && <p className={cn('mt-0.5 text-sm', !banner && 'text-fg-muted', !center && 'max-sm:order-last max-sm:mt-0 max-sm:basis-full')} style={banner ? { color: banner.text } : undefined}>{subtitle}</p>}
       </div>
       {actions && !center && <div className="-my-1 -mr-2 shrink-0 self-start empty:hidden max-sm:self-center">{actions}</div>}
     </div>

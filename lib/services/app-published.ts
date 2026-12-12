@@ -12,6 +12,8 @@
  *    read at most per app version and process.
  *  - loadPublishedSummaries: the Apps menu card fields of many apps' live
  *    versions (no layouts).
+ *  - loadPublishedNavs: the menu and page heads of many apps' live versions
+ *    (global search), cached per version.
  */
 
 import { readSnapshot, readSummary, type AppSnapshot, type SnapshotSummary } from '@/lib/apps/versions'
@@ -32,6 +34,7 @@ let availability: { value: boolean; at: number } | null = null
 export function resetAppDrafts(): void {
   availability = null
   cache.clear()
+  navCache.clear()
 }
 
 /** Tests can pin the answer (memory stores without the table). */
@@ -99,6 +102,52 @@ export async function loadPublishedSummaries(db: AnySupabaseClient, tenantId: st
     if (want.get(String(row.app_id)) !== Number(row.version)) continue
     const summary = readSummary(row.summary)
     if (summary) out.set(String(row.app_id), summary)
+  }
+  return out
+}
+
+/* ── Navigation of live versions (global search) ─────────────────────── */
+
+/** A version's navigation: the menu as stored and the page heads (no layouts). */
+export interface PublishedNav {
+  menu: unknown
+  pages: Array<{ id: string; slug: string; title: string; icon: string | null; position: number; options: unknown }>
+}
+
+const NAV_CACHE_MAX = 1000
+const navCache = new Map<string, PublishedNav>()
+
+/**
+ * The navigation of each app's live version: app id → nav, in one read for
+ * the versions not seen before (versions never change, so they are kept —
+ * small: no layouts — in an in-process cache).
+ */
+export async function loadPublishedNavs(db: AnySupabaseClient, tenantId: string, wanted: Array<{ id: string; version: number }>): Promise<Map<string, PublishedNav>> {
+  const out = new Map<string, PublishedNav>()
+  const missing: Array<{ id: string; version: number }> = []
+  for (const w of wanted) {
+    const hit = navCache.get(`${tenantId}:${w.id}:${w.version}`)
+    if (hit) out.set(w.id, hit)
+    else missing.push(w)
+  }
+  if (!missing.length) return out
+  const { data, error } = await (db as any).from('app_versions').select('app_id, version, snapshot')
+    .eq('tenant_id', tenantId).in('app_id', missing.map((w) => w.id)).in('version', [...new Set(missing.map((w) => w.version))])
+  if (error) throw dbError(error)
+  const want = new Map(missing.map((w) => [w.id, w.version]))
+  for (const row of (data ?? []) as any[]) {
+    const appId = String(row.app_id)
+    if (want.get(appId) !== Number(row.version)) continue
+    const snapshot = readSnapshot(row.snapshot)
+    const nav: PublishedNav = {
+      menu: snapshot.app.menu,
+      pages: snapshot.pages.map((p) => ({ id: p.id, slug: p.slug, title: p.title, icon: p.icon, position: p.position, options: (p.layout as { options?: unknown } | null)?.options })),
+    }
+    const key = `${tenantId}:${appId}:${row.version}`
+    navCache.delete(key)
+    navCache.set(key, nav)
+    while (navCache.size > NAV_CACHE_MAX) navCache.delete(navCache.keys().next().value as string)
+    out.set(appId, nav)
   }
   return out
 }

@@ -10,6 +10,8 @@ import { FormPagesProvider, FormTabBar, StepIndicator, StepNav, useFormPager, ty
 import { PageIcon } from './page-icons'
 import { lookupItemKey, lookupLabelKey } from '@/lib/forms/lookup'
 import { LookupField, lookupDisplayValue } from './lookup-field'
+import { AddressField } from './address-field'
+import { addressText } from '@/lib/forms/address-field'
 import { AttachmentList, AttachmentsField } from './attachments-field'
 import { CustomControlField } from './custom-control-field'
 import { ImageField, ImageValueView } from './image-field'
@@ -25,6 +27,7 @@ import { describeSignature, normalizeImageValue } from '@/lib/forms/media-fields
 import { ControlPrewarm, ControlReadyBoundary } from './control-ready'
 import { DataTableField, DataTableValueView } from './data-table-field'
 import { ListField, ListValueView } from './list-field'
+import { SELECTED_FILL_STYLE } from '@/lib/forms/selected-style'
 import { RepeatingSectionField, type ItemRendererProps } from './repeating-section-field'
 import { describeRepeatingValue } from '@/lib/forms/repeating-section'
 import { RulesBoundary } from './form-rules-runtime'
@@ -120,6 +123,7 @@ export function formatFieldValue(field: TaskFieldDef | undefined, value: unknown
   if (field?.type === 'attachments') return attachmentNames(value) || '—'
   if (field?.type === 'image') return normalizeImageValue(value)?.name || (typeof value === 'object' && value && 'name' in value ? String((value as { name?: unknown }).name ?? '') : '') || '—'
   if (field?.type === 'signature') return describeSignature(value)
+  if (field?.type === 'address') return addressText(value) || '—'
   if (field?.type === 'custom') return formatCustomValue(field.custom, value)
   if (field?.type === 'data_table') return describeDataTableValue(field.data_table, value)
   if (field?.type === 'list') return describeListValue(value, field.list)
@@ -264,6 +268,8 @@ function FieldControl({ field, value, onChange, error, id, people, values, setVa
         const person = people.find((p) => p.id === text(value))
         return <ReadOnlyText id={id} value={person ? person.display_name || person.email || person.id : text(value)} describedBy={describedBy} labelledBy={`${id}-label`} />
       }
+      case 'address':
+        return <ReadOnlyText id={id} value={addressText(value)} describedBy={describedBy} labelledBy={`${id}-label`} />
       case 'lookup': {
         const shown = lookupDisplayValue(field, value, values[lookupItemKey(field.key)], values[lookupLabelKey(field.key)])
         return <ReadOnlyText id={id} value={shown === '—' ? '' : shown} describedBy={describedBy} labelledBy={`${id}-label`} />
@@ -330,6 +336,8 @@ function FieldControl({ field, value, onChange, error, id, people, values, setVa
           disabled={field.read_only || locked}
         />
       )
+    case 'address':
+      return <AddressField field={field} value={value} values={values} onChange={onChange} setValue={setValue} id={id} describedBy={describedBy} invalid={invalid} disabled={field.read_only} />
     case 'lookup':
       return (
         <LookupField
@@ -452,7 +460,7 @@ function FieldControl({ field, value, onChange, error, id, people, values, setVa
                 onClick={() => { if (!locked) onChange(on ? selected.filter((v) => v !== option) : [...selected, option]) }}
                 className={cn('rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-60', locked && 'cursor-default border-dashed')}
                 style={on
-                  ? { backgroundColor: 'var(--theme-primary)', borderColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }
+                  ? SELECTED_FILL_STYLE
                   : { borderColor: invalid ? 'var(--status-blocked)' : 'var(--theme-surface-border)', color: 'var(--theme-card-text)' }}
               >
                 {optionLabel(field, option)}

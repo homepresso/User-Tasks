@@ -14,6 +14,7 @@ import type { AppSummary } from "@/lib/apps/schema"
 import { cn } from "@/lib/utils"
 import { AppIconTile } from "./app-icon"
 import { appHref, useMyApps, useRecentApps } from "./use-apps"
+import { FavoriteAppStar } from "./favorite-apps"
 
 /**
  * The Apps item in the main navigation. Shown to anyone with at least one
@@ -104,9 +105,10 @@ export function AppsPanel({ apps, canManage, onClose }: { apps: AppSummary[]; ca
 
   const option = (app: AppSummary, index: number) => (
     <li key={app.id} id={`${listId}-opt-${index}`} role="option" aria-selected={index === activeIndex}
-      onMouseMove={() => { if (index !== activeIndex) setActive(index) }} data-app-option={app.slug}>
+      onMouseMove={() => { if (index !== activeIndex) setActive(index) }} data-app-option={app.slug}
+      className={cn("flex items-center gap-0.5 rounded-md pr-1 hover:bg-subtle", index === activeIndex && "bg-subtle")}>
       <Link href={appHref(app)} tabIndex={-1} onClick={() => { remember(app.id); onClose?.() }}
-        className={cn("flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-fg hover:bg-subtle", index === activeIndex && "bg-subtle")}>
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-fg">
         <AppIconTile icon={app.icon} color={app.color} size="md" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-ui font-medium">{app.name}</span>
@@ -114,6 +116,7 @@ export function AppsPanel({ apps, canManage, onClose }: { apps: AppSummary[]; ca
         </span>
         {app.access === "edit" && <span className="shrink-0 text-2xs text-fg-subtle" data-app-option-status={app.published === false ? "unpublished" : app.has_draft_changes ? "draft-changes" : undefined}>{app.published === false ? "Unpublished" : app.has_draft_changes ? "Editor · draft" : "Editor"}</span>}
       </Link>
+      <FavoriteAppStar app={app} />
     </li>
   )
 

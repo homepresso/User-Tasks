@@ -68,7 +68,8 @@ export const FUNCTION_CATALOG: FunctionDef[] = [
   { name: 'MONTH', category: 'date', description: 'Get month number', args: [{ name: 'date', type: 'string' }], example: 'MONTH("2024-03-15") → 3', returnType: 'number' },
   { name: 'YEAR', category: 'date', description: 'Get year', args: [{ name: 'date', type: 'string' }], example: 'YEAR("2024-03-15") → 2024', returnType: 'number' },
   { name: 'WEEKDAY', category: 'date', description: 'Get day of week name', args: [{ name: 'date', type: 'string' }], example: 'WEEKDAY("2024-03-15") → "Friday"', returnType: 'string' },
-  { name: 'FORMAT_DATE', category: 'date', description: 'Format a date string (tokens YYYY MM DD HH mm ss, month and weekday names MMMM MMM dddd ddd)', args: [{ name: 'date', type: 'string' }, { name: 'format', type: 'string' }], example: 'FORMAT_DATE(NOW(), "YYYY-MM-DD")', returnType: 'string' },
+  { name: 'FORMAT_DATE', category: 'date', description: 'Format a date (tokens YYYY MM DD D HH hh h mm ss a A, month and weekday names MMMM MMM dddd ddd, zzz = the zone\'s short name; D = day without padding, h / hh = 12-hour clock, a / A = am / AM; text in [brackets] is kept as written), in UTC or in an IANA time zone', args: [{ name: 'date', type: 'string' }, { name: 'format', type: 'string' }, { name: 'time_zone', type: 'string', optional: true }], example: 'FORMAT_DATE(start, "ddd DD MMM HH:mm zzz", timeZone) → "Sat 05 Dec 18:30 MST"', returnType: 'string' },
+  { name: 'FROM_LOCAL_TIME', category: 'date', description: 'A wall-clock date and time in an IANA time zone ("2026-12-05 18:30") as an ISO time (UTC)', args: [{ name: 'local', type: 'string' }, { name: 'time_zone', type: 'string' }], example: 'FROM_LOCAL_TIME("2026-12-05 18:30", "America/Denver") → "2026-12-06T01:30:00.000Z"', returnType: 'string' },
   { name: 'START_OF_MONTH', category: 'date', description: 'First day of the month', args: [{ name: 'date', type: 'string' }], example: 'START_OF_MONTH("2024-03-15") → "2024-03-01"', returnType: 'string' },
   { name: 'END_OF_MONTH', category: 'date', description: 'Last day of the month', args: [{ name: 'date', type: 'string' }], example: 'END_OF_MONTH("2024-03-15") → "2024-03-31"', returnType: 'string' },
   { name: 'TOMORROW', category: 'date', description: 'Tomorrow\'s date', args: [], example: 'TOMORROW() → "2024-03-16"', returnType: 'string' },
@@ -132,6 +133,8 @@ export const FUNCTION_CATALOG: FunctionDef[] = [
   { name: 'LIST_INDEX_OF', category: 'list', description: '1-based position of the first item equal to a value (0 when absent)', args: [{ name: 'list', type: 'array' }, { name: 'value', type: 'any' }], example: 'LIST_INDEX_OF(["a","b"], "b") → 2', returnType: 'number' },
   { name: 'LIST_JOIN', category: 'list', description: 'Join the items of a list with a separator', args: [{ name: 'list', type: 'array' }, { name: 'separator', type: 'string', optional: true }], example: 'LIST_JOIN(["a","b"], "; ") → "a; b"', returnType: 'string' },
   { name: 'LIST_SORT', category: 'list', description: 'The list sorted (asc or desc; numbers numerically, text alphabetically)', args: [{ name: 'list', type: 'array' }, { name: 'direction', type: 'string', optional: true }], example: 'LIST_SORT([3,1,2], "desc") → [3,2,1]', returnType: 'array' },
+  { name: 'SLICE', category: 'list', description: 'Part of a list: the items from position `from` to `to` (1 = first, inclusive; `to` left out = to the end; a negative position counts from the end)', args: [{ name: 'list', type: 'array' }, { name: 'from', type: 'number' }, { name: 'to', type: 'number', optional: true }], example: 'SLICE([10,20,30,40], 2, 3) → [20,30]', returnType: 'array' },
+  { name: 'CHUNK', category: 'list', description: 'Split a list into lists of at most `size` items, in order — e.g. batches of 500 writes for a Loop step', args: [{ name: 'list', type: 'array' }, { name: 'size', type: 'number' }], example: 'CHUNK([1,2,3,4,5], 2) → [[1,2],[3,4],[5]]', returnType: 'array' },
   { name: 'UNION', category: 'list', description: 'The items of both lists, without duplicates', args: [{ name: 'list1', type: 'array' }, { name: 'list2', type: 'array' }], example: 'UNION(["a","b"], ["b","c"]) → ["a","b","c"]', returnType: 'array' },
   { name: 'INTERSECT', category: 'list', description: 'The items in both lists, without duplicates', args: [{ name: 'list1', type: 'array' }, { name: 'list2', type: 'array' }], example: 'INTERSECT(["a","b"], ["b","c"]) → ["b"]', returnType: 'array' },
   { name: 'EXCEPT', category: 'list', description: 'The items of the first list that are not in the second', args: [{ name: 'list1', type: 'array' }, { name: 'list2', type: 'array' }], example: 'EXCEPT(["a","b"], ["b"]) → ["a"]', returnType: 'array' },
@@ -216,7 +219,9 @@ export function parseFunctionCall(expr: string): { name: string; args: string[] 
     const ch = argsStr[i]
     if (inString) {
       current += ch
-      if (ch === stringChar && argsStr[i - 1] !== '\\') inString = false
+      // An escaped character (\" or \\) never ends the string.
+      if (ch === '\\' && i + 1 < argsStr.length) { current += argsStr[++i]; continue }
+      if (ch === stringChar) inString = false
       continue
     }
     if (ch === '"' || ch === "'") {
@@ -277,8 +282,9 @@ export function tokenizeFormula(src: string): FormulaToken[] | null {
       let j = i + 1
       let out = ''
       while (j < src.length && src[j] !== ch) {
-        // Only an escaped quote is unescaped (as before): "\\d+" stays a regex.
-        if (src[j] === '\\' && (src[j + 1] === '"' || src[j + 1] === "'")) { out += src[j + 1]; j += 2; continue }
+        // An escaped quote or backslash is unescaped (so text written with JSON-style
+        // escapes reads back exactly); other escapes stay as written: "\\d+" stays a regex.
+        if (src[j] === '\\' && (src[j + 1] === '"' || src[j + 1] === "'" || src[j + 1] === '\\')) { out += src[j + 1]; j += 2; continue }
         if (src[j] === '\\' && j + 1 < src.length) { out += src[j] + src[j + 1]; j += 2; continue }
         out += src[j++]
       }
@@ -400,7 +406,7 @@ function evaluateOperatorExpression(tokens: FormulaToken[], evalFn: (expr: strin
           return value
         }
         // A variable name that isn't there (snake_case: never plain text) is empty, not its own name.
-        if (isVariableName(token.v)) return null
+        if (isVariableName(token.v) || isMissingRowName(scope, token.v)) return null
       }
       throw new NotAnExpression()
     }
@@ -516,7 +522,7 @@ function resolveArg(arg: string, evalFn: (expr: string) => any, scope?: Record<s
   const num = Number(arg)
   if (!isNaN(num) && arg !== '') return num
   // A variable name with no value (snake_case, e.g. contact_phone): empty, not the name itself.
-  if (scope && isVariableName(arg)) return null
+  if (scope && (isVariableName(arg) || isMissingRowName(scope, arg))) return null
   // Plain string (variable reference already resolved)
   return arg
 }
@@ -571,14 +577,25 @@ function columnArgs(args: any[]): any[] {
   return args
 }
 
+const ROW_SCOPE = Symbol('rowScope')
+
 /** MAP's scope for one row: its columns by name and `row`, then the outer scope (read-only, not copied). */
 function rowScope(row: any, outer?: Record<string, any>): Record<string, any> {
   const own: Record<string, any> = row !== null && typeof row === 'object' && !Array.isArray(row) ? row : {}
   const base = outer ?? {}
   return new Proxy(own, {
     has: (target, key) => key === 'row' || key in target || key in base,
-    get: (target, key) => (key === 'row' ? row : key in target ? target[key as string] : base[key as string]),
+    get: (target, key) => (key === ROW_SCOPE ? true : key === 'row' ? row : key in target ? target[key as string] : base[key as string]),
   })
+}
+
+/**
+ * Inside a MAP body every unquoted name is a field (or a variable): one the
+ * row doesn't have is empty (null), never its own name — so IS_EMPTY(fcmToken)
+ * is true for a row without fcmToken. Quote text to use it as text.
+ */
+function isMissingRowName(scope: Record<string, any> | undefined, text: string): boolean {
+  return Boolean(scope && (scope as any)[ROW_SCOPE] === true && /^[A-Za-z_]\w*(?:\.\w+|\[\d+\])*$/.test(text))
 }
 
 /** Equality for FIND_WHERE/FILTER_WHERE: 42 matches "42", true matches "true". */
@@ -593,7 +610,47 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 /** Parse a date safely — returns null if invalid */
 function toDate(v: any): Date | null {
   if (v == null || v === '') return null
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v
+  // Epoch milliseconds / seconds and Firestore timestamps ({ seconds } / { _seconds }) as well as text.
+  if (typeof v === 'number') { const d = new Date(v < 1e11 ? v * 1000 : v); return isNaN(d.getTime()) ? null : d }
+  if (typeof v === 'object') {
+    const sec = typeof v.seconds === 'number' ? v.seconds : typeof v._seconds === 'number' ? v._seconds : null
+    if (sec !== null) return new Date(sec * 1000)
+    if (typeof v.$timestamp === 'string') return toDate(v.$timestamp)
+    return null
+  }
   const d = new Date(String(v))
+  return isNaN(d.getTime()) ? null : d
+}
+
+/** A valid IANA zone name, else null. */
+export function validZone(zone: unknown): string | null {
+  if (typeof zone !== 'string' || !zone.trim()) return null
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone.trim() }); return zone.trim() } catch { return null }
+}
+
+/** How far a zone's wall clock is ahead of UTC at `at` (ms). */
+export function zoneOffsetMs(zone: string, at: Date): number {
+  const parts: Record<string, number> = {}
+  for (const p of new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(at)) {
+    if (p.type !== 'literal') parts[p.type] = Number(p.value)
+  }
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute, parts.second) - Math.floor(at.getTime() / 1000) * 1000
+}
+
+/** The zone's short name at `at` (MST, NZDT, GMT+13). */
+export function zoneAbbreviation(zone: string, at: Date): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? zone
+}
+
+/** A wall-clock "YYYY-MM-DD[ T]HH:mm[:ss]" in `zone` → the UTC instant (DST-safe, two passes). */
+export function fromLocalTime(local: string, zone: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(local.trim())
+  if (!m) return null
+  const wall = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), Number(m[6] ?? 0))
+  let guess = wall - zoneOffsetMs(zone, new Date(wall))
+  guess = wall - zoneOffsetMs(zone, new Date(guess))
+  const d = new Date(guess)
   return isNaN(d.getTime()) ? null : d
 }
 
@@ -817,9 +874,18 @@ export function evaluateFunction(expr: string, scope?: Record<string, any>): any
       case 'YEAR': { const d = toDate(args[0]); return d ? d.getUTCFullYear() : null }
       case 'WEEKDAY': { const d = toDate(args[0]); return d ? DAYS[d.getUTCDay()] : null }
       case 'FORMAT_DATE': {
-        const d = toDate(args[0])
-        if (!d) return null
+        const at = toDate(args[0])
+        if (!at) return null
+        // In a time zone: read the wall clock there (the UTC getters below then give its parts).
+        const zone = validZone(args[2])
+        const d = zone ? new Date(at.getTime() + zoneOffsetMs(zone, at)) : at
         let fmt = String(args[1] ?? 'YYYY-MM-DD')
+        // Literal text in [brackets] and the zone name are kept out of the token pass.
+        const literals: string[] = []
+        const keep = (text: string) => { literals.push(text); return `\u0001${literals.length - 1}\u0001` }
+        fmt = fmt.replace(/\[([^\]]*)\]/g, (_m, text: string) => keep(text))
+        if (fmt.includes('zzz')) fmt = fmt.replaceAll('zzz', keep(zone ? zoneAbbreviation(zone, at) : 'UTC'))
+        const hours = d.getUTCHours()
         // Use placeholder-based replacement to avoid token conflicts (e.g. MM vs mm)
         // Use UTC methods for consistency with date-only strings
         const tokens: [string, string][] = [
@@ -830,9 +896,15 @@ export function evaluateFunction(expr: string, scope?: Record<string, any>): any
           ['YYYY', String(d.getUTCFullYear())],
           ['MM', String(d.getUTCMonth() + 1).padStart(2, '0')],
           ['DD', String(d.getUTCDate()).padStart(2, '0')],
-          ['HH', String(d.getUTCHours()).padStart(2, '0')],
+          ['HH', String(hours).padStart(2, '0')],
+          ['hh', String(hours % 12 || 12).padStart(2, '0')],
           ['mm', String(d.getUTCMinutes()).padStart(2, '0')],
           ['ss', String(d.getUTCSeconds()).padStart(2, '0')],
+          // Single-letter tokens last: D (day, no padding), h (12-hour, no padding), a / A (am / AM).
+          ['D', String(d.getUTCDate())],
+          ['h', String(hours % 12 || 12)],
+          ['a', hours < 12 ? 'am' : 'pm'],
+          ['A', hours < 12 ? 'AM' : 'PM'],
         ]
         // Replace longest tokens first, use unique placeholders to avoid conflicts.
         // replaceAll so a token repeated in the format string works everywhere.
@@ -843,7 +915,13 @@ export function evaluateFunction(expr: string, scope?: Record<string, any>): any
           placeholders.push([ph, val])
         })
         placeholders.forEach(([ph, val]) => { fmt = fmt.replaceAll(ph, val) })
-        return fmt
+        return fmt.replace(/\u0001(\d+)\u0001/g, (_m, i: string) => literals[Number(i)] ?? '')
+      }
+      case 'FROM_LOCAL_TIME': {
+        const zone = validZone(args[1])
+        if (!zone || args[0] == null || args[0] === '') return null
+        const d = fromLocalTime(String(args[0]), zone)
+        return d ? d.toISOString() : null
       }
       case 'DATE_DIFF': {
         const a = toDate(args[0]), b = toDate(args[1])
@@ -968,6 +1046,21 @@ export function evaluateFunction(expr: string, scope?: Record<string, any>): any
         const numeric = l.every((x) => x !== '' && x !== null && Number.isFinite(Number(x)))
         l.sort((a, b) => (numeric ? Number(a) - Number(b) : String(a ?? '').localeCompare(String(b ?? ''))))
         return /^desc/i.test(String(args[1] ?? '')) ? l.reverse() : l
+      }
+      case 'SLICE': {
+        const l = asList(args[0])
+        const pos = (v: unknown, dflt: number) => { const n = Math.trunc(Number(v)); return v === undefined || v === null || v === '' || !Number.isFinite(n) ? dflt : n < 0 ? l.length + n + 1 : n }
+        const from = Math.max(1, pos(args[1], 1))
+        const to = Math.min(l.length, pos(args[2], l.length))
+        return to < from ? [] : l.slice(from - 1, to)
+      }
+      case 'CHUNK': {
+        const l = asList(args[0])
+        const size = Math.trunc(Number(args[1]))
+        if (!Number.isFinite(size) || size < 1) return null
+        const out: any[][] = []
+        for (let i = 0; i < l.length; i += size) out.push(l.slice(i, i + size))
+        return out
       }
       case 'UNION': return dedupe([...asList(args[0]), ...asList(args[1])])
       case 'INTERSECT': { const b = asList(args[1]); return dedupe(asList(args[0]).filter((x) => b.some((y) => sameValue(x, y)))) }

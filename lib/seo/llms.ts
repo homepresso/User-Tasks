@@ -17,9 +17,9 @@ import { ALTERNATIVES_COMPARISON, SHAREPOINT_FACTS_CHECKED, SHAREPOINT_FAQS, SHA
  */
 
 const KEY_FACTS = [
-  'Status: UserTasks Cloud is in beta; self-hosted UserTasks is production-ready (install with the one-line installer, Docker, Kubernetes or air-gapped today). The SharePoint extension is production-ready on self-hosted UserTasks.',
-  'Licence: Apache-2.0 (open source). The cloud edition at usertasks.com runs the same code, is in beta and is free during the beta.',
-  'Runs on: the UserTasks cloud, Docker Compose, Kubernetes (Helm chart), AWS, Azure, Google Cloud, or air-gapped from a signed offline bundle.',
+  'Status: UserTasks is self-hosted: install it on your own servers with the one-line installer, Docker, Kubernetes or air-gapped. Try UserTasks at https://usertasks.com/try is a free hosted sandbox for evaluation, not for production data. The SharePoint extension runs on self-hosted UserTasks.',
+  'Licence: Apache-2.0 (open source). The Try UserTasks sandbox runs the same code.',
+  'Runs on: Docker Compose, Kubernetes (Helm chart), AWS, Azure, Google Cloud, or air-gapped from a signed offline bundle.',
   'Stack: TypeScript and Next.js, PostgreSQL 15+, S3-compatible storage.',
   'Developer surface: REST API (OpenAPI 3.1), MCP server, TypeScript SDK (@user-tasks/sdk) and CLI (@user-tasks/cli), with config as code.',
   'InfoPath importer: rebuilds Microsoft InfoPath .xsn form templates (2007, 2010, 2013) as UserTasks forms; free preview at https://usertasks.com/infopath.',
@@ -182,7 +182,7 @@ export function seoPageMarkdown(page: SeoPage, baseUrl: string): string {
 
 export function buildLlmsFullTxt(baseUrl: string): string {
   const parts: string[] = [
-    '# UserTasks — full text',
+    '# UserTasks: full text',
     '',
     `> ${PRODUCT_DEFINITION}`,
     '',

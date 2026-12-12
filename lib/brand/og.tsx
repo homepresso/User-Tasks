@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { FACTS_LINE, SITE_META } from '@/lib/site-copy/shared'
 
 /**
  * Shared Open Graph / Twitter card renderer. Every route's
@@ -14,7 +15,7 @@ import { join } from 'node:path'
 
 export const OG_SIZE = { width: 1200, height: 630 }
 export const OG_CONTENT_TYPE = 'image/png'
-export const OG_DEFAULT_ALT = 'UserTasks — the open source process platform. Workflows · Forms · Tasks · AI Agent.'
+export const OG_DEFAULT_ALT = SITE_META.ogAlt
 
 const INK = '#17150F'
 const CREAM = '#FAF8F3'
@@ -93,7 +94,7 @@ export type OgCard = {
   subtitle?: string
 }
 
-/** The default (home) card: brand, headline, and the engine's surfaces. */
+/** The default (home) card: brand, the homepage headline and its facts line. */
 export async function renderHomeOgImage(): Promise<ImageResponse> {
   return new ImageResponse(
     (
@@ -102,12 +103,12 @@ export async function renderHomeOgImage(): Promise<ImageResponse> {
         <div style={{ display: 'flex', marginTop: 78 }}>
           <Brand mark={76} text={56} />
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: 44, fontFamily: 'Fraunces', fontWeight: 700, fontSize: 88, lineHeight: 1.04, letterSpacing: -2, color: INK }}>
-          <span>The open source</span>
-          <span>process platform</span>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: 44, fontFamily: 'Inter', fontWeight: 700, fontSize: 72, lineHeight: 1.06, letterSpacing: -2, color: INK }}>
+          <span>The workflow platform</span>
+          <span>you can run fully offline</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginTop: 34, fontFamily: 'Inter', fontWeight: 500, fontSize: 32, color: MUTED }}>
-          {['Workflows', 'Forms', 'Tasks', 'AI Agent'].flatMap((label, i) => [
+          {FACTS_LINE.flatMap((label, i) => [
             ...(i ? [<div key={`dot-${label}`} style={{ width: 8, height: 8, borderRadius: 8, background: BRONZE }} />] : []),
             <span key={label}>{label}</span>,
           ])}

@@ -197,7 +197,7 @@ export function InstallCard({ file, downloadTestId, facts, source, signature, in
     <div className="mkt-ring overflow-hidden shadow-[0_24px_48px_-32px_rgba(27,25,22,0.45)]" data-testid="install-card">
       <div className="p-5">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-(color:--mkt-bronze)">Install</p>
-        <p className="mt-1 text-sm leading-6 text-(color:--mkt-text)">{intro ?? "Free for UserTasks cloud and self-hosted. Nothing runs until you finish setup."}</p>
+        <p className="mt-1 text-sm leading-6 text-(color:--mkt-text)">{intro ?? "Free for any UserTasks instance. Nothing runs until you finish setup."}</p>
         <div className="mt-4 grid gap-2">
           <a href="#install" className={primaryButton}>Install in your workspace</a>
           <a href={file.file} download={downloadName === undefined ? file.file_name : downloadName ?? undefined} data-testid={downloadTestId} className={secondaryButton}>

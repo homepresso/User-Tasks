@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { assertPasswordPolicy } from '@/lib/providers/auth/password-policy'
 import { PERMISSION_KEYS, type Permission } from '@/lib/permissions'
 import { toUrlSlug } from '@/lib/utils/slug'
 import type { AuthAdmin } from '@/lib/providers/auth/types'
@@ -61,7 +62,7 @@ const MEMBER: Permission[] = [
   'forms.wizard',
 ]
 const MANAGER: Permission[] = ADMIN.filter((p) =>
-  p !== 'tasks.complete_any' &&
+  p !== 'tasks.complete_any' && p !== 'tasks.manage_delegations' &&
   !p.startsWith('settings.manage_') &&
   p !== 'team.change_roles' && p !== 'team.remove' && p !== 'settings.edit' && p !== 'org.manage' &&
   p !== 'observability.view' && p !== 'assistants.manage',
@@ -90,6 +91,13 @@ export interface ProvisionTenantInput {
   onboardingCompleted: boolean
   settings?: Record<string, unknown>
   userMetadata?: Record<string, unknown>
+  /**
+   * Create the account email-confirmed (default true: the instance admin API,
+   * setup and tools, where an operator vouches). Self-service sign-up (the
+   * beta form) passes false unless the instance turned confirmation off, and
+   * sends the confirmation link itself (pen test DYN-03).
+   */
+  emailConfirmed?: boolean
 }
 
 export type ProvisionTenantResult =
@@ -101,6 +109,7 @@ export function supabaseAuthAdmin(supabase: Pick<SupabaseClient, 'auth'>): Pick<
   const admin = supabase.auth.admin
   return {
     async createUser({ email, password, emailConfirmed, metadata }) {
+      if (password) assertPasswordPolicy(password)
       const { data, error } = await admin.createUser({ email, password, email_confirm: emailConfirmed, user_metadata: metadata })
       if (error || !data?.user) throw Object.assign(new Error(String(error?.message ?? 'Auth user creation failed')), { name: 'AuthError' })
       return { id: data.user.id }
@@ -163,13 +172,13 @@ export async function provisionTenant(
     }
   }
 
-  // 1. Auth user (auto-confirmed — no email round-trip).
+  // 1. Auth user (confirmed unless the caller asked for a confirmation round-trip).
   let userId: string
   try {
     ;({ id: userId } = await admin.createUser({
       email,
       password,
-      emailConfirmed: true,
+      emailConfirmed: input.emailConfirmed ?? true,
       metadata: { display_name: fullName, ...(input.userMetadata ?? {}) },
     }))
   } catch (createErr) {

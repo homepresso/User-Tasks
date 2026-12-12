@@ -28,6 +28,7 @@ import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { lockedRef } from './image-pins'
 
 const ROOT = path.resolve(__dirname, '..')
 const CHART = path.join(ROOT, 'deploy/helm/usertasks')
@@ -47,7 +48,10 @@ const { values } = parseArgs({
 
 const [repository, tag = 'latest'] = values.image!.split(/:(?=[^/]+$)/)
 const CONTEXT = `kind-${values.cluster}`
-const DEP_IMAGES = ['postgres:16-alpine', 'pgsty/minio:latest', 'valkey/valkey:8-alpine', 'axllent/mailpit:v1.27', 'node:22-alpine']
+// Pinned by digest, as the chart's values (deploy/images.lock.json).
+const NODE_IMAGE = lockedRef('node')
+const POSTGRES_IMAGE = lockedRef('postgres')
+const DEP_IMAGES = [POSTGRES_IMAGE, lockedRef('minio'), lockedRef('valkey'), lockedRef('mailpit'), NODE_IMAGE]
 
 interface Result { status: number; stdout: string; stderr: string }
 
@@ -137,7 +141,7 @@ async function smoke(ns: string, release: string, mail: 'mailpit' | 'skip', real
       securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: 'RuntimeDefault' } },
       containers: [{
         name: 'smoke',
-        image: 'node:22-alpine',
+        image: NODE_IMAGE,
         imagePullPolicy: 'IfNotPresent',
         command: ['node', '/smoke/smoke.mjs'],
         env: Object.entries(env).map(([name, value]) => ({ name, value })),
@@ -206,7 +210,7 @@ async function evalProfile(): Promise<void> {
 
   // No egress: from a release pod the internet is unreachable; from a pod outside the release it is.
   const blocked = kubectl(['-n', ns, 'exec', `deploy/${release}-usertasks`, '-c', 'app', '--', 'wget', '-q', '-T', '8', '-O', '/dev/null', 'https://registry.npmjs.org/'], { allowFail: true, quiet: true })
-  const control = kubectl(['-n', ns, 'run', `egress-control-${Date.now().toString(36)}`, '--rm', '-i', '--restart=Never', '--image=node:22-alpine', '--image-pull-policy=IfNotPresent', '--', 'wget', '-q', '-T', '8', '-O', '/dev/null', 'https://registry.npmjs.org/'], { allowFail: true, quiet: true })
+  const control = kubectl(['-n', ns, 'run', `egress-control-${Date.now().toString(36)}`, '--rm', '-i', '--restart=Never', `--image=${NODE_IMAGE}`, '--image-pull-policy=IfNotPresent', '--', 'wget', '-q', '-T', '8', '-O', '/dev/null', 'https://registry.npmjs.org/'], { allowFail: true, quiet: true })
   if (control.status !== 0) {
     record('eval: no outbound internet from release pods (NetworkPolicy)', blocked.status !== 0, 'inconclusive: the control pod has no internet either')
   } else {
@@ -227,7 +231,7 @@ async function hookProfile(): Promise<void> {
   kubectl(['create', 'namespace', ns], { allowFail: true })
   // Its own PostgreSQL (plain, outside the chart), and a Secret that exists before the release.
   const pgPassword = randomBytes(18).toString('hex')
-  kubectl(['-n', ns, 'run', 'pg', '--image=postgres:16-alpine', '--image-pull-policy=IfNotPresent', '--port=5432', '--expose',
+  kubectl(['-n', ns, 'run', 'pg', `--image=${POSTGRES_IMAGE}`, '--image-pull-policy=IfNotPresent', '--port=5432', '--expose',
     `--env=POSTGRES_PASSWORD=${pgPassword}`, '--env=POSTGRES_USER=usertasks', '--env=POSTGRES_DB=usertasks'], { quiet: true })
   kubectl(['-n', ns, 'wait', '--for=condition=Ready', 'pod/pg', '--timeout=180s'])
   const url = `postgresql://usertasks:${pgPassword}@pg:5432/usertasks`

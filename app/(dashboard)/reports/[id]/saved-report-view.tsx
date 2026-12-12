@@ -3,8 +3,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useQuery } from '@tanstack/react-query'
-import { BarChart3, FileDown, MoreHorizontal, Pencil, Trash2, Share2, Star, StarOff } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { BarChart3, FileDown, MoreHorizontal, Pencil, Pin, PinOff, Trash2, Share2 } from 'lucide-react'
+import { FavoriteReportMenuItem, FavoriteReportStar } from '@/components/reports/favorite-reports'
+import { ReportRefreshButton, reportPreviewUrl } from '@/components/reports/report-refresh'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { PageHeader } from '@/components/ui/page-header'
@@ -22,6 +24,7 @@ import { ReportExportButton } from '@/components/reports/report-export'
 import { ExportAssetDialog } from '@/components/shared/config-transfer'
 import { REPORT_SOURCES, buildJoinedReportColumns, resolveDrillHref, reportResultColumnLabel } from '@/lib/report-sources'
 import { deleteReport, toggleFavorite, toggleShare } from '@/app/actions/reports'
+import { MAIN_REPORT_WIDGET, ReportWidgetMenu } from '@/components/home/report-widget-menu'
 
 interface Props {
   report: any
@@ -29,6 +32,7 @@ interface Props {
 
 export function SavedReportView({ report }: Props) {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const config = report.config ?? {}
   const { data: reportSources } = useQuery({
     queryKey: ['report-sources'],
@@ -57,6 +61,11 @@ export function SavedReportView({ report }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
+  /** An API reference source stopped at its row limit: what to raise. */
+  const [rowLimitNotice, setRowLimitNotice] = useState<string | null>(null)
+  // Refresh: every widget (or one, from its ⋮ menu) re-run on the server, never from a cache (queryClient above).
+  const [refreshing, setRefreshing] = useState<string | null>(null)
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -64,34 +73,70 @@ export function SavedReportView({ report }: Props) {
     return () => { mountedRef.current = false }
   }, [])
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opts: { fresh?: boolean } = {}) => {
     if (!config.data_source) {
       setError('Report has no data source configured')
       setLoading(false)
       return
     }
-    setLoading(true)
+    // A refresh keeps what is shown until the new answer arrives (the header spinner says it is running).
+    if (!opts.fresh) setLoading(true)
     setError('')
     try {
       // Summary chart time buckets follow the viewer's own time zone.
-      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      const res = await fetch(`/api/v1/reports/preview${timezone ? `?timezone=${encodeURIComponent(timezone)}` : ''}`, {
+      const res = await fetch(reportPreviewUrl({ fresh: opts.fresh }), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(config),
+        cache: 'no-store',
       })
       const json = await res.json()
       if (!mountedRef.current) return
       if (!res.ok) throw new Error(json.error ?? 'Query failed')
       setData(json.data)
+      setRowLimitNotice(json.truncated && typeof json.notice === 'string' ? json.notice : null)
       setChartResults(Array.isArray(json.charts) ? json.charts : null)
       setResolvedColumns(Array.isArray(json.available_columns) ? json.available_columns : [])
+      setUpdatedAt(new Date())
     } catch (err: any) {
       if (!mountedRef.current) return
       setError(err.message)
     }
     if (mountedRef.current) setLoading(false)
   }, [config])
+
+  /** Refresh every widget: the saved definition, then its data. */
+  async function refreshAll() {
+    setRefreshing('all')
+    await queryClient.refetchQueries({ queryKey: ['report', report.id] })
+    await fetchData({ fresh: true })
+    if (mountedRef.current) setRefreshing(null)
+  }
+
+  /** Refresh one widget from its ⋮ menu: a summary chart alone, or the main view (rows) alone. */
+  async function refreshWidget(widgetId: string) {
+    if (!config.data_source) return
+    setRefreshing(widgetId)
+    try {
+      const chart = widgetId === MAIN_REPORT_WIDGET ? null : chartSpecs.find((c: any) => c.id === widgetId)
+      const body = chart ? { ...config, charts: [chart], row_limit: 1 } : { ...config, charts: undefined }
+      const res = await fetch(reportPreviewUrl({ fresh: true }), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
+      const json = await res.json()
+      if (!mountedRef.current) return
+      if (!res.ok) throw new Error(json.error ?? 'Query failed')
+      if (chart) {
+        const next = (Array.isArray(json.charts) ? json.charts : []).find((r: ReportChartResult) => r.id === widgetId)
+        if (next) setChartResults((prev) => [...(prev ?? []).filter((r) => r.id !== widgetId), next])
+      } else {
+        setData(json.data)
+        setResolvedColumns(Array.isArray(json.available_columns) ? json.available_columns : [])
+      }
+      setUpdatedAt(new Date())
+    } catch (err: any) {
+      if (mountedRef.current) setError(err.message)
+    }
+    if (mountedRef.current) setRefreshing(null)
+  }
 
   useEffect(() => { fetchData() }, [fetchData])
 
@@ -126,12 +171,15 @@ export function SavedReportView({ report }: Props) {
     : []
 
   const viz = config.visualization ?? 'table'
+  const favorite = { id: String(report.id), name: String(report.name ?? 'Report'), visualization: typeof viz === 'string' ? viz : null }
   const chartSpecs = Array.isArray(config.charts) ? config.charts : []
 
   async function onDelete() {
     setDeleting(true)
     try {
       await deleteReport(report.id)
+      // The side menu's favourite reports drop it too.
+      void queryClient.invalidateQueries({ queryKey: ['reports'] })
       router.push('/reports')
     } finally {
       setDeleting(false)
@@ -147,6 +195,8 @@ export function SavedReportView({ report }: Props) {
         badge={report.is_shared ? <Badge tone="info">Shared</Badge> : undefined}
         actions={
           <>
+            <ReportRefreshButton onRefresh={() => void refreshAll()} refreshing={refreshing !== null} updatedAt={updatedAt} />
+            <FavoriteReportStar report={favorite} size={16} className="p-1.5" />
             <Button asChild variant="secondary" leadingIcon={<Pencil />}>
               <Link href={`/reports/builder?edit=${report.id}`}>Edit</Link>
             </Button>
@@ -162,7 +212,8 @@ export function SavedReportView({ report }: Props) {
                 <DropdownMenuItem icon={<Share2 />} onSelect={async () => { await toggleShare(report.id); router.refresh() }}>
                   {report.is_shared ? 'Stop sharing' : 'Share with workspace'}
                 </DropdownMenuItem>
-                <DropdownMenuItem icon={report.is_favorite ? <StarOff /> : <Star />} onSelect={async () => { await toggleFavorite(report.id); router.refresh() }}>
+                <FavoriteReportMenuItem report={favorite} />
+                <DropdownMenuItem icon={report.is_favorite ? <PinOff /> : <Pin />} onSelect={async () => { await toggleFavorite(report.id); router.refresh() }}>
                   {report.is_favorite ? 'Unpin' : 'Pin'}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -185,7 +236,9 @@ export function SavedReportView({ report }: Props) {
       />
 
       {chartSpecs.length > 0 && !error && (
-        <ReportSummaryCharts specs={chartSpecs} results={loading ? null : chartResults} loading={loading} />
+        <ReportSummaryCharts specs={chartSpecs} results={loading ? null : chartResults} loading={loading}
+          chartActions={(spec) => <ReportWidgetMenu report={report} widgetId={spec.id} widgetTitle={spec.title} kind={spec.type === 'number' ? 'number' : 'chart'}
+            onRefresh={() => void refreshWidget(spec.id)} refreshing={refreshing === spec.id || refreshing === 'all'} />} />
       )}
 
       {loading && (
@@ -194,7 +247,8 @@ export function SavedReportView({ report }: Props) {
           <Skeleton className="h-40 w-full" />
         </div>
       )}
-      {error && <InlineNotice tone="danger" title="Couldn't run this report" message={error} actions={<Button size="sm" variant="ghost" onClick={() => void fetchData()}>Try again</Button>} />}
+      {!error && rowLimitNotice && <p className="text-xs text-fg-muted" data-row-limit-note>{rowLimitNotice}</p>}
+      {error && <InlineNotice tone="danger" title="Couldn't run this report" message={error} actions={<Button size="sm" variant="ghost" onClick={() => void fetchData({ fresh: true })}>Try again</Button>} />}
 
       {data && !loading && data.length > 0 && (
         <>
@@ -214,10 +268,14 @@ export function SavedReportView({ report }: Props) {
           )}
 
           <div className="space-y-2">
-            <p className="flex items-center gap-2 text-xs text-fg-muted">
+            <div className="flex items-center gap-2 text-xs text-fg-muted">
               <span className="num">{plural(data.length, 'row')}</span>
               {isDynamic && <Tag>Data table</Tag>}
-            </p>
+              {/* The report's main view (its chart, else its table) as a Home widget. */}
+              <ReportWidgetMenu report={report} widgetId={MAIN_REPORT_WIDGET} kind={viz !== 'table' ? 'chart' : 'table'} className="ml-auto"
+                onRefresh={() => void refreshWidget(MAIN_REPORT_WIDGET)} refreshing={refreshing === MAIN_REPORT_WIDGET || refreshing === 'all'}
+                widgetTitle={(viz !== 'table' && config.chart_style?.chart_title) || report.name} />
+            </div>
             <ReportDataTable
               columns={columns.map(c => ({ key: c.key, label: c.label, type: c.type as 'text' | 'number' | 'date' | 'boolean' | undefined }))}
               data={data}

@@ -14,6 +14,7 @@
  * an Owner). Written to the governance log and the audit log.
  */
 
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
 import { revokeDirectoryAccess } from '@/lib/directory-sync/sync'
 import { expandPermissions } from '@/lib/permissions'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
@@ -102,7 +103,7 @@ export async function deactivateMember(ctx: ServiceContext, userId: string) {
   const actorId = ctx.actorId ?? ctx.credentialOwnerId ?? null
   if (actorId) {
     try {
-      await (ctx.supabase as any).from('permission_audit_log').insert({
+      await (privilegedDb(ctx.supabase) as any).from('permission_audit_log').insert({
         tenant_id: ctx.tenantId, actor_id: actorId, action: 'member_deactivated', target_user_id: userId, role_id: null,
         details: { email: member.email, roles_removed: member.roles.map((r) => r.name) },
       })

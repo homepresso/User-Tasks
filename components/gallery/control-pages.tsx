@@ -19,7 +19,7 @@ export const CONTROLS_TITLE = "Form controls gallery"
 export const CONTROLS_DESCRIPTION = "Official web components for UserTasks forms: charts, saved reports, Google Places address search, OpenStreetMap maps, signatures, ratings, sliders, rich text, editable tables, Likert surveys and a PDF viewer. Each runs sandboxed, follows your form theme in light and dark mode and is keyboard and screen-reader accessible."
 
 const CAPABILITIES: Record<string, { label: string; body: string }> = {
-  lookup: { label: "Lookups", body: "Suggestions come from the field's lookup source — a data table, or an API reference the UserTasks server calls with credentials stored on the server. The control only sees the suggestions." },
+  lookup: { label: "Lookups", body: "Suggestions come from the field's lookup source: a data table, or an API reference the UserTasks server calls with credentials stored on the server. The control only sees the suggestions." },
   reports: { label: "Saved reports", body: "Rows of the saved report the designer chose (the field's report_id, read by the server from the stored form), run as the person filling in the form: only reports they can open, with their permissions." },
   files: { label: "Files", body: "Uploads go through the Attachments pipeline (the same checks and storage). Reads are limited to files the form already gives the control: its own value, or an Attachments field the designer maps." },
   network: { label: "Network", body: "Fetches only from the hosts in its manifest, and only after an administrator approves them in Extensibility → Form controls. Until then the frame's CSP blocks every request. Map tiles come through the UserTasks server (public tile servers refuse the sandboxed frame's referrer-less requests), only once the tile host is approved." },
@@ -42,7 +42,7 @@ function propType(prop: ControlCatalogItem["props"][number]): string {
 }
 
 function defaultText(value: unknown): string {
-  if (value === undefined || value === null || value === "") return "—"
+  if (value === undefined || value === null || value === "") return "none"
   if (typeof value === "boolean") return value ? "yes" : "no"
   if (Array.isArray(value)) return value.length > 3 ? `${value.slice(0, 3).join(", ")}, …` : value.join(", ")
   if (typeof value === "object") return "JSON"
@@ -76,7 +76,7 @@ export function ControlsIndexPage() {
   return (
     <UseCaseShell>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
+      <main id="main">
         <GalleryBrowser
           items={items}
           cards={renderBrowseCards(items, reference)}
@@ -90,7 +90,7 @@ export function ControlsIndexPage() {
               <GalleryTabs active="controls" />
               <h1 className="mt-6 max-w-4xl font-[family-name:var(--font-display)] text-4xl font-bold leading-[1.06] tracking-tight sm:text-6xl">Ready-made controls for your forms.</h1>
               <p className="mkt-body mt-5 max-w-3xl text-(color:--mkt-text)">
-                {singles.length} official web components — charts, saved reports, address search, maps, signatures, ratings, tables and more. Install one and it appears in the form designer&apos;s <strong>Custom</strong> palette. Each runs in a sandboxed frame, follows your form theme in light and dark mode, works with a keyboard and a screen reader, and shows its value as text on completed tasks and on mobile.
+                {singles.length} official web components: charts, saved reports, address search, maps, signatures, ratings, tables and more. Install one and it appears in the form designer&apos;s <strong>Custom</strong> palette. Each runs in a sandboxed frame, follows your form theme in light and dark mode, works with a keyboard and a screen reader, and shows its value as text on completed tasks and on mobile.
               </p>
               <p className="mt-3 max-w-3xl text-sm leading-7 text-(color:--mkt-text)" data-testid="controls-build-your-own">
                 Need something that isn&apos;t here? These controls are built on the same <Link key="/forms#custom-controls" href="/forms#custom-controls" className="font-semibold text-(color:--mkt-bronze) hover:underline">custom control framework</Link> you can use: any web component becomes a form field, with a typed contract, a generated properties panel and the same sandbox. Start from the <a href="/downloads/form-control-starter.zip" download className="font-semibold text-(color:--mkt-bronze) hover:underline">starter kit</a>{" "}or from these controls&apos; sources.
@@ -117,7 +117,7 @@ export function ControlsIndexPage() {
                 </div>
               ))}
             </dl>
-            <p className="mt-6 max-w-3xl text-sm leading-6 text-(color:--mkt-text)"><strong>Google Places:</strong> the address control never holds an API key. It asks the UserTasks server for suggestions; the server calls Places API (New) through an API reference whose key is stored encrypted in an integration. A key in the browser would be exposed — and a sandboxed frame sends no referrer, so referrer-restricted keys could not work there anyway.</p>
+            <p className="mt-6 max-w-3xl text-sm leading-6 text-(color:--mkt-text)"><strong>Google Places:</strong> the address control never holds an API key. It asks the UserTasks server for suggestions; the server calls Places API (New) through an API reference whose key is stored encrypted in an integration. A key in the browser would be exposed, and a sandboxed frame sends no referrer, so referrer-restricted keys could not work there anyway.</p>
           </div>
         </section>
         <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
@@ -182,7 +182,7 @@ function ControlReference({ item }: { item: ControlCatalogItem }) {
           <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">{item.accessibility?.keyboard}</p>
         </div>
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white)">
+      <div tabIndex={0} className="overflow-x-auto rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white)">
         <table className="w-full min-w-[560px] text-left text-sm">
           <caption className="px-5 pt-4 text-left font-semibold">Properties (set in the form designer)</caption>
           <thead className="text-xs text-(color:--mkt-subtle)"><tr><th scope="col" className="px-5 py-2 font-medium">Property</th><th scope="col" className="px-3 py-2 font-medium">Type</th><th scope="col" className="px-3 py-2 font-medium">Default</th><th scope="col" className="px-5 py-2 font-medium">What it does</th></tr></thead>
@@ -202,7 +202,7 @@ function ControlReference({ item }: { item: ControlCatalogItem }) {
         <div className="rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white) p-5">
           <h3 className="font-semibold">Context (other fields it reads)</h3>
           <ul className="mt-2 space-y-1.5 text-sm text-(color:--mkt-text)">
-            {item.context.map((c) => <li key={c.name}><code className="font-mono">{c.name}</code>{c.label ? ` — ${c.label}` : ""}{c.description ? `: ${c.description}` : ""}</li>)}
+            {item.context.map((c) => <li key={c.name}><code className="font-mono">{c.name}</code>{c.label ? ` (${c.label})` : ""}{c.description ? `: ${c.description}` : ""}</li>)}
           </ul>
           <p className="mt-2 text-xs text-(color:--mkt-muted)">The designer maps each one to a field of the same form; the control receives those values read-only.</p>
         </div>
@@ -270,7 +270,7 @@ export function ControlDetailPage({ control }: { control: GalleryControl }) {
   return (
     <UseCaseShell>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
+      <main id="main">
         <DetailHero
           breadcrumbs={<GalleryBreadcrumbs trail={[{ label: "Gallery", href: "/gallery" }, { label: "Form controls", href: "/gallery/controls" }, { label: control.title }]} />}
           icon={<PackageIcon icon={control.icon} category="form-controls" size={30} />}
@@ -381,14 +381,14 @@ export function ControlDetailPage({ control }: { control: GalleryControl }) {
             <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-6 text-(color:--mkt-text)">{control.setup.map((step) => <li key={step}>{step}</li>)}</ol>
           </DetailSection>
 
-          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on UserTasks cloud and any self-hosted instance. The control lands in Extensibility → Form controls, enabled, and appears in the form designer's Custom palette.">
+          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on any UserTasks instance. The control lands in Extensibility → Form controls, enabled, and appears in the form designer's Custom palette.">
             <div className="grid gap-5 xl:grid-cols-2">
               <div className="rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white) p-6">
                 <h3 className="flex items-center gap-2 font-semibold"><FileCheck2 size={16} className="text-(color:--mkt-bronze)" aria-hidden="true" /> In the app</h3>
                 <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm leading-6 text-(color:--mkt-text)" data-testid="install-steps">
                   <li>Open <strong>Extensibility → Form controls → Browse gallery</strong> (it opens <strong>Packages → Browse gallery</strong> on the Form controls tab) and choose <strong>Install</strong> on {control.title}. Or <a href={control.file.file} download={control.file.file_name} className="break-all font-semibold text-(color:--mkt-bronze) hover:underline">download {control.file.file_name}</a> and drag it onto Automations → Packages.</li>
                   <li>The wizard verifies the checksum, every file hash and the signature, and shows what it adds.</li>
-                  {control.requirements.length > 0 && <li>Fill in {control.requirements.map((r) => r.label).join(", ")} — stored encrypted on the server — or keep it incomplete and finish later.</li>}
+                  {control.requirements.length > 0 && <li>Fill in {control.requirements.map((r) => r.label).join(", ")} (stored encrypted on the server), or keep it incomplete and finish later.</li>}
                   {hosts.length > 0 && <li>In Extensibility → Form controls, an administrator approves <span className="break-all font-mono text-xs">{hosts.join(", ")}</span>.</li>}
                   <li>Drag the control onto a form in the designer and set its properties.</li>
                 </ol>
@@ -406,7 +406,7 @@ usertasks packages install ${control.file.file_name}`} />
                     <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">File SHA-256</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{control.file.sha256}</dd></div>
                     <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Package checksum (what is signed)</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{control.file.checksum}</dd></div>
                     {control.controls.map((c) => <div key={c.tag} className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">&lt;{c.tag}&gt; module SHA-256</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{c.sha256}</dd></div>)}
-                    <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Signer</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{signed ? `${GALLERY_SIGNING.key_name} · ${control.file.fingerprint}` : "Unsigned preview build — compare the SHA-256 above"}</dd></div>
+                    <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Signer</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{signed ? `${GALLERY_SIGNING.key_name} · ${control.file.fingerprint}` : "Unsigned preview build: compare the SHA-256 above"}</dd></div>
                   </dl>
                 </div>
               </div>

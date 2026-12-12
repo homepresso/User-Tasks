@@ -560,3 +560,21 @@ export function applyLayout(nodes: WorkflowNode[], result: LayoutResult): Workfl
   })
 }
 
+
+/**
+ * The designer's Tidy, as one call: lay the graph out and apply it — node
+ * positions, section boxes and re-fitted swimlane bands (a lane object is
+ * kept as it is when its band did not change). Shared by the canvas's Tidy
+ * button and the workflows_layout tool / POST /workflows/{id}/layout, so
+ * both produce the same layout. Ids, configs and edges are never touched.
+ */
+export function tidyWorkflow<L extends LayoutSwimlane>(input: { nodes: WorkflowNode[]; edges: WorkflowEdge[]; swimlanes?: L[]; sizes?: SizeMap }): { nodes: WorkflowNode[]; swimlanes: L[]; result: LayoutResult } {
+  const lanes = input.swimlanes ?? []
+  const result = layoutWorkflow({ nodes: input.nodes, edges: input.edges, swimlanes: lanes, sizes: input.sizes })
+  const laneById = new Map(result.swimlanes.map((l) => [l.id, l]))
+  const swimlanes = lanes.map((l) => {
+    const fitted = laneById.get(l.id)
+    return fitted && (fitted.y !== l.y || fitted.height !== l.height) ? { ...l, y: fitted.y, height: fitted.height } : l
+  })
+  return { nodes: applyLayout(input.nodes, result), swimlanes, result }
+}

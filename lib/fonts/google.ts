@@ -10,7 +10,7 @@
  * own stylesheet, `/fonts/g/<slug>/<weights>.css` (app/fonts/g/…), which the
  * server fetches from fonts.googleapis.com once, rewrites to our own font
  * file URLs and keeps in the storage provider (lib/fonts/serve.ts). With
- * remote fetching off (air-gapped installs: FONTS_REMOTE=off) only fonts
+ * remote fetching off (the self-hosted default; FONTS_REMOTE=on enables it) only fonts
  * already stored load; everything else falls back to the family's category
  * stack, so text always renders.
  *

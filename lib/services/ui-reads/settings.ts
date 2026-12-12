@@ -7,7 +7,7 @@ import { resolveStorageUrl } from '@/lib/storage/refs'
 import { getQueryStatus } from '../query-settings'
 import { serviceRoleClient } from '../_shared'
 import { filterAccessibleObjects } from '../object-access'
-import { loadQuerySettings } from '@/lib/reports/data-source'
+import { loadQuerySettings, queryConfigIsInstanceWide } from '@/lib/reports/data-source'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
 
@@ -70,10 +70,14 @@ export const reads = {
     },
   }),
 
-  /** App builder: may editors set a data source per widget? (any member; a flag only). */
+  /** App builder: may editors set a data source per widget, and what does Inherit mean? (any member; flags only). */
   'settings.queryWidgetOverride': defineRead({
     args: NO_ARGS,
-    run: async (ctx) => ({ allowed: (await loadQuerySettings(ctx.tenantId)).allow_widget_override }),
+    run: async (ctx) => {
+      const settings = await loadQuerySettings(ctx.tenantId)
+      const svc = settings.services.app_widgets?.mode
+      return { allowed: settings.allow_widget_override, default_mode: svc && svc !== 'inherit' ? svc : settings.default_mode, managed_by: queryConfigIsInstanceWide() ? 'instance' as const : 'workspace' as const }
+    },
   }),
 
   /** Designer: would OCR work in this workspace? (status and message only; any member). */

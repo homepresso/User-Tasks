@@ -30,7 +30,7 @@ function seed() {
   }, { uuids: true })
   return hoisted.db
 }
-const ctx = (perms: string[] = ['agents.view', 'agents.create', 'agents.edit', 'agents.delete', 'agents.test']) => ({
+const ctx = (perms: string[] = ['agents.view', 'agents.create', 'agents.edit', 'agents.delete', 'agents.test', 'data.view', 'data.manage_rows']) => ({
   db: hoisted.db, supabase: hoisted.db, tenantId: 'ta', actorId: 'alice', permissions: new Set(perms), authKind: 'api_key' as const, source: 'api' as const,
 })
 

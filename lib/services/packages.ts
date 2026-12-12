@@ -33,7 +33,7 @@ import {
 import { detectRequirements } from '@/lib/packages/requirements'
 import { networkControls } from '@/lib/forms/custom-controls/package'
 import { bumpSemver, compareSemver, isSemver, isValidRange, type BumpKind } from '@/lib/packages/semver'
-import { getSigningKey, instanceFingerprint, signerTrust, type SignerTrust } from '@/lib/packages/signing'
+import { getSigningKey, instanceFingerprint, signerTrust, workspaceTag, type SignerTrust } from '@/lib/packages/signing'
 import { toUrlSlug } from '@/lib/utils/slug'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
@@ -41,6 +41,7 @@ import { deniedObjectIds, isEnforcedObjectType } from './object-access'
 import { isMissingTagsColumn, rowTags, selectWithTags, tagsNotApplied, tagsSafeWrite, validTags } from './tags-column'
 import { tagFilterValues } from '@/lib/tags/normalize'
 import { limitValue } from '@/lib/limits/state'
+import { holdsPermission } from '@/lib/permissions'
 
 /** Instance limits packages.max_file_bytes (default 20 MB) and packages.max_assets (default 2000). */
 export const PACKAGE_LIMITS = {
@@ -537,7 +538,9 @@ export async function buildPackageVersion(ctx: ServiceContext, packageId: string
 
   const signing = await getSigningKey(db)
   if (signing.warning) warnings.push(signing.warning)
-  const packed = packPackage({ ...laidOut, signingKeyPem: signing.key?.privateKeyPem ?? null })
+  // The building workspace's tag, under the signature (SURF-GX-2).
+  const header = signing.key ? { ...laidOut.header, source_workspace: workspaceTag(signing.key.fingerprint, ctx.tenantId) } : laidOut.header
+  const packed = packPackage({ files: laidOut.files, header, signingKeyPem: signing.key?.privateKeyPem ?? null })
   if (packed.bytes.byteLength > PACKAGE_LIMITS.maxFileBytes) throw ServiceError.validation(`The package is too large (${(packed.bytes.byteLength / 1024 / 1024).toFixed(1)} MB; limit ${PACKAGE_LIMITS.maxFileBytes / 1024 / 1024} MB)`)
 
   const { data: row, error } = await (db as any).from('package_versions').insert({
@@ -639,6 +642,25 @@ export function decodePackageFile(fileBase64: string): Uint8Array {
   return new Uint8Array(bytes)
 }
 
+/**
+ * Workspaces whose instance-signed packages this caller may see as "signed by
+ * this instance" (SURF-GX-2): the current one, plus — only when the package
+ * came from another workspace on this instance — those where the caller
+ * manages packages too.
+ */
+async function claimableWorkspaces(ctx: ServiceContext, db: any, instance: string | null, fingerprint: string | null, sourceWorkspace: string | undefined): Promise<string[]> {
+  const own = [ctx.tenantId]
+  if (!instance || !fingerprint || fingerprint.toLowerCase() !== instance.toLowerCase() || !sourceWorkspace || !ctx.actorId) return own
+  if (workspaceTag(instance, ctx.tenantId) === sourceWorkspace.toLowerCase()) return own
+  const { data } = await db.from('user_memberships').select('tenant_id').eq('user_id', ctx.actorId).eq('is_active', true).limit(50)
+  const other = ((data ?? []) as Array<{ tenant_id: string }>).map((m) => String(m.tenant_id)).filter((t) => t !== ctx.tenantId && workspaceTag(instance, t) === sourceWorkspace.toLowerCase())
+  for (const tenantId of other) {
+    const { data: actor } = await db.rpc('user_jobs_actor', { p_user: ctx.actorId, p_tenant: tenantId })
+    if (actor?.member && holdsPermission(new Set((actor.permissions ?? []).map(String)), 'packages.manage')) return [...own, tenantId]
+  }
+  return own
+}
+
 /** Unpack + verify; never trusts a package whose checksum, files or signature fail. */
 export async function readPackageFile(ctx: ServiceContext, bytes: Uint8Array): Promise<ReadPackageResult> {
   let unpacked
@@ -651,7 +673,9 @@ export async function readPackageFile(ctx: ServiceContext, bytes: Uint8Array): P
   const verification = { ...unpacked.verification, errors: [...unpacked.verification.errors, ...errors] }
   if (errors.length) verification.valid = false
   const db = await admin(ctx)
-  const trust = signerTrust(verification.signature_ok ? verification.fingerprint : null, await instanceFingerprint(db).catch(() => null))
+  const instance = await instanceFingerprint(db).catch(() => null)
+  const fingerprint = verification.signature_ok ? verification.fingerprint : null
+  const trust = signerTrust(fingerprint, instance, { sourceWorkspace: unpacked.manifest.source_workspace ?? null, tenantIds: await claimableWorkspaces(ctx, db, instance, fingerprint, unpacked.manifest.source_workspace) })
   return { contents, manifest: unpacked.manifest, verification: { ...verification, trust }, size_bytes: bytes.byteLength }
 }
 

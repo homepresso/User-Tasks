@@ -63,7 +63,7 @@ export function DocumentOcrSettings() {
   }, [data])
 
   if (!canView) {
-    return <div className="max-w-3xl"><InlineNotice tone="warning" message="You need the View settings permission to see this page." /></div>
+    return <div className="max-w-[72ch]"><InlineNotice tone="warning" message="You need the View settings permission to see this page." /></div>
   }
   if (isLoading || !data) return <PageSkeleton variant="settings" />
 
@@ -131,7 +131,7 @@ export function DocumentOcrSettings() {
   }
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><ScanText size={22} /> Document OCR</h1>
         <p className="text-sm mt-1" style={muted}>

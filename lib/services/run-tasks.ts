@@ -23,6 +23,7 @@ import type {
   RunTask, RunTaskAccess, RunTaskHistoryEntry, RunTaskPerson, RunTaskPersonRef, RunTaskPersonStatus,
 } from '@/lib/run-tasks'
 import { hasPerm, type AnySupabaseClient, type ServiceContext } from './context'
+import { memberEmailVisibility } from './member-emails'
 import { dbError, serviceRoleClient } from './_shared'
 import { taskRuleProgressFor } from './task-rules'
 
@@ -74,6 +75,11 @@ function hasForm(metadata: any): boolean {
 function personOf(people: Map<string, RunTaskPersonRef>, id: string | null | undefined): RunTaskPersonRef | null {
   if (!id) return null
   return people.get(String(id)) ?? { id: String(id), name: 'Someone', avatar_url: null }
+}
+
+function peopleOf(people: Map<string, RunTaskPersonRef>, ids: unknown): RunTaskPersonRef[] {
+  const list = Array.isArray(ids) ? ids : ids ? [ids] : []
+  return list.filter(Boolean).map((id) => personOf(people, String(id))!)
 }
 
 function namesOf(people: Map<string, RunTaskPersonRef>, ids: unknown): string[] {
@@ -203,16 +209,17 @@ export function shapeRunTasks(rows: RunTaskRows, viewer: RunTaskViewer): RunTask
         const m = e.metadata ?? {}
         const base = { at: e.created_at ?? null, actor: personOf(rows.people, e.actor_id), on_behalf_of: m.on_behalf_of ? personOf(rows.people, m.on_behalf_of) : null, outcome: null }
         if (e.event_type === 'task_redirected') {
-          history.push({ ...base, kind: 'redirected', comment: m.comment ?? null, from: e.actor_id ? namesOf(rows.people, e.actor_id) : [], to: [...namesOf(rows.people, m.to_user_ids), ...(Array.isArray(m.invited_emails) ? m.invited_emails.map(String) : [])] })
+          history.push({ ...base, kind: 'redirected', comment: m.comment ?? null, from: e.actor_id ? namesOf(rows.people, e.actor_id) : [], to: [...namesOf(rows.people, m.to_user_ids), ...(Array.isArray(m.invited_emails) ? m.invited_emails.map(String) : [])], to_people: peopleOf(rows.people, m.to_user_ids) })
         } else if (e.event_type === 'reassigned') {
           history.push({
             ...base, kind: 'reassigned', comment: m.comment ?? null,
             from: [...namesOf(rows.people, m.old_assignee), ...(m.old_team ? [rows.teams.get(String(m.old_team)) ?? 'A team'] : [])],
             to: [...namesOf(rows.people, m.new_assignee), ...(m.new_team ? [rows.teams.get(String(m.new_team)) ?? 'A team'] : [])],
+            to_people: peopleOf(rows.people, m.new_assignee),
             ...(m.took_ownership ? { took_ownership: true } : {}),
           })
         } else if (e.event_type === 'task_escalated') {
-          history.push({ ...base, kind: 'escalated', comment: null, from: [], to: [...namesOf(rows.people, m.escalated_to_user), ...(m.escalated_to_team ? [rows.teams.get(String(m.escalated_to_team)) ?? 'A team'] : [])] })
+          history.push({ ...base, kind: 'escalated', comment: null, from: [], to: [...namesOf(rows.people, m.escalated_to_user), ...(m.escalated_to_team ? [rows.teams.get(String(m.escalated_to_team)) ?? 'A team'] : [])], to_people: peopleOf(rows.people, m.escalated_to_user) })
         } else if (e.event_type === 'task_rejected') {
           history.push({ ...base, kind: 'declined', comment: m.comment ?? null, from: [], to: [] })
         }
@@ -338,9 +345,12 @@ export async function loadRunTasks(ctx: ServiceContext, run: RunRef, options: {
     personIds.size ? db.from('users').select('id, display_name, email, avatar_url').in('id', [...personIds]) : Promise.resolve({ data: [] }),
     teamIds.size ? db.from('teams').select('id, name').eq('tenant_id', tenantId).in('id', [...teamIds]) : Promise.resolve({ data: [] }),
   ])
+  // Emails only for viewers who may see members' details (lib/services/member-emails.ts).
+  const emailOf = memberEmailVisibility(ctx)
   const people = new Map<string, RunTaskPersonRef>()
   for (const u of (usersResult.data ?? []) as any[]) {
-    people.set(String(u.id), { id: String(u.id), name: String(u.display_name || (u.email ? String(u.email).split('@')[0] : '') || 'Someone'), avatar_url: u.avatar_url ?? null })
+    const email = emailOf(String(u.id), u.email)
+    people.set(String(u.id), { id: String(u.id), name: String(u.display_name || (u.email ? String(u.email).split('@')[0] : '') || 'Someone'), avatar_url: u.avatar_url ?? null, ...(email ? { email } : {}) })
   }
   const teams = new Map<string, string>()
   for (const t of (teamsResult.data ?? []) as any[]) teams.set(String(t.id), String(t.name ?? 'Team'))

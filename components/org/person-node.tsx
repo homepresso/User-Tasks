@@ -2,6 +2,7 @@
 
 import { Users } from 'lucide-react'
 import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { personName } from './types'
 
@@ -24,20 +25,23 @@ export function PersonNode({ person, selected, isMe, onSelect }: { person: Perso
       type="button"
       onClick={() => onSelect(person.id)}
       className={cn(
-        'flex size-full items-center gap-2.5 rounded-lg border bg-panel px-3 text-left shadow-elev-1 transition-colors',
+        'flex size-full items-center gap-2.5 rounded-lg border bg-panel px-3 text-left shadow-elev-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
         'hover:border-border-strong',
         selected ? 'border-primary ring-2 ring-primary/30' : 'border-border-subtle',
       )}
       aria-label={`${name}${person.job_title ? `, ${person.job_title}` : ''}${person.direct_reports ? `, ${person.direct_reports} direct reports` : ''}`}
+      title={[name, person.job_title, person.department].filter(Boolean).join('\n')}
       data-person-node={person.id}
     >
       <Avatar name={name} src={person.avatar_url} size="lg" />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="truncate text-sm font-semibold text-fg">{name}</span>
-          {isMe && <span className="shrink-0 rounded bg-primary-wash px-1 text-2xs font-medium text-primary-text">You</span>}
+          {isMe && <Badge tone="brand" className="h-4 px-1 text-2xs">You</Badge>}
         </span>
-        <span className="block truncate text-xs text-fg-muted">{person.job_title || '—'}</span>
+        {person.job_title
+          ? <span className="block truncate text-xs text-fg-muted">{person.job_title}</span>
+          : <span className="block truncate text-xs text-fg-subtle">No job title</span>}
         {person.department && <span className="block truncate text-2xs text-fg-subtle">{person.department}</span>}
       </span>
       {person.direct_reports > 0 && (

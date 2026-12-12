@@ -5,6 +5,8 @@ import { getGitHubSyncConnection } from '@/lib/github-sync/connection'
 import { filesToManifest, manifestPath, type RepoFile, type SyncManifest } from '@/lib/github-sync/layout'
 import { importTenantManifest } from '@/lib/portability/import'
 import { createEmptyAssetIdMaps, type AssetIdMaps } from '@/lib/portability/id-maps'
+import { CONFIG_SECTIONS, OCR_SECTION, TABLE_ROWS_SECTION, THEME_SECTION } from '@/lib/services/config'
+import { hasPerm, ServiceError, type ServiceContext } from '@/lib/services/context'
 
 /**
  * Deploy side of GitHub sync: reconstruct a tenant manifest from the repo at
@@ -59,6 +61,63 @@ export async function fetchManifestFromRepo(params: {
   return filesToManifest(files, pathPrefix, { indexOnly: true }).manifest
 }
 
+/**
+ * The context a deployment imports with (pen test 2026-12-09 F-7: it used
+ * to import with `permissions: null`, so anyone allowed to deploy could
+ * write roles, MCP servers or log destinations): the deployer's LIVE
+ * permissions in the workspace (membership required), capped by the
+ * credential's permissions when an API key / token started it
+ * (source.permission_ceiling). No deployer and no ceiling: refused.
+ */
+export async function deployerContext(supabase: SupabaseClient, deployment: Record<string, any>): Promise<ServiceContext> {
+  const tenantId = String(deployment.tenant_id)
+  const source = (deployment.source ?? {}) as Record<string, any>
+  const ceiling = Array.isArray(source.permission_ceiling) ? new Set<string>(source.permission_ceiling.map(String)) : null
+  let live: Set<string> | null = null
+  if (deployment.created_by) {
+    const { data, error } = await (supabase as any).rpc('user_jobs_actor', { p_user: deployment.created_by, p_tenant: tenantId })
+    if (error) throw new Error(`Could not check the deployer's permissions: ${error.message}`)
+    const actor = (data ?? {}) as { member?: boolean; permissions?: string[] }
+    if (!actor.member) throw ServiceError.forbidden('Forbidden: the person who started this deployment is no longer a member of this workspace')
+    live = new Set((actor.permissions ?? []).map(String))
+  }
+  const permissions = live && ceiling ? new Set([...ceiling].filter((p) => live!.has(p))) : live ?? ceiling
+  if (!permissions) throw ServiceError.forbidden('Forbidden: this deployment has no person or credential to act as')
+  return { db: supabase, supabase, tenantId, actorId: deployment.created_by ?? null, permissions, authKind: 'job', source: 'job' } as ServiceContext
+}
+
+/**
+ * config_apply's per-section checks for a deployment (lib/services/config.ts
+ * CONFIG_SECTIONS): view on every section the repo carries, create for new
+ * assets and edit for ones already mapped to a local asset; settings.edit
+ * for the theme / OCR singletons, data.manage_rows for table rows, and
+ * sync.deploy itself. Unknown sections are refused.
+ */
+export function deployMissingPermissions(ctx: ServiceContext, manifest: Record<string, any>, idMapSeed: AssetIdMaps): Array<{ section: string; permission: string }> {
+  const missing: Array<{ section: string; permission: string }> = []
+  const need = (section: string, permission: string) => {
+    if (!hasPerm(ctx, permission) && !missing.some((m) => m.section === section && m.permission === permission)) missing.push({ section, permission })
+  }
+  need('github_sync', 'sync.deploy')
+  const known = new Set<string>(['format_version', THEME_SECTION, OCR_SECTION, TABLE_ROWS_SECTION])
+  for (const def of CONFIG_SECTIONS) {
+    known.add(def.section)
+    const assets = Array.isArray(manifest[def.section]) ? manifest[def.section] : []
+    if (!assets.length) continue
+    need(def.section, def.view)
+    const mapped = (idMapSeed as Record<string, Record<string, string>>)[def.type] ?? {}
+    for (const asset of assets) {
+      const sourceId = String((def.section === 'objects' ? asset?.generated_reference_id : asset?.id) ?? '')
+      need(def.section, sourceId && mapped[sourceId] ? def.edit : def.create)
+    }
+  }
+  if (manifest[THEME_SECTION] !== undefined) need(THEME_SECTION, 'settings.edit')
+  if (manifest[OCR_SECTION] !== undefined) need(OCR_SECTION, 'settings.edit')
+  if (Array.isArray(manifest[TABLE_ROWS_SECTION]) && manifest[TABLE_ROWS_SECTION].length) need(TABLE_ROWS_SECTION, 'data.manage_rows')
+  for (const key of Object.keys(manifest)) if (!known.has(key)) missing.push({ section: key, permission: 'unknown section' })
+  return missing
+}
+
 /** Process one claimed deployment row end to end. */
 export async function runDeployment(supabase: SupabaseClient, deployment: Record<string, any>): Promise<void> {
   const tenantId = String(deployment.tenant_id)
@@ -98,11 +157,20 @@ export async function runDeployment(supabase: SupabaseClient, deployment: Record
     }
 
     const idMapSeed = await loadAssetIdMapSeed(supabase, tenantId)
+    // As the deployer, with config_apply's per-section checks (F-7).
+    const ctx = await deployerContext(supabase, deployment)
+    const missing = deployMissingPermissions(ctx, manifest, idMapSeed)
+    if (missing.length) {
+      const list = [...new Set(missing.map((m) => `${m.section}: ${m.permission}`))].join(', ')
+      throw ServiceError.forbidden(`Forbidden: the deployment needs permissions the deployer doesn't have (${list})`)
+    }
     const mappingsToRecord: Array<{ asset_type: string; source_id: string; local_id: string }> = []
 
     const result = await importTenantManifest({
       supabase,
       tenantId,
+      actingUserId: deployment.created_by ?? undefined,
+      serviceContext: ctx,
       manifest,
       mode: 'upsert',
       idMapSeed,

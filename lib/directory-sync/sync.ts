@@ -271,9 +271,40 @@ export async function revokeDirectoryAccess(supabase: SupabaseClient, tenantId: 
       .in('user_id', ids)
       .then(() => {}, () => {})
   }
+  // Their pending invitations here are expired too: a deactivated member must
+  // not rejoin on an old invitation (pen test DYN-01). A fresh invitation
+  // sent after this still lets them back in.
+  if (userIds.length > 0) await expirePendingInvitations(tenantId, userIds)
   // Deactivated users' API keys / OAuth tokens must stop working at once.
   if (userIds.length > 0) await invalidateCredentialCache()
+  // Out of office / delegation: delegations to them are switched off and the delegators told.
+  if (userIds.length > 0) {
+    const { disableDelegationsToRemovedDelegates } = await import('@/lib/jobs/delegations')
+    await disableDelegationsToRemovedDelegates(supabase, tenantId, userIds)
+  }
   return deactivated
+}
+
+/**
+ * Expire the unaccepted invitations to `tenantId` addressed to these users
+ * (service role: the caller's client may not write invitations). Best
+ * effort; a failure is logged.
+ */
+export async function expirePendingInvitations(tenantId: string, userIds: string[]): Promise<void> {
+  try {
+    const { getServiceDb } = await import('@/lib/providers/db')
+    const db = getServiceDb() as any
+    for (const ids of chunk([...new Set(userIds)], CHUNK)) {
+      const { data: people } = await db.from('users').select('email').in('id', ids)
+      const emails = [...new Set(((people ?? []) as Array<{ email: string | null }>).map((p) => p.email?.toLowerCase()).filter(Boolean))] as string[]
+      if (!emails.length) continue
+      const { error } = await db.from('invitations').update({ expires_at: new Date().toISOString() })
+        .eq('tenant_id', tenantId).in('email', emails).is('accepted_at', null)
+      if (error) console.warn('[directory-sync] expiring invitations failed:', error.message)
+    }
+  } catch (error) {
+    console.warn('[directory-sync] expiring invitations failed:', (error as Error)?.message ?? error)
+  }
 }
 
 /** The local user with this email (case-insensitive), if any. */

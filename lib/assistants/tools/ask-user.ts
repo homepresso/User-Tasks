@@ -49,6 +49,7 @@ export function normalizeAskUser(args: Record<string, any>): AskUserQuestion {
 export function askUserTool(): AssistantToolDef {
   return {
     name: ASK_USER_TOOL,
+    requires: { none: 'asks the person a question with buttons' },
     description: 'Ask the person to choose between a few concrete options, shown as buttons in the chat (2–6 options; allow_other adds an "Other…" text box; multi lets them pick several). Use it whenever you need the person to decide something with a few likely answers — never ask such questions in plain text. Their answer arrives as their next message: end your turn after calling it.',
     parameters: {
       type: 'object',

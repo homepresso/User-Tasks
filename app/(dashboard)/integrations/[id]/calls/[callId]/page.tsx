@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { serverRead } from '@/lib/server-read'
 import { Card } from '@/components/ui/card'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
+import { ResultView } from '@/components/integrations/result-view'
 import { ChevronLeft, Send, Download, Clock, AlertCircle, GitBranch, Bot, FileText } from 'lucide-react'
 
 type Tab = 'request' | 'response' | 'related'
@@ -124,6 +125,14 @@ function StatusBadge({ status, error }: { status: number | null; error: boolean 
   )
 }
 
+/** A logged body: JSON text is shown as data (a table by default); anything else as text. */
+function parsedBody(body: unknown): unknown {
+  if (typeof body !== 'string') return body
+  const t = body.trim()
+  if (!t.startsWith('{') && !t.startsWith('[')) return body
+  try { return JSON.parse(t) } catch { return body }
+}
+
 function JsonBlock({ value }: { value: any }) {
   if (value == null) {
     return <p className="text-xs italic text-fg-muted">(empty)</p>
@@ -166,7 +175,7 @@ function ResponseTab({ call }: { call: any }) {
       </Card>
       <Card className="!p-4">
         <h3 className="text-xs font-semibold uppercase tracking-wider mb-2 text-fg-muted">Body</h3>
-        <JsonBlock value={call.response_body} />
+        {call.response_body == null ? <JsonBlock value={null} /> : <ResultView value={parsedBody(call.response_body)} title={null} data-testid="call-response-body" />}
       </Card>
     </div>
   )

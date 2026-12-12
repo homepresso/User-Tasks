@@ -55,7 +55,7 @@ const requirement = z.looseObject({
 const verification = z.looseObject({
   valid: z.boolean(), checksum: z.string().nullable(), checksum_ok: z.boolean(), files_ok: z.boolean(),
   signed: z.boolean(), signature_ok: z.boolean().nullable(), fingerprint: z.string().nullable(),
-  trust: z.enum(['instance', 'trusted', 'untrusted', 'unsigned']), errors: z.array(z.string()),
+  trust: z.enum(['instance', 'instance_other_workspace', 'trusted', 'untrusted', 'unsigned']), errors: z.array(z.string()),
 })
 const installRow = z.looseObject({
   id: z.string(),

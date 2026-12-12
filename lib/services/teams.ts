@@ -20,7 +20,7 @@
  * filters on it (`origin`) and on the name (`search`).
  */
 
-import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { audit, dbError } from './_shared'
 import { escapeLikePattern } from '@/lib/utils'
 import { deriveTeamOrigin, isTeamOrigin, TEAM_ORIGIN_LABELS, TEAM_ORIGINS, type TeamOrigin } from '@/lib/teams/origin'
@@ -266,15 +266,40 @@ export async function deleteTeam(ctx: ServiceContext, teamId: string) {
   return { deleted: true as const, id: teamId }
 }
 
+/**
+ * Pen test F-10: may this caller put `userId` in a team? Not themselves —
+ * a team carries object grants, task routing and app access, so adding
+ * yourself is giving yourself access — unless they may change roles
+ * (team.change_roles, admins and owners). The same rule as RLS
+ * user_teams_insert (migration 20270217120000). Internal callers (no
+ * permission set) are trusted.
+ */
+export function mayAddToTeam(ctx: ServiceContext, userId: string): boolean {
+  if (ctx.permissions === null) return true
+  const person = ctx.actorId ?? ctx.credentialOwnerId ?? null
+  if (!person || person !== userId) return true
+  return hasPerm(ctx, 'team.change_roles')
+}
+
+export const SELF_ADD_MESSAGE = 'You can\'t add yourself to a team: ask someone who can change roles'
+
+/** Is `userId` an active member of the caller's workspace (any home workspace)? */
+async function isActiveMember(ctx: ServiceContext, userId: string): Promise<boolean> {
+  const { data, error } = await (ctx.supabase as any).from('user_memberships')
+    .select('user_id').eq('tenant_id', ctx.tenantId).eq('user_id', userId).eq('is_active', true).maybeSingle()
+  if (error) throw dbError(error)
+  return Boolean(data)
+}
+
 /** Add a tenant user to a team. Idempotent (`already_member`). */
 export async function addTeamMember(ctx: ServiceContext, teamId: string, userId: string, role = 'member') {
   requirePerm(ctx, 'team.invite')
   const team = await loadTeam(ctx, teamId, 'id, name')
   assertNotSourceManaged(team, 'add members to')
-  const { data: user, error: userError } = await (ctx.supabase as any).from('users')
-    .select('id').eq('id', userId).eq('tenant_id', ctx.tenantId).maybeSingle()
-  if (userError) throw dbError(userError)
-  if (!user) throw ServiceError.notFound('User not found')
+  // Membership, not the home workspace (users.tenant_id): a person who belongs to several workspaces
+  // can join this one's teams, and a deactivated member can't (pen test F-10).
+  if (!(await isActiveMember(ctx, userId))) throw ServiceError.notFound('User not found')
+  if (!mayAddToTeam(ctx, userId)) throw ServiceError.forbidden(SELF_ADD_MESSAGE)
   const memberRole = String(role || 'member').trim().slice(0, 50) || 'member'
 
   const { data: existing } = await (ctx.supabase as any).from('user_teams')

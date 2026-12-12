@@ -111,12 +111,15 @@ describe('JOBS registry', () => {
       'process-sla': 'every 5 min',
       'process-reminders': 'every 5 min',
       'process-escalations': 'every 5 min',
+      // Out of office / delegation (lib/jobs/delegations): moves and returns open tasks.
+      'process-delegations': 'every 5 min',
       'process-deletions': 'every 10 min',
       'directory-sync': 'every 10 min',
       'oauth-refresh': 'every 10 min',
       'cache-sweep': 'every 10 min',
       'user-jobs-cleanup': 'every 15 min',
       'form-files-cleanup': 'every 15 min',
+      'workspace-purge': 'every 15 min',
       'housekeeping': 'every 15 min',
       'process-retention': 'daily 03:00 UTC',
       'cleanup-logs': 'daily 04:00 UTC',
@@ -137,8 +140,8 @@ describe('JOBS registry', () => {
     expect(names('2026-10-25T07:01:00Z')).toEqual([
       'process-schedules', 'process-workflows', 'process-agents', 'process-media', 'esign-poll', 'github-sync-push', 'github-sync-deploy', 'ship-events', 'provider-switches', 'user-jobs', 'report-rollups',
     ])
-    expect(names('2026-10-25T07:05:00Z')).toHaveLength(14)
-    expect(names('2026-10-25T07:10:00Z')).toHaveLength(18)
+    expect(names('2026-10-25T07:05:00Z')).toHaveLength(15)
+    expect(names('2026-10-25T07:10:00Z')).toHaveLength(19)
     expect(names('2026-10-25T03:00:00Z')).toContain('process-retention')
     expect(names('2026-10-25T04:00:00Z')).toContain('cleanup-logs')
     expect(names('2026-10-25T04:00:00Z')).not.toContain('process-retention')

@@ -12,6 +12,7 @@ import {
 import { cn } from "@/lib/utils"
 import { serverRead } from "@/lib/server-read"
 import { Avatar } from "@/components/ui/avatar"
+import { PersonEmail, PersonEmailButton } from "@/components/people/person-email"
 import { Badge, StatusPill, TONE_CLASSES } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -119,7 +120,10 @@ function EventRow({ event, onSubmission, depth = 0 }: { event: TimelineEvent; on
   const [open, setOpen] = useState(false)
   const childId = `tl-children-${event.id.replace(/[^a-z0-9_-]/gi, "-")}`
   const isSystem = event.category === "system" && event.kind !== "error"
-  const showActor = Boolean(event.actor) && !isSystem && event.kind !== "comment" && !event.title.includes(event.actor!.name)
+  // The actor's chip: when the title doesn't name them, or to show their email (sent only to viewers who may see it).
+  const showActor = Boolean(event.actor) && !isSystem && event.kind !== "comment" && (!event.title.includes(event.actor!.name) || Boolean(event.actor!.email))
+  // Other people the line names (assigned / redirected / escalated to) with their emails.
+  const named = (event.people ?? []).filter((p) => p.email && p.id !== event.actor?.id)
   return (
     <li className={cn("relative flex gap-3", depth === 0 ? "pb-4" : "pb-2")} data-timeline-event={event.kind} data-timeline-id={event.id}>
       <EventDot event={event} />
@@ -134,14 +138,27 @@ function EventRow({ event, onSubmission, depth = 0 }: { event: TimelineEvent; on
               {event.title}
               {event.badge && <Badge tone={event.badge.tone} pill dot className="ml-2 align-middle" data-timeline-outcome>{event.badge.label}</Badge>}
             </p>
-            {(event.step || showActor || event.on_behalf_of || event.via) && (
+            {(event.step || showActor || event.on_behalf_of || event.via || named.length > 0) && (
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
                 {showActor && event.actor && (
-                  <span className="inline-flex items-center gap-1.5"><Avatar name={event.actor.name} src={event.actor.avatar_url} size="sm" className="!size-5 text-[9px]" />{event.actor.name}</span>
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1.5" data-timeline-actor>
+                    <Avatar name={event.actor.name} src={event.actor.avatar_url} size="sm" className="!size-5 text-[9px]" />{event.actor.name}
+                    <PersonEmail person={event.actor} />
+                  </span>
                 )}
                 {event.step && <span>{event.step}</span>}
-                {event.on_behalf_of && <Badge tone="info" data-timeline-behalf>on behalf of {event.on_behalf_of.name}</Badge>}
+                {event.on_behalf_of && (
+                  <span className="inline-flex items-center gap-1">
+                    <Badge tone="info" data-timeline-behalf>on behalf of {event.on_behalf_of.name}</Badge>
+                    <PersonEmailButton person={event.on_behalf_of} />
+                  </span>
+                )}
                 {event.via && <Badge tone="brand">via {event.via}</Badge>}
+                {named.map((p) => (
+                  <span key={p.id ?? p.name} className="inline-flex min-w-0 max-w-full items-center gap-1" data-timeline-person>
+                    <span className="text-fg">{p.name}</span><PersonEmail person={p} />
+                  </span>
+                ))}
               </p>
             )}
           </div>
@@ -223,6 +240,7 @@ function TimelineHeaderCard({ data, actions }: { data: RunTimelineData; actions?
           <dd className="mt-0.5 flex min-w-0 items-center gap-1.5 font-medium text-fg">
             {h.started_by ? <><Avatar name={h.started_by.name} src={h.started_by.avatar_url} size="sm" className="!size-5 text-[9px]" /><span className="truncate">{h.started_by.name}</span></> : <span className="truncate" title={h.started_how ?? undefined}>{h.started_how && /anonymously$/.test(h.started_how) ? "Anonymous" : h.started_how ?? "—"}</span>}
           </dd>
+          {h.started_by?.email && <dd className="mt-0.5 min-w-0" data-timeline-starter-email><PersonEmail person={h.started_by} inline={false} /></dd>}
         </div>
         <div>
           <dt className="text-fg-muted">Started</dt>

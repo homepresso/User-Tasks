@@ -16,7 +16,7 @@
   --mkt-text: #4A463E;
   --mkt-muted-strong: #5C564C;
   --mkt-muted: #6E6759;
-  --mkt-subtle: #857D6D;
+  --mkt-subtle: #6E6759; /* was #857D6D: 3.8:1 on paper, under WCAG AA (Phase 6) */
   --mkt-subtle-2: #A79B82;
   --mkt-faint: #B9B2A3;
 
@@ -25,13 +25,13 @@
   --mkt-primary-hover: #2E2A24;
 
   /* Brand: bronze text, gold accent */
-  --mkt-bronze: #8A6D45;
+  --mkt-bronze: #7A5E38; /* was #8A6D45: 4.2:1 on canvas */
   --mkt-gold: #B08A54;
   --mkt-gold-deep: #A0804F;
   --mkt-gold-light: #E2C9A0;
 
   /* Signals */
-  --mkt-green: #4F7A5B;
+  --mkt-green: #3F6A4B; /* was #4F7A5B: 4.3:1 on its tint */
   --mkt-green-light: #7FA98A;
   --mkt-coral: #D07A6A;
   --mkt-red: #B23A2E;
@@ -126,6 +126,10 @@
   color: transparent;
 }
 
+/* Decorative glows and blobs bleed past the edges on purpose; never let them
+   widen the page. clip (not hidden) keeps the sticky nav working. */
+.mkt { overflow-x: clip; }
+
 /* A soft coloured glow behind a render. */
 .mkt-glow { position: relative; isolation: isolate; }
 .mkt-glow::before {
@@ -210,10 +214,6 @@
 @keyframes mkt-spin { to { transform: rotate(360deg); } }
 @keyframes mkt-shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
 
-/* Nav art: tiny looping illustrations that play while their tile is hovered. */
-.mkt-art * { animation-play-state: paused; }
-.mkt-art-live *, a:hover .mkt-art *, a:focus-visible .mkt-art * { animation-play-state: running; }
-
 @media (prefers-reduced-motion: reduce) {
   .mkt *, .mkt *::before, .mkt *::after {
     animation-duration: 1ms !important;
@@ -224,3 +224,61 @@
   .mkt-reveal-armed [data-reveal] { opacity: 1; transform: none; }
   .mkt-marquee { animation: none; flex-wrap: wrap; width: auto; }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Marketing pages (app/(marketing)/layout.tsx adds `.mkt-site`): the older
+ * pages' palette mapped onto the site tokens (components/site/tokens.css),
+ * so every marketing page reads as one product: charcoal neutrals, white
+ * surfaces, the brand amber as the one accent and its ink shade for text.
+ * The docs keep the palette above.
+ * ───────────────────────────────────────────────────────────────────────── */
+.mkt-site {
+  --mkt-ink: var(--site-n-950);
+  --mkt-ink-soft: var(--site-n-800);
+  --mkt-prose: var(--site-n-700);
+  --mkt-text: var(--site-n-700);
+  --mkt-muted-strong: var(--site-n-600);
+  --mkt-muted: var(--site-n-500);
+  --mkt-subtle: var(--site-n-500);
+  --mkt-subtle-2: var(--site-n-400);
+  --mkt-faint: var(--site-n-300);
+  --mkt-primary: var(--site-n-950);
+  --mkt-primary-hover: var(--site-n-800);
+  --mkt-bronze: var(--site-accent-ink);
+  --mkt-gold: var(--site-accent);
+  --mkt-gold-deep: var(--site-accent-ink);
+  --mkt-gold-light: color-mix(in srgb, var(--site-accent) 45%, white);
+  --mkt-green: var(--site-accent-ink);
+  --mkt-green-light: var(--site-accent);
+  --mkt-coral: var(--site-coral);
+  --mkt-white: var(--site-n-0);
+  --mkt-paper: var(--site-n-0);
+  --mkt-canvas: var(--site-n-50);
+  --mkt-sand: var(--site-n-50);
+  --mkt-line: var(--site-n-200);
+  --mkt-line-strong: var(--site-n-300);
+  --mkt-code-bg: var(--site-code-bg);
+  --mkt-code-text: var(--site-code-fg);
+  --mkt-night: var(--site-dark-bg);
+  --mkt-night-2: var(--site-n-850);
+  --mkt-night-3: var(--site-n-800);
+  --mkt-night-line: var(--site-dark-line);
+  --mkt-night-text: var(--site-dark-fg);
+  --mkt-night-muted: var(--site-n-300);
+  --mkt-ember: var(--site-accent);
+  --mkt-amber: var(--site-accent-hover);
+  --mkt-ease: var(--site-ease);
+  font-family: var(--site-font);
+}
+/* No grain on the site; the one glow; site cards; the site's primary button. */
+.mkt-site .mkt-grain::after { content: none; }
+.mkt-site .mkt-glow::before { background: var(--site-frame-glow); }
+.mkt-site .mkt-ring { border-radius: var(--site-radius-lg); background: var(--site-n-0); border: 1px solid var(--site-line); }
+.mkt-site .mkt-lift:hover { box-shadow: var(--site-shadow-frame); }
+.mkt-site .mkt-btn-primary, .mkt-site .mkt-btn-ember { background: var(--site-accent); color: var(--site-on-accent); box-shadow: none; }
+.mkt-site .mkt-btn-primary:hover, .mkt-site .mkt-btn-ember:hover { background: var(--site-accent-hover); }
+.mkt-site .mkt-btn-primary::after, .mkt-site .mkt-btn-ember::after { content: none; }
+/* Screenshot frames on marketing pages: the site's frame (components/site/screenshot.tsx). */
+.mkt-site .mkt-shot-frame { border-radius: var(--site-radius); border: 1px solid var(--site-line); background: var(--site-n-0); box-shadow: var(--site-shadow-frame); }
+.mkt-site .mkt-shot-bar { background: var(--site-n-50); border-bottom-color: var(--site-n-200); }
+.mkt-site .mkt-shot-bar span { width: 9px; height: 9px; background: var(--site-n-300); }

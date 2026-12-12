@@ -170,7 +170,7 @@ export function GalleryPackagePage({ pkg }: { pkg: GalleryPackage }) {
   return (
     <UseCaseShell>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
+      <main id="main">
         <DetailHero
           breadcrumbs={<GalleryBreadcrumbs trail={[{ label: "Gallery", href: "/gallery" }, { label: category.title, href: `/gallery?category=${category.id}` }, { label: pkg.title }]} />}
           icon={<PackageIcon icon={pkg.icon} category={pkg.category} size={30} />}
@@ -317,7 +317,7 @@ export function GalleryPackagePage({ pkg }: { pkg: GalleryPackage }) {
             {entry && (
               <figure>
                 <WorkflowPreview nodes={entry.nodes as WorkflowNode[]} edges={entry.edges as WorkflowEdge[]} tableNames={tableNames} label={`Workflow canvas of ${entry.name}: ${entry.nodes.length} steps`} markerPrefix={`gp-${pkg.slug}-entry`} />
-                <figcaption className="mt-3 text-sm leading-6 text-(color:--mkt-muted)"><strong className="font-semibold text-(color:--mkt-ink-soft)">{entry.name}</strong> — {(entry.description ?? `${entry.nodes.length} steps`).replace(/\.$/, "")}.</figcaption>
+                <figcaption className="mt-3 text-sm leading-6 text-(color:--mkt-muted)"><strong className="font-semibold text-(color:--mkt-ink-soft)">{entry.name}</strong>: {(entry.description ?? `${entry.nodes.length} steps`).replace(/\.$/, "")}.</figcaption>
               </figure>
             )}
             {others.map((wf) => (
@@ -352,7 +352,7 @@ export function GalleryPackagePage({ pkg }: { pkg: GalleryPackage }) {
                 {[...pkg.needs, ...pkg.optional_needs].length ? (
                   <ul className="mt-3 space-y-2">
                     {[...pkg.needs, ...pkg.optional_needs].map((need) => (
-                      <li key={need} className="flex gap-2 text-sm leading-6 text-(color:--mkt-text)"><Check size={16} className="mt-1 shrink-0 text-(color:--mkt-green)" aria-hidden="true" /><span><strong className="font-semibold text-(color:--mkt-ink)">{GALLERY_NEEDS[need].label}{pkg.optional_needs.includes(need) ? " (optional)" : ""}</strong> — {GALLERY_NEEDS[need].description}</span></li>
+                      <li key={need} className="flex gap-2 text-sm leading-6 text-(color:--mkt-text)"><Check size={16} className="mt-1 shrink-0 text-(color:--mkt-green)" aria-hidden="true" /><span><strong className="font-semibold text-(color:--mkt-ink)">{GALLERY_NEEDS[need].label}{pkg.optional_needs.includes(need) ? " (optional)" : ""}</strong>: {GALLERY_NEEDS[need].description}</span></li>
                     ))}
                   </ul>
                 ) : <p className="mt-3 text-sm text-(color:--mkt-muted)">Nothing beyond UserTasks itself.</p>}
@@ -394,7 +394,7 @@ export function GalleryPackagePage({ pkg }: { pkg: GalleryPackage }) {
             </div>
           </DetailSection>
 
-          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on UserTasks cloud and on any self-hosted instance. Installing creates the assets above; nothing runs until you complete setup and start it.">
+          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on any UserTasks instance. Installing creates the assets above; nothing runs until you complete setup and start it.">
             <div className="grid gap-5 xl:grid-cols-2">
               <div className="rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white) p-6">
                 <h3 className="flex items-center gap-2 font-semibold"><FileCheck2 size={16} className="text-(color:--mkt-bronze)" aria-hidden="true" /> In the app</h3>
@@ -425,7 +425,7 @@ usertasks packages complete ${pkg.slug} -f values.yaml`} /></div>
               <dl className="mt-2 grid gap-1.5 text-xs">
                 <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">File SHA-256</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{pkg.file.sha256}</dd></div>
                 <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Package checksum (what is signed)</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{pkg.file.checksum}</dd></div>
-                <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Signer</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{signed ? `${GALLERY_SIGNING.key_name} · ${pkg.file.fingerprint}` : "Unsigned preview build — compare the SHA-256 above"}</dd></div>
+                <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Signer</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{signed ? `${GALLERY_SIGNING.key_name} · ${pkg.file.fingerprint}` : "Unsigned preview build: compare the SHA-256 above"}</dd></div>
               </dl>
               <p className="mt-3 text-xs leading-5 text-(color:--mkt-muted)"><code className="break-all font-mono">shasum -a 256 {pkg.file.file_name}</code> should print the file SHA-256. <Link href="/gallery#signing" className="font-semibold text-(color:--mkt-bronze) hover:underline">How gallery packages are signed</Link>.</p>
             </div>

@@ -47,7 +47,7 @@ describe('data grid bulk selection', () => {
   it('parses delete and row actions; existing grids keep their shape', () => {
     expect(WIDGET_CONFIG_SCHEMAS.data_grid.parse(grid.config)).toMatchObject({ allow_delete: true, row_actions: [{ label: 'Mark won' }, { label: 'Send reminder' }] })
     expect(Object.keys(WIDGET_CONFIG_SCHEMAS.data_grid.parse({}))).not.toContain('allow_delete')
-    expect(WIDGET_CONFIG_SCHEMAS.data_grid.safeParse({ row_actions: Array.from({ length: 5 }, (_, i) => ({ label: `A${i}` })) }).success).toBe(false)
+    expect(WIDGET_CONFIG_SCHEMAS.data_grid.safeParse({ row_actions: Array.from({ length: 7 }, (_, i) => ({ label: `A${i}` })) }).success).toBe(false)
   })
 
   it('binds the table for writing when rows can be deleted; governance turns deleting off for readers and viewers', () => {

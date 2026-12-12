@@ -9,7 +9,7 @@ export function PdfFormPreview({ preview, name }: { preview: NonNullable<PublicP
   const [values, setValues] = useState<Record<string, unknown>>({})
   return (
     <div className="p-5" data-testid="pdf-public-form">
-      <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-(color:--mkt-bronze)">{name} · as a UserTasks form</p>
+      <p className="mb-3 text-xs font-semibold text-(color:--site-accent-ink)">{name} · as a UserTasks form</p>
       <PdfStyledPreview idPrefix="pdf-public-" fields={preview.fields} layout={preview.layout} header={preview.header} theme={preview.theme} values={values} onChange={(k, v) => setValues((prev) => ({ ...prev, [k]: v }))} />
     </div>
   )

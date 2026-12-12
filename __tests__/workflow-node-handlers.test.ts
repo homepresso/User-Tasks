@@ -104,6 +104,14 @@ describe('handleModifyString', () => {
     expect(handleModifyString({ input: 'Hello World!', operation: 'slug' }, ctx).result).toBe('hello-world')
   })
 
+  it('html_to_text turns an HTML ticket body into plain text (strip_html alias)', () => {
+    const ctx = makeCtx({ body: '<style>p{color:red}</style><p>Hi&nbsp;team,</p><p>Order <b>#42</b> &amp; refund</p><ul><li>One</li><li>Two</li></ul><script>alert(1)</script>' })
+    const out = handleModifyString({ input: '{{body}}', operation: 'html_to_text', output_var: 'plain' }, ctx)
+    expect(out.result).toBe('Hi team,\n\nOrder #42 & refund\n\n- One\n- Two')
+    expect(ctx.variables.plain).toBe(out.result)
+    expect(handleModifyString({ input: '<p>a</p>', operation: 'strip_html' }, makeCtx()).result).toBe('a')
+  })
+
   it('pads start', () => {
     const ctx = makeCtx()
     expect(handleModifyString({ input: '5', operation: 'pad_start', length: 3, pad_char: '0' }, ctx).result).toBe('005')

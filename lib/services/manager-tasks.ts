@@ -16,6 +16,7 @@
 import { forgetReportingIndex, listReports, loadReportingIndex, managerChain, wouldCreateCycle, isInManagerChain, MAX_REPORTING_DEPTH, type ReportingIndex } from '@/lib/reporting-lines'
 import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
+import { blockedFromTask, delegatedTitle, recordDelegatedAssignments, routeAssignee, runStarterOf } from '@/lib/tasks/delegation-server'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
 import { invalidTaskStatusMessage } from '@/lib/tasks/status-filter'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
@@ -355,11 +356,11 @@ export async function listReportTasks(ctx: ServiceContext, filters: ReportTaskFi
 export async function reassignReportTask(ctx: ServiceContext, taskId: string, input: { target_user_id: string; comment?: string | null }, options: { index?: ReportingIndex } = {}) {
   requirePerm(ctx, 'tasks.assign')
   if (!ctx.actorId) throw ServiceError.forbidden('Forbidden: reassigning a report\'s task needs a user')
-  const target = String(input.target_user_id ?? '').trim()
+  let target = String(input.target_user_id ?? '').trim()
   if (!target) throw ServiceError.validation('target_user_id is required')
   const db = await serviceRoleClient(ctx)
   const { data: task, error } = await (db as any).from('tasks')
-    .select(`id, tenant_id, status, assignee_id, event_id, allow_reassign, ${QUEUE_TASK_COLUMNS}`)
+    .select(`id, tenant_id, status, assignee_id, event_id, allow_reassign, allow_delegate, workflow_run_id, ${QUEUE_TASK_COLUMNS}`)
     .eq('id', taskId).eq('tenant_id', ctx.tenantId).is('deleted_at', null).maybeSingle()
   if (error) throw dbError(error)
   if (!task) throw ServiceError.notFound('Task not found')
@@ -373,6 +374,12 @@ export async function reassignReportTask(ctx: ServiceContext, taskId: string, in
   }
   if (target === task.assignee_id) throw ServiceError.validation('The task is already assigned to that person')
   await requireMember(db, ctx.tenantId, target)
+  // Out of office / delegation: the person picked may have delegated their tasks.
+  const routed = await routeAssignee(db, {
+    tenantId: ctx.tenantId, userId: target, facts: queueFactsFromTask(task, { assignedBy: ctx.actorId ?? null, origins: ['reassign'] }), actorId: ctx.actorId,
+    allowDelegate: task.allow_delegate !== false, blockedIds: blockedFromTask(task, [await runStarterOf(db, task)]),
+  })
+  if (routed.move && routed.userId) target = routed.userId
 
   const { error: updateError } = await (db as any).from('tasks')
     .update({ assignee_id: target, acceptance_status: await acceptanceForAssignee(db, target, queueFactsFromTask(task, { assignedBy: ctx.actorId ?? null, origins: ['reassign'] }), undefined, { tenantId: ctx.tenantId }) })
@@ -386,12 +393,13 @@ export async function reassignReportTask(ctx: ServiceContext, taskId: string, in
   const names = await people(db, [ctx.actorId])
   const actorName = names.get(ctx.actorId)?.display_name ?? 'Your manager'
   const notes = [
-    { user_id: target, title: `Reassigned to you: ${task.title}`, body: comment || `${actorName} reassigned this task to you.` },
+    { user_id: target, title: routed.move ? await delegatedTitle(db, routed.move, String(task.title)) : `Reassigned to you: ${task.title}`, body: comment || `${actorName} reassigned this task to you.` },
     ...(task.assignee_id !== ctx.actorId ? [{ user_id: task.assignee_id, title: `Reassigned: ${task.title}`, body: `${actorName} reassigned this task${comment ? `: ${comment}` : '.'}` }] : []),
   ].filter((n) => n.user_id !== ctx.actorId)
   if (notes.length) {
     await (db as any).from('notifications').insert(notes.map((n) => ({ ...n, tenant_id: ctx.tenantId, type: 'task_assigned', task_id: taskId })))
   }
+  if (routed.move) await recordDelegatedAssignments(db, { tenantId: ctx.tenantId, taskId, title: task.title, moves: [routed.move], actorId: ctx.actorId })
   await audit(ctx, { objectType: 'task', objectId: taskId, action: 'reassign', summary: `Reassigned "${task.title}" from a report`, metadata: { from: task.assignee_id, to: target } })
   return { task_id: taskId, previous_assignee_id: String(task.assignee_id), assignee_id: target }
 }

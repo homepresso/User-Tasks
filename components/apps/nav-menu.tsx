@@ -62,7 +62,7 @@ export const AppNavContext = createContext<{ prefetch?: (pageSlug: string) => vo
 export function pageLinkHref(item: AppMenuLeaf, nav: Pick<NavTarget, "base" | "appSlug">): string | null {
   if (item.kind !== "page" || item.params) return null
   if (item.open_mode && item.open_mode.mode !== "navigate") return null
-  return hrefOf({ t: "page", slug: item.page_slug, ...(item.filters ? { filters: item.filters } : {}) }, nav.base, nav.appSlug)
+  return hrefOf({ t: "page", slug: item.page_slug, ...(item.filters ? { filters: item.filters } : {}), ...(item.app ? { app: item.app } : {}) }, nav.base, nav.appSlug)
 }
 
 export function collectBadges(items: readonly AppMenuItem[]): BadgeSource[] {
@@ -117,7 +117,7 @@ export function useActivate(nav: NavTarget) {
     switch (item.kind) {
       case "page": {
         const params = item.params ? resolveParams(item.params, { filters: {}, app: nav.appSlug, page: nav.activePage ?? undefined, scope: runtime?.getScope(), query: Object.fromEntries(new URLSearchParams(window.location.search)) }) : {}
-        opener?.open({ t: "page", slug: item.page_slug, ...(item.filters ? { filters: item.filters } : {}), ...(Object.keys(params).length ? { params } : {}) }, om(item.open_mode, "navigate"), item.label)
+        opener?.open({ t: "page", slug: item.page_slug, ...(item.filters ? { filters: item.filters } : {}), ...(Object.keys(params).length ? { params } : {}), ...(item.app ? { app: item.app } : {}) }, om(item.open_mode, "navigate"), item.label)
         return true
       }
       case "form": opener?.open({ t: "form", id: item.form_id, ...(item.params ? { params: resolveParams(item.params, { filters: {}, app: nav.appSlug, page: nav.activePage ?? undefined, scope: runtime?.getScope(), query: Object.fromEntries(new URLSearchParams(window.location.search)) }) } : {}) }, om(item.open_mode, item.open === "page" ? "navigate" : "modal"), item.label); return true
@@ -133,7 +133,7 @@ export function leafHref(item: Leaf, nav: NavTarget): string | null {
   switch (item.kind) {
     case "url": return item.url
     case "tasks": return `/tasks?view=${item.view}`
-    case "page": return `${nav.base}/${nav.appSlug}/${item.page_slug}`
+    case "page": return `${nav.base}/${item.app || nav.appSlug}/${item.page_slug}`
     case "form": return formAppPath(item.form_id)
     default: return null
   }
@@ -185,7 +185,7 @@ export function NavMenu({ items: rawItems, nav, orientation, rail = false, densi
     if (item.kind === "divider") return horizontal ? <span key={key} className="mx-1 h-5 w-px self-center bg-border" role="separator" /> : <li key={key} role="separator" className="my-1 border-t border-border-subtle">{item.label && !rail ? <span className="block px-2 pt-1 text-2xs uppercase tracking-wide text-fg-subtle">{item.label}</span> : null}</li>
     if (item.kind === "heading") return rail ? null : <li key={key} className="px-2 pb-0.5 pt-2 text-2xs font-semibold uppercase tracking-wide text-fg-subtle" role="presentation">{item.label}</li>
     const Icon = item.icon ? appIcon(item.icon) : item.kind === "page" ? appIcon(pageIconName(nav, item.page_slug)) : null
-    const active = item.kind === "page" && item.page_slug === nav.activePage
+    const active = item.kind === "page" && !(item.app && item.app !== nav.appSlug) && item.page_slug === nav.activePage
     const badge = item.badge ? counts[item.badge] : undefined
     const href = leafHref(item, nav)
     const external = item.kind === "url" && /^https?:/i.test(item.url)
@@ -201,8 +201,8 @@ export function NavMenu({ items: rawItems, nav, orientation, rail = false, densi
     const linkHref = pageLinkHref(item, nav)
     const el = linkHref && item.kind === "page"
       ? <Link href={linkHref} scroll={false} className={cls} aria-current={active ? "page" : undefined} data-nav-item={item.kind} data-nav-link
-          onMouseEnter={() => appNav?.prefetch?.(item.page_slug)} onFocus={() => appNav?.prefetch?.(item.page_slug)}
-          onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; appNav?.onNavigate?.(item.page_slug); onDone?.() }}>{inner}</Link>
+          onMouseEnter={() => { if (!item.app || item.app === nav.appSlug) appNav?.prefetch?.(item.page_slug) }} onFocus={() => { if (!item.app || item.app === nav.appSlug) appNav?.prefetch?.(item.page_slug) }}
+          onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; if (!item.app || item.app === nav.appSlug) appNav?.onNavigate?.(item.page_slug); onDone?.() }}>{inner}</Link>
       : item.kind === "url" || item.kind === "tasks"
       ? <a href={href ?? "#"} className={cls} target={item.kind === "url" && item.new_tab ? "_blank" : undefined} rel={external ? "noreferrer" : undefined} onClick={() => onDone?.()} data-nav-item={item.kind}>{inner}</a>
       : <a href={href ?? "#"} className={cls} aria-current={active ? "page" : undefined} data-nav-item={item.kind}

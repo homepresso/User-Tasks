@@ -14,7 +14,7 @@ const invite = vi.hoisted(() => vi.fn(async (p: any) => ({ created: true, invita
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/process-queue', () => ({ kickQueueProcessor: vi.fn() }))
-vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ success: true })) }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: vi.fn(async () => ({ success: true })) }))
 vi.mock('@/lib/invitations', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/invitations')>()), ensureTenantInvitation: invite }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), getCachedUser: vi.fn(async () => state.user), createClientWithUser: vi.fn() }))
 vi.mock('@/lib/permissions-server', () => ({

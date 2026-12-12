@@ -102,6 +102,7 @@ export async function runControlReport(ctx: ServiceContext, input: ControlReport
   const { data: report } = await db.from('reports')
     .select('id, name, description, config, is_shared, created_by')
     .eq('id', reportId)
+    .eq('tenant_id', ctx.tenantId)
     .or(`created_by.eq.${ctx.actorId},is_shared.eq.true`)
     .maybeSingle()
   if (!report) throw ServiceError.notFound('The report is not shared with you, or no longer exists')

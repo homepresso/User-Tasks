@@ -6,7 +6,7 @@ import { AlertTriangle, Check, Save, WandSparkles } from 'lucide-react'
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import { useWorkspaceTheme } from '@/components/providers/theme-provider'
 import {
-  autoFixFormTheme, blockingFormThemeIssues, formThemeContrast, overridesFromPreset,
+  autoFixFormTheme, blockingFormThemeIssues, formHeaderColors, formThemeContrast, overridesFromPreset,
   FORM_APPEARANCES, FORM_BUTTON_SHAPES, FORM_FIELD_STYLES, FORM_SHADOW_LEVELS,
   type FormThemeColors, type FormThemeOverrides, type FormThemeRef,
 } from '@/lib/forms/form-theme'
@@ -66,7 +66,7 @@ function Label({ children, htmlFor }: { children: React.ReactNode; htmlFor?: str
   return <label htmlFor={htmlFor} className="mb-0.5 block text-2xs font-medium text-fg-muted">{children}</label>
 }
 
-function ColorInput({ label, value, onChange, id }: { label: string; value: string | undefined; onChange: (value: string | undefined) => void; id: string }) {
+function ColorInput({ label, value, onChange, id, placeholder = 'inherit' }: { label: string; value: string | undefined; onChange: (value: string | undefined) => void; id: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value ?? '')
   const [prev, setPrev] = useState(value)
   if (prev !== value) { setPrev(value); setDraft(value ?? '') }
@@ -79,7 +79,7 @@ function ColorInput({ label, value, onChange, id }: { label: string; value: stri
         <input
           id={id}
           className={`${inputClass} font-mono`}
-          placeholder="inherit"
+          placeholder={placeholder}
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value)
@@ -88,6 +88,38 @@ function ColorInput({ label, value, onChange, id }: { label: string; value: stri
           }}
         />
       </div>
+    </div>
+  )
+}
+
+/**
+ * The header banner's colours: the banner and the text on it. The text is
+ * automatic (white or ink, whichever reads best) until a colour is chosen;
+ * a chosen colour is raised to WCAG AA on the banner when it falls short,
+ * and the preview swatch shows the colour that will be drawn.
+ */
+function BannerColors({ idPrefix, header, formHeaderOn, onChange }: {
+  idPrefix: string
+  header: FormThemeOverrides['header']
+  formHeaderOn: boolean
+  onChange: (patch: Partial<NonNullable<FormThemeOverrides['header']>>) => void
+}) {
+  const shown = header?.banner_color ? formHeaderColors({ header: { ...header, enabled: true } }) : null
+  const raised = Boolean(shown && header?.banner_text_color && shown.text.toLowerCase() !== header.banner_text_color.toLowerCase())
+  return (
+    <div className="space-y-2" data-theme-banner-colors>
+      <ColorInput id={`${idPrefix}-banner`} label={formHeaderOn ? 'Banner colour (the form header uses it when “Banner colour from the form theme” is on)' : 'Banner colour'} value={header?.banner_color} onChange={(v) => onChange({ banner_color: v })} />
+      {header?.banner_color && (
+        <>
+          <ColorInput id={`${idPrefix}-banner-text`} label="Banner text colour (empty: automatic)" placeholder="automatic" value={header.banner_text_color} onChange={(v) => onChange({ banner_text_color: v })} />
+          {shown && (
+            <p className="flex items-center gap-1.5 text-2xs text-fg-muted" data-theme-banner-preview>
+              <span className="inline-flex h-6 items-center rounded px-2 text-2xs font-semibold" style={{ backgroundColor: shown.background, color: shown.text }}>Title</span>
+              {raised ? `Raised to ${shown.text} so it reads on the banner (WCAG AA).` : header.banner_text_color ? 'Reads on the banner (WCAG AA).' : `Automatic: ${shown.text}.`}
+            </p>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -366,13 +398,16 @@ export function ThemeEditor({ value, onChange, savedThemes, canSaveTheme, onSave
                   <Label htmlFor={`${idPrefix}-hsub`}>Subtitle</Label>
                   <input id={`${idPrefix}-hsub`} className={inputClass} maxLength={300} value={overrides.header.subtitle ?? ''} onChange={(e) => setOverrides({ ...overrides, header: { ...overrides.header!, subtitle: e.target.value.replace(/[<>{}]/g, '') || undefined } })} />
                 </div>
-                <ColorInput id={`${idPrefix}-banner`} label="Banner colour (text colour is picked for it)" value={overrides.header.banner_color} onChange={(v) => setOverrides({ ...overrides, header: { ...overrides.header!, banner_color: v } })} />
                 <label className="flex items-center gap-1.5 text-2xs">
                   <input className="accent-primary" type="checkbox" disabled={!logo} checked={Boolean(overrides.header.logo_url)}
                     onChange={(e) => setOverrides({ ...overrides, header: { ...overrides.header!, logo_url: e.target.checked ? logo : undefined } })} />
                   Show the workspace logo{!logo && ' (upload one in Settings → Theme)'}
                 </label>
               </>
+            )}
+            {(overrides.header?.enabled || formHeaderOn) && (
+              <BannerColors idPrefix={idPrefix} header={overrides.header} formHeaderOn={formHeaderOn}
+                onChange={(patch) => setOverrides({ ...overrides, header: { enabled: overrides.header?.enabled === true, ...overrides.header, ...patch } })} />
             )}
           </fieldset>
         </>

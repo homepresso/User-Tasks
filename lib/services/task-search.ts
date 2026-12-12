@@ -23,9 +23,10 @@
  * SEARCH_COUNT_CAP: 1,000 or more reads as "1,000+".
  */
 
-import { dbError, ilikeTerm, serviceRoleClient } from './_shared'
+import { dbError, serviceRoleClient } from './_shared'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { queueSources } from './home'
+import { taskSearchClause } from './task-list-query'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped client rows */
 
@@ -136,22 +137,9 @@ async function visibility(ctx: ServiceContext, db: AnySupabaseClient, me: string
   return ids.length ? { assignees: ids.slice(0, MAX_IN_IDS) } : { none: true }
 }
 
-/** Free text → or(): title, the task id, a workflow's name, the requester's name / e-mail. */
-async function searchClause(ctx: ServiceContext, db: AnySupabaseClient, raw: string | undefined): Promise<string | null> {
-  const term = String(raw ?? '').trim()
-  if (!term) return null
-  const like = ilikeTerm(term)
-  const parts = [`title.ilike.%${like}%`]
-  if (UUID_RE.test(term)) parts.push(`id.eq.${term.toLowerCase()}`)
-  const [{ data: wfs }, { data: people }] = await Promise.all([
-    (db as any).from('workflows').select('id').eq('tenant_id', ctx.tenantId).ilike('name', `%${like}%`).limit(50),
-    (db as any).from('users').select('id').or(`display_name.ilike.%${like}%,email.ilike.%${like}%`).limit(50),
-  ])
-  const wfIds = ((wfs ?? []) as any[]).map((w) => String(w.id)).filter((id) => UUID_RE.test(id))
-  const personIds = ((people ?? []) as any[]).map((m) => String(m.id)).filter((id) => UUID_RE.test(id))
-  if (wfIds.length) parts.push(`workflow_id.in.(${wfIds.join(',')})`)
-  if (personIds.length) parts.push(`assigner_id.in.(${personIds.join(',')})`)
-  return parts.join(',')
+/** Free text → or(): title, the task id (full or short), a workflow's name, the requester's name / e-mail (the shared task search, lib/services/task-list-query.ts). */
+function searchClause(ctx: ServiceContext, db: AnySupabaseClient, raw: string | undefined): Promise<string | null> {
+  return taskSearchClause(db, ctx.tenantId, raw, { description: false, people: ['assigner'] })
 }
 
 /* ── keyset cursor ──────────────────────────────────────────────────── */

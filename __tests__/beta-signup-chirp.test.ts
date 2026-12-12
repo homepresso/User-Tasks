@@ -7,13 +7,13 @@ describe('beta signup ChirpMe notification', () => {
 
   it('names the person and company, escapes values and leaves out empty fields', () => {
     const m = betaSignupChirp({ fullName: 'Ana <b>', email: 'ana@example.com', company: 'Acme & Co', useCase: 'Expense approvals\nin USD', slug: 'acme' }, 'https://usertasks.com')
-    expect(m.title).toBe('New beta signup — Acme & Co')
+    expect(m.title).toBe('New sandbox sign-up: Acme & Co')
     expect(m.body).toContain('ana@example.com')
     expect(m.detail).toContain('Ana &lt;b&gt;')
     expect(m.detail).toContain('Acme &amp; Co')
     expect(m.detail).toContain('Expense approvals<br>in USD')
     expect(m.detail).not.toContain('Company size')
-    expect(m.url).toBe('https://usertasks.com/start')
+    expect(m.url).toBe('https://usertasks.com/try')
     expect(m.subTab).toBe('Signups')
   })
 
@@ -35,7 +35,7 @@ describe('beta signup ChirpMe notification', () => {
     await expect(notifyBetaSignup({ fullName: 'A', email: 'a@example.com', company: 'B' })).resolves.toBeUndefined()
     expect(fetchMock).toHaveBeenCalledOnce()
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
-    expect(body.title).toBe('New beta signup — B')
+    expect(body.title).toBe('New sandbox sign-up: B')
     expect(JSON.stringify(body)).not.toMatch(/password/i)
     err.mockRestore()
   })

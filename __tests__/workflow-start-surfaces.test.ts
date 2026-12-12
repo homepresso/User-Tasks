@@ -210,6 +210,20 @@ describe('MCP', () => {
     const queued = parse(await server(db).callTool('workflows_start', { workflow_id: WF, async: true, variables: { customer: 'Acme' } }))
     expect(queued).toMatchObject({ queued: true, mode: 'async', job_id: 'job-1', workflow_id: WF })
   })
+
+  it('async workflows_start returns the run id once a worker has it; workflows_run_get takes the job id', async () => {
+    const db = seed()
+    const RUN = '55555555-5555-4555-8555-555555555555'
+    await db.from('workflow_queue').insert({ id: 'job-1', tenant_id: 'tenant-a', status: 'processing', run_id: RUN, result: null })
+    await db.from('workflow_runs').insert({ id: RUN, tenant_id: 'tenant-a', workflow_id: WF, status: 'running' })
+    const queued = parse(await server(db).callTool('workflows_start', { workflow_id: WF, async: true, variables: { customer: 'Acme' } }))
+    expect(queued).toMatchObject({ queued: true, job_id: 'job-1', run_id: RUN, job_status: 'processing' })
+    const viaJob = await server(db).callTool('workflows_run_get', { job_id: 'job-1' }) as any
+    expect(viaJob.isError, viaJob.content?.[0]?.text).toBeFalsy()
+    expect(parse(viaJob)).toMatchObject({ id: RUN, status: 'running' })
+    await db.from('workflow_queue').insert({ id: 'job-2', tenant_id: 'tenant-a', status: 'pending', result: null })
+    expect(parse(await server(db).callTool('workflows_run_get', { job_id: 'job-2' }))).toMatchObject({ queued: true, job_status: 'pending', run_id: null })
+  })
 })
 
 describe('UI: Run dialog form', () => {

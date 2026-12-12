@@ -17,7 +17,7 @@ export const TEAM_REQUEST_KIND_LABELS: Record<TeamRequestKind, string> = {
   contact: 'Contact',
   feedback: 'Feedback',
   docs_feedback: 'Docs feedback',
-  beta_signup: 'Beta signup',
+  beta_signup: 'Sandbox sign-up',
   trial: 'Trial',
   other: 'Other',
 }

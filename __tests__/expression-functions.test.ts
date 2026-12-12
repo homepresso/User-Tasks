@@ -418,3 +418,26 @@ describe('FUNCTION_CATALOG', () => {
     }
   })
 })
+
+describe('SLICE / CHUNK', async () => {
+  const { evaluateFunction: ev } = await import('@/lib/expression-functions')
+  const { resolveExpression } = await import('@/lib/expression-resolver')
+  it('SLICE: 1-based inclusive positions, open end, negatives from the end', () => {
+    expect(ev('SLICE([10,20,30,40], 2, 3)')).toEqual([20, 30])
+    expect(ev('SLICE([10,20,30,40], 3)')).toEqual([30, 40])
+    expect(ev('SLICE([10,20,30,40], -2)')).toEqual([30, 40])
+    expect(ev('SLICE([10,20,30,40], 1, -2)')).toEqual([10, 20, 30])
+    expect(ev('SLICE([10,20], 5)')).toEqual([])
+  })
+  it('CHUNK: batches in order; bad size is null', () => {
+    expect(ev('CHUNK([1,2,3,4,5], 2)')).toEqual([[1, 2], [3, 4], [5]])
+    expect(ev('CHUNK([], 2)')).toEqual([])
+    expect(ev('CHUNK([1], 0)')).toBeNull()
+  })
+  it('on workflow variables (batches of writes)', () => {
+    const writes = Array.from({ length: 1201 }, (_, i) => ({ op: 'set', path: `n/${i}` }))
+    const batches = resolveExpression('{{=CHUNK(writes, 500)}}', { variables: { writes } })
+    expect(batches.map((b: unknown[]) => b.length)).toEqual([500, 500, 201])
+    expect(resolveExpression('{{=COUNT(SLICE(writes, 501, 1000))}}', { variables: { writes } })).toBe(500)
+  })
+})

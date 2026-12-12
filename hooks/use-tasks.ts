@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { serverQuery } from '@/lib/server-read'
 import { useEffect, useState } from 'react'
+import { useWorkspaceId } from '@/lib/dashboard-auth-context'
 import { getCurrentTenantId } from '@/lib/get-user-id'
 import { useDebounced, useRealtime, useRealtimeUserId } from '@/hooks/use-realtime'
 import type { RealtimeFilter } from '@/lib/realtime/topics'
@@ -63,14 +64,16 @@ export function useTasks(filters: TaskFilters) {
 
   // Scope to the current workspace — an unfiltered subscription refetched
   // this (often large) list for every task change in every tenant the
-  // realtime policy exposes. Unified view (no current tenant): all of them.
+  // realtime policy exposes. Re-read after a workspace switch (the profile
+  // changes); no workspace known: no subscription (polling covers it).
+  const workspaceId = useWorkspaceId()
   useEffect(() => {
     let cancelled = false
     getCurrentTenantId()
-      .then((tenantId) => { if (!cancelled) setScope(tenantId ? { column: 'tenant_id', value: tenantId } : {}) })
+      .then((tenantId) => { if (!cancelled) setScope(tenantId ? { column: 'tenant_id', value: tenantId } : null) })
       .catch(() => { /* tenant unknown → no subscription; polling covers it */ })
     return () => { cancelled = true }
-  }, [])
+  }, [workspaceId])
 
   // Bursts (workflow runs touching many tasks) collapse into one refetch.
   const invalidate = useDebounced(() => queryClient.invalidateQueries({ queryKey: ['tasks'] }), 300)

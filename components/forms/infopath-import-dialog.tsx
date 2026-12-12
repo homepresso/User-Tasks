@@ -187,7 +187,7 @@ export function InfoPathImportDialog({ open, onOpenChange, initialFile, onImport
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (step !== 'importing') onOpenChange(o) }}>
-      <DialogContent size="xl" title="Import an InfoPath form" description="Upload an InfoPath form template (.xsn): each view becomes a UserTasks form, with its rules and validation where they translate." data-testid="infopath-import">
+      <DialogContent size="wide" title="Import an InfoPath form" description="Upload an InfoPath form template (.xsn): each view becomes a UserTasks form, with its rules and validation where they translate." data-testid="infopath-import">
         <DialogBody className="space-y-4">
           {error && <InlineNotice tone="danger" message={error} />}
           {step === 'pick' && (

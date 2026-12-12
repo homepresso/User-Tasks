@@ -80,7 +80,7 @@ export function FormSubmissionsPanel({ form, onClose }: { form: { id: string; na
     <Dialog.Root open={Boolean(form)} onOpenChange={(open) => { if (!open) { setSelected(null); onClose() } }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 dialog-overlay" />
-        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[min(56rem,96vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl shadow-xl dialog-content bg-panel text-fg"
+        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(1800px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl shadow-xl dialog-content bg-panel text-fg"
           data-testid="form-submissions">
           <div className="flex items-center gap-2 border-b px-4 py-3 border-border">
             {selected && <button type="button" onClick={() => setSelected(null)} aria-label="Back to the list" className="rounded p-1"><ArrowLeft size={14} /></button>}

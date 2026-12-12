@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Client } from 'pg'
 
 const sent: Array<{ to: string | string[]; subject: string; body: string }> = []
-vi.mock('@/lib/email', () => ({ sendEmail: async (message: { to: string | string[]; subject: string; body: string }) => { sent.push(message); return { success: true, id: 'test' } } }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: async (message: { to: string | string[]; subject: string; body: string }) => { sent.push(message); return { success: true, id: 'test' } } }))
 
 import { buildGalleryPackage, galleryContents } from '@/lib/gallery/build'
 import { readGallerySource } from '@/lib/gallery/source'

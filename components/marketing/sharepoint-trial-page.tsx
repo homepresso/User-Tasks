@@ -1,10 +1,11 @@
-import Link from "next/link"
-import { ArrowRight, Check, Clock, ShieldCheck } from "lucide-react"
-import { BetaBadge, MarketingFooter, MarketingHeader, ProductionReadyBadge } from "@/components/marketing/marketing-ui"
+import { DocLinks, MarketingFooter, MarketingHeader } from "@/components/marketing/marketing-ui"
 import { SharePointTrialForm } from "@/components/marketing/sharepoint-trial-form"
 import { SHAREPOINT_PRICE, SHAREPOINT_TRIAL } from "@/lib/seo/sharepoint-facts"
 import { breadcrumbNode, faqNode, jsonLdHtml, webPageNode } from "@/lib/seo/site"
 import { publicBaseUrl } from "@/lib/deployment"
+import { Button, FactsLine, GradientText, Heading, Section, Split, Stack, Text } from "@/components/site/primitives"
+import { Hero } from "@/components/site/hero"
+import { FaqAccordion } from "@/components/site/faq"
 
 const INCLUDED = [
   "Every feature of the SharePoint extension, on one farm",
@@ -29,70 +30,78 @@ export function SharePointTrialPage({ available, defaultCode = "" }: { available
     faqNode(TRIAL_FAQS),
   ]
   return (
-    <div className="relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)">
+    <div className="site">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
       <MarketingHeader />
-      <main className="relative overflow-hidden">
-        <div aria-hidden="true" className="mkt-grid pointer-events-none absolute inset-0" />
-        <div className="relative mx-auto grid max-w-6xl gap-12 px-4 py-14 sm:px-6 lg:grid-cols-[1fr_1.1fr] lg:py-20">
-          <section>
-            <p className="inline-flex items-center gap-2 rounded-full border border-(color:--mkt-bronze)/30 bg-(color:--mkt-white)/70 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-(color:--mkt-bronze)"><Clock size={13} aria-hidden="true" /> {SHAREPOINT_TRIAL.days}-day free trial · No card</p>
-            <h1 className="mt-6 font-display text-display font-bold">Try UserTasks on <span className="mkt-gradient-text-ink">your own SharePoint farm.</span></h1>
-            <p className="mt-5 max-w-lg mkt-body text-(color:--mkt-text)">Replace SharePoint 2010 workflows and InfoPath forms on SharePoint Server 2016, 2019 and Subscription Edition. Fill in the form and you get a signed trial licence for your farm straight away.</p>
-            <ul className="mt-8 space-y-3">
-              {INCLUDED.map((point) => <li key={point} className="flex gap-3 text-[15px] text-(color:--mkt-ink-soft)"><span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-(color:--mkt-green) text-white"><Check size={12} strokeWidth={3} aria-hidden="true" /></span>{point}</li>)}
-            </ul>
-            <p className="mt-8 flex flex-wrap items-center gap-2 text-sm text-(color:--mkt-muted)">Self-hosted UserTasks <ProductionReadyBadge /> · UserTasks Cloud <BetaBadge /></p>
-            <p className="mt-3 flex items-center gap-2 text-sm text-(color:--mkt-muted)"><ShieldCheck size={16} className="text-(color:--mkt-green)" aria-hidden="true" /> After the trial: {SHAREPOINT_PRICE.amount} {SHAREPOINT_PRICE.currency} {SHAREPOINT_PRICE.unit}, including {SHAREPOINT_PRICE.includes}.</p>
-          </section>
-          <section aria-label="Start your trial" className="self-start rounded-3xl border border-(color:--mkt-ink)/10 bg-(color:--mkt-white)/90 p-6 shadow-[0_40px_100px_-40px_rgba(27,25,22,0.45)] backdrop-blur sm:p-8">
-            {available ? (
-              <>
-                <h2 className="text-xl font-semibold">Start your {SHAREPOINT_TRIAL.days}-day trial</h2>
-                <p className="mb-6 mt-1 text-sm text-(color:--mkt-muted)">Already running self-hosted UserTasks? You can also start it from Settings → Extensions.</p>
-                <SharePointTrialForm defaultCode={defaultCode} />
-              </>
-            ) : (
-              <div data-testid="trial-unavailable">
-                <h2 className="text-xl font-semibold">Trials aren&apos;t available yet</h2>
-                <p className="mt-2 text-sm leading-6 text-(color:--mkt-muted)">Self-serve trials open soon. Tell us about your farm and we&apos;ll set one up for you.</p>
-                <Link href="/contact" className="mkt-btn-primary mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 font-semibold">Contact us <ArrowRight size={16} aria-hidden="true" /></Link>
-              </div>
-            )}
-          </section>
-        </div>
+      <main id="main">
+        <Hero
+          label="Introduction"
+          crumbs={[{ label: "SharePoint on-premises", href: "/sharepoint" }, "Free trial"]}
+          heading={<>Try UserTasks on <GradientText>your own SharePoint farm.</GradientText></>}
+          intro="Replace SharePoint 2010 workflows and InfoPath forms on SharePoint Server 2016, 2019 and Subscription Edition. Fill in the form and you get a signed trial licence for your farm straight away."
+          after={(
+            <>
+              <FactsLine facts={[`${SHAREPOINT_TRIAL.days}-day free trial · No card`, ...INCLUDED]} />
+              <Stack>
+                <Text small>Self-hosted UserTasks · Air-gapped</Text>
+                <Text small>After the trial: {SHAREPOINT_PRICE.amount} {SHAREPOINT_PRICE.currency} {SHAREPOINT_PRICE.unit}, including {SHAREPOINT_PRICE.includes}.</Text>
+              </Stack>
+            </>
+          )}
+          aside={(
+            <section aria-label="Start your trial" className="s-panel">
+              {available ? (
+                <Stack gap="lg">
+                  <Stack>
+                    <Heading level={2} size="h3">Start your {SHAREPOINT_TRIAL.days}-day trial</Heading>
+                    <Text small>Already running self-hosted UserTasks? You can also start it from Settings → Extensions.</Text>
+                  </Stack>
+                  <SharePointTrialForm defaultCode={defaultCode} />
+                </Stack>
+              ) : (
+                <div data-testid="trial-unavailable">
+                  <Stack gap="lg">
+                    <Stack>
+                      <Heading level={2} size="h3">Trials aren&apos;t available yet</Heading>
+                      <Text small>Self-serve trials open soon. Tell us about your farm and we&apos;ll set one up for you.</Text>
+                    </Stack>
+                    <Button href="/contact" size="lg" className="w-full">Contact us</Button>
+                  </Stack>
+                </div>
+              )}
+            </section>
+          )}
+        />
 
-        <section className="relative border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-4xl px-4 py-14 sm:px-6">
-            <h2 className="text-2xl font-bold tracking-tight">Questions</h2>
-            <div className="mt-6 space-y-3">
-              {TRIAL_FAQS.map((faq) => (
-                <details key={faq.question} className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-sand) p-5">
-                  <summary className="cursor-pointer list-none"><h3 className="inline font-semibold">{faq.question}</h3></summary>
-                  <p className="mt-3 text-sm leading-7 text-(color:--mkt-muted)">{faq.answer}</p>
-                </details>
-              ))}
-            </div>
-            <div id="terms" className="mt-12 scroll-mt-8 text-sm leading-7 text-(color:--mkt-muted)">
-              <h2 className="text-lg font-semibold text-(color:--mkt-ink)">Trial terms</h2>
-              <ul className="mt-3 list-disc space-y-1 pl-5">
+        <Section label="Questions">
+          <Split ratio="wide-right">
+            <Heading>Questions</Heading>
+            <FaqAccordion faqs={TRIAL_FAQS} />
+          </Split>
+        </Section>
+
+        <Section id="terms" tone="muted" label="Trial terms">
+          <Split ratio="wide-right">
+            <Heading>Trial terms</Heading>
+            <div>
+              <ul className="s-points">
                 <li>The trial is free, for evaluation, for {SHAREPOINT_TRIAL.days} days from when the licence is issued, on the one SharePoint farm you name.</li>
                 <li>One trial per farm and per company email domain. We may refuse or end trials that misuse this.</li>
                 <li>We keep your name, work email, company, farm ID and (when UserTasks sent the request) its instance ID and address, to issue the licence, contact you about the trial and prevent repeat trials. We don&apos;t sell them.</li>
                 <li>When the trial ends the extension stops 24 hours after expiry. Lists go back to SharePoint&apos;s own forms and SharePoint-triggered workflows pause; your data stays in your own systems and nothing is deleted.</li>
                 <li>The trial comes as is, without support commitments. A paid licence ({SHAREPOINT_PRICE.amount} {SHAREPOINT_PRICE.currency} per farm per year) includes updates and support.</li>
               </ul>
+              <DocLinks links={[
+                { href: "/sharepoint", label: "UserTasks for SharePoint" },
+                { href: "/docs/sharepoint/trial", label: "Trial guide" },
+                { href: "/install", label: "Install self-hosted UserTasks" },
+                { href: "/contact", label: "Contact us" },
+              ]} />
             </div>
-            <p className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-              <Link href="/sharepoint" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">UserTasks for SharePoint <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/docs/sharepoint/trial" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Trial guide <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/install" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Install self-hosted UserTasks <ArrowRight size={14} aria-hidden="true" /></Link>
-              <Link href="/contact" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Contact us <ArrowRight size={14} aria-hidden="true" /></Link>
-            </p>
-          </div>
-        </section>
+          </Split>
+        </Section>
       </main>
-      <MarketingFooter cta={false} />
+      <MarketingFooter />
     </div>
   )
 }

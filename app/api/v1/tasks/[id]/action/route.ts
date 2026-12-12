@@ -11,6 +11,8 @@ import { taskActionBody as actionSchema } from '@/lib/api-schemas/tasks'
 import { fromApiAuth, isServiceError } from '@/lib/services/context'
 import { completeWorkflowTaskAction, respondToWorkflowTask } from '@/lib/services/task-actions'
 import { syncRuleVoters } from '@/lib/tasks/task-rules-sweep'
+import { queueFactsFromTask } from '@/lib/tasks/queue-rules'
+import { blockedFromTask, delegatedTitle, recordDelegatedAssignments, routeAssignee, routeAssignees, runStarterOf } from '@/lib/tasks/delegation-server'
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await validateApiKey(request)
@@ -31,7 +33,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // Verify task exists and belongs to tenant
   const { data: task } = await supabase
     .from('tasks')
-    .select('id, title, status, event_id, is_workflow_task, tenant_id, assignee_id, assigner_id, allow_reassign, allow_escalate, metadata')
+    .select('id, title, status, event_id, is_workflow_task, tenant_id, assignee_id, assigner_id, allow_reassign, allow_escalate, allow_delegate, workflow_run_id, metadata, priority, workflow_id, assignment_type, assignment_mode, assigned_team_id, due_date, description, parent_task_id, tags')
     .eq('id', taskId)
     .eq('tenant_id', tenantId)
     .is('deleted_at', null)
@@ -256,6 +258,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           })
         }
 
+        // Out of office / delegation: each person picked may have delegated their tasks.
+        const routing = await routeAssignees(supabase, {
+          tenantId, userIds: resolvedUsers.map((u) => u.id),
+          facts: { ...queueFactsFromTask(task as any, { assignedBy: actingUserId ?? null, origins: ['api', 'redirect'] }), assignment: 'collaborative' },
+          actorId: actingUserId ?? null, allowDelegate: (task as any).allow_delegate !== false,
+          blockedIds: blockedFromTask(task as any, [await runStarterOf(supabase, task as any)]),
+        })
+        if (routing.moves.length) {
+          const known = new Map(resolvedUsers.map((u) => [u.id, u]))
+          resolvedUsers.splice(0, resolvedUsers.length, ...routing.ids.map((id) => known.get(id) ?? { id, email: null }))
+        }
         await supabase.from('tasks').update({
           assignment_mode: 'collaborative',
           assignee_id: resolvedUsers[0].id,
@@ -297,6 +310,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             task_id: taskId,
           } as any)
         }
+
+        if (routing.moves.length) await recordDelegatedAssignments(supabase, { tenantId, taskId, title: task.title, moves: routing.moves, actorId: actingUserId ?? null })
 
         await supabase.from('lifecycle_events').insert({
           tenant_id: tenantId,
@@ -403,23 +418,36 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (!targetUserById?.id) {
         return err('Target user not found in this tenant', 404)
       }
+      // Out of office / delegation: the person picked may have delegated their tasks.
+      const singleRoute = await routeAssignee(supabase, {
+        tenantId, userId: String(targetUserId),
+        facts: queueFactsFromTask(task as any, { assignedBy: actingUserId ?? null, origins: ['api', isEscalate ? 'escalation' : 'redirect'] }),
+        actorId: actingUserId ?? null, allowDelegate: (task as any).allow_delegate !== false,
+        blockedIds: blockedFromTask(task as any, [await runStarterOf(supabase, task as any)]),
+      })
+      if (singleRoute.move && singleRoute.userId) {
+        targetUserId = singleRoute.userId
+        const { data: delegateUser } = await (supabase as any).from('users').select('email').eq('id', singleRoute.userId).maybeSingle()
+        resolvedTargetEmail = delegateUser?.email ?? null
+      }
 
       await supabase.from('tasks').update({
         assignee_id: targetUserId,
         acceptance_status: 'pending',
       } as any).eq('id', taskId)
 
-      resolvedTargetEmail = resolvedTargetEmail ?? targetUserById.email ?? null
+      resolvedTargetEmail = resolvedTargetEmail ?? (singleRoute.move ? null : targetUserById.email) ?? null
 
       // Create notification for new assignee
       await supabase.from('notifications').insert({
         user_id: targetUserId,
         tenant_id: tenantId,
         type: isEscalate ? 'task_escalated' : 'task_assigned',
-        title: isEscalate ? `Escalated: ${task.title}` : `Redirected: ${task.title}`,
+        title: singleRoute.move ? await delegatedTitle(supabase, singleRoute.move, String(task.title)) : isEscalate ? `Escalated: ${task.title}` : `Redirected: ${task.title}`,
         body: body.comment || `This task has been ${isEscalate ? 'escalated' : 'redirected'} to you.`,
         task_id: taskId,
       } as any)
+      if (singleRoute.move) await recordDelegatedAssignments(supabase, { tenantId, taskId, title: task.title, moves: [singleRoute.move], actorId: actingUserId ?? null })
 
       // Record lifecycle event
       await supabase.from('lifecycle_events').insert({

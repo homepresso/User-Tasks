@@ -18,6 +18,7 @@ import { API_ENDPOINTS } from './index'
 import { eventSchema } from './events'
 import { acceptedJobResponse } from './jobs'
 import type { EndpointDef } from './registry'
+import { hoistSharedSchemas } from './openapi-components'
 
 export const API_VERSION = '1.0.0'
 
@@ -157,6 +158,38 @@ export function buildOpenApiDocument(endpoints: readonly EndpointDef[] = API_END
   }
   const tags = Array.from(new Set(endpoints.flatMap((endpoint) => endpoint.tags))).map((name) => ({ name }))
 
+  // Body schemas repeat large shared shapes (app specs, widget configs,
+  // workflow definitions…): emit each once under components/schemas.
+  const event = toSchema(eventSchema, 'output')
+  const roots: Parameters<typeof hoistSharedSchemas>[0] = [{ schema: event as never, qualified: ['Event'] }]
+  for (const endpoint of endpoints) {
+    const op = paths[endpoint.path][endpoint.method.toLowerCase()] as {
+      requestBody?: { content: Record<string, { schema: never }> }
+      responses: Record<string, { content?: Record<string, { schema: never }> }>
+    }
+    for (const [type, media] of Object.entries(op.requestBody?.content ?? {})) {
+      roots.push({ schema: media.schema, qualified: [endpoint.operationId, type === 'application/json' ? 'Body' : 'Form'] })
+    }
+    for (const [status, response] of Object.entries(op.responses)) {
+      for (const media of Object.values(response.content ?? {})) {
+        roots.push({ schema: media.schema, qualified: [endpoint.operationId, status === '202' ? 'Accepted' : 'Response'] })
+      }
+    }
+  }
+  const schemas = hoistSharedSchemas(roots, {
+    Error: {
+      type: 'object',
+      required: ['success', 'error'],
+      properties: {
+        success: { type: 'boolean', const: false },
+        error: { type: 'string' },
+        code: { type: 'string', description: 'Machine-readable error code (newer endpoints)' },
+        details: { description: 'Structured detail, e.g. validation issues' },
+      },
+    },
+    Event: event as never,
+  })
+
   return {
     openapi: '3.1.0',
     info: {
@@ -182,19 +215,7 @@ export function buildOpenApiDocument(endpoints: readonly EndpointDef[] = API_END
           description: 'The instance admin token (the server\'s INSTANCE_ADMIN_TOKEN): /admin/* operations only.',
         },
       },
-      schemas: {
-        Error: {
-          type: 'object',
-          required: ['success', 'error'],
-          properties: {
-            success: { type: 'boolean', const: false },
-            error: { type: 'string' },
-            code: { type: 'string', description: 'Machine-readable error code (newer endpoints)' },
-            details: { description: 'Structured detail, e.g. validation issues' },
-          },
-        },
-        Event: toSchema(eventSchema, 'output'),
-      },
+      schemas,
     },
   }
 }

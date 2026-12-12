@@ -9,6 +9,7 @@ import { CONNECTOR_CATEGORIES, connectorCatalogWith, getConnectorDefinition } fr
 import { useExtensionUiState } from "@/components/extensions/extensions-provider"
 import type { ConnectorCategory } from "@/lib/connectors/registry"
 import { useRouter } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import { deleteConnector } from "@/app/actions/connectors"
 import { InlineNotice } from "@/components/ui/inline-notice"
 import { TableScroll } from '@/components/ui/table'
@@ -24,6 +25,7 @@ interface TenantConnector {
   last_tested_at: string | null
   last_test_status: string | null
   last_test_message: string | null
+  updated_at?: string | null
 }
 
 interface LiveReference {
@@ -55,6 +57,17 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; message: string } | null>(null)
   const router = useRouter()
+  const queryClient = useQueryClient()
+  // The list comes from React Query (app/(dashboard)/integrations/page.tsx), which
+  // router.refresh() does not touch: refetch it after a change and when an edit
+  // screen opens, so the screen loads what is saved, never a cached copy.
+  const refetchConnectors = () => {
+    for (const key of ["tenant-connectors", "integrations", "integration-references"]) void queryClient.invalidateQueries({ queryKey: [key] })
+  }
+  const openDetail = (id: string) => {
+    setDetailId(id)
+    void queryClient.invalidateQueries({ queryKey: ["tenant-connectors"] })
+  }
 
   useEffect(() => {
     setLocalConnectors(connectors)
@@ -128,7 +141,7 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
       setSetupKey(connectorKey)
     } else if (instances.length === 1) {
       // One instance — open detail
-      setDetailId(instances[0].id)
+      openDetail(instances[0].id)
     } else {
       // Multiple instances — expand to show list
       setExpandedKey(expandedKey === connectorKey ? null : connectorKey)
@@ -143,6 +156,7 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
       await deleteConnector(id)
       setConfirmDeleteId(null)
       setNotice({ tone: 'success', message: 'Connector instance deleted.' })
+      refetchConnectors()
       router.refresh()
     } catch (e: any) {
       setLocalConnectors(previous)
@@ -156,6 +170,7 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
     setDetailId(null)
     setExpandedKey(null)
     setConfirmDeleteId(null)
+    refetchConnectors()
     router.refresh()
   }
 
@@ -259,7 +274,7 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
         </div>
       ) : (
         viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {sorted.map(def => {
             const instances = instancesMap.get(def.key) ?? []
             const activeInstances = instances.filter(i => i.is_enabled)
@@ -297,7 +312,7 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
                       >
                         <button
                           type="button"
-                          onClick={() => setDetailId(inst.id)}
+                          onClick={() => openDetail(inst.id)}
                           className="flex items-center gap-2 flex-1 min-w-0 text-left"
                         >
                           <span
@@ -448,6 +463,7 @@ export function ConnectorsCatalog({ connectors, references = [] }: CatalogProps)
           liveReferences={references.filter(r => r.integration_id === detailConnector.integration_id)}
           onClose={() => setDetailId(null)}
           onUpdated={handleRefresh}
+          onSaved={() => { refetchConnectors(); router.refresh() }}
           onAddInstance={() => { setDetailId(null); setSetupKey(detailConnector.connector_key) }}
         />
       )}

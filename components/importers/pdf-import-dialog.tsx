@@ -173,7 +173,7 @@ export function PdfImportDialog({ open, onOpenChange, initialFile, onImported }:
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (step !== 'importing' && step !== 'analysing') onOpenChange(o) }}>
-      <DialogContent size="xl" title="Import a PDF form" description="Upload a fillable PDF: its fields, labels, choices, required fields, formats and show / hide behaviour become a UserTasks form you can review before saving." data-testid="pdf-import">
+      <DialogContent size="wide" title="Import a PDF form" description="Upload a fillable PDF: its fields, labels, choices, required fields, formats and show / hide behaviour become a UserTasks form you can review before saving." data-testid="pdf-import">
         <DialogBody className="space-y-4">
           {error && <InlineNotice tone="danger" message={error} />}
           {step === 'pick' && (

@@ -32,7 +32,7 @@ export const ADMIN_MCP_READ_TOOLS = [
   'org_chart', 'org_units_list', 'org_unit_get', 'org_unit_members', 'org_person_get', 'org_manager_chain', 'org_subordinates', 'org_team_tree',
   'retention_policies_list', 'retention_policies_get', 'retention_policies_list_assets',
   'workspace_theme_get', 'workspace_theme_presets_list', 'form_sign_in_page_get', 'task_completion_settings_get',
-  'agents_workspace_usage_get', 'events_list',
+  'agents_workspace_usage_get', 'agents_insights_get', 'events_list',
   'log_destinations_list', 'log_destinations_status', 'directory_sync_list', 'directory_sync_runs_list',
 ] as const
 
@@ -51,7 +51,7 @@ export const ADMIN_TOOL_PERMISSIONS: Record<string, Permission> = {
   org_person_get: 'tasks.view_own', org_manager_chain: 'tasks.view_own', org_subordinates: 'tasks.view_own', org_team_tree: 'org.view',
   retention_policies_list: 'settings.view', retention_policies_get: 'settings.view', retention_policies_list_assets: 'settings.view',
   workspace_theme_get: 'tasks.view_own', workspace_theme_presets_list: 'tasks.view_own', form_sign_in_page_get: 'tasks.view_own', task_completion_settings_get: 'tasks.view_own',
-  agents_workspace_usage_get: 'agents.view', events_list: 'observability.view',
+  agents_workspace_usage_get: 'agents.view', agents_insights_get: 'tasks.view_own', events_list: 'observability.view',
   log_destinations_list: 'observability.view', log_destinations_status: 'observability.view',
   directory_sync_list: 'settings.view', directory_sync_runs_list: 'settings.view',
   // reads

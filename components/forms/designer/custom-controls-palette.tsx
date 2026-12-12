@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { serverRead } from '@/lib/server-read'
 import { customConfigFromManifest } from '@/lib/forms/custom-controls/field'
+import { supportsTarget } from '@/lib/forms/custom-controls/manifest'
 import { setPendingCustomControl } from '@/lib/forms/custom-controls/palette'
 import type { FormControlManifest } from '@/lib/forms/custom-controls/contract'
 import { ControlIcon } from './control-icon'
@@ -26,7 +27,8 @@ export function useFormControls(enabled = true) {
 
 export function CustomControlsPalette({ onAdd, filter = '' }: { onAdd: () => void; /** The palette search (lower case). */ filter?: string }) {
   const { data: controls = [], isLoading } = useFormControls()
-  const usable = controls.filter((c) => c.enabled && c.manifest && (!filter || c.name.toLowerCase().includes(filter)))
+  // App-only components (explicit manifest targets: ["app"]) are app widgets, not form controls; no targets = both.
+  const usable = controls.filter((c) => c.enabled && c.manifest && supportsTarget(c.manifest as FormControlManifest, 'form') && (!filter || c.name.toLowerCase().includes(filter)))
   if (filter && !usable.length) return null
   return (
     <div className="mb-2" data-palette-group="custom">

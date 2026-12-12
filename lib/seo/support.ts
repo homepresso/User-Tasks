@@ -52,7 +52,7 @@ export const SUPPORT_PAGE = {
   path: '/extensions/support',
   eyebrow: 'Support',
   title: 'Support plans and consulting for UserTasks',
-  metaTitle: 'Support Plans and Consulting: SMB, Mid-market, Enterprise, Public Sector | UserTasks',
+  metaTitle: 'Support plans and consulting: SMB, mid-market, enterprise, public sector | UserTasks',
   description: 'Paid UserTasks support plans, priced per month in USD: SMB $850, Mid-market $1,500 and Enterprise $2,500 per month; public sector on request. Email support, and phone support when needed. Consultants from $250 USD per hour.',
   definition: 'UserTasks support is an optional paid plan from the team that builds UserTasks. Every plan includes email support, and phone support when needed. UserTasks itself is open source under Apache-2.0 and free to run without a plan.',
   /** Under the plan cards: neutral wording instead of terms we have not published. */

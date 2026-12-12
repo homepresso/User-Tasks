@@ -13,6 +13,11 @@
  * match ranks first, then prefix and word matches, then the rest by
  * recency (lib/search/rank).
  *
+ * Apps: the apps the person may open (the Apps menu's rule), and each app's
+ * pages and menu entries as its navigation shows them to that person — one
+ * read of the apps and their stored navigation per search, matched here by
+ * entry label and app name (lib/services/apps listAppsWithNavigation).
+ *
  * Navigation shortcuts, docs and gallery entries are static and public, so
  * the search box filters them in the browser (lib/search/pages).
  */
@@ -20,12 +25,15 @@
 import { formDesignerHref } from '@/lib/forms/designer-links'
 import { escapeLikePattern } from '@/lib/utils'
 import { formPageOf } from '@/lib/forms/form-page'
-import { rankByMatch } from '@/lib/search/rank'
+import { matchScore, rankByMatch } from '@/lib/search/rank'
 import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError, serviceRoleClient } from './_shared'
 import { authorizeFileDownload, fileAuthzBatch } from './form-files'
 import { filterVisibleTaskIds, hasTaskOversight } from '@/lib/task-authz'
-import { bypassesGrants, deniedObjectIds, type EnforcedObjectType } from './object-access'
+import { bypassesGrants, deniedObjectIds, type AccessObjectType } from './object-access'
+import { listAppsWithNavigation, type AppWithNavigation } from './apps'
+import { searchApps } from '@/lib/apps/access'
+import type { NavSearchEntry } from '@/lib/apps/nav-search'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- search rows */
 
@@ -41,6 +49,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Display order of the sections (Forms first). */
 export const SEARCH_SECTIONS = [
   { key: 'forms', label: 'Forms' },
+  { key: 'apps', label: 'Apps' },
+  { key: 'app_pages', label: 'App pages and menus' },
   { key: 'tasks', label: 'Tasks' },
   { key: 'requests', label: 'My requests' },
   { key: 'workflows', label: 'Workflows' },
@@ -66,7 +76,7 @@ export type SearchSectionKey = (typeof SEARCH_SECTIONS)[number]['key']
 export type SearchHitKind =
   | 'form' | 'form_page' | 'task' | 'workflow' | 'schedule' | 'run' | 'table' | 'row' | 'report' | 'rule'
   | 'email_template' | 'agent' | 'integration' | 'connector' | 'reference' | 'mcp_server' | 'custom_step'
-  | 'package' | 'retention_policy' | 'submission' | 'file' | 'team' | 'person'
+  | 'package' | 'retention_policy' | 'submission' | 'file' | 'team' | 'person' | 'app' | 'app_page'
 
 export interface SearchHit {
   kind: SearchHitKind
@@ -80,6 +90,9 @@ export interface SearchHit {
   friendly_href?: string
   /** The object's tags (tasks, forms, workflows), shown as coloured chips. */
   tags?: string[]
+  /** Apps: the app's icon (lucide name or svg:<uuid> uploaded icon) and colour, drawn as its tile. */
+  icon?: string | null
+  color?: string | null
 }
 
 /** `{ tags }` when the row has any (kept off hits without tags). */
@@ -109,6 +122,8 @@ export interface GlobalSearchOptions {
 }
 
 export const SEARCH_DEFAULT_LIMIT = 4
+/** App pages and menu entries listed per app (searching an app's name lists its pages). */
+export const APP_PAGES_PER_APP = 10
 export const SEARCH_MORE_LIMIT = 25
 
 function normalizeQuery(raw: unknown, min = 2): string {
@@ -153,8 +168,12 @@ const enc = encodeURIComponent
  * grants don't apply to it. Rows count as their table; API references as
  * their integration.
  */
-export function grantObjectOfHit(hit: Pick<SearchHit, 'kind' | 'id'>, row: any): { type: EnforcedObjectType; id: string } | null {
+export function grantObjectOfHit(hit: Pick<SearchHit, 'kind' | 'id'>, row: any): { type: AccessObjectType; id: string } | null {
   switch (hit.kind) {
+    // Workflows and forms: only a Personal builder's scope trims them (lib/asset-scope.ts).
+    case 'workflow': case 'schedule': return { type: 'workflow', id: String(hit.id) }
+    case 'form': case 'form_page': return { type: 'form', id: String(hit.id) }
+    case 'submission': return row?.form_id ? { type: 'form', id: String(row.form_id) } : null
     case 'table': return { type: 'data_table', id: String(hit.id) }
     case 'row': return row?.table_id ? { type: 'data_table', id: String(row.table_id) } : null
     case 'report': return { type: 'report', id: String(hit.id) }
@@ -171,7 +190,7 @@ export async function trimHitsByGrants(ctx: ServiceContext, hits: SearchHit[], r
   const objects = hits.map((hit) => grantObjectOfHit(hit, rows.get(hit.id)))
   const types = [...new Set(objects.filter(Boolean).map((o) => o!.type))]
   if (!types.length) return hits
-  const denied = new Map<EnforcedObjectType, Set<string>>()
+  const denied = new Map<AccessObjectType, Set<string>>()
   await Promise.all(types.map(async (type) => { denied.set(type, await deniedObjectIds(ctx, type, 'view')) }))
   return hits.filter((_, i) => !objects[i] || !denied.get(objects[i]!.type)!.has(objects[i]!.id))
 }
@@ -240,6 +259,62 @@ export async function globalSearch(ctx: ServiceContext, rawQuery: string, option
             ...(can('forms.submit') && f.system_name ? { friendly_href: `/form/${enc(f.system_name)}` } : {}),
           }
         },
+      }],
+    })
+  }
+
+  /* Apps and their navigation: the apps the person may open (the Apps menu's rule: audience,
+     editors, apps.manage; never-published drafts only for editors) and each app's pages and menu
+     entries as the app shell shows them to that person (lib/services/apps listAppsWithNavigation).
+     One read of the apps and their navigation per search, shared by both sections. */
+  if (can('apps.view') || can('apps.manage')) {
+    let navigation: Promise<AppWithNavigation[]> | null = null
+    const appsNav = () => (navigation ??= listAppsWithNavigation(ctx))
+    const fold = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    const terms = fold(q).split(/\s+/).filter(Boolean)
+    const matches = (text: string) => { const hay = fold(text); return terms.every((t) => hay.includes(t)) }
+    plans.push({
+      key: 'apps',
+      loaders: [{
+        load: async (n) => ({ data: searchApps((await appsNav()).map((a) => a.app), q).slice(0, n), error: null }),
+        toHit: (a: AppWithNavigation['app']): SearchHit => {
+          const home = `/apps/${enc(a.slug)}${a.home_page ? `/${enc(a.home_page)}` : ''}`
+          return {
+            kind: 'app', id: a.id, title: a.name,
+            subtitle: join(!a.published && 'Draft, not published', a.description || a.subtitle) || 'App',
+            // Never published: only its editors find it, and it opens in the builder (the Apps page's Edit).
+            href: a.published ? home : `${home}?edit=1`,
+            icon: a.icon ?? null, color: a.color ?? null,
+            ...tagsOf(a),
+          }
+        },
+      }],
+    })
+    plans.push({
+      key: 'app_pages',
+      // Ranked here: entries whose own label matches first, then the pages of apps whose name matches, under their app.
+      rank: false,
+      loaders: [{
+        load: async (n) => {
+          const found: Array<{ app: AppWithNavigation['app']; entry: NavSearchEntry; label: number; appScore: number; order: number }> = []
+          let order = 0
+          for (const { app, entries } of await appsNav()) {
+            let taken = 0
+            for (const entry of entries) {
+              if (taken >= APP_PAGES_PER_APP) break
+              if (!matches(`${app.name} ${entry.group ?? ''} ${entry.label}`)) continue
+              found.push({ app, entry, label: matchScore(entry.label, q) || (matches(`${entry.group ?? ''} ${entry.label}`) ? 1 : 0), appScore: matchScore(app.name, q), order: order++ })
+              taken++
+            }
+          }
+          found.sort((a, b) => b.label - a.label || b.appScore - a.appScore || a.order - b.order)
+          return { data: found.slice(0, n), error: null }
+        },
+        toHit: ({ app, entry }: { app: AppWithNavigation['app']; entry: NavSearchEntry }): SearchHit => ({
+          kind: 'app_page', id: `${app.id}:${entry.key}`, title: entry.label,
+          subtitle: join(app.name, entry.group ?? 'Menu'),
+          href: entry.href,
+        }),
       }],
     })
   }

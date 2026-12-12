@@ -24,7 +24,8 @@ describe('coloured app header', () => {
   it('no app chrome uses bg-white washes', () => {
     const offenders = files('components/apps').filter((f) => /\bbg-white\b/.test(readFileSync(f, 'utf8')))
     expect(offenders).toEqual([])
-    expect(readFileSync('components/apps/app-page-view.tsx', 'utf8')).toContain('className={colored ? "bg-current/20 text-current" : undefined}')
+    // On a coloured or band header the icon tile is a wash of the header's own text colour.
+    expect(readFileSync('components/apps/app-page-view.tsx', 'utf8')).toContain('className={cn("app-header-icon", onColor && "bg-current/15 text-current")}')
   })
 
   it('the icon tile on a coloured header is a translucent wash of the header text colour', () => {

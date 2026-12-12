@@ -3,6 +3,7 @@ import { validateApiKey, requireApiPermission } from '@/lib/api-auth'
 import { z } from 'zod'
 import { taskIngestBody as ingestSchema } from '@/lib/api-schemas/tasks'
 import { sanitizeTaskDescription } from '@/lib/html-sanitize'
+import { delegationDb, recordDelegatedAssignments, routeAssignee } from '@/lib/tasks/delegation-server'
 import { claimIdempotencyKey, idempotencyClaimKey, releaseIdempotencyKey, waitForIdempotentResult } from '@/lib/idempotency'
 
 export async function POST(request: NextRequest) {
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Resolve assignee email to user_id
-  let assigneeId = null
+  let assigneeId: string | null = null
   if (body.assignee_email) {
     const { data: assignee } = await supabase
       .from('users')
@@ -66,6 +67,15 @@ export async function POST(request: NextRequest) {
       .maybeSingle()
     assigneeId = assignee?.id ?? null
   }
+
+  // Out of office / delegation: the person may have delegated their tasks.
+  const routingDb = await delegationDb(supabase)
+  const routed = await routeAssignee(routingDb, {
+    tenantId: String(tenantId), userId: assigneeId,
+    facts: { priority: body.priority ?? null, source: 'manual', origins: ['api', 'ingest'], assigned_by_user_id: auth.actingUserId ?? null, title: body.title, description: body.description ?? null, due_date: body.due_date ?? null, assignment: 'individual', is_subtask: false, tags: [] },
+    actorId: auth.actingUserId ?? null, blockedIds: [auth.actingUserId ?? null],
+  })
+  assigneeId = routed.userId
 
   // Handle workflow source
   let workflowSourceId = (keyWithSource as any)?.workflow_source_id ?? null
@@ -112,6 +122,8 @@ export async function POST(request: NextRequest) {
     if (claim) await releaseIdempotencyKey(claim)
     return NextResponse.json({ error: taskError.message }, { status: 500 })
   }
+
+  if (routed.move) await recordDelegatedAssignments(routingDb, { tenantId: String(tenantId), taskId: task.id, title: body.title, moves: [routed.move], actorId: auth.actingUserId ?? null })
 
   // Create subtasks
   if (body.subtasks.length > 0) {

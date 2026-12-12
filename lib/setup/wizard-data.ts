@@ -46,6 +46,8 @@ export interface WizardPageData {
   viewerEmail: string
   appUrl: string
   address: AddressCheck
+  /** Client addresses (instance limit api.trusted_proxy_hops / TRUSTED_PROXY_HOPS; lib/client-ip.ts). */
+  proxy: { hops: number; source: string; forwardedSeen: boolean }
   organisation: { name: string; slug: string; contactName: string; contactEmail: string } | null
   services: {
     areas: ServiceArea[]

@@ -200,7 +200,10 @@ describe.skipIf(!DB_URL)('e-signature end to end (local stack + mock DocuSign)',
     const { getStorageProvider } = await import('@/lib/providers/storage')
     const storage = await getStorageProvider()
     expect(out.signed_document.path).toContain(`workflow-files/${TENANT}/`)
-    const stored = await storage.get('task-files', out.signed_document.path)
+    // Confidential prefixes (workflow-files/) live in the private bucket (pen test F-1 follow-up).
+    const { CONFIDENTIAL_FILES_BUCKET } = await import('@/lib/storage/buckets')
+    expect(await storage.get('task-files', out.signed_document.path)).toBeNull()
+    const stored = await storage.get(CONFIDENTIAL_FILES_BUCKET, out.signed_document.path)
     expect(Buffer.from(await new Response(stored!.body as BodyInit).arrayBuffer())).toEqual(PDF)
 
     const { rows: [waitAfter] } = await db.query(`SELECT status, outcome FROM public.esign_waits WHERE id = $1`, [wait.id])

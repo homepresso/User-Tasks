@@ -5,6 +5,9 @@
  * tools (Tools / Settings tabs), test cases + evaluation runs (Tests tab),
  * saved versions (History tab).
  */
+import type { AgentParameterSpec } from '@/lib/agents/parameters'
+import type { WorkflowInputError } from '@/lib/workflow-inputs'
+import { AgentParameterForm, formValuesFromParameters, parameterFormErrors, toParameterValues, type ParameterFormValues } from './agent-parameters'
 import { useRef, useState } from 'react'
 import { useSubmitGuard } from '@/hooks/use-submit-guard'
 import Link from 'next/link'
@@ -326,15 +329,15 @@ export function McpToolAdder({ servers, onAdd }: { servers: { id: string; name: 
 
 /* ── Tests (evaluations) ── */
 
-interface CaseDraft { id?: string; name: string; input_message: string; contains: string; not_contains: string; tools_called: string; outputs: string; rubric: string }
-const EMPTY_CASE: CaseDraft = { name: '', input_message: '', contains: '', not_contains: '', tools_called: '', outputs: '', rubric: '' }
+interface CaseDraft { id?: string; name: string; input_message: string; contains: string; not_contains: string; tools_called: string; outputs: string; rubric: string; parameters: ParameterFormValues }
+const emptyCase = (specs: readonly AgentParameterSpec[]): CaseDraft => ({ name: '', input_message: '', contains: '', not_contains: '', tools_called: '', outputs: '', rubric: '', parameters: formValuesFromParameters(specs) })
 
-function draftOf(c: any): CaseDraft {
+function draftOf(c: any, specs: readonly AgentParameterSpec[]): CaseDraft {
   const e = c.expected ?? {}
-  return { id: c.id, name: c.name, input_message: c.input_message, contains: listText(e.contains), not_contains: listText(e.not_contains), tools_called: listText(e.tools_called), outputs: e.outputs ? JSON.stringify(e.outputs) : '', rubric: e.rubric ?? '' }
+  return { id: c.id, name: c.name, input_message: c.input_message, contains: listText(e.contains), not_contains: listText(e.not_contains), tools_called: listText(e.tools_called), outputs: e.outputs ? JSON.stringify(e.outputs) : '', rubric: e.rubric ?? '', parameters: formValuesFromParameters(specs, c.parameters) }
 }
 
-export function TestsPanel({ agentId, dirty }: { agentId: string; dirty: boolean }) {
+export function TestsPanel({ agentId, dirty, parameters = [] }: { agentId: string; dirty: boolean; parameters?: readonly AgentParameterSpec[] }) {
   const qc = useQueryClient()
   const { data, refetch } = useQuery({
     queryKey: ['agent-evals', agentId],
@@ -346,6 +349,7 @@ export function TestsPanel({ agentId, dirty }: { agentId: string; dirty: boolean
   const [busy, setBusy] = useState(false)
   // Synchronous guard: a double click must not add the case / run the suite twice.
   const evalGuard = useSubmitGuard()
+  const [paramErrors, setParamErrors] = useState<WorkflowInputError[]>([])
   const cases = (data?.cases ?? []) as any[]
   const runs = (data?.runs ?? []) as any[]
   const latest = runs[0]
@@ -357,9 +361,13 @@ export function TestsPanel({ agentId, dirty }: { agentId: string; dirty: boolean
       if (draft.outputs.trim()) {
         try { outputs = JSON.parse(draft.outputs) } catch { setError('Expected outputs must be a JSON object, e.g. {"category":"billing"}'); return }
       }
+      const formErrors = parameterFormErrors(parameters, draft.parameters)
+      setParamErrors(formErrors)
+      if (formErrors.length) return
       setBusy(true); setError(null)
       const result = await saveAgentEvalCase(agentId, {
         id: draft.id ?? null, name: draft.name, input_message: draft.input_message,
+        ...(parameters.length ? { parameters: toParameterValues(parameters, draft.parameters) } : {}),
         expected: { contains: parseList(draft.contains), not_contains: parseList(draft.not_contains), tools_called: parseList(draft.tools_called), ...(outputs ? { outputs } : {}), ...(draft.rubric.trim() ? { rubric: draft.rubric.trim() } : {}) },
       })
       setBusy(false)
@@ -387,7 +395,7 @@ export function TestsPanel({ agentId, dirty }: { agentId: string; dirty: boolean
           description="Inputs with expected results. Running the suite uses the saved agent; tools that change data or call out are simulated, so a run never changes anything."
           actions={(
             <>
-              <Button size="sm" variant="secondary" leadingIcon={<Plus />} onClick={() => setDraft({ ...EMPTY_CASE })}>Add case</Button>
+              <Button size="sm" variant="secondary" leadingIcon={<Plus />} onClick={() => { setParamErrors([]); setDraft(emptyCase(parameters)) }}>Add case</Button>
               <Button size="sm" onClick={runSuite} disabled={busy || cases.length === 0 || latest?.status === 'running'}
                 leadingIcon={latest?.status === 'running' ? <Loader2 className="animate-spin" /> : <Play />}>
                 Run suite
@@ -402,6 +410,13 @@ export function TestsPanel({ agentId, dirty }: { agentId: string; dirty: boolean
             <div className="space-y-2 rounded-md bg-subtle p-3">
               <Input aria-label="Case name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Case name" />
               <Textarea aria-label="Case input" value={draft.input_message} onChange={(e) => setDraft({ ...draft, input_message: e.target.value })} placeholder="Input message" rows={3} />
+              {parameters.length > 0 && (
+                <fieldset className="space-y-2 rounded-md border border-border-subtle bg-panel p-2" data-testid="eval-case-parameters">
+                  <legend className="px-1 text-xs font-semibold text-fg">Parameters</legend>
+                  <AgentParameterForm specs={parameters} values={draft.parameters} errors={paramErrors} idPrefix="eval-param"
+                    onChange={(name, value) => { setDraft({ ...draft, parameters: { ...draft.parameters, [name]: value } }); setParamErrors((e) => e.filter((x) => x.field !== name)) }} />
+                </fieldset>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <Input aria-label="Response contains" value={draft.contains} onChange={(e) => setDraft({ ...draft, contains: e.target.value })} placeholder="Response contains (comma-separated)" />
                 <Input aria-label="Response does not contain" value={draft.not_contains} onChange={(e) => setDraft({ ...draft, not_contains: e.target.value })} placeholder="Does not contain" />
@@ -423,7 +438,7 @@ export function TestsPanel({ agentId, dirty }: { agentId: string; dirty: boolean
                 return (
                   <div key={c.id} className="flex items-center gap-2 py-1 pl-3 pr-1 text-ui hover:bg-subtle">
                     {last ? (last.passed ? <CheckCircle2 size={14} className="shrink-0 text-success" aria-label="passed" /> : <XCircle size={14} className="shrink-0 text-danger" aria-label="failed" />) : <span className="w-3.5 shrink-0" />}
-                    <button type="button" className="flex-1 truncate text-left hover:underline" onClick={() => setDraft(draftOf(c))}>{c.name}</button>
+                    <button type="button" className="flex-1 truncate text-left hover:underline" onClick={() => { setParamErrors([]); setDraft(draftOf(c, parameters)) }}>{c.name}</button>
                     <span className="max-w-[40%] truncate text-xs text-fg-muted">{c.input_message}</span>
                     <IconButton size="sm" variant="danger-ghost" label={`Delete ${c.name}`} icon={<Trash2 />} onClick={async () => { const r = await deleteAgentEvalCase(agentId, c.id); if (!r.ok) setError(r.error); void refetch() }} />
                   </div>

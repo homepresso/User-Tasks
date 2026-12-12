@@ -18,6 +18,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- team_requests is not in the generated Database types */
 
 import { isStrictIsoTimestamp } from '@/lib/zod-datetime'
+import { actingTenantIdForUser } from '@/lib/acting-tenant'
 import { z } from 'zod'
 import { ilikeOrFilter } from '@/lib/utils'
 import {
@@ -175,8 +176,7 @@ export type TeamRequestUpdate = z.input<typeof teamRequestUpdateSchema>
 
 /** The admin's workspace (current, else home) for the object audit log row. */
 async function auditTenant(client: any, actorId: string): Promise<string | null> {
-  const { data } = await client.from('users').select('tenant_id, current_tenant_id').eq('id', actorId).maybeSingle()
-  return (data?.current_tenant_id ?? data?.tenant_id ?? null) as string | null
+  return actingTenantIdForUser(client, actorId)
 }
 
 export async function updateTeamRequest(

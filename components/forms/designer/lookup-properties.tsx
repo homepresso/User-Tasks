@@ -1,6 +1,6 @@
 'use client'
 
-import { isWriteReference, referencePickerHint } from '@/lib/custom-references/types'
+import { isWriteReference, referencePickerOption } from '@/lib/custom-references/types'
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
@@ -159,7 +159,7 @@ export function LookupProperties({ state, field, onPatch, rowColumns }: {
     .filter((r: any) => !config.integration_id || String(r.integration?.id ?? r.integration_id) === config.integration_id)
     // Lookups read: write references are refused at run time, so they are not offered.
     .filter((r: any) => !isWriteReference(r) || r.id === config.reference_id)
-    .map((r: any) => ({ value: String(r.id), label: String(r.name), hint: referencePickerHint(r) }))
+    .map((r: any) => referencePickerOption(r))
   const model = reference ? referenceResponseSchema(reference) : null
   const resultsCheck = validateCollectionPath(runtimeView(model).root, config.results_path ?? '')
   const chosen = resultsCheck.ok && resultsCheck.itemSchema ? resultsCheck : null
@@ -386,6 +386,29 @@ export function LookupProperties({ state, field, onPatch, rowColumns }: {
             <input id={id('min')} type="number" min={0} max={LOOKUP_LIMITS.maxMinChars} className={inputClass} value={config.min_chars ?? LOOKUP_LIMITS.defaultMinChars}
               onChange={(e) => set({ min_chars: e.target.value === '' ? undefined : Number(e.target.value) }, `lkc-${field._id}`)} />
           </div>
+        </div>
+        <div className="space-y-1" data-testid="lookup-display">
+          <Label htmlFor={id('display')}>Show as</Label>
+          <select id={id('display')} className={inputClass} value={config.display === 'cards' ? (config.cards?.select === false ? 'cards_display' : 'cards') : 'search'}
+            onChange={(e) => { const v = e.target.value; set(v === 'search' ? { display: undefined, cards: undefined } : { display: 'cards', cards: { ...(config.cards ?? {}), select: v === 'cards_display' ? false : undefined } }) }}>
+            <option value="search">A search box with suggestions</option>
+            <option value="cards">Cards to pick from</option>
+            <option value="cards_display">Cards to look at (nothing is picked)</option>
+          </select>
+          {config.display === 'cards' && (() => {
+            const c = config.cards ?? {}
+            const setC = (patch: Partial<NonNullable<LookupConfig['cards']>>) => set({ cards: { ...c, ...patch } })
+            return (
+              <div className="grid grid-cols-2 gap-2" data-testid="lookup-cards">
+                <div><Label htmlFor={id('cimg')}>Picture field</Label><input id={id('cimg')} className={inputClass} value={c.image ?? ''} placeholder="e.g. photo_url" onChange={(e) => setC({ image: e.target.value.trim() || undefined })} /></div>
+                <div><Label htmlFor={id('cimgs')}>Picture as</Label><select id={id('cimgs')} className={inputClass} value={c.image_style ?? 'cover'} onChange={(e) => setC({ image_style: e.target.value === 'avatar' ? 'avatar' : undefined })}><option value="cover">Cover</option><option value="avatar">Avatar</option></select></div>
+                <div><Label htmlFor={id('cbadge')}>Badge field</Label><input id={id('cbadge')} className={inputClass} value={c.badge ?? ''} placeholder="e.g. status" onChange={(e) => setC({ badge: e.target.value.trim() || undefined })} /></div>
+                <div><Label htmlFor={id('ccols')}>Cards per row</Label><select id={id('ccols')} className={inputClass} value={String(c.columns ?? 2)} onChange={(e) => setC({ columns: Number(e.target.value) })}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+                <div className="col-span-2"><Label htmlFor={id('cfields')}>More lines (fields, comma-separated, up to 6)</Label><input id={id('cfields')} className={inputClass} value={(c.fields ?? []).join(', ')} placeholder="e.g. city, price" onChange={(e) => setC({ fields: e.target.value.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 6) })} /></div>
+                <Hint>Cards show the first {config.max_results ?? LOOKUP_LIMITS.defaultMaxResults} records of the source (no typing needed), with its filters and sharing rules; a search box appears when there are more. The whole card is clickable.</Hint>
+              </div>
+            )
+          })()}
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           <Toggle checked={config.multiple === true} onChange={(v) => set({ multiple: v || undefined })}>Allow several</Toggle>

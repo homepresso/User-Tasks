@@ -92,9 +92,16 @@ const connect: buildConnector.connector = (options, callback) => {
 
 let agent: Agent | null = null
 
+/**
+ * Idle pooled sockets live this long (undici's default is 4 s, so a page opened a few seconds after
+ * the last paid a new TCP + TLS handshake to the provider on every call — ~150 ms each, measured to
+ * firestore.googleapis.com). A pooled socket keeps the address it was checked against at connect time.
+ */
+export const KEEP_ALIVE_MS = 60_000
+
 /** The shared pinned dispatcher (keep-alive pooled per origin; a pooled socket keeps its checked address). */
 export function egressDispatcher(): Agent {
-  agent ??= new Agent({ connect })
+  agent ??= new Agent({ connect, keepAliveTimeout: KEEP_ALIVE_MS, keepAliveMaxTimeout: 10 * KEEP_ALIVE_MS })
   return agent
 }
 

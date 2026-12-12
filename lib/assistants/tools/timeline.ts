@@ -13,6 +13,7 @@ export const TIMELINE_TOOL_MAX_CHARS = 12_000
 export function timelineTool(ctx: ServiceContext, target: TimelineTarget): AssistantToolDef {
   return {
     name: 'get_timeline',
+    requires: { anyOf: ['tasks.view_own', 'tasks.view_all', 'workflows.view_runs'] },
     description: "The story of this request so far, from its timeline: when it started and by whom, who each step went to and when, accepts / holds, reassignments, comments, approvals and declines (with who, on whose behalf and notes), notable automatic steps (emails, records, decisions, waits, errors), how it ended or where it is now. Call it for \"what's happened\", \"who approved this\", \"why is it taking so long\", \"where is it now\" questions and answer from it.",
     parameters: { type: 'object', properties: {}, required: [] },
     mode: 'read',

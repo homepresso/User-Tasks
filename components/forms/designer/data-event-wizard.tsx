@@ -238,7 +238,7 @@ export function DataEventWizard({ open, onClose, state, formId, formName = 'Form
   const title = created ? 'Workflow created' : 'Map to data event'
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent size="xl" title={title} hideHeader className="max-h-[calc(100dvh-48px)]" data-testid="data-event-wizard">
+      <DialogContent size="wide" title={title} hideHeader className="max-h-[calc(100dvh-48px)]" data-testid="data-event-wizard">
         <DialogHeader title={title} description={created ? undefined : 'Choose where this form\'s data goes when it is submitted.'} />
         {!created && <Stepper index={stepIndex} onPick={(i) => { if (i <= stepIndex || (i === stepIndex + 1 && canNext)) setStepIndex(i) }} reachable={(i) => i <= stepIndex || (i === stepIndex + 1 && canNext)} />}
         <DialogBody className="space-y-4">

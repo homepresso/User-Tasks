@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 /* eslint-disable @typescript-eslint/no-explicit-any -- memory rows */
 
 const storage = vi.hoisted(() => ({
+  ensureBucket: vi.fn(async () => {}),
   put: vi.fn(async () => {}),
   publicUrl: vi.fn((bucket: string, path: string) => `http://storage.test/${bucket}/${path}`),
 }))
@@ -171,6 +172,10 @@ describe('uploads', () => {
     const stored = await uploads.uploadDataTableFile(ctx(db, ['data.manage_rows']), 'tbl-a', file('report.final.PDF', 'application/pdf', 42))
     expect(stored).toMatchObject({ name: 'report.final.PDF', size: 42 })
     expect(stored.path).toMatch(/^data-tables\/tbl-a\/[0-9a-f-]{36}\.pdf$/)
+    // Confidential: the private bucket, linked through the authorised /files route (never a public object URL).
+    expect(storage.put).toHaveBeenCalledWith('task-files-private', stored.path, expect.any(Uint8Array), expect.any(Object))
+    expect(stored.url).toMatch(/\/files\/task-files-private\/data-tables\/tbl-a\//)
+    expect(stored.ref).toBe(`storage://task-files-private/${stored.path}`)
     await expect(uploads.uploadDataTableFile(ctx(db, ['data.manage_rows']), 'tbl-b', file('x.txt', 'text/plain'))).rejects.toMatchObject({ code: 'not_found' })
     await expect(uploads.uploadDataTableFile(ctx(db, ['data.view']), 'tbl-a', file('x.txt', 'text/plain'))).rejects.toMatchObject({ code: 'forbidden' })
     expect(storage.put).toHaveBeenCalledTimes(1)

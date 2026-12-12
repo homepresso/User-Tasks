@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Loader2, Search, X } from 'lucide-react'
+import { Check, Loader2, Search, X } from 'lucide-react'
 import {
   hiddenByFiltersText, lookupDebounceMs, lookupDependencyKeys, lookupFillValues, lookupMinChars, lookupValues, recheckedSelection, storedItemLabel, storedItemsByValue,
   type LookupItem,
@@ -224,6 +224,14 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the parents' values
   }, [parentKey])
 
+  // Card display: the source's first records load without typing, again when a field the lookup reads changes.
+  const asCards = config?.display === 'cards'
+  const [cardQuery, setCardQuery] = useState('')
+  useEffect(() => {
+    if (asCards && source) search(cardQuery)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the source, the config and the parents' values
+  }, [asCards, sourceKey, configKey, parentKey])
+
   function search(query: string) {
     if (!config || !source) return
     if (timerRef.current) clearTimeout(timerRef.current)
@@ -360,6 +368,19 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
   }
 
   if (!config) return null
+  if (asCards) {
+    const pickable = config.cards?.select !== false && !disabled
+    const toggle = (it: LookupItem) => {
+      if (!pickable) return
+      if (selected.includes(it.value)) { if (multiple) remove(it.value); else if (!field.required) { onChange(null); onItem(null); onLabel?.(null); if (config.fill?.length) onFill(lookupFillValues(config, null)) } }
+      else choose(it)
+    }
+    return (
+      <LookupCardsView field={field} config={config} items={items} selected={selected} multiple={multiple} pickable={pickable} onToggle={toggle}
+        state={state} status={state === 'error' ? (error ?? 'The lookup is not available right now') : state === 'loading' ? 'Loading…' : !items.length ? (hidden ? hiddenByFiltersText(hidden) : 'Nothing to show') : ''}
+        truncated={truncated} query={cardQuery} onQuery={(q) => { setCardQuery(q); search(q) }} id={id} describedBy={describedBy} invalid={invalid} noSource={!source} />
+    )
+  }
   const activeId = open && active >= 0 && items[active] ? `${listId}-opt-${active}` : undefined
   const status = state === 'loading' ? 'Searching…'
     : state === 'error' ? (error ?? 'The lookup is not available right now')
@@ -452,6 +473,78 @@ export function LookupField({ field, value, item, label, values, onChange, onIte
             </p>
           )}
       </FloatingLayer>
+    </div>
+  )
+}
+
+const safeCardImage = (v: unknown) => (typeof v === 'string' && /^(https:\/\/|\/(?!\/))/i.test(v) ? v : null)
+const cardText = (v: unknown) => (v === null || v === undefined || v === '' ? '' : typeof v === 'object' ? (Array.isArray(v) ? v.join(', ') : String((v as Record<string, unknown>).label ?? (v as Record<string, unknown>).name ?? '')) : String(v)).slice(0, 200)
+
+/**
+ * A lookup shown as cards (display: "cards"): each record a card, the whole
+ * card the target (click, Enter / Space; radio for one, checkbox for several),
+ * or display only. Records come from the field's own source and rules.
+ */
+export function LookupCardsView({ field, config, items, selected, multiple, pickable, onToggle, state, status, truncated, query, onQuery, id, describedBy, invalid, noSource }: {
+  field: TaskFieldDef; config: NonNullable<TaskFieldDef['lookup']>; items: LookupItem[]; selected: string[]; multiple: boolean; pickable: boolean
+  onToggle: (it: LookupItem) => void; state: string; status: string; truncated: boolean; query: string; onQuery: (q: string) => void
+  id: string; describedBy?: string; invalid?: boolean; noSource: boolean
+}) {
+  const cards = config.cards ?? {}
+  const cols = cards.columns ?? 2
+  const grid = cols === 1 ? 'grid-cols-1' : cols === 3 ? 'grid-cols-1 sm:grid-cols-3' : cols === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2'
+  const statusId = `${id}-status`
+  return (
+    <div className="space-y-2" data-lookup-field={field.key} data-lookup-cards>
+      {(truncated || query) && !noSource && (
+        <div className="flex items-center gap-1.5 rounded-lg border border-border bg-input px-2">
+          <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
+          <input type="search" aria-label={`Search ${field.label}`} className={cn(inputBase, 'text-fg')} value={query} placeholder="Search…" onChange={(e) => onQuery(e.target.value)} data-lookup-cards-search />
+        </div>
+      )}
+      <div id={id} role={pickable ? (multiple ? 'group' : 'radiogroup') : 'list'} aria-label={field.label} aria-describedby={[describedBy, statusId].filter(Boolean).join(' ') || undefined}
+        aria-invalid={pickable && invalid ? true : undefined} aria-required={pickable && field.required ? true : undefined} className={cn('grid gap-2', grid)}>
+        {items.map((it) => {
+          const on = selected.includes(it.value)
+          const img = cards.image ? safeCardImage(it.fields[cards.image]) : null
+          const badge = cards.badge ? cardText(it.fields[cards.badge]) : ''
+          const lines = (cards.fields ?? []).map((k) => [k, cardText(it.fields[k])] as const).filter(([, v]) => v)
+          const body = (
+            <>
+              {img && cards.image_style !== 'avatar' && (
+                // eslint-disable-next-line @next/next/no-img-element -- picture from the record (https only)
+                <img src={img} alt="" className="h-24 w-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+              )}
+              <div className="flex min-w-0 gap-2.5 p-3">
+                {img && cards.image_style === 'avatar' && (
+                  // eslint-disable-next-line @next/next/no-img-element -- picture from the record (https only)
+                  <img src={img} alt="" className="size-9 shrink-0 rounded-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                )}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="line-clamp-2 text-sm font-semibold text-fg">{it.label}</span>
+                    {badge && <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-2xs font-medium text-fg-muted">{badge}</span>}
+                  </div>
+                  {it.description && <p className="truncate text-xs text-fg-muted">{it.description}</p>}
+                  {lines.length > 0 && <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pt-1 text-xs">{lines.map(([k, v]) => <div key={k} className="contents"><dt className="text-fg-muted">{k}</dt><dd className="truncate text-fg">{v}</dd></div>)}</dl>}
+                </div>
+                {pickable && on && <Check size={16} aria-hidden className="shrink-0 text-(--theme-primary-text)" />}
+              </div>
+            </>
+          )
+          const base = 'flex flex-col overflow-hidden rounded-lg border bg-panel text-left'
+          return pickable ? (
+            <div key={it.value} role={multiple ? 'checkbox' : 'radio'} aria-checked={on} tabIndex={0} data-lookup-card={it.value}
+              className={cn(base, 'cursor-pointer outline-none hover:bg-subtle/60 focus-visible:ring-2 focus-visible:ring-(--theme-focus-ring)', on ? 'border-(--theme-primary-text) ring-1 ring-(--theme-primary-text)' : 'border-border')}
+              onClick={() => onToggle(it)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(it) } }}>
+              {body}
+            </div>
+          ) : <div key={it.value} role="listitem" className={cn(base, 'border-border')} data-lookup-card={it.value}>{body}</div>
+        })}
+      </div>
+      <p id={statusId} className={cn('text-xs', state === 'error' ? 'text-(--status-blocked)' : 'text-fg-muted', !status && 'sr-only')} role={state === 'error' ? 'alert' : undefined} aria-live="polite">
+        {noSource ? 'Cards appear on the form' : status}{truncated && items.length ? ' Showing the first records — search to narrow down.' : ''}
+      </p>
     </div>
   )
 }

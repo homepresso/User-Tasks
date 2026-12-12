@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useId, useState, type ReactNode } from "react"
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, LineChart, Pie, PieChart, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis,
 } from "recharts"
@@ -41,12 +41,16 @@ import { axisLayout, bucketRange, shortLabel, useBoxSize } from "./chart-utils"
 const TICK = { fontSize: 11, fill: "var(--theme-muted-text)" } as const
 const GRID = { stroke: "var(--ds-border-subtle, var(--color-border-subtle))", vertical: false } as const
 
-export function ChartView({ data, config, onSelect, active }: { data: ChartData; config: WidgetConfig<"chart">; onSelect?: ((value: string | DateRangeValue) => void) | null; active?: string | null }) {
+/** What a clicked point carries besides its value (F6): {{event.label}}, count, series, group_by, interval. */
+export type ChartClickExtra = Record<string, string | number | null>
+
+export function ChartView({ data, config, onSelect, active }: { data: ChartData; config: WidgetConfig<"chart">; onSelect?: ((value: string | DateRangeValue, extra: ChartClickExtra) => void) | null; active?: string | null }) {
   const valueColors = useValueColors()
   const { box, width, height } = useBoxSize(110)
   const [table, setTable] = useState(false)
   const [hover, setHover] = useState<string | null>(null)
   const animate = useChartMotion()
+  const gradId = `app-area-${useId().replace(/:/g, "")}`
   const anim = { isAnimationActive: animate, animationDuration: 450, animationEasing: "ease-out" as const }
   const headerAction = useHeaderAction(
     <button type="button" onClick={() => setTable((t) => !t)} aria-pressed={table} aria-label={table ? "Show the chart" : "Show as a table"} title={table ? "Show the chart" : "Show as a table"}
@@ -55,18 +59,29 @@ export function ChartView({ data, config, onSelect, active }: { data: ChartData;
     </button>,
   )
   const rows = data.points.map((p) => ({ name: shortLabel(p.label), full: p.label, key: p.key, value: p.value, ...(p.values ?? {}) }))
-  const select = onSelect ? (key: string | undefined) => { if (!key || key === "__other") return; onSelect(data.group_by === "time" ? bucketRange(key, data.interval) : key) } : null
+  const select = onSelect ? (key: string | undefined, seriesKey?: string) => {
+    if (!key || key === "__other") return
+    const point = data.points.find((p) => p.key === key)
+    const series = seriesKey ? data.series?.find((s) => s.key === seriesKey) : undefined
+    onSelect(data.group_by === "time" ? bucketRange(key, data.interval) : key, chartClickExtra(data, point, series))
+  } : null
   const byStatus = data.group_by === "status"
-  const colors = data.group_by === "time" ? rows.map(() => APP_CHART_COLORS[0]) : groupColors(rows.map((r) => r.key), byStatus, { ...valueColors, ...Object.fromEntries(rows.filter((r) => valueColors[String(r.full).toLowerCase()]).map((r) => [String(r.key).toLowerCase(), valueColors[String(r.full).toLowerCase()]])) })
+  // One series of bars reads as one colour (the brand's); categories get the palette only where colour carries meaning
+  // (status, value colours set by the designer, slices of a whole, funnels, stacks).
+  const mono = (config.chart === "bar" || config.chart === "horizontal_bar") && !byStatus && !rows.some((r) => valueColors[String(r.full).toLowerCase()] || valueColors[String(r.key).toLowerCase()])
+  const colors = data.group_by === "time" || mono ? rows.map(() => APP_CHART_COLORS[0]) : groupColors(rows.map((r) => r.key), byStatus, { ...valueColors, ...Object.fromEntries(rows.filter((r) => valueColors[String(r.full).toLowerCase()]).map((r) => [String(r.key).toLowerCase(), valueColors[String(r.full).toLowerCase()]])) })
   // The active click-through value stays bright; hovering a clickable bar lifts it over the others.
-  const dim = (key: string) => (active && active !== key ? 0.35 : hover && select && hover !== key ? 0.6 : 1)
+  // highlight_partial: the bucket still in progress is drawn faded.
+  const partial = (data as { partial_key?: string }).partial_key ?? null
+  const dim = (key: string) => (active && active !== key ? 0.35 : hover && select && hover !== key ? 0.6 : partial === key ? 0.45 : 1)
   const longest = Math.max(...rows.map((r) => r.name.length), 1)
   const axis = axisLayout(rows.length, width - 40, longest)
   const yWidth = Math.min(56, 14 + String(formatCompact(Math.max(...rows.map((r) => r.value), 0))).length * 7)
   const click = (d: { payload?: { key?: string } }) => select?.(d?.payload?.key)
+  const clickSeries = (seriesKey: string) => (d: { payload?: { key?: string } }) => select?.(d?.payload?.key, seriesKey)
   const cursor = select ? "pointer" : undefined
   const margin = { top: 6, right: 8, bottom: 2, left: 0 }
-  const xAxis = <XAxis dataKey="name" tick={TICK} tickLine={false} axisLine={{ stroke: "var(--color-border)" }} interval={axis.interval} angle={axis.angle} textAnchor={axis.angle ? "end" : "middle"} height={axis.height} minTickGap={4} />
+  const xAxis = <XAxis dataKey="name" tick={TICK} tickLine={false} axisLine={{ stroke: "var(--app-card-border, var(--color-border))" }} interval={axis.interval} angle={axis.angle} textAnchor={axis.angle ? "end" : "middle"} height={axis.height} minTickGap={4} />
   const yAxis = <YAxis tick={TICK} tickLine={false} axisLine={false} width={yWidth} allowDecimals={false} tickFormatter={(v: number) => formatCompact(v)} />
   const tooltip = <Tooltip content={<ChartTooltip />} cursor={{ fill: "var(--ds-bg-subtle, var(--color-subtle))" }} labelFormatter={((_l: unknown, p: Array<{ payload?: { full?: string } }>) => p?.[0]?.payload?.full ?? "") as never} />
 
@@ -91,7 +106,7 @@ export function ChartView({ data, config, onSelect, active }: { data: ChartData;
     chart = (
       <ComposedChart data={rows} margin={margin}>
         <CartesianGrid {...GRID} />{xAxis}{yAxis}{tooltip}
-        {data.series.filter((s) => !(kind === "combo" && s.key === lineSeries)).map((s, i, bars) => <Bar key={s.key} dataKey={s.key} name={s.label} stackId="s" fill={sc[data.series!.indexOf(s)]} maxBarSize={44} {...anim} onClick={click} cursor={cursor} radius={i === bars.length - 1 ? [3, 3, 0, 0] : undefined} />)}
+        {data.series.filter((s) => !(kind === "combo" && s.key === lineSeries)).map((s, i, bars) => <Bar key={s.key} dataKey={s.key} name={s.label} stackId="s" fill={sc[data.series!.indexOf(s)]} maxBarSize={44} {...anim} onClick={clickSeries(s.key)} cursor={cursor} radius={i === bars.length - 1 ? [3, 3, 0, 0] : undefined}>{partial && rows.map((r) => <Cell key={r.key} fill={sc[data.series!.indexOf(s)]} fillOpacity={r.key === partial ? 0.45 : 1} data-partial={r.key === partial || undefined} />)}</Bar>)}
         {kind === "combo" && lineSeries && data.series.some((s) => s.key === lineSeries)
           ? <Line type="monotone" dataKey={lineSeries} name={data.series.find((s) => s.key === lineSeries)?.label ?? lineSeries} stroke={sc[data.series.findIndex((s) => s.key === lineSeries)]} strokeWidth={2.5} dot={{ r: 2.5 }} {...anim} />
           : kind === "combo" && <Line type="monotone" dataKey="value" name="Total" stroke="var(--color-fg)" strokeWidth={2} dot={false} {...anim} />}
@@ -101,10 +116,16 @@ export function ChartView({ data, config, onSelect, active }: { data: ChartData;
     const C = kind === "area" ? AreaChart : kind === "combo" ? ComposedChart : LineChart
     chart = (
       <C data={rows} margin={margin}>
+        <defs>
+          <linearGradient id={gradId} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor={APP_CHART_COLORS[0]} stopOpacity={0.28} />
+            <stop offset="95%" stopColor={APP_CHART_COLORS[0]} stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
         <CartesianGrid {...GRID} />{xAxis}{yAxis}{tooltip}
         {kind === "combo" && <Bar dataKey="value" name={data.value_label} fill={APP_CHART_COLORS[0]} fillOpacity={0.35} maxBarSize={44} {...anim} onClick={click} cursor={cursor} />}
         {kind === "area"
-          ? <Area type="monotone" dataKey="value" name={data.value_label} stroke={APP_CHART_COLORS[0]} fill={APP_CHART_COLORS[0]} fillOpacity={0.15} strokeWidth={2} {...anim} activeDot={{ r: 4 }} />
+          ? <Area type="monotone" dataKey="value" name={data.value_label} stroke={APP_CHART_COLORS[0]} fill={`url(#${gradId})`} fillOpacity={1} strokeWidth={2} {...anim} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--theme-card-bg)" }} />
           : <Line type="monotone" dataKey="value" name={data.value_label} stroke={APP_CHART_COLORS[0]} strokeWidth={2} dot={rows.length <= 20 ? { r: 2.5 } : false} activeDot={{ r: 4.5 }} {...anim} />}
       </C>
     )
@@ -146,9 +167,23 @@ export function ChartView({ data, config, onSelect, active }: { data: ChartData;
           <table className="sr-only"><caption>{data.value_label}</caption><tbody>{rows.map((r) => <tr key={r.key}><th scope="row">{r.full}</th><td>{r.value}</td></tr>)}</tbody></table>
         </>
       )}
-      {data.truncated && <p className="absolute right-0 top-0 text-2xs text-fg-subtle">Newest 5,000 items</p>}
+      {(data.truncated || !!data.buckets_capped) && (
+        <p className="absolute right-0 top-0 max-w-[70%] text-right text-2xs text-fg-subtle" data-chart-note title={data.truncated ? (data.truncated_note ?? "The period has more rows than one read keeps: raise the widget’s Row limit and the reference’s own row limit, or narrow the period.") : undefined}>
+          {data.buckets_capped ? `Newest 366 of ${data.buckets_capped.toLocaleString("en-US")} ${data.interval}s — pick a longer interval` : data.truncated_note ?? "Counted from the newest rows only"}
+        </p>
+      )}
     </div>
   )
+}
+
+/** A clicked point's extra event data: its label, value (count), series, how the chart groups. */
+export function chartClickExtra(data: Pick<ChartData, "group_by" | "interval" | "value_label">, point: { key: string; label: string; value: number; values?: Record<string, number> } | undefined, series?: { key: string; label: string }): ChartClickExtra {
+  return {
+    label: point?.label ?? null, key: point?.key ?? null,
+    count: series ? point?.values?.[series.key] ?? null : point?.value ?? null,
+    series: series?.key ?? null, series_label: series?.label ?? null,
+    group_by: data.group_by, interval: data.group_by === "time" ? data.interval : null, value_label: data.value_label,
+  }
 }
 
 function DataTable({ rows, label }: { rows: Array<{ name: string; value: number }>; label: string }) {

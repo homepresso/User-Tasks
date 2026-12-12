@@ -70,9 +70,13 @@ describe('redirects while setup is needed', () => {
 
   it('is wired into the root page, the login page and the dashboard layout (not docs or APIs)', () => {
     const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf8')
-    for (const file of ['app/page.tsx', 'app/(auth)/login/page.tsx', 'app/(dashboard)/layout.tsx']) {
+    // `/` is the static landing page; the proxy sends every self-hosted `/`
+    // (and signed-in cloud visits) to /landing-gate, which does the redirect
+    // (pen test SC-F4, lib/landing-gate.ts).
+    for (const file of ['app/landing-gate/page.tsx', 'app/(auth)/login/page.tsx', 'app/(dashboard)/layout.tsx']) {
       expect(read(file)).toMatch(/await redirectToSetupIfNeeded\(\)/)
     }
+    expect(read('app/page.tsx')).not.toMatch(/redirectToSetupIfNeeded|cookies\(|headers\(/)
     expect(read('app/docs/layout.tsx')).not.toMatch(/redirectToSetupIfNeeded/)
     expect(read('proxy.ts')).not.toMatch(/setup/i)
     // Startup logs the code (self-hosted only, in the background).

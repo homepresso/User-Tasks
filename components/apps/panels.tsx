@@ -182,6 +182,8 @@ export function PanelStackProvider({ appSlug, base, renderPage, children }: { ap
   const open = useCallback((target: PanelTarget, mode: OpenMode, title?: string, openHooks?: OpenHooks) => {
     if (target.t === "workflow") { setWorkflow({ id: target.id, name: title ?? "Start workflow" }); return }
     if (mode.mode === "navigate" || mode.mode === "tab") { navigate(target, mode.mode === "tab"); return }
+    // A page of another app opens in that app (panels show this app's pages only).
+    if (target.t === "page" && target.app && target.app !== appSlug) { navigate(target, false); return }
     const panelMode = mode.mode === "inline" ? "modal" : mode.mode
     const cur = stackRef.current
     const next = pushPanel(cur, { target, mode: panelMode, width: mode.width, motion: mode.motion, title: mode.title || title, titleFixed: !!mode.title || target.t === "page", size: designSize(mode), resizable: mode.resizable !== false }, { mobile })
@@ -190,7 +192,7 @@ export function PanelStackProvider({ appSlug, base, renderPage, children }: { ap
     if (top && !cur.some((p) => p.key === top.key)) openers.current.set(top.key, document.activeElement as HTMLElement | null)
     if (top && openHooks) hooks.current.set(top.key, openHooks)
     commit(next.stack)
-  }, [mobile, navigate, commit])
+  }, [mobile, navigate, commit, appSlug])
 
   /** × and the backdrop: the whole stack; back and Esc: the top panel; a breadcrumb: the panels above it. */
   const close = useCallback((scope: PanelCloseScope | { key: string }, force = false) => {
@@ -267,7 +269,7 @@ export function hrefOf(t: PanelTarget, base: string, appSlug: string): string | 
   switch (t.t) {
     case "page": {
       const qs = new URLSearchParams([...Object.entries(t.filters ?? {}).map(([k, v]) => [filterParam(k), v]), ...Object.entries(t.params ?? {}).map(([k, v]) => [`p.${k}`, v])]).toString()
-      return `${base}/${appSlug}/${t.slug}${qs ? `?${qs}` : ""}`
+      return `${base}/${t.app || appSlug}/${t.slug}${qs ? `?${qs}` : ""}`
     }
     case "form": return formAppPath(t.id)
     case "report": return `/reports/${t.id}`

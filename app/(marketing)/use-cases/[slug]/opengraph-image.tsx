@@ -6,7 +6,7 @@ type Params = { slug: string }
 /** Per-use-case link-preview card (see lib/brand/og.tsx). */
 export async function generateImageMetadata({ params }: { params: Params | Promise<Params> }) {
   const useCase = getUseCase((await params).slug)
-  return [{ id: 'card', alt: useCase ? `${useCase.metaTitle} — UserTasks` : 'UserTasks use case', size: OG_SIZE, contentType: OG_CONTENT_TYPE }]
+  return [{ id: 'card', alt: useCase ? `${useCase.metaTitle} | UserTasks` : 'UserTasks use case', size: OG_SIZE, contentType: OG_CONTENT_TYPE }]
 }
 
 export default async function Image({ params }: { params: Promise<Params> }) {

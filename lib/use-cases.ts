@@ -319,7 +319,7 @@ const MEDIA_USE_CASES: UseCase[] = [
         "recording_url":"https://telephony.example.com/rec/0042.mp3",
         "agent_name":"Casey Example","queue":"Billing"}}'`,
     },
-    screenshot: { name: 'media-bleep-detail', alt: 'Run details of a Redact Video step listing the bleeped speech segments with masked card and ID numbers', caption: 'Each bleeped segment is listed with its time and a masked value — never the value itself.' },
+    screenshot: { name: 'media-bleep-detail', alt: 'Run details of a Redact Video step listing the bleeped speech segments with masked card and ID numbers', caption: 'Each bleeped segment is listed with its time and a masked value, never the value itself.' },
     stepsHeading: { eyebrow: 'The flow', title: 'From call to coaching' },
     steps: [
       { title: 'Call ends', body: 'Your platform posts the call id, recording URL, agent and queue.' },
@@ -351,7 +351,7 @@ const MEDIA_USE_CASES: UseCase[] = [
       points: ['Manual retyping of names, dates and numbers', 'Full ID images kept indefinitely', 'Black-box verification nobody can explain'],
     },
     solution: {
-      title: 'Read, check, redact — and a person decides.',
+      title: 'Read, check, redact, and a person decides.',
       body: 'Analyze Image reads the printed fields and finds face boxes; a Regex and conditions compare them with the form and a decision table flags anything odd. Redact Image blacks out the number on the stored copy. The reviewer compares the selfie with the ID photo themselves.',
       points: ['Extracted fields as a structured answer', 'Rule checks you can read and change', 'ID number blacked out on the stored copy; masked to its last four characters in the table', 'No face recognition or face matching: a person compares the photos'],
     },
@@ -1086,7 +1086,7 @@ await ut.POST('/tasks/{id}/action', {
       right: { label: 'Outcomes', items: [{ label: 'ERP or HRIS updated', note: 'References · SQL' }, { label: 'Approval record', note: 'Word or PDF document' }, { label: 'SIEM and log platform', note: 'Splunk · Datadog · OTel' }] },
     },
     features: [
-      { title: 'Decision tables', body: 'Ordered, typed rules with a test endpoint — the approval matrix as data.', href: '/docs/decision-tables' },
+      { title: 'Decision tables', body: 'Ordered, typed rules with a test endpoint: the approval matrix as data.', href: '/docs/decision-tables' },
       { title: 'Assignment and SLAs', body: 'Due dates, reminders, escalation and redirects on every approval.', href: '/docs/tasks/assignment-and-slas' },
       { title: 'Audit and retention', body: 'Audit log, security events, retention policies with review, deletion queue.', href: '/docs/governance/audit-and-retention' },
       { title: 'Roles and permissions', body: 'Fine-grained permissions, scoped API keys, SSO and directory sync.', href: '/docs/governance/roles-and-permissions' },
@@ -1117,17 +1117,17 @@ usertasks tasks complete <task-id> --outcome Approve --set approved_amount:=7200
     eyebrow: 'AI agent orchestration',
     title: 'AI agents as workflow steps, with a person in the loop',
     metaTitle: 'AI agent orchestration with human-in-the-loop review',
-    description: 'Run AI agents as governed workflow steps: granted tools only, structured outputs, human review tasks for low-confidence results, run history and traces — and an MCP server for AI assistants.',
+    description: 'Run AI agents as governed workflow steps: granted tools only, structured outputs, human review tasks for low-confidence results, run history and traces, and an MCP server for AI assistants.',
     summary: 'Agents as governed workflow steps with granted tools, structured outputs, human review and full run history.',
     keywords: ['AI agent orchestration', 'human in the loop AI', 'AI workflow automation', 'MCP server workflow', 'AI guardrails workflow'],
     problem: {
       title: 'Agents are useful. Unsupervised agents are a risk.',
-      body: 'A model can classify a document, draft a reply or pick the next step in seconds — but it can also be wrong, call a tool it should not, or leave no trace of why it decided what it did. Most teams need agents inside a process, not instead of one.',
+      body: 'A model can classify a document, draft a reply or pick the next step in seconds. But it can also be wrong, call a tool it should not, or leave no trace of why it decided what it did. Most teams need agents inside a process, not instead of one.',
       points: ['Agents with broad credentials and no permission boundary', 'No review step for uncertain or high-impact answers', 'Prompts, tool calls and results nobody can audit afterwards'],
     },
     solution: {
       title: 'The workflow decides what the agent may do, and when a person checks it.',
-      body: 'A Run Agent node calls a model with instructions, granted tools and an output schema. The structured result goes into workflow variables, so the next node can branch on it — continue automatically when the answer is clear, or create a review task when it is not.',
+      body: 'A Run Agent node calls a model with instructions, granted tools and an output schema. The structured result goes into workflow variables, so the next node can branch on it: continue automatically when the answer is clear, or create a review task when it is not.',
       points: ['Any OpenAI-compatible model, connected as an AI connector', 'Only the tools you grant: references, workflows, external MCP servers', 'Structured outputs that conditions and decision tables can route on', 'Every run, step, tool call and token count recorded; prompts never exported'],
     },
     diagram: {
@@ -1153,7 +1153,7 @@ usertasks tasks complete <task-id> --outcome Approve --set approved_amount:=7200
     },
     screenshot: { name: 'run-detail', alt: 'A UserTasks run detail page showing the path taken and the status and duration of each step', caption: 'Every run keeps its path, each step’s status and duration, and the error if one failed.' },
     faqs: [
-      { question: 'Which models can agents use?', answer: 'Any chat-completions endpoint that is OpenAI-compatible and supports tool calling — for example OpenAI, Azure OpenAI, Groq, Together, Baseten, Ollama, or an Anthropic-compatible proxy.' },
+      { question: 'Which models can agents use?', answer: 'Any chat-completions endpoint that is OpenAI-compatible and supports tool calling, for example OpenAI, Azure OpenAI, Groq, Together, Baseten, Ollama, or an Anthropic-compatible proxy.' },
       { question: 'How do I stop an agent doing something it should not?', answer: 'Agents can only call the tools you grant, and those tools run with permission checks. Put a User Task after the agent so a person approves high-impact actions, and branch on the structured output so uncertain answers always go to review.' },
       { question: 'Are prompts and model outputs sent to my log platform?', answer: 'No. Agent runs, steps, tool calls, token counts and errors are recorded and emitted as agent.run.* events, but prompts and model outputs are not included in exported events.' },
       { question: 'Do I have to use AI at all?', answer: 'No. Agents are optional; every other feature works without them.' },
@@ -1167,7 +1167,7 @@ usertasks tasks complete <task-id> --outcome Approve --set approved_amount:=7200
     title: 'One place for webhooks in, transforms and calls out',
     metaTitle: 'Integration hub: webhooks, transforms, retries and observability',
     description: 'Receive webhooks, transform payloads, route with decision tables, call REST, OData and SQL systems with retries and error workflows, export every event to Splunk, Datadog or OpenTelemetry, and promote config across environments as code.',
-    summary: 'Webhooks in, transforms, decision-table routing and API or database calls out — with retries, log export and config as code.',
+    summary: 'Webhooks in, transforms, decision-table routing and API or database calls out, with retries, log export and config as code.',
     keywords: ['integration hub', 'webhook middleware', 'API orchestration', 'workflow integration platform', 'webhook to API', 'config as code integrations'],
     problem: {
       title: 'Point-to-point integrations multiply quietly.',
@@ -1226,7 +1226,7 @@ usertasks --profile prod config apply ./config`,
     keywords: ['SharePoint 2010 workflow replacement', 'SharePoint 2013 workflow retirement', 'SharePoint Designer workflow alternative', 'SharePoint Server Subscription Edition workflow', 'SharePoint approval workflow migration', 'SharePoint list workflow'],
     problem: {
       title: 'The workflows behind many SharePoint sites have been switched off.',
-      body: 'Approvals, feedback rounds and list-driven processes built with SharePoint Designer ran on the SharePoint 2010 and 2013 workflow engines. Microsoft has retired both in SharePoint Online, so those processes need a new home — and the definitions, task lists and history that went with them need to be rebuilt somewhere supported.',
+      body: 'Approvals, feedback rounds and list-driven processes built with SharePoint Designer ran on the SharePoint 2010 and 2013 workflow engines. Microsoft has retired both in SharePoint Online, so those processes need a new home, and the definitions, task lists and history that went with them need to be rebuilt somewhere supported.',
       points: ['Approval and feedback workflows that no longer run', 'Task lists and workflow history lists with no engine behind them', 'Business rules hidden in SharePoint Designer conditions'],
     },
     solution: {
@@ -1318,7 +1318,7 @@ usertasks workflows publish <id> --set notes="Replaces the SharePoint 2013 leave
     keywords: ['Nintex migration', 'Nintex replacement', 'Nintex alternative', 'Nintex workflow migration', 'Nintex forms replacement'],
     problem: {
       title: 'A migration is a chance to simplify, not just to copy.',
-      body: 'Teams move off a workflow platform for many reasons: licensing models, deployment requirements, a wish to own the user interface, or wanting processes in code review. Whatever the reason, the hard part is the same — inventory, rebuild, prove the result and retire the old automation safely.',
+      body: 'Teams move off a workflow platform for many reasons: licensing models, deployment requirements, a wish to own the user interface, or wanting processes in code review. Whatever the reason, the hard part is the same: inventory, rebuild, prove the result and retire the old automation safely.',
       points: ['Hundreds of workflows of varying age, ownership and value', 'Forms coupled to the workflow that runs behind them', 'Connections, credentials and schedules spread across the estate'],
     },
     solution: {
@@ -1338,7 +1338,7 @@ usertasks workflows publish <id> --set notes="Replaces the SharePoint 2013 leave
       body: 'A starting point for a capability inventory. Check each workflow’s actual behaviour; names alone rarely tell the whole story.',
       from: 'In Nintex',
       rows: [
-        { from: 'Forms', to: 'UserTasks forms from the grid designer — rules, Lists for repeating rows, lookups and file uploads — or your own UI against the Tasks API', href: '/docs/tasks/forms' },
+        { from: 'Forms', to: 'UserTasks forms from the grid designer (rules, Lists for repeating rows, lookups and file uploads) or your own UI against the Tasks API', href: '/docs/tasks/forms' },
         { from: 'Workflows and components', to: 'Workflows in the visual designer, and reusable sub-workflows', href: '/docs/workflows/sub-workflows' },
         { from: 'Assign a task / request approval', to: 'User Task nodes with outcomes, team queues, SLAs, reminders and escalation', href: '/docs/tasks/assignment-and-slas' },
         { from: 'Connectors and extensions', to: 'Integrations, references, pre-built connectors and OpenAPI import', href: '/docs/integrations' },
@@ -1370,7 +1370,7 @@ usertasks --profile prod config diff ./config --exit-code`,
     },
     screenshot: { name: 'integrations', alt: 'The UserTasks integrations page listing connected systems and their references', caption: 'Integrations: one connection per system, with reusable references for workflows, agents and reports.' },
     steps: [
-      { title: 'Inventory', body: 'Catalog workflows, forms, connectors, owners, schedules, volumes and dependencies — and decide where each user interface will live.' },
+      { title: 'Inventory', body: 'Catalog workflows, forms, connectors, owners, schedules, volumes and dependencies, and decide where each user interface will live.' },
       { title: 'Rationalize', body: 'Retire unused automation and combine duplicated patterns before rebuilding.' },
       { title: 'Build the foundation', body: 'Create shared integrations, references, decision tables, roles and reports first.' },
       { title: 'Migrate and reconcile', body: 'Move processes in waves with scenario tests, owner sign-off, monitoring and a rollback window.' },
@@ -1400,7 +1400,7 @@ usertasks --profile prod config diff ./config --exit-code`,
     },
     solution: {
       title: 'Separate the layers, then rebuild each one.',
-      body: 'UserTasks replaces the process layer — workflows, worklists, rules, roles and governed data access — behind a REST API, MCP server and CLI. SmartForms screens are rebuilt in the UserTasks form designer, or in your own front end against the API.',
+      body: 'UserTasks replaces the process layer (workflows, worklists, rules, roles and governed data access) behind a REST API, MCP server and CLI. SmartForms screens are rebuilt in the UserTasks form designer, or in your own front end against the API.',
       points: ['Workflows and sub-workflows in the designer, as reviewable JSON', 'Worklists as task inboxes and team queues with SLAs and escalation', 'SmartObject-style data access through objects, data tables and references', 'Config as code and environment profiles in place of environment fields'],
     },
     diagram: {
@@ -1445,12 +1445,12 @@ usertasks workflows create -f vendor-onboarding.json`,
     screenshot: { name: 'data-table', alt: 'A UserTasks data table with typed columns and rows', caption: 'A data table: typed columns, row events that start workflows, and an OData endpoint.' },
     steps: [
       { title: 'Portfolio assessment', body: 'Classify K2 applications by complexity, usage, business impact, integrations and retirement potential.' },
-      { title: 'Capability mapping', body: 'Map workflows, worklists, SmartObjects, roles, reports, schedules and custom code — and decide where each screen will live.' },
+      { title: 'Capability mapping', body: 'Map workflows, worklists, SmartObjects, roles, reports, schedules and custom code, and decide where each screen will live.' },
       { title: 'Pilot migration', body: 'Rebuild one representative application to produce reusable patterns, tests and estimates.' },
       { title: 'Wave-based cutover', body: 'Migrate groups of applications with reconciliation, rollback, owner acceptance and retirement controls.' },
     ],
     faqs: [
-      { question: 'What parts of a K2 application does UserTasks replace?', answer: 'The process layer — workflows, worklists and tasks, rules, roles and SmartObject-style data access — and the screens: SmartForms are rebuilt in the UserTasks form designer, with rules and Lists for repeating rows, or in your own front end against the Tasks API.' },
+      { question: 'What parts of a K2 application does UserTasks replace?', answer: 'The process layer (workflows, worklists and tasks, rules, roles and SmartObject-style data access) and the screens: SmartForms are rebuilt in the UserTasks form designer, with rules and Lists for repeating rows, or in your own front end against the Tasks API.' },
       { question: 'Is UserTasks a K2 alternative?', answer: 'For K2 applications built from forms, workflows, worklists and SmartObjects over SQL and REST data, it can be. UserTasks is open source under Apache-2.0 and self-hostable next to the same databases. Applications are rebuilt by capability rather than converted file by file, usually in waves with a pilot first.' },
       { question: 'What replaces SmartObjects?', answer: 'Business objects combine a data table or reference with joined sources into one entity, and expose governed list, get, insert, update and delete operations to workflows, reports, the API and agents.' },
       { question: 'What happens to instances still running in K2?', answer: 'Let them finish where they are while new requests start in UserTasks, or bring their open human steps into the UserTasks task list through the tasks ingest API during the transition.' },

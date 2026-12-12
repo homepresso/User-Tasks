@@ -104,6 +104,9 @@ export function optionIconName(raw: string): SurveyOptionIcon | null {
   return OPTION_ICON_ALIASES[s] ?? OPTION_ICON_ALIASES[s.replace(/-/g, '')] ?? null
 }
 
+/** A rating's own colour: #rrggbb only (it goes into a style attribute). */
+export const RATING_COLOR_RE = /^#[0-9a-f]{6}$/i
+
 export interface MatrixRow { key: string; label: string }
 
 export interface SurveyFieldConfig {
@@ -111,6 +114,12 @@ export interface SurveyFieldConfig {
   icon?: RatingIcon
   /** rating: half steps (0.5, 1, 1.5 …). */
   half?: boolean
+  /**
+   * rating: the filled symbols' colour (#rrggbb). Unset: the form theme's
+   * accent when it sets one (--form-rating-color), else amber stars / red
+   * hearts / primary thumbs.
+   */
+  color?: string
   /** nps / slider / rating: words at the low and high ends ("Not likely" … "Very likely"). */
   low_label?: string
   high_label?: string
@@ -209,6 +218,7 @@ export function normalizeSurveyConfig(type: SurveyFieldType, raw: unknown, optio
     case 'rating':
       if ((RATING_ICONS as readonly string[]).includes(String(r.icon))) out.icon = r.icon as RatingIcon
       if (r.half === true) out.half = true
+      if (typeof r.color === 'string' && RATING_COLOR_RE.test(r.color.trim())) out.color = r.color.trim().toLowerCase()
       labels()
       break
     case 'nps':

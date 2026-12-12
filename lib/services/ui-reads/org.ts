@@ -23,6 +23,13 @@ export const reads = {
     run: async (ctx, { userId }) => (await import('../org')).getPerson(ctx, userId),
   }),
 
+  /** Person side sheet: what the caller may do for them (their manager / an admin): out of office, their tasks. */
+  'org.personActions': defineRead({
+    args: z.object({ userId: id }),
+    perm: ['tasks.view_own', 'tasks.view_all'],
+    run: async (ctx, { userId }) => (await import('../org')).getPersonActions(ctx, userId),
+  }),
+
   /** Org units view: every unit with head, children and headcounts. */
   'org.units': defineRead({
     args: NO_ARGS,

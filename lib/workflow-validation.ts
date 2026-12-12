@@ -1,9 +1,10 @@
 import { validateAgentErrorConfig } from './agents/error-trigger'
+import { cachedAgentParameters, parameterMappingErrors } from './agents/parameter-mappings'
 import type { WorkflowNode } from './workflow-schema'
 import { WORKFLOW_UPDATABLE_TASK_FIELDS } from './task-fields'
 import { NODE_CATALOG } from './workflow-schema'
 import { extensionCatalogEntry, looksLikeExtensionNodeType } from './extensions/nodes'
-import { normalizeScheduleConfig } from './workflow-schedule'
+import { CRON_SCHEDULE_HELP, normalizeScheduleConfig } from './workflow-schedule'
 import { setVariableValidationErrors } from './workflow-set-variable'
 import { taskDataFieldSlug } from './task-data'
 import { unmappedRequiredVariables } from './email-editor/variables'
@@ -15,7 +16,7 @@ import { workflowDataFields } from './agents/workflow-data'
 
 const TRIGGER_TYPES = NODE_CATALOG.filter(n => n.category === 'trigger').map(n => n.type)
 
-const SCHEDULE_CONFIG_KEYS = ['schedule_mode', 'interval_minutes', 'minute_of_hour', 'time_of_day', 'day_of_week', 'day_of_month', 'run_at'] as const
+const SCHEDULE_CONFIG_KEYS = ['schedule_mode', 'interval_minutes', 'minute_of_hour', 'time_of_day', 'day_of_week', 'day_of_month', 'run_at', 'cron'] as const
 
 /**
  * Trigger configs are mostly optional (unset scope = fire for everything), so
@@ -31,6 +32,7 @@ function validateTriggerNode(node: WorkflowNode): string[] {
   if (node.type === 'schedule') {
     const hasAnyScheduleKey = SCHEDULE_CONFIG_KEYS.some((key) => c[key] !== undefined && c[key] !== null && c[key] !== '')
     if (hasAnyScheduleKey && !normalizeScheduleConfig(c)) {
+      if (!c.schedule_mode && c.cron) return [`Schedule cron "${String(c.cron)}" can't be used — ${CRON_SCHEDULE_HELP}`]
       return ['Schedule is incomplete — choose a repeat mode and fill in its fields']
     }
   }
@@ -427,6 +429,7 @@ export function validateNode(node: WorkflowNode, env: WorkflowValidationEnv = {}
       if (c.include_workflow_data !== undefined && typeof c.include_workflow_data !== 'boolean') errors.push('Use this workflow\'s data must be true or false')
       if (c.workflow_data_scope !== undefined && !['all', 'fields'].includes(c.workflow_data_scope)) errors.push('Which data must be all or fields')
       if (c.include_workflow_data === true && c.workflow_data_scope === 'fields' && workflowDataFields(c).length === 0) errors.push('Pick at least one field to pass, or pass all of the workflow\'s data')
+      errors.push(...parameterMappingErrors(c.parameter_mappings, cachedAgentParameters(c)))
       break
     // end_workflow — no required fields
   }

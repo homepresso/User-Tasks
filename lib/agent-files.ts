@@ -22,6 +22,7 @@
 import { inflateSync } from 'node:zlib'
 import type { StepFile } from './workflow-files'
 import { providerFileSupport, type AgentProviderKind } from './agents/provider'
+import { toCsvText } from './csv-writer'
 
 export type AgentContentPart =
   | { type: 'text'; text: string }
@@ -39,6 +40,8 @@ export const AGENT_FILE_LIMITS = {
   /** Extracted text per file / for all files (characters). */
   maxTextChars: 100_000,
   maxTotalTextChars: 300_000,
+  /** Unpacked bytes of one Word / PowerPoint file (its parts together). */
+  maxUnpackedBytes: 64 * 1024 * 1024,
 } as const
 
 /** Which API an agent's base URL is (what it accepts in a message). */
@@ -124,19 +127,26 @@ export async function extractFileText(file: Pick<StepFile, 'name' | 'mime_type' 
   const mime = file.mime_type.toLowerCase()
   if (mime === 'application/pdf' || ext === 'pdf') return pdfText(file.bytes)
   if (ext === 'docx' || ext === 'pptx') {
-    const PizZip = (await import('pizzip')).default
-    const zip = new PizZip(file.bytes)
-    if (ext === 'docx') return xmlText(zip.file('word/document.xml')?.asText() ?? '', 'w:t')
-    const slides = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+    // The bounded reader (lib/documents/zip.ts): every part inflated once
+    // under a hard cap before any is read — a 10 MB upload can't unpack to
+    // gigabytes (pen test 2026-12-09 IMP-4).
+    const { openZip } = await import('./documents/zip')
+    const { DOCUMENT_LIMITS } = await import('./documents/limits')
+    const zip = openZip(file.bytes, { maxTotalBytes: Math.min(DOCUMENT_LIMITS.zipMaxTotalBytes, AGENT_FILE_LIMITS.maxUnpackedBytes), maxEntryBytes: AGENT_FILE_LIMITS.maxUnpackedBytes })
+    zip.verifyAll()
+    if (ext === 'docx') return xmlText(zip.readText('word/document.xml') ?? '', 'w:t')
+    const slides = zip.names().filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
       .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]))
-    return slides.map((n, i) => `Slide ${i + 1}:\n${xmlText(zip.file(n)!.asText(), 'a:t')}`).join('\n\n')
+    return slides.map((n, i) => `Slide ${i + 1}:\n${xmlText(zip.readText(n) ?? '', 'a:t')}`).join('\n\n')
   }
   if (ext === 'xlsx') {
+    // loadWorkbook checks the workbook's unpacked size, cells and shared strings first (lib/excel.ts).
     const { loadWorkbook, sheetNames, getSheet, sheetToArrays } = await import('./excel')
     const wb = await loadWorkbook(file.bytes)
     return sheetNames(wb).map((name) => {
       const rows = sheetToArrays(getSheet(wb, name)!, { defval: '' })
-      return `Sheet ${name}:\n${rows.map((r) => r.map((c) => (c === null ? '' : /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(',')).join('\n')}`
+      // Text for the model, not a spreadsheet file: no formula guard.
+      return `Sheet ${name}:\n${toCsvText(rows, { guard: false, lineEnd: '\n' })}`
     }).join('\n\n')
   }
   if (/^text\//.test(mime) || ['txt', 'csv', 'tsv', 'md', 'markdown', 'json', 'log', 'eml'].includes(ext) || mime === 'application/json') {

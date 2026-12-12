@@ -82,7 +82,8 @@
   },
   "ab_cur_a": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -125,7 +126,8 @@
   },
   "ab_unified": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -148,6 +150,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -249,7 +289,8 @@
   },
   "ab_cur_a": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -292,7 +333,8 @@
   },
   "ab_unified": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -315,6 +357,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -468,6 +548,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -639,6 +757,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "agent_runs": {
@@ -776,6 +932,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -947,6 +1141,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "agent_trial_reservations": {
@@ -1084,6 +1316,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -1255,6 +1525,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "agent_versions": {
@@ -1340,7 +1648,8 @@
   },
   "ab_cur_a": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -1383,7 +1692,8 @@
   },
   "ab_unified": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -1406,6 +1716,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -1507,7 +1855,8 @@
   },
   "ab_cur_a": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -1550,7 +1899,8 @@
   },
   "ab_unified": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -1573,6 +1923,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -1726,6 +2114,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -1901,6 +2327,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "app_editors": {
@@ -2042,6 +2506,240 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  }
+ },
+ "app_favorites": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -2217,6 +2915,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "app_versions": {
@@ -2358,6 +3094,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -2533,6 +3307,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "assistant_settings": {
@@ -2670,6 +3482,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -2845,6 +3695,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "community_package_versions": {
@@ -3003,6 +3891,50 @@
    }
   },
   "b_inactive": {
+   "select": [
+    "A",
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [
+    "A",
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [
     "A",
     "B"
@@ -3201,6 +4133,50 @@
     "B": "err:42501",
     "B:unlisted": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [
+    "A",
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [
+    "A",
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:unlisted": "err:42501",
+    "B": "err:42501",
+    "B:unlisted": "err:42501"
+   }
   }
  },
  "custom_reference_writes": {
@@ -3355,6 +4331,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "custom_table_row_changes": {
@@ -3397,9 +4411,7 @@
    }
   },
   "a": {
-   "select": [
-    "A"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3418,9 +4430,7 @@
    }
   },
   "b": {
-   "select": [
-    "B"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3439,9 +4449,7 @@
    }
   },
   "ab_cur_a": {
-   "select": [
-    "A"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3460,9 +4468,7 @@
    }
   },
   "ab_cur_b": {
-   "select": [
-    "B"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3481,9 +4487,7 @@
    }
   },
   "ab_unified": {
-   "select": [
-    "A"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3502,9 +4506,45 @@
    }
   },
   "b_inactive": {
-   "select": [
-    "A"
-   ],
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3643,11 +4683,41 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "custom_table_rows": {
   "anon": {
-   "select": [],
+   "select": "err:42501",
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3685,9 +4755,7 @@
    }
   },
   "a": {
-   "select": [
-    "A"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3706,9 +4774,7 @@
    }
   },
   "b": {
-   "select": [
-    "B"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3727,10 +4793,7 @@
    }
   },
   "ab_cur_a": {
-   "select": [
-    "A",
-    "B"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3749,10 +4812,7 @@
    }
   },
   "ab_cur_b": {
-   "select": [
-    "A",
-    "B"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3771,10 +4831,7 @@
    }
   },
   "ab_unified": {
-   "select": [
-    "A",
-    "B"
-   ],
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3793,9 +4850,45 @@
    }
   },
   "b_inactive": {
-   "select": [
-    "A"
-   ],
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -3981,6 +5074,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "custom_workflow_activities": {
@@ -4131,6 +5262,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -4301,6 +5470,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "custom_workflow_activity_versions": {
@@ -4451,6 +5658,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -4636,6 +5881,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "decision_tables": {
@@ -4786,6 +6069,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -4971,6 +6292,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "directory_entries": {
@@ -5108,6 +6467,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -5291,6 +6688,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "directory_sources": {
@@ -5428,6 +6863,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -5611,6 +7084,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "edition_pull_log": {
@@ -5720,6 +7231,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -5874,6 +7415,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -6057,6 +7636,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "esign_envelopes": {
@@ -6194,6 +7811,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -6365,6 +8020,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "esign_waits": {
@@ -6502,6 +8195,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -6673,6 +8404,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "event_stream_purge_marks": {
@@ -6795,6 +8564,36 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "extension_event_cursors": {
@@ -6904,6 +8703,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -7071,6 +8900,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "form_anonymous_access": {
@@ -7208,6 +9075,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -7391,6 +9296,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "form_controls": {
@@ -7541,6 +9484,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -7711,6 +9692,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "form_design_drafts": {
@@ -7848,6 +9867,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -8023,6 +10080,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "form_favorites": {
@@ -8181,6 +10276,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "form_files": {
@@ -8318,6 +10451,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -8541,6 +10712,56 @@
     "B": "err:42501",
     "B:other": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   }
   }
  },
  "form_system_name_history": {
@@ -8650,6 +10871,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -8869,6 +11120,56 @@
     "B": "err:42501",
     "B:other": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   }
   }
  },
  "form_themes": {
@@ -9019,6 +11320,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -9201,6 +11540,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "form_wizard_projects": {
@@ -9342,6 +11719,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -9525,6 +11940,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "gallery_abuse_reports": {
@@ -9634,6 +12087,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -9805,6 +12288,46 @@
     "B": "err:42501",
     "B:other": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:other": "err:42501",
+    "B": "err:42501",
+    "B:other": "err:42501"
+   }
   }
  },
  "gateway_events": {
@@ -9942,6 +12465,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -10113,6 +12674,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "gateway_jobs": {
@@ -10250,6 +12849,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -10421,6 +13058,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "gateway_nonces": {
@@ -10530,6 +13205,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -10680,6 +13385,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -10863,6 +13606,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "github_sync_asset_map": {
@@ -11027,6 +13808,44 @@
    },
    "delete": {
     "A": "ok:1",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
     "B": "ok:0"
    }
   }
@@ -11195,6 +14014,44 @@
     "A": "ok:1",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "github_sync_runs": {
@@ -11345,6 +14202,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -11527,6 +14422,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "instance_admin_audit": {
@@ -11636,6 +14569,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -11771,6 +14734,36 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "instance_provider_switches": {
@@ -11880,6 +14873,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -12015,6 +15038,36 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "integration_call_logs": {
@@ -12025,16 +15078,16 @@
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ghost": {
@@ -12044,16 +15097,16 @@
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "a": {
@@ -12061,20 +15114,20 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "b": {
@@ -12083,19 +15136,19 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ab_cur_a": {
@@ -12103,20 +15156,20 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ab_cur_b": {
@@ -12125,19 +15178,19 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ab_unified": {
@@ -12145,20 +15198,20 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "b_inactive": {
@@ -12166,20 +15219,58 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
    }
   }
  },
@@ -12347,6 +15438,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "integration_objects": {
@@ -12497,6 +15626,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -12682,6 +15849,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "integrations": {
@@ -12851,6 +16056,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "invitations": {
@@ -12988,6 +16231,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -13159,6 +16440,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "licence_trials": {
@@ -13281,6 +16600,36 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "lifecycle_events": {
@@ -13327,7 +16676,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -13349,7 +16698,7 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -13367,8 +16716,8 @@
   "ab_cur_a": {
    "select": [],
    "insert": {
-    "A": "ok:1",
-    "B": "ok:1"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -13386,8 +16735,8 @@
   "ab_cur_b": {
    "select": [],
    "insert": {
-    "A": "ok:1",
-    "B": "ok:1"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -13405,8 +16754,8 @@
   "ab_unified": {
    "select": [],
    "insert": {
-    "A": "ok:1",
-    "B": "ok:1"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -13424,7 +16773,45 @@
   "b_inactive": {
    "select": [],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -13576,6 +16963,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -13759,6 +17184,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "media_jobs": {
@@ -13896,6 +17359,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -14082,6 +17583,44 @@
     "A": "ok:1",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "notifications": {
@@ -14150,7 +17689,7 @@
     "B:multi": "ok:0"
    },
    "move": {
-    "A": "ok:1",
+    "A": "err:42501",
     "A:multi": "ok:0",
     "B": "ok:0",
     "B:multi": "ok:0"
@@ -14179,7 +17718,7 @@
    "move": {
     "A": "ok:0",
     "A:multi": "ok:0",
-    "B": "ok:1",
+    "B": "err:42501",
     "B:multi": "ok:0"
    },
    "delete": {
@@ -14269,6 +17808,56 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "A:multi": "ok:0",
+    "B": "ok:0",
+    "B:multi": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "A:multi": "ok:0",
+    "B": "ok:0",
+    "B:multi": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "A:multi": "ok:0",
+    "B": "ok:0",
+    "B:multi": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "A:multi": "ok:0",
+    "B": "ok:0",
+    "B:multi": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "A:multi": "ok:0",
+    "B": "ok:0",
+    "B:multi": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "A:multi": "ok:0",
+    "B": "ok:0",
+    "B:multi": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -14446,6 +18035,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "oauth_clients": {
@@ -14583,6 +18210,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -14754,6 +18419,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "oauth_tokens": {
@@ -14908,6 +18611,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "object_audit_log": {
@@ -14954,7 +18695,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -14976,7 +18717,7 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -14996,7 +18737,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -15018,7 +18759,7 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -15038,7 +18779,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -15059,7 +18800,45 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -15224,6 +19003,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -15406,6 +19223,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:23503",
+    "B": "err:23503"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:23503",
+    "B": "err:23503"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "org_units": {
@@ -15572,6 +19427,208 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  }
+ },
+ "out_of_office": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "package_events": {
@@ -15709,6 +19766,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -15880,6 +19975,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "package_installs": {
@@ -16034,6 +20167,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "package_signing_keys": {
@@ -16080,6 +20251,18 @@
    "delete": {}
   },
   "b_inactive": {
+   "select": "err:42601",
+   "insert": {},
+   "update": {},
+   "delete": {}
+  },
+  "a_deactivated": {
+   "select": "err:42601",
+   "insert": {},
+   "update": {},
+   "delete": {}
+  },
+  "a_suspended": {
    "select": "err:42601",
    "insert": {},
    "update": {},
@@ -16221,6 +20404,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -16392,6 +20613,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "permission_audit_log": {
@@ -16438,7 +20697,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -16460,7 +20719,7 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -16480,7 +20739,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -16502,7 +20761,7 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
     "A": "err:42501",
@@ -16522,7 +20781,7 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -16543,7 +20802,45 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
@@ -16724,6 +21021,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:23503",
+    "B": "err:23503"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:23503",
+    "B": "err:23503"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "project_teams": {
@@ -16876,6 +21211,44 @@
    ],
    "insert": {
     "A": "err:42501",
+    "B": "err:23503"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:23503",
+    "B": "err:23503"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:23503",
     "B": "err:23503"
    },
    "update": {
@@ -17110,6 +21483,252 @@
     "B": "ok:0",
     "B:other": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "A:other": "ok:0",
+    "B": "ok:0",
+    "B:other": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "A:other": "ok:0",
+    "B": "ok:0",
+    "B:other": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "A:other": "ok:0",
+    "B": "ok:0",
+    "B:other": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "A:other": "ok:0",
+    "B": "ok:0",
+    "B:other": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "A:other": "ok:0",
+    "B": "ok:0",
+    "B:other": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "A:other": "ok:0",
+    "B": "ok:0",
+    "B:other": "ok:0"
+   }
+  }
+ },
+ "report_favorites": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "report_rollup_dirty": {
@@ -17247,6 +21866,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -17418,6 +22075,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "report_rollup_runs": {
@@ -17555,6 +22250,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -17726,6 +22459,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "report_rollup_submissions": {
@@ -17880,6 +22651,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "report_rollup_tasks": {
@@ -18017,6 +22826,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -18299,6 +23146,68 @@
     "B:shared": "ok:0",
     "B:private": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A:own": "ok:0",
+    "A:shared": "ok:0",
+    "A:private": "ok:0",
+    "B:own": "ok:0",
+    "B:shared": "ok:0",
+    "B:private": "ok:0"
+   },
+   "move": {
+    "A:own": "ok:0",
+    "A:shared": "ok:0",
+    "A:private": "ok:0",
+    "B:own": "ok:0",
+    "B:shared": "ok:0",
+    "B:private": "ok:0"
+   },
+   "delete": {
+    "A:own": "ok:0",
+    "A:shared": "ok:0",
+    "A:private": "ok:0",
+    "B:own": "ok:0",
+    "B:shared": "ok:0",
+    "B:private": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A:own": "ok:0",
+    "A:shared": "ok:0",
+    "A:private": "ok:0",
+    "B:own": "ok:0",
+    "B:shared": "ok:0",
+    "B:private": "ok:0"
+   },
+   "move": {
+    "A:own": "ok:0",
+    "A:shared": "ok:0",
+    "A:private": "ok:0",
+    "B:own": "ok:0",
+    "B:shared": "ok:0",
+    "B:private": "ok:0"
+   },
+   "delete": {
+    "A:own": "ok:0",
+    "A:shared": "ok:0",
+    "A:private": "ok:0",
+    "B:own": "ok:0",
+    "B:shared": "ok:0",
+    "B:private": "ok:0"
+   }
   }
  },
  "retention_execution_events": {
@@ -18436,6 +23345,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -18619,6 +23566,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "retention_review_events": {
@@ -18756,6 +23741,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -18939,6 +23962,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "run_followers": {
@@ -19097,6 +24158,248 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  }
+ },
+ "saved_workspace_themes": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "scim_group_members": {
@@ -19234,6 +24537,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -19453,6 +24794,56 @@
     "B": "err:42501",
     "B:member": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:member": "err:42501",
+    "B": "err:42501",
+    "B:member": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:member": "err:42501",
+    "B": "err:42501",
+    "B:member": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:member": "err:42501",
+    "B": "err:42501",
+    "B:member": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:member": "err:42501",
+    "B": "err:42501",
+    "B:member": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:member": "err:42501",
+    "B": "err:42501",
+    "B:member": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:member": "err:42501",
+    "B": "err:42501",
+    "B:member": "err:42501"
+   }
   }
  },
  "scim_tokens": {
@@ -19590,6 +24981,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -19797,6 +25226,50 @@
     "B": "ok:0",
     "global": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501",
+    "global": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "global": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "global": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501",
+    "global": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "global": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "global": "ok:0"
+   }
   }
  },
  "tag_styles": {
@@ -19947,6 +25420,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -20121,6 +25632,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "task_attachment_purges": {
@@ -20230,6 +25779,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -20401,6 +25980,444 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  }
+ },
+ "task_delegation_log": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  }
+ },
+ "task_delegations": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": [
+    "B"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "task_dependencies": {
@@ -20542,6 +26559,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -20717,6 +26772,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "task_followers": {
@@ -20858,6 +26951,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -21033,6 +27164,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "task_reminders": {
@@ -21174,6 +27343,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -21349,6 +27556,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "task_rule_state": {
@@ -21486,6 +27731,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -21657,6 +27940,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "task_viewers": {
@@ -21798,6 +28119,44 @@
    }
   },
   "b_inactive": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": [],
    "insert": {
     "A": "err:42501",
@@ -22021,6 +28380,56 @@
     "B": "err:42501",
     "B:dep": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:dep": "err:42501",
+    "B": "err:42501",
+    "B:dep": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:dep": "err:42501",
+    "B": "err:42501",
+    "B:dep": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:dep": "err:42501",
+    "B": "err:42501",
+    "B:dep": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:dep": "err:42501",
+    "B": "err:42501",
+    "B:dep": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:dep": "err:42501",
+    "B": "err:42501",
+    "B:dep": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:dep": "err:42501",
+    "B": "err:42501",
+    "B:dep": "err:42501"
+   }
   }
  },
  "team_request_events": {
@@ -22143,6 +28552,36 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "team_requests": {
@@ -22252,6 +28691,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -22431,11 +28900,49 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "tenant_connectors": {
   "anon": {
-   "select": [],
+   "select": "err:42501",
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -22516,7 +29023,8 @@
   },
   "ab_cur_a": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -22559,7 +29067,8 @@
   },
   "ab_unified": {
    "select": [
-    "A"
+    "A",
+    "B"
    ],
    "insert": {
     "A": "err:42501",
@@ -22582,6 +29091,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -22764,6 +29311,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "tenant_extensions": {
@@ -22930,6 +29515,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "tenant_limit_overrides": {
@@ -23067,6 +29690,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -23238,6 +29899,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "tenants": {
@@ -23367,6 +30066,38 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "new": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "C": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "C": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "new": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "C": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0",
+    "C": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "new": "err:42501"
    },
@@ -23590,6 +30321,58 @@
     "B": "err:42501",
     "B:multi": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:multi": "err:42501",
+    "B": "err:42501",
+    "B:multi": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:multi": "err:42501",
+    "B": "err:42501",
+    "B:multi": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:multi": "err:42501",
+    "B": "err:42501",
+    "B:multi": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [
+    "A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "A:multi": "err:42501",
+    "B": "err:42501",
+    "B:multi": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "A:multi": "err:42501",
+    "B": "err:42501",
+    "B:multi": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "A:multi": "err:42501",
+    "B": "err:42501",
+    "B:multi": "err:42501"
+   }
   }
  },
  "user_memberships": {
@@ -23609,7 +30392,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23621,7 +30405,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23633,7 +30418,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "ghost": {
@@ -23652,7 +30438,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23664,7 +30451,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23676,7 +30464,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "a": {
@@ -23685,7 +30474,8 @@
     "ab_cur_a@A",
     "ab_cur_b@A",
     "ab_unified@A",
-    "b_inactive@A"
+    "b_inactive@A",
+    "a_deactivated@A"
    ],
    "insert": {
     "A": "err:42501",
@@ -23701,7 +30491,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23713,7 +30504,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23725,7 +30517,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "b": {
@@ -23750,7 +30543,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23762,7 +30556,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23774,7 +30569,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "ab_cur_a": {
@@ -23788,7 +30584,8 @@
     "ab_unified@A",
     "ab_unified@B",
     "b_inactive@A",
-    "b_inactive@B"
+    "b_inactive@B",
+    "a_deactivated@A"
    ],
    "insert": {
     "A": "err:42501",
@@ -23804,7 +30601,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23816,7 +30614,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23828,7 +30627,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "ab_cur_b": {
@@ -23842,7 +30642,8 @@
     "ab_unified@A",
     "ab_unified@B",
     "b_inactive@A",
-    "b_inactive@B"
+    "b_inactive@B",
+    "a_deactivated@A"
    ],
    "insert": {
     "A": "err:42501",
@@ -23858,7 +30659,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23870,7 +30672,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23882,7 +30685,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "ab_unified": {
@@ -23896,7 +30700,8 @@
     "ab_unified@A",
     "ab_unified@B",
     "b_inactive@A",
-    "b_inactive@B"
+    "b_inactive@B",
+    "a_deactivated@A"
    ],
    "insert": {
     "A": "err:42501",
@@ -23912,7 +30717,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23924,7 +30730,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23936,7 +30743,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   },
   "b_inactive": {
@@ -23946,7 +30754,8 @@
     "ab_cur_b@A",
     "ab_unified@A",
     "b_inactive@A",
-    "b_inactive@B"
+    "b_inactive@B",
+    "a_deactivated@A"
    ],
    "insert": {
     "A": "err:42501",
@@ -23962,7 +30771,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "move": {
     "a@A": "ok:0",
@@ -23974,7 +30784,8 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    },
    "delete": {
     "a@A": "ok:0",
@@ -23986,7 +30797,104 @@
     "ab_unified@A": "ok:0",
     "ab_unified@B": "ok:0",
     "b_inactive@A": "ok:0",
-    "b_inactive@B": "ok:0"
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [
+    "a_deactivated@A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "a@A": "ok:0",
+    "b@B": "ok:0",
+    "ab_cur_a@A": "ok:0",
+    "ab_cur_a@B": "ok:0",
+    "ab_cur_b@A": "ok:0",
+    "ab_cur_b@B": "ok:0",
+    "ab_unified@A": "ok:0",
+    "ab_unified@B": "ok:0",
+    "b_inactive@A": "ok:0",
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
+   },
+   "move": {
+    "a@A": "ok:0",
+    "b@B": "ok:0",
+    "ab_cur_a@A": "ok:0",
+    "ab_cur_a@B": "ok:0",
+    "ab_cur_b@A": "ok:0",
+    "ab_cur_b@B": "ok:0",
+    "ab_unified@A": "ok:0",
+    "ab_unified@B": "ok:0",
+    "b_inactive@A": "ok:0",
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
+   },
+   "delete": {
+    "a@A": "ok:0",
+    "b@B": "ok:0",
+    "ab_cur_a@A": "ok:0",
+    "ab_cur_a@B": "ok:0",
+    "ab_cur_b@A": "ok:0",
+    "ab_cur_b@B": "ok:0",
+    "ab_unified@A": "ok:0",
+    "ab_unified@B": "ok:0",
+    "b_inactive@A": "ok:0",
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [
+    "a@A"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "a@A": "ok:0",
+    "b@B": "ok:0",
+    "ab_cur_a@A": "ok:0",
+    "ab_cur_a@B": "ok:0",
+    "ab_cur_b@A": "ok:0",
+    "ab_cur_b@B": "ok:0",
+    "ab_unified@A": "ok:0",
+    "ab_unified@B": "ok:0",
+    "b_inactive@A": "ok:0",
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
+   },
+   "move": {
+    "a@A": "ok:0",
+    "b@B": "ok:0",
+    "ab_cur_a@A": "ok:0",
+    "ab_cur_a@B": "ok:0",
+    "ab_cur_b@A": "ok:0",
+    "ab_cur_b@B": "ok:0",
+    "ab_unified@A": "ok:0",
+    "ab_unified@B": "ok:0",
+    "b_inactive@A": "ok:0",
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
+   },
+   "delete": {
+    "a@A": "ok:0",
+    "b@B": "ok:0",
+    "ab_cur_a@A": "ok:0",
+    "ab_cur_a@B": "ok:0",
+    "ab_cur_b@A": "ok:0",
+    "ab_cur_b@B": "ok:0",
+    "ab_unified@A": "ok:0",
+    "ab_unified@B": "ok:0",
+    "b_inactive@A": "ok:0",
+    "b_inactive@B": "ok:0",
+    "a_deactivated@A": "ok:0"
    }
   }
  },
@@ -24138,6 +31046,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -24320,6 +31266,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "users": {
@@ -24335,7 +31319,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24343,7 +31328,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24351,7 +31337,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "ghost": {
@@ -24366,7 +31353,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24374,7 +31362,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24382,7 +31371,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "a": {
@@ -24403,7 +31393,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "err:42501",
@@ -24411,7 +31402,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24419,7 +31411,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "b": {
@@ -24439,7 +31432,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24447,7 +31441,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24455,7 +31450,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "ab_cur_a": {
@@ -24476,7 +31472,8 @@
     "ab_cur_a": "ok:1",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24484,7 +31481,8 @@
     "ab_cur_a": "err:42501",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24492,7 +31490,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "ab_cur_b": {
@@ -24512,7 +31511,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:1",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24520,7 +31520,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "err:42501",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24528,7 +31529,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "ab_unified": {
@@ -24549,7 +31551,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:1",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24557,7 +31560,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "err:42501",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24565,7 +31569,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   },
   "b_inactive": {
@@ -24586,7 +31591,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:1"
+    "b_inactive": "ok:1",
+    "a_deactivated": "ok:0"
    },
    "move": {
     "a": "ok:0",
@@ -24594,7 +31600,8 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "err:42501"
+    "b_inactive": "err:42501",
+    "a_deactivated": "ok:0"
    },
    "delete": {
     "a": "ok:0",
@@ -24602,7 +31609,80 @@
     "ab_cur_a": "ok:0",
     "ab_cur_b": "ok:0",
     "ab_unified": "ok:0",
-    "b_inactive": "ok:0"
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [
+    "a_deactivated"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "a": "ok:0",
+    "b": "ok:0",
+    "ab_cur_a": "ok:0",
+    "ab_cur_b": "ok:0",
+    "ab_unified": "ok:0",
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:1"
+   },
+   "move": {
+    "a": "ok:0",
+    "b": "ok:0",
+    "ab_cur_a": "ok:0",
+    "ab_cur_b": "ok:0",
+    "ab_unified": "ok:0",
+    "b_inactive": "ok:0",
+    "a_deactivated": "err:42501"
+   },
+   "delete": {
+    "a": "ok:0",
+    "b": "ok:0",
+    "ab_cur_a": "ok:0",
+    "ab_cur_b": "ok:0",
+    "ab_unified": "ok:0",
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [
+    "a"
+   ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "a": "ok:1",
+    "b": "ok:0",
+    "ab_cur_a": "ok:0",
+    "ab_cur_b": "ok:0",
+    "ab_unified": "ok:0",
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
+   },
+   "move": {
+    "a": "err:42501",
+    "b": "ok:0",
+    "ab_cur_a": "ok:0",
+    "ab_cur_b": "ok:0",
+    "ab_unified": "ok:0",
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
+   },
+   "delete": {
+    "a": "ok:0",
+    "b": "ok:0",
+    "ab_cur_a": "ok:0",
+    "ab_cur_b": "ok:0",
+    "ab_unified": "ok:0",
+    "b_inactive": "ok:0",
+    "a_deactivated": "ok:0"
    }
   }
  },
@@ -24773,6 +31853,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "workflow_logs": {
@@ -24783,12 +31901,12 @@
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
     "A": "err:42501",
@@ -24802,16 +31920,16 @@
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "a": {
@@ -24819,20 +31937,20 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "b": {
@@ -24841,19 +31959,19 @@
    ],
    "insert": {
     "A": "err:42501",
-    "B": "ok:1"
+    "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ab_cur_a": {
@@ -24861,20 +31979,20 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
-    "B": "ok:1"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ab_cur_b": {
@@ -24882,20 +32000,20 @@
     "B"
    ],
    "insert": {
-    "A": "ok:1",
-    "B": "ok:1"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "ab_unified": {
@@ -24903,20 +32021,20 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
-    "B": "ok:1"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    }
   },
   "b_inactive": {
@@ -24924,20 +32042,58 @@
     "A"
    ],
    "insert": {
-    "A": "ok:1",
+    "A": "err:42501",
     "B": "err:42501"
    },
    "update": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "move": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
    },
    "delete": {
-    "A": "ok:0",
-    "B": "ok:0"
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
    }
   }
  },
@@ -25108,6 +32264,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "workflow_run_event_relay": {
@@ -25217,6 +32411,36 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -25383,6 +32607,236 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  }
+ },
+ "workflow_run_secrets": {
+  "anon": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ghost": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_a": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_cur_b": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "ab_unified": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -25568,6 +33022,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "workflow_sources": {
@@ -25734,6 +33226,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "workflow_step_effects": {
@@ -25871,6 +33401,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -26057,6 +33625,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "workflow_webhooks": {
@@ -26210,6 +33816,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"
@@ -26395,6 +34039,44 @@
     "A": "ok:0",
     "B": "ok:0"
    }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
+  },
+  "a_suspended": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "move": {
+    "A": "ok:0",
+    "B": "ok:0"
+   },
+   "delete": {
+    "A": "ok:0",
+    "B": "ok:0"
+   }
   }
  },
  "workspace_domains": {
@@ -26532,6 +34214,44 @@
    }
   },
   "b_inactive": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
    "select": "err:42501",
    "insert": {
     "A": "err:42501",
@@ -26703,6 +34423,44 @@
     "A": "err:42501",
     "B": "err:42501"
    }
+  },
+  "a_deactivated": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": "err:42501",
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
   }
  },
  "workspace_themes": {
@@ -26856,6 +34614,44 @@
    "select": [
     "A"
    ],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_deactivated": {
+   "select": [],
+   "insert": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "update": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "move": {
+    "A": "err:42501",
+    "B": "err:42501"
+   },
+   "delete": {
+    "A": "err:42501",
+    "B": "err:42501"
+   }
+  },
+  "a_suspended": {
+   "select": [],
    "insert": {
     "A": "err:42501",
     "B": "err:42501"

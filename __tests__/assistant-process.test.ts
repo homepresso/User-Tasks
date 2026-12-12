@@ -43,7 +43,7 @@ const EDGES = [
   { source: 'mail', target: 'end' },
 ]
 const names = {
-  users: new Map([[PRIYA, 'Priya Shah'], [ANDY, 'Andy Hayes']]),
+  users: new Map([[PRIYA, 'Priya Shah'], [ANDY, 'Sam Taylor']]),
   teams: new Map([[FIN, 'Finance']]),
   tables: new Map([[TBL, 'Purchase requests']]),
   decisionTables: new Map([[DT, { name: 'Spend policy', rules: ['amount > 10000 → approver = CEO'] }]]),
@@ -68,7 +68,7 @@ describe('the process walker', () => {
 
   it('resolves an assignee variable to a name from the run; loops are reported once; no raw secrets', () => {
     const step = describeStep(NODES[1] as any, names, { submitted_by_manager_id: ANDY })
-    expect(step).toContain("assigned to Andy Hayes (the submitter's manager)")
+    expect(step).toContain("assigned to Sam Taylor (the submitter's manager)")
     expect(step).not.toContain('sk-SECRET')
     const loop = describeProcess({ workflow: { name: 'L' }, nodes: [{ id: 'a', type: 'user_task', label: 'A', config: { outcomes: ['Again'] } }, { id: 'b', type: 'set_variable', label: 'B' }] as any, edges: [{ source: 'a', target: 'b', label: 'Again' }, { source: 'b', target: 'a' }], currentNodeId: 'a' })
     expect(loop.next[0].steps).toEqual(['Goes back to “A”'])
@@ -107,7 +107,7 @@ const tables = () => ({
   workflow_runs: [{ id: 'run1', tenant_id: T, workflow_id: 'w1', version_id: 'v3', variables: { submitted_by_manager_id: ANDY } }],
   workflows: [{ id: 'w1', tenant_id: T, name: 'Purchase request', nodes: [{ id: 'mgr', type: 'user_task', label: 'DRAFT ONLY' }], edges: [], published_version_id: 'v4' }],
   workflow_versions: [{ id: 'v3', version_number: 3, nodes: NODES, edges: EDGES }, { id: 'v4', version_number: 4, nodes: [], edges: [] }],
-  users: [{ id: ANDY, display_name: 'Andy Hayes' }, { id: PRIYA, display_name: 'Priya Shah' }],
+  users: [{ id: ANDY, display_name: 'Sam Taylor' }, { id: PRIYA, display_name: 'Priya Shah' }],
   // Names come from this workspace's members only (security review finding 9).
   user_memberships: [{ tenant_id: T, user_id: ANDY }, { tenant_id: T, user_id: PRIYA }],
   teams: [{ id: FIN, tenant_id: T, name: 'Finance' }], custom_tables: [], decision_tables: [],
@@ -118,8 +118,8 @@ describe('process context loading', () => {
     // Full run access (view_runs): run values resolve names; progress-only viewers get placeholders (assistant-process-visibility.test.ts).
     const out: any = await processContext({ db: db(tables()), tenantId: T, userId: 'me', permissions: new Set(['workflows.view_runs']) }, { kind: 'task', taskId: 'task1' })
     expect(out.process.workflow).toBe('Purchase request (version 3)')
-    expect(out.process.now).toContain("Andy Hayes (the submitter's manager)")
-    expect(out.process.history[0]).toContain('Submitted → Submit by Andy Hayes')
+    expect(out.process.now).toContain("Sam Taylor (the submitter's manager)")
+    expect(out.process.history[0]).toContain('Submitted → Submit by Sam Taylor')
     expect(JSON.stringify(out)).not.toContain('DRAFT ONLY')
   })
   it('refuses a run the person can\'t see; a form\'s workflow needs workflows.view', async () => {

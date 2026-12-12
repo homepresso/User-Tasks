@@ -254,7 +254,7 @@ export function hasCidrRules(rules: readonly EgressRule[]): boolean {
 
 /** Which setting to change, for error messages. */
 export function privateAllowHint(policy: EgressPolicy): string {
-  if (policy.mode === 'cloud') return 'private networks cannot be reached from the cloud edition'
+  if (policy.mode === 'cloud') return 'private networks cannot be reached from the hosted sandbox'
   return `add the host or its network to ${EGRESS_PRIVATE_ALLOW_ENV} (or the instance setting ${EGRESS_PRIVATE_ALLOW_SETTING}, e.g. \`usertasks-admin egress allow-private <host|CIDR>\`)`
 }
 

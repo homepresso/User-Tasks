@@ -60,11 +60,11 @@ interface PairSpec {
 const PAIRS: PairSpec[] = [
   { rule: 'contrast-text', pair: 'text/background', what: 'Values and headings', fg: (v) => v['--theme-card-text'], bg: (v) => v['--theme-card-bg'], required: AA_TEXT, wcag: ['1.4.3'] },
   { rule: 'contrast-text', pair: 'label/background', what: 'Labels and help text', fg: (v) => v['--theme-muted-text'], bg: (v) => v['--theme-card-bg'], required: AA_TEXT, wcag: ['1.4.3'] },
-  { rule: 'contrast-text', pair: 'input text/input', what: 'Text typed into inputs', fg: (v) => v['--theme-topbar-text'], bg: (v) => v['--theme-input-bg'], required: AA_TEXT, wcag: ['1.4.3'] },
+  { rule: 'contrast-text', pair: 'input text/input', what: 'Text typed into inputs', fg: (v) => v['--form-input-text'] ?? v['--theme-card-text'], bg: (v) => v['--theme-input-bg'], required: AA_TEXT, wcag: ['1.4.3'] },
   { rule: 'contrast-text', pair: 'error/background', what: 'Error messages and required marks', fg: (v) => v['--status-blocked'], bg: (v) => v['--theme-card-bg'], required: AA_TEXT, wcag: ['1.4.3'] },
   { rule: 'contrast-placeholder', pair: 'placeholder/input', what: 'Placeholder text', fg: (v) => v['--form-placeholder'] ?? v['--theme-muted-text'], bg: (v) => v['--theme-input-bg'], required: AA_TEXT, wcag: ['1.4.3'] },
   { rule: 'contrast-non-text', pair: 'input border/background', what: 'Input borders', fg: (v) => v['--theme-input-border'], bg: (v) => v['--theme-card-bg'], required: AA_LARGE, wcag: ['1.4.11'] },
-  { rule: 'contrast-focus', pair: 'focus ring/background', what: 'The focus ring', fg: (v) => v['--theme-primary'], bg: (v) => v['--theme-card-bg'], required: AA_LARGE, wcag: ['2.4.7', '1.4.11'] },
+  { rule: 'contrast-focus', pair: 'focus ring/background', what: 'The focus ring', fg: (v) => v['--theme-focus-ring'] ?? v['--theme-primary'], bg: (v) => v['--theme-card-bg'], required: AA_LARGE, wcag: ['2.4.7', '1.4.11'] },
   { rule: 'contrast-button', pair: 'button text/button', what: 'Text on primary buttons', fg: (v) => v['--theme-on-primary'], bg: (v) => v['--theme-primary'], required: AA_TEXT, wcag: ['1.4.3'] },
 ]
 
@@ -140,14 +140,17 @@ export function selectedStateFindings(def: FormDefinition, opts: CheckOptions): 
   const out: AccessibilityFinding[] = []
   for (const mode of modes) {
     const { vars } = renderedColours(overrides, palettes[mode], mode)
-    const ratio = contrastRatio(vars['--theme-primary'], vars['--theme-card-bg'], palettes[mode].cardBg)
+    // The chip is told apart by its fill or by its outline (the primary as text, lib/forms/selected-style.ts): the stronger one counts.
+    const fill = contrastRatio(vars['--theme-primary'], vars['--theme-card-bg'], palettes[mode].cardBg)
+    const outline = contrastRatio(vars['--theme-primary-text'] ?? vars['--theme-primary'], vars['--theme-card-bg'], palettes[mode].cardBg)
+    const ratio = fill === null ? outline : outline === null ? fill : Math.max(fill, outline)
     if (ratio === null || ratio >= AA_LARGE) continue
     const wcag = ['1.4.1', '1.4.11']
     out.push({
       id: `color-only-state:${mode}`, rule: 'color-only-state', mode, severity: 'serious', wcag, level: levelOf(wcag),
       field_key: chips[0].key,
-      message: `Selected multi-select options differ from unselected ones only by a fill of ${round(ratio)}:1 in ${mode} mode.`,
-      help: 'The selected fill (the accent) needs 3:1 against the background so the state is visible without relying on colour perception.',
+      message: `Selected multi-select options differ from unselected ones only by a fill / outline of ${round(ratio)}:1 in ${mode} mode.`,
+      help: 'The selected fill (the accent) or its outline (the accent as text) needs 3:1 against the background so the state is visible without relying on colour perception.',
       ...(themeFix(def, palettes) ? { fix: themeFix(def, palettes) } : {}),
     })
   }

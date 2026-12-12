@@ -16,6 +16,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { Bot, MessageSquare, Wrench, GitBranch, Clock, Check, X, User, ListTree, ShieldCheck, Cpu, RotateCw, ChevronDown, ChevronRight } from 'lucide-react'
 import { formatCost } from '@/lib/agents/pricing'
 import { describeWorkflowData, readWorkflowDataSummary } from '@/lib/agents/workflow-data'
+import { describeParameters, type ParametersSummary } from '@/lib/agents/parameters'
 import { cn } from '@/lib/utils'
 import { formatCount } from '@/lib/format/number'
 import { plural } from '@/lib/format/plural'
@@ -127,6 +128,21 @@ export default function AgentRunDetailPage({ params }: { params: Promise<{ id: s
   )
 }
 
+/** The run's parameters as stored: secrets redacted, large values trimmed, file contents never kept. */
+function RunParameters({ parameters }: { parameters: unknown }) {
+  const stored = parameters && typeof parameters === 'object' ? parameters as { summary?: ParametersSummary; values?: unknown } : null
+  if (!stored?.summary?.names?.length) return null
+  return (
+    <Card padding="none" data-testid="run-parameters">
+      <div className="border-b border-border-subtle px-4 py-2">
+        <div className="text-xs font-semibold text-fg">Parameters</div>
+        <div className="text-2xs text-fg-muted">{describeParameters(stored.summary)} — secrets redacted, large values trimmed.</div>
+      </div>
+      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words px-4 py-2 font-mono text-2xs text-fg">{JSON.stringify(stored.values ?? {}, null, 2)}</pre>
+    </Card>
+  )
+}
+
 function ConversationTab({ run }: { run: any }) {
   const workflowData = readWorkflowDataSummary(run.context?.workflow_data)
   return (
@@ -138,6 +154,7 @@ function ConversationTab({ run }: { run: any }) {
           message="The Run Agent step put its workflow run's data before this message (secrets and internal values left out). The data itself is not stored with the agent run."
         />
       )}
+      <RunParameters parameters={run.context?.parameters} />
       {/* User message */}
       <Card padding="md">
         <div className="mb-2 flex items-center gap-2">

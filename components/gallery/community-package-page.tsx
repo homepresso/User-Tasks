@@ -92,7 +92,7 @@ export function CommunityPackagePage({ pkg }: { pkg: CommunityPackageView }) {
   return (
     <UseCaseShell>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
+      <main id="main">
         <DetailHero
           breadcrumbs={<GalleryBreadcrumbs trail={[{ label: "Gallery", href: "/gallery" }, { label: "Community", href: "/gallery?source=community" }, { label: pkg.title }]} />}
           icon={<span className="text-[#4F3870]"><PackageIcon icon={null} category={(category?.id ?? "operations-compliance") as GalleryCategoryId} size={30} /></span>}
@@ -126,7 +126,7 @@ export function CommunityPackagePage({ pkg }: { pkg: CommunityPackageView }) {
               downloadTestId="install-card-download"
               downloadName={null}
               source={null}
-              intro="Free for UserTasks cloud and self-hosted. Review what it does before you run it: it is not built by the UserTasks team."
+              intro="Free for any UserTasks instance. Review what it does before you run it: it is not built by the UserTasks team."
               signature={signature}
               facts={[
                 { label: "Publisher", value: <span className="inline-flex items-center gap-1 text-[#4F3870]"><UsersRound size={13} aria-hidden="true" /> Community</span> },
@@ -186,7 +186,7 @@ export function CommunityPackagePage({ pkg }: { pkg: CommunityPackageView }) {
             </div>
           </DetailSection>
 
-          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on UserTasks cloud and on any self-hosted instance. The wizard verifies the checksum and shows every change before anything is installed; nothing runs until you complete setup.">
+          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on any UserTasks instance. The wizard verifies the checksum and shows every change before anything is installed; nothing runs until you complete setup.">
             <div className="grid gap-5 xl:grid-cols-2">
               <div className="rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white) p-6">
                 <h3 className="flex items-center gap-2 font-semibold"><FileCheck2 size={16} className="text-(color:--mkt-bronze)" aria-hidden="true" /> In the app</h3>

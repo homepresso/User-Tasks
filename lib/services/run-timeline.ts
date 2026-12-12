@@ -44,6 +44,7 @@ import { hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } fr
 import { deniedObjectIds } from './object-access'
 import { dbError, serviceRoleClient } from './_shared'
 import { resolveRunScope, runInScope } from './run-visibility'
+import { memberEmailVisibility, type EmailVisibility } from './member-emails'
 import { describeRepeatingValue } from '@/lib/forms/repeating-section'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows and definitions */
@@ -166,6 +167,23 @@ function personOf(people: Map<string, TimelinePerson>, id: unknown): TimelinePer
   return people.get(id) ?? { id, name: 'Someone', avatar_url: null }
 }
 
+/**
+ * The people a line names, for their email addresses: only those whose
+ * address the viewer may see (the people map carries it only then), at most
+ * 10; undefined when none.
+ */
+function withEmails(list: ReadonlyArray<{ id: string | null; name: string; avatar_url: string | null; email?: string | null } | null | undefined>): TimelinePerson[] | undefined {
+  const seen = new Set<string>()
+  const out: TimelinePerson[] = []
+  for (const p of list) {
+    if (!p?.email || !p.id || seen.has(p.id)) continue
+    seen.add(p.id)
+    out.push({ id: p.id, name: p.name, avatar_url: p.avatar_url, email: p.email })
+    if (out.length >= 10) break
+  }
+  return out.length ? out : undefined
+}
+
 function namesList(names: string[]): string {
   const list = names.filter(Boolean)
   if (!list.length) return 'someone'
@@ -175,6 +193,20 @@ function namesList(names: string[]): string {
 
 function idsOf(v: unknown): string[] {
   return (Array.isArray(v) ? v : v ? [v] : []).filter((x): x is string => typeof x === 'string' && x.length > 0)
+}
+
+/** What a call step sent (node_results[id].inputs, already redacted and bounded): a few label / value rows. */
+export function stepInputFields(inputs: unknown, max = 8): TimelineField[] {
+  if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) return []
+  const out: TimelineField[] = []
+  for (const [key, value] of Object.entries(inputs as Record<string, unknown>)) {
+    if (out.length >= max) break
+    if (value === null || value === undefined || value === '') continue
+    const shown = typeof value === 'string' ? value : JSON.stringify(value)
+    if (!shown) continue
+    out.push({ label: key === '_body' ? 'body' : key, value: shown.length > 300 ? `${shown.slice(0, 299)}…` : shown })
+  }
+  return out
 }
 
 function text(v: unknown, max = 2000): string | null {
@@ -264,17 +296,17 @@ export function lifecycleToEvent(e: TimelineLifecycleRow, people: Map<string, Ti
       const from = [...idsOf(m.old_assignee).map((id) => personOf(people, id)!.name), ...(teamName(m.old_team) ? [teamName(m.old_team)!] : [])]
       const to = [...idsOf(m.new_assignee).map((id) => personOf(people, id)!.name), ...(teamName(m.new_team) ? [`the ${teamName(m.new_team)} team`] : [])]
       if (m.took_ownership) return ev({ ...base, kind: 'took_ownership', category: 'people', icon: 'user', tone: 'info', title: `${who} took ownership`, body: text(m.comment) })
-      return ev({ ...base, kind: 'reassigned', category: 'people', icon: 'arrow', tone: 'warning', on_behalf_of: behalf, title: `Reassigned${from.length ? ` from ${namesList(from)}` : ''} to ${namesList(to)}`, body: text(m.comment) })
+      return ev({ ...base, kind: 'reassigned', category: 'people', icon: 'arrow', tone: 'warning', on_behalf_of: behalf, title: `Reassigned${from.length ? ` from ${namesList(from)}` : ''} to ${namesList(to)}`, body: text(m.comment), people: withEmails([...idsOf(m.old_assignee), ...idsOf(m.new_assignee)].map((id) => personOf(people, id))) })
     }
     case 'task_redirected': {
       if (!t.detail) return null
       const to = [...idsOf(m.to_user_ids).map((id) => personOf(people, id)!.name), ...(Array.isArray(m.invited_emails) ? m.invited_emails.map(String) : [])]
-      return ev({ ...base, kind: 'redirected', category: 'people', icon: 'arrow', tone: 'warning', on_behalf_of: behalf, title: `${who} redirected it to ${namesList(to)}`, body: text(m.comment) })
+      return ev({ ...base, kind: 'redirected', category: 'people', icon: 'arrow', tone: 'warning', on_behalf_of: behalf, title: `${who} redirected it to ${namesList(to)}`, body: text(m.comment), people: withEmails(idsOf(m.to_user_ids).map((id) => personOf(people, id))) })
     }
     case 'task_escalated': {
       if (!t.detail) return null
       const to = [...idsOf(m.escalated_to_user).map((id) => personOf(people, id)!.name), ...(teamName(m.escalated_to_team) ? [`the ${teamName(m.escalated_to_team)} team`] : [])]
-      return ev({ ...base, kind: 'escalated', category: 'people', icon: 'flag', tone: 'danger', title: `Escalated to ${namesList(to)}`, body: text(m.comment ?? m.reason) })
+      return ev({ ...base, kind: 'escalated', category: 'people', icon: 'flag', tone: 'danger', title: `Escalated to ${namesList(to)}`, body: text(m.comment ?? m.reason), people: withEmails(idsOf(m.escalated_to_user).map((id) => personOf(people, id))) })
     }
     case 'comment_added': {
       if (!t.detail) return null
@@ -498,7 +530,8 @@ export function traceSystemItems(trace: readonly any[], c: TraceCtx): { items: S
       const bytes = Number((result as Record<string, any>).workflow_data?.bytes)
       push({ kind: 'system', icon: 'bot', tone: 'brand', title: `AI agent: ${name}`, body: Number.isFinite(bytes) && bytes > 0 ? `With this workflow's data as context (${formatWorkflowDataSize(bytes)})` : null }, true)
     } else if (CALL_NODES.has(type)) {
-      push({ kind: 'system', icon: 'plug', tone: 'neutral', title: `Called ${name}` }, true)
+      const fields = c.full ? stepInputFields(c.nodeResults?.[nodeId]?.inputs) : []
+      push({ kind: 'system', icon: 'plug', tone: 'neutral', title: `Called ${name}`, ...(fields.length ? { fields } : {}) }, true)
     } else if (LABEL_NOTABLE.has(type)) {
       push({ kind: 'system', icon: 'cog', tone: 'neutral', title: name }, true)
     } else if (type === 'goto_activity') {
@@ -579,6 +612,11 @@ function runStatusOf(run: TimelineRunRow): string {
 const STATUS_LABEL: Record<string, string> = {
   running: 'Running', waiting: 'Waiting for people', paused: 'Paused', queued: 'Queued', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', migrated: 'Moved to another version',
   todo: 'Open', draft: 'Draft', in_progress: 'In progress', blocked: 'Blocked',
+}
+
+/** Who has the task now (the people whoHas names). */
+function holders(task: RunTask): RunTask['assignees'] {
+  return task.assignees.filter((a) => a.role !== 'candidate' || task.open)
 }
 
 function whoHas(task: RunTask): string {
@@ -691,6 +729,7 @@ export function buildRunTimeline(input: RunTimelineInput): RunTimeline {
       icon: 'user', tone: task.open ? 'warning' : 'neutral',
       title: task.open && !firstMove ? `Waiting for ${firstTo}` : `Assigned to ${firstTo}`,
       step: task.step_name, task_id: task.id, node_id: task.node_id, due_date: task.due_date,
+      people: firstMove ? undefined : withEmails(holders(task)),
       body: detail && task.title && task.title !== task.step_name ? task.title : null,
       links: createdLinks.length ? createdLinks : undefined,
     }))
@@ -762,7 +801,7 @@ export function buildRunTimeline(input: RunTimelineInput): RunTimeline {
     }
     const nows: TimelineEvent[] = open.map((task) => ev({
       id: `now:${task.id}`, kind: 'now', category: 'people', at: sinceOf(task), icon: 'hourglass', tone: 'warning', highlight: true,
-      title: `Waiting for ${whoHas(task)}`, step: task.step_name, task_id: task.id, due_date: task.due_date,
+      title: `Waiting for ${whoHas(task)}`, step: task.step_name, task_id: task.id, due_date: task.due_date, people: withEmails(holders(task)),
       body: sinceOf(task) ? `For ${formatGap(now - (ms(sinceOf(task)) ?? now)) || 'a moment'} so far` : null,
       links: task.href ? [{ kind: 'task', label: 'Open task', href: task.href }] : undefined,
     }))
@@ -819,7 +858,7 @@ export function buildTaskTimeline(input: TaskTimelineInput): RunTimeline {
     step: input.stepName ?? null, due_date: task.due_date ?? null,
   }))
   if (input.workflow && (assignee || team)) {
-    add(ev({ id: `task:${task.id}`, kind: 'task_created', category: 'people', at: task.created_at ?? null, icon: 'user', tone: 'neutral', title: `Assigned to ${assignee?.name ?? `the ${team} team`}`, step: input.stepName ?? null, task_id: task.id, due_date: task.due_date ?? null }))
+    add(ev({ id: `task:${task.id}`, kind: 'task_created', category: 'people', at: task.created_at ?? null, icon: 'user', tone: 'neutral', title: `Assigned to ${assignee?.name ?? `the ${team} team`}`, step: input.stepName ?? null, task_id: task.id, due_date: task.due_date ?? null, people: withEmails([assignee]) }))
   }
   const responses = evs.filter((e) => e.event_type === 'task_response')
   for (const e of evs) {
@@ -877,12 +916,16 @@ export async function runTimelineAccess(ctx: ServiceContext, db: AnySupabaseClie
   return data === true ? 'progress' : null
 }
 
-async function loadPeople(db: any, ids: Iterable<string>): Promise<Map<string, TimelinePerson>> {
+/** Names (and, for a viewer who may see members' details, emails — lib/services/member-emails.ts) of the people a timeline names. */
+async function loadPeople(db: any, ids: Iterable<string>, emailOf: EmailVisibility): Promise<Map<string, TimelinePerson>> {
   const list = [...new Set([...ids].filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64))]
   const people = new Map<string, TimelinePerson>()
   if (!list.length) return people
   const { data } = await db.from('users').select('id, display_name, email, avatar_url').in('id', list.slice(0, 500))
-  for (const u of (data ?? []) as any[]) people.set(String(u.id), { id: String(u.id), name: String(u.display_name || (u.email ? String(u.email).split('@')[0] : '') || 'Someone'), avatar_url: u.avatar_url ?? null })
+  for (const u of (data ?? []) as any[]) {
+    const email = emailOf(String(u.id), u.email)
+    people.set(String(u.id), { id: String(u.id), name: String(u.display_name || (u.email ? String(u.email).split('@')[0] : '') || 'Someone'), avatar_url: u.avatar_url ?? null, ...(email ? { email } : {}) })
+  }
   return people
 }
 
@@ -953,7 +996,7 @@ async function loadRunTimeline(ctx: ServiceContext, db: any, run: any, tier: 'fu
   const configIds = (key: string) => [...new Set(nodes.map((n) => n?.config?.[key]).filter((v) => typeof v === 'string' && UUID_RE.test(v)))]
   const tableIds = [...configIds('table_id'), ...configIds('tableId')]
   const [people, teams, tables, dts, wfs] = await Promise.all([
-    loadPeople(db, personIds),
+    loadPeople(db, personIds, memberEmailVisibility(ctx)),
     loadTeams(db, tenantId, lifecycleTeamIds(events)),
     tableIds.length ? db.from('custom_tables').select('id, name').eq('tenant_id', tenantId).in('id', tableIds) : Promise.resolve({ data: [] }),
     configIds('decision_table_id').length ? db.from('decision_tables').select('id, name').eq('tenant_id', tenantId).in('id', configIds('decision_table_id')) : Promise.resolve({ data: [] }),
@@ -1041,7 +1084,7 @@ export async function getTaskTimeline(ctx: ServiceContext, taskId: string): Prom
     }
   }
   const [people, teams] = await Promise.all([
-    loadPeople(db, [task.assigner_id, task.assignee_id, task.actioned_by, task.actioned_on_behalf_of, ...lifecyclePeopleIds(events)].filter(Boolean)),
+    loadPeople(db, [task.assigner_id, task.assignee_id, task.actioned_by, task.actioned_on_behalf_of, ...lifecyclePeopleIds(events)].filter(Boolean), memberEmailVisibility(ctx)),
     loadTeams(db, ctx.tenantId, [task.assigned_team_id, ...lifecycleTeamIds(events)].filter(Boolean)),
   ])
   return buildTaskTimeline({ task, events, people, teams, workflow, stepName })

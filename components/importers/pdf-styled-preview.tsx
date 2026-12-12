@@ -50,5 +50,5 @@ export function PdfStyledPreview({ fields, layout, header, theme, values, onChan
   )
   if (!theme) return body
   // The banner's text colour is set on the header itself: page styles (the marketing site's headings) must not override it.
-  return <div data-testid="pdf-styled-preview" className="[&_[data-form-header]_h2]:text-inherit"><FormThemeScope overrides={theme} className="rounded-lg p-3">{body}</FormThemeScope></div>
+  return <div data-testid="pdf-styled-preview"><FormThemeScope overrides={theme} className="rounded-lg p-3">{body}</FormThemeScope></div>
 }

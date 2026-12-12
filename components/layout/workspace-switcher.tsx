@@ -9,15 +9,15 @@ import { useDashboardAuth } from '@/lib/dashboard-auth-context'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { DropdownMenuLabel, menuItemClass } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { Globe, Check, Home, Building2 } from 'lucide-react'
+import { Check, Home, Building2 } from 'lucide-react'
 import { performWorkspaceSwitch, switcherLabel, workspaceMenuEntries, type WorkspaceMenuEntry } from '@/lib/workspace-memberships'
 
 /**
  * The workspace switcher, inside the avatar menu in the top bar
  * (components/layout/user-menu.tsx). It used to be the control at the top of
- * the side menu, which is now the Forms dropdown. Same list and behaviour:
- * "All organizations", then each workspace; picking one switches straight
- * away (two clicks from anywhere: avatar, workspace).
+ * the side menu, which is now the Forms dropdown. Each workspace; picking one
+ * switches straight away (two clicks from anywhere: avatar, workspace). The
+ * combined "All organizations" view is retired: every list is per workspace.
  */
 
 /** The active workspace's name for the avatar menu header (null while loading). */
@@ -26,14 +26,14 @@ export function useCurrentWorkspaceName(currentTenantId: string | null): string 
   const label = switcherLabel(memberships, currentTenantId)
   if (label.kind === 'workspace') return label.membership.tenant.name
   if (label.kind === 'unavailable') return 'Unavailable workspace'
-  return currentTenantId ? null : 'All organizations'
+  return null
 }
 
 function useSwitchWorkspace() {
   const queryClient = useQueryClient()
   const router = useRouter()
   const { refreshProfile } = useDashboardAuth()
-  return (tenantId: string | null) => performWorkspaceSwitch(tenantId, {
+  return (tenantId: string) => performWorkspaceSwitch(tenantId, {
     switchWorkspace,
     clearCurrentTenantCache,
     invalidateQueries: () => queryClient.invalidateQueries(),
@@ -47,17 +47,13 @@ function useSwitchWorkspace() {
 export function WorkspaceEntryContent({ entry }: { entry: WorkspaceMenuEntry }) {
   return (
     <>
-      {entry.tenantId === null ? (
-        <Globe className="size-4 shrink-0 text-fg-muted" aria-hidden />
-      ) : (
-        <span
-          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-2xs font-semibold text-white"
-          style={{ backgroundColor: entry.color ?? 'var(--theme-primary)' }}
-          aria-hidden
-        >
-          {entry.initials}
-        </span>
-      )}
+      <span
+        className="flex size-5 shrink-0 items-center justify-center rounded-sm text-2xs font-semibold text-white"
+        style={{ backgroundColor: entry.color ?? 'var(--theme-primary)' }}
+        aria-hidden
+      >
+        {entry.initials}
+      </span>
       <span className="min-w-0 truncate">{entry.name}</span>
       {entry.isHome && <Home className="size-3.5 shrink-0 text-fg-subtle" aria-label="Home workspace" />}
       {entry.current && <Check className="ml-auto size-4 shrink-0 text-primary-text" aria-label="Current" />}
@@ -80,11 +76,11 @@ export function WorkspaceMenuItems({ currentTenantId }: { currentTenantId: strin
       <div className="max-h-64 overflow-y-auto">
         {entries.map((entry) => (
           <DropdownMenu.Item
-            key={entry.tenantId ?? 'all'}
+            key={entry.tenantId}
             className={ITEM_CLASS}
             onSelect={() => { if (!entry.current) void switchTo(entry.tenantId) }}
             aria-current={entry.current ? 'true' : undefined}
-            data-workspace-option={entry.tenantId ?? 'all'}
+            data-workspace-option={entry.tenantId}
           >
             <WorkspaceEntryContent entry={entry} />
           </DropdownMenu.Item>

@@ -21,6 +21,7 @@ import { LogoMark } from '@/components/brand/logo'
 import { Skeleton } from '@/components/ui/skeleton'
 import { BusyBar } from '@/components/ui/busy-bar'
 import { JobsProvider } from '@/components/jobs/jobs-provider'
+import { ActionTray } from '@/components/apps/action-tray'
 import { AssistantHost } from '@/components/assistants/assistant-host'
 import { OnboardingProvider } from '@/components/onboarding/getting-started/onboarding-provider'
 import { ExtensionActionHost } from '@/components/extensions/action-host'
@@ -112,6 +113,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <GlobalSearch />
           {/* Runs actions contributed by extensions (row menus, bulk bars). */}
           <ExtensionActionHost />
+          {/* App actions running in the background (lib/apps/optimistic.ts): "Saving…" until they finish, on any page. */}
+          <ActionTray />
           </OnboardingProvider>
           </TagStylesProvider>
         </JobsProvider>
@@ -139,7 +142,7 @@ function DashboardLoadingShell() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="themed-topbar relative flex h-[var(--theme-topbar-height)] shrink-0 items-center justify-between border-b border-border-subtle px-6">
+        <div className="themed-topbar themed-topbar-edge flex h-[var(--theme-topbar-height)] shrink-0 items-center justify-between border-b border-border-subtle px-6">
           <Skeleton className="h-3 w-40" />
           <div className="flex items-center gap-2">
             <Skeleton className="h-8 w-[280px] max-lg:hidden" />

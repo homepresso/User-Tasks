@@ -25,6 +25,7 @@
 import { getConnectorDefinition } from '@/lib/connectors/registry'
 import { SECRET_PLACEHOLDER } from '@/lib/portability/scrub'
 import type { PackageRequirement, RequirementField, RequirementFieldType } from './format'
+import { isSafePath, isSafePathSegment, safePathGet, safePathSet } from '@/lib/safe-path'
 
 export interface DetectContext {
   people?: Array<{ kind: 'user' | 'team'; id: string; section: string; asset_id: string; path: Array<string | number> }>
@@ -70,23 +71,39 @@ function envRefs(value: unknown, path: Array<string | number> = [], out: Array<{
   return out
 }
 
-function getAt(value: any, path: Array<string | number>): unknown {
-  let node = value
-  for (const seg of path) {
-    if (node === null || typeof node !== 'object') return undefined
-    node = node[seg as any]
+/**
+ * Package-read validation (pen test 2026-12-09 IMP-1): requirements come from
+ * the package file, so every id, field key and target path must be safe to
+ * use as an object key / property path (lib/safe-path.ts). Returns the
+ * usable requirements and an error per one dropped.
+ */
+export function validateRequirements(input: unknown): { requirements: PackageRequirement[]; errors: string[] } {
+  const requirements: PackageRequirement[] = []
+  const errors: string[] = []
+  for (const [index, requirement] of (Array.isArray(input) ? input : []).entries()) {
+    const label = `requirements[${index}]`
+    if (!requirement || typeof requirement !== 'object' || !isSafePathSegment(requirement.id) || typeof requirement.id !== 'string' || !Array.isArray(requirement.fields)) {
+      errors.push(`${label}: not a valid requirement`)
+      continue
+    }
+    const bad = (requirement.fields as any[]).find((field) => !field || typeof field !== 'object' || typeof field.key !== 'string' || !isSafePathSegment(field.key)
+      || !field.target || typeof field.target !== 'object' || typeof field.target.section !== 'string' || !isSafePathSegment(field.target.section) || !isSafePath(field.target.path))
+    if (bad) {
+      errors.push(`${label} (${String(requirement.id).slice(0, 80)}): a field has an unsafe key or target path`)
+      continue
+    }
+    requirements.push(requirement as PackageRequirement)
   }
-  return node
+  return { requirements, errors }
 }
 
+function getAt(value: any, path: Array<string | number>): unknown {
+  return safePathGet(value, path)
+}
+
+/** Set a value at a package path (lib/safe-path.ts: own properties only, no __proto__ / prototype / constructor). */
 export function setAt(value: any, path: Array<string | number>, next: unknown): void {
-  let node = value
-  for (let i = 0; i < path.length - 1; i++) {
-    const seg = path[i]
-    if (node[seg as any] === null || typeof node[seg as any] !== 'object') node[seg as any] = typeof path[i + 1] === 'number' ? [] : {}
-    node = node[seg as any]
-  }
-  node[path[path.length - 1] as any] = next
+  safePathSet(value, path, next)
 }
 
 function fieldType(connectorType: string): RequirementFieldType {

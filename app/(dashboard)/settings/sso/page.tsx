@@ -79,7 +79,7 @@ export default function SsoDirectoryPage() {
   const scimConnection = (data?.connections ?? []).find((c: Connection) => c.provider === 'scim') ?? null
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2">
           <KeyRound size={22} />

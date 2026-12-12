@@ -38,7 +38,7 @@
  * hold the original XPath, and is listed in the report — never dropped.
  */
 
-import { fieldKeyFromLabel, uniqueFieldKey, RESERVED_FIELD_KEYS, type TaskFieldDef } from '@/lib/task-field-schema'
+import { FieldKeyAllocator, fieldKeyFromLabel, RESERVED_FIELD_KEYS, type TaskFieldDef } from '@/lib/task-field-schema'
 import { compileUserRegex } from '@/lib/safe-regex'
 import { FORM_RULE_LIMITS, newRuleId, type FormRule } from '@/lib/forms/form-rules'
 import type { FieldButtonAction } from '@/lib/forms/field-buttons'
@@ -47,6 +47,7 @@ import type { ListColumn, ListColumnType, ListFieldConfig } from '@/lib/forms/li
 import type { DataTableConditionGroup } from '@/lib/forms/data-table'
 import type { FormSourceInfo } from '@/lib/forms/form-source'
 import { walkControls } from './analyze'
+import { InfoPathFileError } from './archive'
 import { schemaNodes } from './schema'
 import { humanize } from './view'
 import { expressionPaths, localOf, resolveBinding, toCondition, toExpression, type Ref, type TranslateEnv } from './xpath'
@@ -75,7 +76,18 @@ export interface GenerateOptions {
   now?: string
   /** Currency for currency-formatted fields (InfoPath stores the locale, not the code). */
   currency?: string
+  /** Wall-clock budget for the conversion (default GENERATE_LIMITS.budgetMs). */
+  budgetMs?: number
+  /** Most controls, over every converted view (default GENERATE_LIMITS.maxControls). */
+  maxControls?: number
 }
+
+/**
+ * Conversion bounds (pen test 2026-12-09 IMP-3): a total control cap over the
+ * views converted (one view's controls count once per view that shows them)
+ * and a deadline checked inside the conversion loops.
+ */
+export const GENERATE_LIMITS = { maxControls: 20_000, budgetMs: 60_000 } as const
 
 export type ReportStatus = 'converted' | 'partial' | 'manual' | 'skipped'
 export type ReportArea = 'view' | 'field' | 'repeating' | 'rule' | 'formatting' | 'validation' | 'calculation' | 'connection' | 'button' | 'role' | 'code' | 'submit' | 'limit'
@@ -138,31 +150,29 @@ const GENERIC_LEAF = /^(group|field|section|table|repeating)\d*$/i
 /** Path (lower-case) → field key, shared by every form made from one file. */
 class KeyMap {
   private keys = new Map<string, string>()
-  private taken = new Set<string>(RESERVED_FIELD_KEYS)
+  /** Persistent taken-set with per-root counters (IMP-3: linear, not quadratic). */
+  private taken = new FieldKeyAllocator(RESERVED_FIELD_KEYS)
   private columns = new Map<string, Map<string, string>>()
-  private columnTaken = new Map<string, Set<string>>()
+  private columnTaken = new Map<string, FieldKeyAllocator>()
   key(path: string, label?: string, preferLabel = false): string {
     const k = path.toLowerCase()
     const existing = this.keys.get(k)
     if (existing) return existing
     const leaf = localOf(path.split('/').filter(Boolean).pop() ?? 'field').replace(/^@/, '')
     const base = (GENERIC_LEAF.test(leaf) || preferLabel) && label ? label : leaf.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    const key = uniqueFieldKey(fieldKeyFromLabel(base).slice(0, 48) || 'field', this.taken)
-    this.taken.add(key)
+    const key = this.taken.allocate(fieldKeyFromLabel(base).slice(0, 48) || 'field')
     this.keys.set(k, key)
     return key
   }
   has(path: string) { return this.keys.has(path.toLowerCase()) }
   /** A key not tied to a path (headings, labels, duplicates). */
   extra(base: string): string {
-    const key = uniqueFieldKey(fieldKeyFromLabel(base).slice(0, 48) || 'item', this.taken)
-    this.taken.add(key)
-    return key
+    return this.taken.allocate(fieldKeyFromLabel(base).slice(0, 48) || 'item')
   }
   column(list: string, path: string, label?: string): string {
     const cols = this.columns.get(list) ?? new Map<string, string>()
     this.columns.set(list, cols)
-    const taken = this.columnTaken.get(list) ?? new Set<string>()
+    const taken = this.columnTaken.get(list) ?? new FieldKeyAllocator()
     this.columnTaken.set(list, taken)
     const k = path.toLowerCase()
     if (cols.has(k)) return cols.get(k)!
@@ -170,8 +180,8 @@ class KeyMap {
     const base = GENERIC_LEAF.test(leaf) && label ? label : leaf.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     let key = fieldKeyFromLabel(base).slice(0, 48) || 'column'
     if (!/^[a-z]/.test(key)) key = `c_${key}`
-    for (let i = 2; taken.has(key); i++) key = `${fieldKeyFromLabel(base).slice(0, 44) || 'column'}_${i}`
-    taken.add(key)
+    if (taken.has(key)) key = taken.allocate(fieldKeyFromLabel(base).slice(0, 44) || 'column', { raw: true, suffixed: true })
+    else taken.add(key)
     cols.set(k, key)
     return key
   }
@@ -312,12 +322,24 @@ export function generateForms(model: InfoPathModel, options: GenerateOptions = {
   const nodes = new Map(schemaNodes(model.schema).map((n) => [n.path.toLowerCase(), n]))
   const nodeOf = (path: string | undefined) => (path ? nodes.get(path.toLowerCase()) : undefined)
   const repeatingPaths = new Set([...model.manifest.repeating.map((p) => p.toLowerCase()), ...[...nodes.values()].filter((n) => n.repeating).map((n) => n.path.toLowerCase())])
+  const deadline = Date.now() + (options.budgetMs ?? GENERATE_LIMITS.budgetMs)
+  const checkDeadline = (stage: string) => {
+    if (Date.now() > deadline) throw new InfoPathFileError(`Converting the form took too long (stopped while ${stage})`, 'limit')
+  }
   const keys = new KeyMap()
   const items: ReportItem[] = []
   const report = (item: ReportItem) => { items.push(item) }
 
   const selected = model.views.filter((v) => (options.views?.length ? options.views.includes(v.name) : true))
   const views = selected.length ? selected : model.views.slice(0, 1)
+
+  const maxControls = options.maxControls ?? GENERATE_LIMITS.maxControls
+  let controlCount = 0
+  for (const v of views) {
+    controlCount += walkControls(v.items).length
+    if (controlCount > maxControls) throw new InfoPathFileError(`The form has too many controls to convert (more than ${maxControls} over the views chosen)`, 'limit')
+  }
+  checkDeadline('reading the controls')
 
   // Pre-pass: keys in document order of the first view that shows each node (labels for generic names).
   for (const v of views) for (const c of walkControls(v.items)) if (c.path && !repeatingPaths.has(c.path.toLowerCase()) && !isInsideRepeating(c.path)) keys.key(c.path, c.label)
@@ -557,6 +579,7 @@ export function generateForms(model: InfoPathModel, options: GenerateOptions = {
 
   /** Convert a view's items into rows (appending to `rows`), fields into `b`. */
   const convertItems = (b: FormBuild, view: IpView, list: IpViewItem[], rows: FormRow[], section: string | null, sectionDepth: number) => {
+    checkDeadline(`converting view ${view.name}`)
     let current: { row: number; cells: string[] } | null = null
     const flush = () => {
       if (!current || !current.cells.length) { current = null; return }
@@ -570,7 +593,8 @@ export function generateForms(model: InfoPathModel, options: GenerateOptions = {
       if (own || !current || current.row !== row) { flush(); current = { row, cells: [] } }
       current!.cells.push(key)
     }
-    for (const item of list) {
+    for (const [n, item] of list.entries()) {
+      if (n % 64 === 63) checkDeadline(`converting view ${view.name}`)
       if (item.kind === 'static') {
         if (item.text === '—') { flush(); const key = keys.extra('divider'); addField(b, { key, label: 'Divider', type: 'divider' }); place(item.row, key, true); flush(); continue }
         const text = item.text.replace(/\s+/g, ' ').trim()

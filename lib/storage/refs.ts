@@ -1,5 +1,5 @@
 import { getPublicConfig, type PublicConfig } from '@/lib/config/public'
-import { isKnownBucket, isSafeStorageKey } from './buckets'
+import { bucketPolicy, canonicalStorageObject, CONFIDENTIAL_FILES_BUCKET, isKnownBucket, isSafeStorageKey } from './buckets'
 
 /**
  * Storage references.
@@ -130,14 +130,26 @@ function encodePath(key: string): string {
   return key.split('/').map(encodeURIComponent).join('/')
 }
 
+/** `/files/<bucket>/<key>`, absolute on APP_URL when `absolute` (and configured). */
+function filesRouteUrl(bucket: string, key: string, absolute: boolean | undefined, config: PublicConfig): string {
+  const relative = `${FILES_ROUTE_PREFIX}${bucket}/${encodePath(key)}`
+  if (!absolute) return relative
+  const appUrl = String(config.appUrl ?? '').trim().replace(/\/+$/, '')
+  return appUrl ? `${appUrl}${relative}` : relative
+}
+
 /**
  * URL for an object with the configured provider:
+ *  - private buckets (and confidential task-files keys, which belong to
+ *    task-files-private) the app's authorised /files route, whatever the provider
  *  - supabase   the Supabase public URL (what was stored before references)
  *  - public base the configured direct URL (S3 / CDN)
  *  - otherwise  /files/<bucket>/<key>, absolute on APP_URL when `absolute`
  */
 export function storageObjectUrl(bucket: string, key: string, options: { absolute?: boolean; config?: PublicConfig } = {}): string {
   const config = options.config ?? getPublicConfig()
+  const target = canonicalStorageObject(bucket, key)
+  if (bucketPolicy(target.bucket)?.public === false) return filesRouteUrl(target.bucket, target.key, options.absolute, config)
   const path = encodePath(key)
   if (!config.storage) {
     const base = String(config.supabaseUrl ?? '').replace(/\/+$/, '')
@@ -145,17 +157,17 @@ export function storageObjectUrl(bucket: string, key: string, options: { absolut
   }
   const publicBase = config.storage.publicBases?.[bucket]
   if (publicBase) return `${publicBase.replace(/\/+$/, '')}/${path}`
-  const relative = `${FILES_ROUTE_PREFIX}${bucket}/${path}`
-  if (!options.absolute) return relative
-  const appUrl = String(config.appUrl ?? '').trim().replace(/\/+$/, '')
-  return appUrl ? `${appUrl}${relative}` : relative
+  return filesRouteUrl(bucket, key, options.absolute, config)
 }
 
 /**
  * A usable URL for a stored value: references resolve through the provider
  * config; under a non-Supabase provider, legacy Supabase public URLs of this
  * project resolve to the same object served by the app (objects are copied
- * by the storage migration); everything else is returned as is.
+ * by the storage migration); any stored link to a confidential workspace file
+ * (a legacy public task-files URL in a data-table cell, task attachment or
+ * workflow output) resolves to the authorised /files/task-files-private route;
+ * everything else is returned as is.
  */
 export function resolveStorageUrl(value: string, options?: { absolute?: boolean; config?: PublicConfig }): string
 export function resolveStorageUrl(value: string | null | undefined, options?: { absolute?: boolean; config?: PublicConfig }): string | null
@@ -168,11 +180,28 @@ export function resolveStorageUrl(value: string | null | undefined, options: { a
     if (!ref) return value
     return `${storageObjectUrl(ref.bucket, ref.key, { ...options, config })}${ref.search}`
   }
+  const confidential = confidentialStorageUrl(value, { ...options, config })
+  if (confidential) return confidential
   if (config.storage && value.includes(SUPABASE_PUBLIC_PATH) && config.supabaseUrl) {
     const ref = parseOwnStorageUrl(value, config)
     if (ref?.form === 'supabase') return `${storageObjectUrl(ref.bucket, ref.key, { ...options, config })}${ref.search}`
   }
   return value
+}
+
+/**
+ * The authorised URL for a stored link to a confidential workspace file, in
+ * any accepted form (a `storage://` reference, a legacy Supabase public URL,
+ * a public-base URL or a /files URL of task-files or task-files-private);
+ * null for anything else.
+ */
+export function confidentialStorageUrl(value: unknown, options: { absolute?: boolean; config?: PublicConfig } = {}): string | null {
+  const config = options.config ?? getPublicConfig()
+  const ref = parseOwnStorageUrl(value, config)
+  if (!ref) return null
+  const target = canonicalStorageObject(ref.bucket, ref.key)
+  if (target.bucket !== CONFIDENTIAL_FILES_BUCKET) return null
+  return `${filesRouteUrl(target.bucket, target.key, options.absolute, config)}${ref.search}`
 }
 
 /** True when the value is an own-storage object in one of `buckets`. */

@@ -34,7 +34,7 @@ import type { DataSource } from '@/lib/apps/schema'
 import type { ResolvedRange } from '@/lib/apps/widgets'
 import { asId, me, taskScope, type Common, type Fact } from './app-widgets'
 import { recordQueryTiming, resolveDataSource, type ResolvedDataSource } from '@/lib/reports/data-source'
-import { rollupsAllowed } from './report-rollups'
+import { rollupsAllowed, rollupsEnabled } from './report-rollups'
 import './query-settings-loader'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- widget configs */
@@ -44,28 +44,76 @@ export type FactDim = 'time' | 'status' | 'workflow' | 'form' | 'assignee'
 /** The Settings → Query data source of a widget read, carried on its context. */
 const widgetSources = new WeakMap<object, ResolvedDataSource>()
 
-/** A copy of ctx that carries the widget's resolved data source. */
+/**
+ * F7: which source a widget read used and why it fell back to real time —
+ * noted by the rollup paths below on the read's context, returned with the
+ * widget data (`source`) for the builder chip and the viewer's info tooltip.
+ */
+export interface WidgetSourceInfo {
+  /** The mode that applied (Automatic, Flat table, Real time) and where it was set. */
+  mode: ResolvedDataSource['mode']
+  level: ResolvedDataSource['level']
+  /** What the numbers came from. */
+  used: 'rollup' | 'live'
+  /** Why it read every row (null when the flat table answered). */
+  reason: string | null
+}
+const sourceTrace = new WeakMap<object, { rollup: number; live: string[] }>()
+
+/** A copy of ctx that carries the widget's resolved data source (and notes which source its reads use). */
 export function withWidgetDataSource<T extends ServiceContext>(ctx: T, ds: ResolvedDataSource): T {
   const copy = { ...ctx }
   widgetSources.set(copy, ds)
+  sourceTrace.set(copy, { rollup: 0, live: [] })
   return copy
 }
+
+/** Note that a read used the flat table, or why it read every row. */
+export function noteSource(ctx: ServiceContext, used: 'rollup' | 'live', reason?: string): void {
+  const t = sourceTrace.get(ctx)
+  if (!t) return
+  if (used === 'rollup') t.rollup++
+  else if (reason && !t.live.includes(reason)) t.live.push(reason)
+}
+const live = (ctx: ServiceContext, reason: string): null => { noteSource(ctx, 'live', reason); return null }
+/** A rollup read that came back empty-handed without saying why: the flat table didn't cover it. */
+async function orNotCovered<T>(ctx: ServiceContext, fn: () => Promise<T | null>): Promise<T | null> {
+  const before = sourceTrace.get(ctx)?.live.length ?? 0
+  const value = await fn()
+  if (value === null && (sourceTrace.get(ctx)?.live.length ?? 0) === before) noteSource(ctx, 'live', NOT_COVERED)
+  return value
+}
+
+/** What a widget read used (null: the read never asked the rollups — not a rollup widget). */
+export function widgetSourceInfo(ctx: ServiceContext): WidgetSourceInfo | null {
+  const ds = widgetSources.get(ctx)
+  const t = sourceTrace.get(ctx)
+  if (!ds || !t || (!t.rollup && !t.live.length)) return null
+  // One read falling back makes the widget's numbers real time (at least partly).
+  if (t.live.length) return { mode: ds.mode, level: ds.level, used: 'live', reason: t.live.join('; ') }
+  return { mode: ds.mode, level: ds.level, used: 'rollup', reason: null }
+}
+
+const LEVEL_TEXT: Record<string, string> = { widget: 'on this widget', app: 'for this app', service: 'for app widgets in Settings → Query', workspace: 'in Settings → Query', instance: 'by the instance admin', fixed: '' }
 
 async function dataSourceOf(ctx: ServiceContext): Promise<ResolvedDataSource> {
   return widgetSources.get(ctx) ?? resolveDataSource(ctx, { service: 'app_widgets' })
 }
 
-/** May this widget read try the rollups (mode + workspace freshness)? */
+/** May this widget read try the rollups (mode + workspace freshness)? Null notes why not. */
 async function allowed(ctx: ServiceContext): Promise<ResolvedDataSource | null> {
   const ds = await dataSourceOf(ctx)
-  return (await rollupsAllowed(getDb(ctx), ctx.tenantId, ds.mode)) ? ds : null
+  if (await rollupsAllowed(getDb(ctx), ctx.tenantId, ds.mode)) return ds
+  return live(ctx, ds.mode === 'live' ? `Real time is chosen ${LEVEL_TEXT[ds.level] ?? ''}`.trim()
+    : !rollupsEnabled() ? 'Flat tables are switched off on this server'
+    : 'The flat tables are catching up (a rebuild is queued), so Automatic reads every row for now')
 }
 
 /** Record the rollup read time (Settings → Query timings) and pass the value through. */
 async function timed<T>(ctx: ServiceContext, ds: ResolvedDataSource, fn: () => Promise<T | null>): Promise<T | null> {
   const t0 = performance.now()
   const value = await fn()
-  if (value !== null) recordQueryTiming(ctx.tenantId, ds.service, 'rollup', performance.now() - t0)
+  if (value !== null) { recordQueryTiming(ctx.tenantId, ds.service, 'rollup', performance.now() - t0); noteSource(ctx, 'rollup') }
   return value
 }
 
@@ -139,19 +187,19 @@ async function taskRollupQuery(ctx: ServiceContext, config: Common & { scope?: s
  * the dimensions the caller groups by (time is always available).
  */
 export async function rollupFacts(ctx: ServiceContext, source: DataSource, config: Common & { scope?: string; person?: unknown }, range: ResolvedRange, dims: readonly string[]): Promise<{ rows: Fact[]; truncated: boolean } | null> {
-  if (source !== 'runs' && source !== 'tasks' && source !== 'submissions') return null
+  if (source !== 'runs' && source !== 'tasks' && source !== 'submissions') return live(ctx, source === 'table_rows' ? 'Data table rows are always read in real time (flat tables hold tasks, runs and submissions)' : 'This data is always read in real time')
   const ds = await allowed(ctx)
   if (!ds) return null
-  return timed(ctx, ds, () => rollupFactsFor(ctx, ds, source, config, range, dims))
+  return orNotCovered(ctx, () => timed(ctx, ds, () => rollupFactsFor(ctx, ds, source, config, range, dims)))
 }
 
 async function rollupFactsFor(ctx: ServiceContext, ds: ResolvedDataSource, source: DataSource, config: Common & { scope?: string; person?: unknown }, range: ResolvedRange, dims: readonly string[]): Promise<{ rows: Fact[]; truncated: boolean } | null> {
   if (source === 'runs') {
-    if (dims.some((d) => !RUN_DIMS.has(d))) return null
-    if (config.person || config.assignee) return null
+    if (dims.some((d) => !RUN_DIMS.has(d))) return live(ctx, `The flat table can’t group by ${dims.find((d) => !RUN_DIMS.has(d)) === 'field' ? 'a form or table field' : dims.find((d) => !RUN_DIMS.has(d))}`)
+    if (config.person || config.assignee) return live(ctx, 'A person filter needs every row')
     me(ctx)
     const scope = await runRollupScope(ctx)
-    if (scope === 'live') return null
+    if (scope === 'live') return live(ctx, 'Your access to runs is per run, not per workflow, so it reads every row')
     const workflowIds = workflowFilter(scope.workflowIds, config.workflow_id)
     if (workflowIds && !workflowIds.length) return { rows: [], truncated: false }
     const status = typeof config.status === 'string' ? config.status : 'all'
@@ -160,7 +208,7 @@ async function rollupFactsFor(ctx: ServiceContext, ds: ResolvedDataSource, sourc
       const r = await rollupRunDays(getDb(ctx), ctx.tenantId, query)
       return r.ok ? r.value : null
     }, ds.cacheTtlMs)
-    if (!rows) return null
+    if (!rows) return live(ctx, NOT_COVERED)
     const facts: Fact[] = []
     for (const r of rows) {
       if (r.runs <= 0) continue
@@ -180,7 +228,7 @@ async function rollupFactsFor(ctx: ServiceContext, ds: ResolvedDataSource, sourc
   }
 
   if (source === 'tasks') {
-    if (dims.some((d) => !TASK_DIMS.has(d))) return null
+    if (dims.some((d) => !TASK_DIMS.has(d))) return live(ctx, `The flat table can’t group by ${dims.find((d) => !TASK_DIMS.has(d)) === 'field' ? 'a form or table field' : dims.find((d) => !TASK_DIMS.has(d))}`)
     const built = await taskRollupQuery(ctx, config, range)
     if (built === 'none') return { rows: [], truncated: false }
     const status = typeof config.status === 'string' ? config.status : 'all'
@@ -189,7 +237,7 @@ async function rollupFactsFor(ctx: ServiceContext, ds: ResolvedDataSource, sourc
       const r = await rollupTaskDays(getDb(ctx), ctx.tenantId, args)
       return r.ok ? r.value : null
     }, ds.cacheTtlMs)
-    if (!rows) return null
+    if (!rows) return live(ctx, NOT_COVERED)
     const facts: Fact[] = []
     for (const r of rows) {
       for (const [label, col] of TASK_STATUS_COLS) {
@@ -204,22 +252,24 @@ async function rollupFactsFor(ctx: ServiceContext, ds: ResolvedDataSource, sourc
   }
 
   if (source === 'submissions') {
-    if (dims.some((d) => !SUBMISSION_DIMS.has(d))) return null
-    if (config.person || config.assignee) return null
+    if (dims.some((d) => !SUBMISSION_DIMS.has(d))) return live(ctx, `The flat table can’t group by ${dims.find((d) => !SUBMISSION_DIMS.has(d)) === 'field' ? 'a form or table field' : dims.find((d) => !SUBMISSION_DIMS.has(d))}`)
+    if (config.person || config.assignee) return live(ctx, 'A person filter needs every row')
     me(ctx)
-    if (!hasPerm(ctx, 'forms.edit')) return null
+    if (!hasPerm(ctx, 'forms.edit')) return live(ctx, 'You see only your own submissions, which the flat table doesn’t separate')
     const form = asId(config.form_id)
     const query = { since: iso(range.from), until: iso(range.to), formIds: form ? [form] : null }
     const rows = await cachedAggregate(ctx.tenantId, `${'subs:all'}:${ds.mode}`, ['widget.submissionDays', query], async () => {
       const r = await rollupSubmissionDays(getDb(ctx), ctx.tenantId, query)
       return r.ok ? r.value : null
     }, ds.cacheTtlMs)
-    if (!rows) return null
+    if (!rows) return live(ctx, NOT_COVERED)
     return { rows: rows.map((r) => ({ at: dayStart(r.day), status: null, workflow: null, form: r.form_id, person: null, data: null, n: r.n })), truncated: false }
   }
 
-  return null
+  return live(ctx, 'This data is always read in real time')
 }
+
+const NOT_COVERED = 'The flat table doesn’t cover this period yet (not built that far back, or not installed)'
 
 export interface FinishedDay { day: string; n: number; onTime: number; late: number; hist: number[] }
 
@@ -232,15 +282,15 @@ export interface FinishedDay { day: string; n: number; onTime: number; late: num
 export async function rollupFinished(ctx: ServiceContext, c: Common & { source?: string; scope?: string; person?: unknown }, range: ResolvedRange, withHist: boolean): Promise<FinishedDay[] | null> {
   const ds = await allowed(ctx)
   if (!ds) return null
-  return timed(ctx, ds, () => rollupFinishedFor(ctx, ds, c, range, withHist))
+  return orNotCovered(ctx, () => timed(ctx, ds, () => rollupFinishedFor(ctx, ds, c, range, withHist)))
 }
 
 async function rollupFinishedFor(ctx: ServiceContext, ds: ResolvedDataSource, c: Common & { source?: string; scope?: string; person?: unknown }, range: ResolvedRange, withHist: boolean): Promise<FinishedDay[] | null> {
   if (c.source === 'runs') {
-    if (c.person || c.assignee) return null
+    if (c.person || c.assignee) return live(ctx, 'A person filter needs every row')
     me(ctx)
     const scope = await runRollupScope(ctx)
-    if (scope === 'live') return null
+    if (scope === 'live') return live(ctx, 'Your access to runs is per run, not per workflow, so it reads every row')
     const workflowIds = workflowFilter(scope.workflowIds, c.workflow_id)
     if (workflowIds && !workflowIds.length) return []
     const query = { since: iso(range.from), until: iso(range.to), workflowIds }

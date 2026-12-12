@@ -26,7 +26,7 @@ export function ThinkingLevelSelect({ id, value, onChange, provider, model, disa
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="block text-sm font-medium">Thinking level</label>
-      <Select id={id} data-testid={id} value={unsupported ? 'default' : current} disabled={disabled || unsupported} onChange={(e) => onChange(e.target.value as ThinkingLevel)} className="max-w-60">
+      <Select id={id} data-testid={id} value={unsupported ? 'default' : current} disabled={disabled || unsupported} onChange={(e) => onChange(e.target.value as ThinkingLevel)} wrapperClassName="max-w-60">
         {THINKING_LEVELS.filter((l) => l === 'default' || support.levels.includes(l) || l === current).map((l) => <option key={l} value={l}>{THINKING_LABELS[l]}</option>)}
       </Select>
       <p className="text-xs" style={muted}>

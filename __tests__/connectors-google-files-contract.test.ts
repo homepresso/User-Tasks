@@ -172,7 +172,8 @@ const EXPECTED: Record<string, Record<string, Expect>> = {
 describe('every template of the Google / file connectors', () => {
   for (const [connector, templates] of Object.entries(EXPECTED)) {
     it(`${connector}: the table covers every template`, () => {
-      expect(Object.keys(templates).sort()).toEqual(getConnectorDefinition(connector)!.referenceTemplates.map((t) => t.key).sort())
+      // Firebase: the plain-JSON /_firebase/ actions are covered in connectors-firebase.test.ts.
+      expect(Object.keys(templates).sort()).toEqual(getConnectorDefinition(connector)!.referenceTemplates.filter((t) => !t.pathTemplate.startsWith('/_firebase/')).map((t) => t.key).sort())
     })
     for (const [template, [method, url, body]] of Object.entries(templates)) {
       it(`${connector}.${template}`, async () => {
@@ -213,7 +214,8 @@ describe('Google service-account auth', () => {
     await run('google_drive', 'get_file', { credentials: { impersonate_email: 'ada@example.com' } })
     expect(jwt.calls.at(-1)).toMatchObject({ subject: 'ada@example.com' })
     await run('firebase', 'get_document')
-    expect(jwt.calls.at(-1)).toMatchObject({ scopes: ['https://www.googleapis.com/auth/datastore'] })
+    // The firebase executor mints one token for every Firebase service (cloud-platform, RTDB, FCM).
+    expect(jwt.calls.at(-1)?.scopes).toEqual(expect.arrayContaining(['https://www.googleapis.com/auth/cloud-platform', 'https://www.googleapis.com/auth/firebase.database']))
   })
 
   it('reports invalid service account JSON without echoing it', async () => {

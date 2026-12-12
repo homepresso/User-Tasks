@@ -44,11 +44,13 @@ export function shortLabel(label: string): string {
   return d.toLocaleDateString("en-US", m[3] ? { month: "short", day: "numeric", timeZone: "UTC" } : { month: "short", year: "2-digit", timeZone: "UTC" })
 }
 
-/** Axis layout for n categories across a width: rotate when crowded, keep a tick every k. */
+/** Axis layout for n categories across a width: short labels thin out level; longer ones rotate when crowded (and thin). */
 export function axisLayout(n: number, width: number, longest: number): { angle: number; height: number; interval: number } {
   const per = width / Math.max(1, n)
   const need = Math.min(longest, 14) * 6.5 + 8
   if (per >= need) return { angle: 0, height: 24, interval: 0 }
+  // Short labels (dates like "Nov 4", short names) stay level and thin out: every k-th tick, never rotated.
+  if (longest <= 7) return { angle: 0, height: 24, interval: Math.ceil((need * 1.5) / Math.max(per, 1)) - 1 }
   const rotatedNeed = 16
   const interval = per >= rotatedNeed ? 0 : Math.ceil(rotatedNeed / per) - 1
   return { angle: -35, height: Math.min(64, 18 + Math.min(longest, 14) * 4), interval }

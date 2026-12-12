@@ -1,5 +1,8 @@
 "use client"
 
+import { alertAccent, renderCaption, type CaptionInputs } from "@/lib/apps/metric-caption"
+import { CaptionLine } from "./kit"
+
 import { useState, type CSSProperties } from "react"
 import { metricUnitLabel } from "@/lib/apps/widgets"
 import dynamic from "next/dynamic"
@@ -76,7 +79,7 @@ export function SlaBreakdownWidget({ widget, context }: { widget: AppWidget; con
             const n = r.on_track + r.at_risk + r.breached || 1
             return (
               <tr key={r.key} className={cn("border-t border-border-subtle", isActive(context, c.click, r.key) && "bg-primary-wash")}>
-                <td className="max-w-0 truncate py-1 text-fg">{click && r.key !== "none" ? <button type="button" className="truncate hover:underline" onClick={() => click(r.key)} data-click-value={r.key}>{r.label}</button> : r.label}</td>
+                <td className="max-w-0 truncate py-1 text-fg">{click && r.key !== "none" ? <button type="button" className="truncate hover:underline" onClick={() => click(r.key, undefined, { label: r.label, on_track: r.on_track, at_risk: r.at_risk, breached: r.breached, count: r.on_track + r.at_risk + r.breached })} data-click-value={r.key}>{r.label}</button> : r.label}</td>
                 <td className="num py-1 text-right">{r.on_track}</td>
                 <td className="num py-1 text-right text-warning">{r.at_risk}</td>
                 <td className="num py-1 text-right text-danger">{r.breached}</td>
@@ -110,6 +113,7 @@ export function CycleTimeWidget({ widget, context }: { widget: AppWidget; contex
 
 export function BottleneckWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const { data, view } = useLoaded<"bottleneck">(widget, context)
+  const click = useClickThrough(context, null, "row_click", widget.id, { named: true })
   if (view) return view
   if (!data.rows.length) return <Empty text={data.runs_waiting ? `${data.runs_waiting} runs waiting, no open tasks.` : "Nothing is waiting."} />
   const max = Math.max(...data.rows.map((r) => r.waiting * r.avg_wait_h), 1)
@@ -118,7 +122,9 @@ export function BottleneckWidget({ widget, context }: { widget: AppWidget; conte
       <ul className="space-y-1.5">
         {data.rows.map((r) => (
           <li key={r.key}>
-            <div className="flex items-baseline justify-between gap-2 text-sm"><span className="truncate font-medium text-fg">{r.label}</span><span className="num shrink-0 text-xs text-fg-muted">{r.waiting} waiting · avg {hoursText(r.avg_wait_h)}</span></div>
+            <div className="flex items-baseline justify-between gap-2 text-sm">{click
+              ? <button type="button" className="truncate text-left font-medium text-fg hover:underline" data-click-value={r.key} onClick={() => click(r.key, Object.fromEntries(Object.entries({ key: r.key, step: r.label, workflow: r.workflow, waiting: r.waiting, avg_wait_h: r.avg_wait_h, oldest_h: r.oldest_h }).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, String(v)])), { label: r.label, count: r.waiting })}>{r.label}</button>
+              : <span className="truncate font-medium text-fg">{r.label}</span>}<span className="num shrink-0 text-xs text-fg-muted">{r.waiting} waiting · avg {hoursText(r.avg_wait_h)}</span></div>
             {r.workflow && <div className="truncate text-2xs text-fg-subtle">{r.workflow} · oldest {hoursText(r.oldest_h)}</div>}
             <span className="mt-0.5 block h-1.5 rounded-full bg-subtle" aria-hidden><span className="block h-full rounded-full bg-warning" style={{ width: `${((r.waiting * r.avg_wait_h) / max) * 100}%` }} /></span>
           </li>
@@ -158,7 +164,7 @@ export function RunStatusWidget({ widget, context }: { widget: AppWidget; contex
       {(Object.keys(RUN_TONES) as Array<keyof typeof RUN_TONES>).map((k) => {
         const body = <><span className="num block text-xl font-semibold">{formatCompact(data.counts[k])}</span><span className="block text-2xs capitalize text-fg-muted">{k}</span></>
         return click
-          ? <button key={k} type="button" onClick={() => click(RUN_FILTER[k])} className={cn("rounded-md px-2 py-1.5 text-left", RUN_TONES[k])} data-click-value={k}>{body}</button>
+          ? <button key={k} type="button" onClick={() => click(RUN_FILTER[k], undefined, { label: k, count: data.counts[k] })} className={cn("rounded-md px-2 py-1.5 text-left", RUN_TONES[k])} data-click-value={k}>{body}</button>
           : <div key={k} className={cn("rounded-md px-2 py-1.5", RUN_TONES[k])}>{body}</div>
       })}
     </div>
@@ -167,6 +173,7 @@ export function RunStatusWidget({ widget, context }: { widget: AppWidget; contex
 
 export function RecentFailuresWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const { data, view } = useLoaded<"recent_failures">(widget, context)
+  const click = useClickThrough(context, null, "row_click", widget.id, { named: true })
   if (view) return view
   if (!data.items.length) return <Empty text="No failed runs." />
   return (
@@ -174,7 +181,9 @@ export function RecentFailuresWidget({ widget, context }: { widget: AppWidget; c
       {data.items.map((r) => (
         <li key={r.id} className="py-1.5">
           <div className="flex items-baseline justify-between gap-2">
-            <Link href={`/home/runs/${r.id}`} target={context.embed ? "_blank" : undefined} className="truncate text-sm font-medium text-fg hover:underline">{r.title}</Link>
+            {click
+              ? <button type="button" className="truncate text-left text-sm font-medium text-fg hover:underline" data-click-value={r.id} onClick={() => click(r.id, { id: r.id, title: r.title, ...(r.error ? { error: r.error } : {}), at: r.at }, { label: r.title })}>{r.title}</button>
+              : <Link href={`/home/runs/${r.id}`} target={context.embed ? "_blank" : undefined} className="truncate text-sm font-medium text-fg hover:underline">{r.title}</Link>}
             <time className="shrink-0 text-xs text-fg-muted" dateTime={r.at}>{formatRelative(r.at)}</time>
           </div>
           {r.error && <p className="line-clamp-2 text-xs text-danger">{r.error}</p>}
@@ -245,6 +254,7 @@ const RUN_STATUS_LABEL: Record<string, string> = { running: "In progress", waiti
 
 export function MySubmissionsWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const { data, view } = useLoaded<"my_submissions">(widget, context)
+  const click = useClickThrough(context, null, "row_click", widget.id, { named: true })
   if (view) return view
   if (!data.items.length) return <Empty text="You haven’t submitted anything yet." />
   return (
@@ -252,7 +262,9 @@ export function MySubmissionsWidget({ widget, context }: { widget: AppWidget; co
       {data.items.map((s) => (
         <li key={s.id} className="flex items-center gap-2 py-1.5">
           <div className="min-w-0 flex-1">
-            {s.href ? <Link href={s.href} className="block truncate text-sm font-medium text-fg hover:underline">{s.title || s.form}</Link> : <span className="block truncate text-sm font-medium text-fg">{s.title || s.form}</span>}
+            {click
+              ? <button type="button" className="block w-full truncate text-left text-sm font-medium text-fg hover:underline" data-click-value={s.id} onClick={() => click(s.id, Object.fromEntries(Object.entries({ id: s.id, title: s.title, form: s.form, status: s.status, outcome: s.outcome, at: s.at }).filter(([, v]) => v)) as Record<string, string>, { label: s.title || s.form })}>{s.title || s.form}</button>
+              : s.href ? <Link href={s.href} className="block truncate text-sm font-medium text-fg hover:underline">{s.title || s.form}</Link> : <span className="block truncate text-sm font-medium text-fg">{s.title || s.form}</span>}
             <span className="text-xs text-fg-muted">{s.title ? `${s.form} · ` : ""}<time dateTime={s.at}>{formatRelative(s.at)}</time></span>
           </div>
           {(s.status || s.outcome) && <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-2xs", s.status === "failed" ? "bg-danger-wash text-danger" : s.status === "completed" ? "bg-success-wash text-success" : "bg-subtle text-fg-muted")}>{s.status ? (RUN_STATUS_LABEL[s.status] ?? s.status.replace(/_/g, " ")) : (s.outcome ?? "").replace(/_/g, " ")}</span>}
@@ -291,11 +303,13 @@ export function KpiWidget({ widget, context }: { widget: AppWidget; context: Wid
   const click = useClickThrough(context, c.click, "segment_click", widget.id)
   if (view) return view
   const unit = metricUnitLabel(c, data.unit)
+  const alert = alertAccent(c.alert, data.value)
+  const caption = renderCaption(c, (data as { caption_inputs?: CaptionInputs }).caption_inputs, data.value, { currency: c.currency, format: c.format })
   return (
-    <div className="h-full" data-widget-kpi>
-      <KpiTile label={widget.title || (unit && unit !== "%" ? unit[0].toUpperCase() + unit.slice(1) : "Value")} icon={c.icon ? <AppIconGlyph name={c.icon} className="size-3.5" /> : null} accent={c.accent ? ACCENT_VAR[c.accent] : null}
-        value={fmt(data.value, c)} change={data.change_pct} sub={typeof c.target === "number" ? `Target ${fmt(c.target, c)}` : null}
-        spark={data.points.map((p) => p.value)} onClick={click ? () => click(null) : null} />
+    <div className="h-full" data-widget-kpi data-alert={alert ?? undefined}>
+      <KpiTile label={widget.title || (unit && unit !== "%" ? unit[0].toUpperCase() + unit.slice(1) : "Value")} icon={c.icon ? <AppIconGlyph name={c.icon} className="size-3.5" /> : null} accent={alert ? ACCENT_VAR[alert as keyof typeof ACCENT_VAR] : c.accent ? ACCENT_VAR[c.accent] : null}
+        value={fmt(data.value, c)} change={data.change_pct} sub={caption ? <CaptionLine caption={caption} /> : data.truncated && data.truncated_note ? <span title={data.truncated_note} data-row-limit-note>{data.truncated_note}</span> : typeof c.target === "number" ? `Target ${fmt(c.target, c)}` : null}
+        spark={data.points.map((p) => p.value)} onClick={click ? () => click(null, undefined, { label: widget.title || unit || "Value", count: data.value, change_pct: data.change_pct, target: typeof c.target === "number" ? c.target : null }) : null} />
     </div>
   )
 }
@@ -303,10 +317,12 @@ export function KpiWidget({ widget, context }: { widget: AppWidget; context: Wid
 export function GoalWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const c = widget.config as WidgetConfig<"goal">
   const { data, view } = useLoaded<"goal">(widget, context)
+  const click = useClickThrough(context, null, "segment_click", widget.id, { named: true })
   if (view) return view
   const pct = Math.max(0, Math.min(100, data.pct))
+  const Box = click ? "button" : "div"
   return (
-    <div className="flex h-full flex-col justify-center gap-1.5" data-widget-goal>
+    <Box {...(click ? { type: "button" as const, onClick: () => click(null, undefined, { label: widget.title || "Progress", count: data.value, target: c.target, pct: Math.round(data.pct * 10) / 10 }), "data-click-value": "goal" } : {})} className={cn("flex h-full w-full flex-col justify-center gap-1.5 text-left", click && "rounded-md hover:bg-subtle")} data-widget-goal>
       <span className="truncate text-xs font-medium text-fg-muted">{widget.title || "Progress"}</span>
       <div className="flex items-baseline justify-between gap-2">
         <span className="num text-2xl font-semibold text-fg">{fmt(data.value, c)}</span>
@@ -316,7 +332,7 @@ export function GoalWidget({ widget, context }: { widget: AppWidget; context: Wi
         <div className={cn("h-full rounded-full", data.pct >= 100 ? "bg-success" : "bg-[var(--app-accent,var(--theme-primary))]")} style={{ width: `${pct}%` }} />
       </div>
       <span className="num text-xs text-fg-muted">{data.pct.toFixed(1)}% of target</span>
-    </div>
+    </Box>
   )
 }
 
@@ -332,6 +348,7 @@ export function gaugePosition(value: number | null, c: Pick<WidgetConfig<"gauge"
 export function GaugeWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const c = widget.config as WidgetConfig<"gauge">
   const { data, view } = useLoaded<"gauge">(widget, context)
+  const click = useClickThrough(context, null, "segment_click", widget.id, { named: true })
   if (view) return view
   const { at, tone } = gaugePosition(data.value, c)
   const arc = (from: number, to: number) => {
@@ -342,7 +359,9 @@ export function GaugeWidget({ widget, context }: { widget: AppWidget; context: W
   }
   const color = { success: "var(--color-success)", warning: "var(--color-warning)", danger: "var(--color-danger)" }[tone]
   return (
-    <div className="flex h-full flex-col items-center justify-center" data-widget-gauge>
+    <div className={cn("relative flex h-full flex-col items-center justify-center", click && "rounded-md hover:bg-subtle")} data-widget-gauge>
+      {click && <button type="button" className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]" aria-label={`${widget.title || metricUnitLabel(c, data.unit)}: ${fmt(data.value, c)}`} data-click-value="gauge"
+        onClick={() => click(tone, undefined, { label: widget.title || metricUnitLabel(c, data.unit), count: data.value, tone, min: c.min, max: c.max })} />}
       <span className="w-full truncate text-xs font-medium text-fg-muted">{widget.title || metricUnitLabel(c, data.unit)}</span>
       <svg viewBox="0 0 100 58" className="w-full max-w-56" role="img" aria-label={`${fmt(data.value, c)} on a scale from ${c.min} to ${c.max}`}>
         <path d={arc(0, 1)} stroke="var(--ds-bg-subtle, var(--color-border))" strokeWidth={9} fill="none" strokeLinecap="round" />
@@ -358,6 +377,7 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 export function HeatmapWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const { data, view } = useLoaded<"heatmap">(widget, context)
+  const click = useClickThrough(context, null, "segment_click", widget.id, { named: true })
   if (view) return view
   if (!data.total) return <Empty text="Nothing in this period." />
   return (
@@ -370,8 +390,11 @@ export function HeatmapWidget({ widget, context }: { widget: AppWidget; context:
             <tr key={d}>
               <th scope="row" className="pr-1 text-right font-normal text-fg-muted">{DAYS[d]}</th>
               {row.map((v, h) => (
-                <td key={h} title={`${DAYS[d]} ${h}:00 — ${v}`} className="h-4 rounded-sm" style={{ background: v ? `color-mix(in oklab, var(--app-chart-1) ${Math.round(15 + (v / data.max) * 85)}%, transparent)` : "var(--ds-bg-subtle)" }}>
-                  <span className="sr-only">{v}</span>
+                <td key={h} title={`${DAYS[d]} ${h}:00 — ${v}`} className="h-4 rounded-sm p-0" style={{ background: v ? `color-mix(in oklab, var(--app-chart-1) ${Math.round(15 + (v / data.max) * 85)}%, transparent)` : "var(--ds-bg-subtle)" }}>
+                  {click
+                    ? <button type="button" className="block h-full min-h-4 w-full rounded-sm hover:ring-1 hover:ring-[var(--theme-primary)]" aria-label={`${DAYS[d]} ${h}:00: ${v}`} data-click-value={`${d}:${h}`}
+                        onClick={() => click(`${DAYS[d].toLowerCase()}:${h}`, undefined, { label: `${DAYS[d]} ${h}:00`, row_key: DAYS[d], column_key: h, day: d + 1, hour: h, count: v })} />
+                    : <span className="sr-only">{v}</span>}
                 </td>
               ))}
             </tr>
@@ -419,10 +442,15 @@ export function PivotWidget({ widget, context }: { widget: AppWidget; context: W
           {data.rows.map((r) => (
             <tr key={r.key} className={cn(!c.heat && "border-t border-border-subtle", isActive(context, c.click, r.key) && "bg-primary-wash")}>
               <th scope="row" className="max-w-0 truncate py-1 pr-2 text-left font-normal text-fg">
-                {click && r.key !== "none" ? <button type="button" className="hover:underline" onClick={() => click(c.rows === "time" ? bucketRange(r.key, c.interval) : r.key)} data-click-value={r.key}>{r.label}</button> : r.label}
+                {click && r.key !== "none" ? <button type="button" className="hover:underline" onClick={() => click(c.rows === "time" ? bucketRange(r.key, c.interval) : r.key, undefined, { label: r.label, row_key: r.key, count: data.row_totals[r.key] ?? null })} data-click-value={r.key}>{r.label}</button> : r.label}
               </th>
               {two
-                ? data.cols.map((col) => <td key={col.key} className={cn("num py-1 pl-2", c.heat ? "rounded px-2 py-1.5 text-center font-medium" : "text-right")} style={heat(data.cells[r.key]?.[col.key])}>{num(data.cells[r.key]?.[col.key])}</td>)
+                ? data.cols.map((col) => <td key={col.key} className={cn("num py-1 pl-2", c.heat ? "rounded px-2 py-1.5 text-center font-medium" : "text-right")} style={heat(data.cells[r.key]?.[col.key])}>
+                    {click && r.key !== "none"
+                      ? <button type="button" className="num hover:underline" data-click-value={`${r.key}:${col.key}`} aria-label={`${r.label}, ${col.label}: ${num(data.cells[r.key]?.[col.key])}`}
+                          onClick={() => click(c.rows === "time" ? bucketRange(r.key, c.interval) : r.key, undefined, { label: r.label, row_key: r.key, column_key: col.key, column: col.label, cell: data.cells[r.key]?.[col.key] ?? null, count: data.cells[r.key]?.[col.key] ?? null })}>{num(data.cells[r.key]?.[col.key])}</button>
+                      : num(data.cells[r.key]?.[col.key])}
+                  </td>)
                 : <td className={cn("num py-1", c.heat ? "rounded px-2 text-center font-medium" : "text-right")} style={heat(data.row_totals[r.key])}>{num(data.row_totals[r.key])}</td>}
               {two && totals && <td className="num py-1 pl-2 text-right font-medium">{num(data.row_totals[r.key])}</td>}
             </tr>

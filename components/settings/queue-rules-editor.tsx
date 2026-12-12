@@ -175,7 +175,7 @@ function ConditionValue({ cond, onChange, options, label }: { cond: QueueConditi
   }
 }
 
-function ConditionRow({ cond, index, ruleLabel, onChange, onRemove, options }: {
+export function ConditionRow({ cond, index, ruleLabel, onChange, onRemove, options }: {
   cond: QueueCondition; index: number; ruleLabel: string; onChange: (c: QueueCondition) => void; onRemove: () => void; options: QueueRuleOptions
 }) {
   const ops = Object.keys(QUEUE_FIELD_SPECS[cond.field].ops) as QueueOp[]

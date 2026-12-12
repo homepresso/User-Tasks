@@ -78,23 +78,29 @@ export function customOutputModel(
   const row: SchemaNode = { type: 'object', fields }
   let root: SchemaNode
   if (config.kind === 'read') root = { ...row, nullable: true }
-  else if (config.include_total) {
+  else if (config.include_total || config.paging_meta?.length) {
     root = {
       type: 'object',
       fields: [
         { name: 'rows', type: 'array', items: row, description: 'The rows of this page' },
-        { name: 'total', type: 'integer', description: 'Rows matching the filter (before paging)' },
+        ...(config.include_total ? [{ name: 'total', type: 'integer' as SchemaType, description: 'Rows matching the filter (before paging)' }] : []),
+        ...(config.paging_meta ?? []).map((m) => ({ name: m.name, type: 'any' as SchemaType, description: `Paging field ${m.path} of the API response` })),
       ],
     }
   } else root = { type: 'array', items: row }
+  const wrapped = config.kind !== 'read' && Boolean(config.include_total || config.paging_meta?.length)
 
   const ids = new Map(existingOutputs.map((o) => [String(o.name ?? ''), o.id]))
   const outputs = fields.map((field) => ({
     ...(ids.get(field.name) ? { id: ids.get(field.name) } : {}),
     name: field.name,
-    path: config.kind === 'read' ? field.name : config.include_total ? `rows[].${field.name}` : `[].${field.name}`,
+    path: config.kind === 'read' ? field.name : wrapped ? `rows[].${field.name}` : `[].${field.name}`,
     type: field.type === 'integer' ? 'number' : field.type === 'any' || field.type === 'null' ? 'string' : field.type,
   }))
+  // Paging fields kept next to the rows are outputs too (`next`, `total_count`…).
+  for (const m of config.kind === 'list' ? config.paging_meta ?? [] : []) {
+    outputs.push({ ...(ids.get(m.name) ? { id: ids.get(m.name) } : {}), name: m.name, path: m.name, type: 'string' })
+  }
   return { response_schema: { version: 1, source: 'manual', root, updated_at: new Date().toISOString() }, outputs }
 }
 

@@ -62,6 +62,8 @@ import FormLoginPage from '@/app/form-login/page'
 import { FormSignInScreen } from '@/components/forms/sign-in/form-sign-in-screen'
 import { buildContentSecurityPolicy } from '@/lib/csp'
 import { signInThemeStyle } from '@/lib/forms/sign-in-theme'
+import { defaultWorkspaceTheme } from '@/lib/theme/presets'
+import { contrastRatio } from '@/lib/theme/colors'
 import {
   embedUrl, frameAncestorsFor, frameContext, iframeSnippet, isFrameableFormPath, isResizeMessage, resizeMessage, resizeScriptSnippet, wantsEmbed,
 } from '@/lib/forms/embed'
@@ -348,7 +350,7 @@ describe('the ten designs render', () => {
     expect(html).not.toContain('data-sign-in-usertasks-logo')
   })
 
-  it('the default design is the UserTasks look: UserTasks logo, palette and Fraunces headline', () => {
+  it('the default design is the UserTasks look: UserTasks logo, the website palette and an Inter headline', () => {
     const themeStyle = signInThemeStyle(DEFAULT_SIGN_IN_SETTINGS, null)
     const html = renderToStaticMarkup(createElement(FormSignInScreen, { ...base, themeStyle, settings: DEFAULT_SIGN_IN_SETTINGS }))
     expect(DEFAULT_SIGN_IN_SETTINGS.design).toBe(1)
@@ -356,13 +358,20 @@ describe('the ten designs render', () => {
     expect(html).toContain('data-sign-in-usertasks-logo')
     expect(html).toContain('aria-label="UserTasks"')
     expect(html).toContain('data-sign-in-theme="usertasks"')
-    expect(html).toMatch(/--theme-surface:#FAF8F3/i)
-    expect(html).toMatch(/<h1[^>]*class="[^"]*font-display/)
+    // The platform default theme (UserTasks, the website look) in light mode.
+    expect(html).toMatch(/--theme-surface:#F6F7F9/i)
+    expect(html).toMatch(/--theme-primary:#E8B266/i)
+    expect(html).toMatch(/<h1[^>]*class="[^"]*font-sans/)
     // The workspace it signs in to is named.
     expect(html).toContain('data-sign-in-workspace')
     expect(html).toContain('Acme')
-    // Ink buttons (the UserTasks accent) when no accent colour is set.
-    expect(themeStyle.accent).toBe('#17150f')
+    // Amber buttons with dark text (the UserTasks accent) when no accent colour is set.
+    expect(themeStyle.accent).toBe('#e8b266')
+    expect(themeStyle.accent).toBe(defaultWorkspaceTheme().colors.light.primary.toLowerCase())
+    const colors = signInColors(themeStyle.accent)
+    expect(colors.onAccent).toBe('#111827')
+    expect(contrastRatio(colors.onAccent, colors.accent)!).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(colors.accentInk, '#ffffff')!).toBeGreaterThanOrEqual(4.5)
   })
 })
 
@@ -370,7 +379,8 @@ describe('sign-in page look (lib/forms/sign-in-theme.ts)', () => {
   async function customTheme() {
     const { defaultWorkspaceTheme } = await import('@/lib/theme/presets')
     const theme = defaultWorkspaceTheme()
-    return { ...theme, meta: { ...theme.meta, mode: 'light' as const }, colors: { ...theme.colors, light: { ...theme.colors.light, primary: '#0F766E', surface: '#ECFDF5' } } }
+    // A new primary: the text on it is derived again (the default's dark onPrimary is for its amber).
+    return { ...theme, meta: { ...theme.meta, mode: 'light' as const }, colors: { ...theme.colors, light: { ...theme.colors.light, primary: '#0F766E', onPrimary: undefined, surface: '#ECFDF5' } } }
   }
   const base = {
     logoUrl: null, workspace: { name: 'Acme', slug: 'acme' },
@@ -380,9 +390,9 @@ describe('sign-in page look (lib/forms/sign-in-theme.ts)', () => {
 
   it('off: the UserTasks palette with the accent colour setting', () => {
     const style = signInThemeStyle({ use_workspace_theme: false, accent_color: '#c2410c' }, null)
-    expect(style).toMatchObject({ source: 'usertasks', accent: '#c2410c', headings: 'display', fontHrefs: [] })
+    expect(style).toMatchObject({ source: 'usertasks', accent: '#c2410c', headings: 'sans', fontHrefs: [] })
     expect(style.css.startsWith('[data-fsi-root]{')).toBe(true)
-    expect(style.css).toMatch(/--theme-primary:#17150F/i)
+    expect(style.css).toMatch(/--theme-primary:#E8B266/i)
   })
 
   it('on: the workspace theme tokens and its primary; the accent setting is ignored', async () => {

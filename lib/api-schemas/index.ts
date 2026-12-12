@@ -27,6 +27,7 @@ import { reportEndpoints } from './reports'
 import { retentionEndpoints } from './retention-policies'
 import { taskEndpoints } from './tasks'
 import { tagEndpoints } from './tags'
+import { delegationEndpoints } from './delegations'
 import { taskAttachmentEndpoints } from './task-attachments'
 import { taskFollowEndpoints } from './task-follows'
 import { taskReadEndpoints } from './task-reads'
@@ -61,6 +62,7 @@ export const API_ENDPOINTS: readonly EndpointDef[] = [
   ...taskReadEndpoints,
   ...taskViewerEndpoints,
   ...taskSubtaskEndpoints,
+  ...delegationEndpoints,
   ...timelineEndpoints,
   ...agentEndpoints,
   ...decisionTableEndpoints,

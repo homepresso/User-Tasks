@@ -13,6 +13,7 @@
  *  - checkDailyBudget(): the agent's and the workspace's token / cost budgets.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { CredentialCeiling } from './ceiling'
 import { BUILTIN_TOOL_DEFS, type AgentTool } from '@/lib/agent-tool-defs'
 import type { AgentConfig, ExecuteAgentOptions } from '@/lib/agent-executor'
 import { buildAgentAccessPrompt, getAgentBuiltinToolNames, normalizeAgentOutputConfig, type NormalizedAgentOutputConfig } from '@/lib/agent-knowledge'
@@ -155,6 +156,8 @@ export async function buildAgentRun(params: {
   overrides?: { maxIterations?: unknown; maxDurationMs?: unknown }
   traceId?: string | null
   signal?: AbortSignal
+  /** The starting credential's ceiling (lib/agents/ceiling.ts), when an API key / OAuth token started the run. */
+  ceiling?: CredentialCeiling | null
 }): Promise<PreparedAgentRun> {
   const { db, tenantId, loaded, actingUserId } = params
   const a = loaded.agent
@@ -213,11 +216,12 @@ export async function buildAgentRun(params: {
   }
 }
 
-function toolRuntime(params: { db: SupabaseClient; tenantId: string; loaded: LoadedAgent; actingUserId: string | null; traceId?: string | null; signal?: AbortSignal }, outputConfig: NormalizedAgentOutputConfig): AgentToolRuntime {
+function toolRuntime(params: { db: SupabaseClient; tenantId: string; loaded: LoadedAgent; actingUserId: string | null; traceId?: string | null; signal?: AbortSignal; ceiling?: CredentialCeiling | null }, outputConfig: NormalizedAgentOutputConfig): AgentToolRuntime {
   const serviceDb = () => params.db
   return {
     tenantId: params.tenantId, agentId: String(params.loaded.agent.id), actingUserId: params.actingUserId, outputConfig, db: serviceDb,
-    permissions: permissionsResolver(serviceDb, params.tenantId, params.actingUserId),
+    ceiling: params.ceiling ?? null,
+    permissions: permissionsResolver(serviceDb, params.tenantId, params.actingUserId, params.ceiling ?? null),
     traceId: params.traceId ?? null,
     allowedHosts: outputConfig.egress.allowed_hosts,
     generatedFiles: [],

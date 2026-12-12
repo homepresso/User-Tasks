@@ -59,7 +59,7 @@ export const importOpenApiQuery = z.object({
 
 const referenceInputDef = looseObject.describe('{ name, type, required, location: path|query|header|body, default_value }')
 const referenceOutputDef = looseObject.describe('{ name, path, type }')
-const CUSTOM_NOTE = " Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path?, columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size?, max_rows?, paging_inputs?, include_total?, api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
+const CUSTOM_NOTE = " Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path? (the JSON level the reference returns), columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size? (default 100; without follow_pages one read returns one page), max_rows? (Row limit: most rows a read returns; default 1000, up to the workspace ceiling references.max_rows_ceiling, default 50000), paging_inputs?, include_total?, paging_meta?: [{ name, path }] (up to 20 fields kept next to the rows → { rows, … }: paging fields, or a summary object / list up to 16 KB of JSON), follow_pages?: { next_path, cursor_param?, max_pages? (≤ 100) } (read pages until max_rows: the next-page link at next_path, or with cursor_param the connector's cursor sent back as that operation parameter, e.g. Firestore next_cursor → start_after), api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
 const responseSchemaDef = looseObject.nullable().describe('Response model: { source?, root: { type, description?, example?, fields?: [{ name, ...node }], items?: node } } (a bare root node is accepted). null clears it; it is then derived from outputs again.')
 
 export const referenceCreateBody = z.object({
@@ -95,6 +95,7 @@ export const referenceBulkDeleteBody = z.object({
 export const referenceExecuteBody = z.object({
   inputs: z.record(z.string(), z.any()).default({}).describe('Input values by input name'),
   capture_schema: z.boolean().optional().describe("Fold a successful response into the reference's response model (inferred from the sample, merged with earlier samples) and return it as response_schema"),
+  read_only: z.boolean().optional().describe("Refuse (403, nothing sent) unless the call can only read: a connector reference declared read, or a hand-built one that only reads (GET / HEAD / OPTIONS, one SELECT, ...). Not with capture_schema"),
 })
 
 export const objectSourceSchema = z.looseObject({
@@ -110,21 +111,37 @@ export const objectSourceSchema = z.looseObject({
   join_to_alias: z.string().nullable().optional(),
 }).describe('One source; exactly one must be primary. camelCase keys (sourceType, tableId, …) are also accepted.')
 
+export const objectColumnSchema = z.object({
+  alias: z.string().min(1).max(40).describe('The source the column comes from'),
+  field: z.string().min(1).max(200).describe('Field of that source (`name`, `address.city`)'),
+  name: z.string().min(1).max(64).optional().describe('Output name (letters, digits, _; unique). Defaults to the field'),
+  type: z.string().max(20).optional(),
+}).describe('One column of a flat object')
+
+const objectShapeFields = {
+  shape: z.enum(['nested', 'flat']).nullable().optional().describe('Row shape. "flat": one key per column ({ customer_name, order_total }); "nested" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read'),
+  columns: z.array(objectColumnSchema).max(60).nullable().optional().describe('Flat objects: the columns in output order (omit for every field, the join keys once)'),
+  levels: z.record(z.string(), z.string().max(400)).nullable().optional().describe('Per reference source alias, the JSON level its rows come from (e.g. { "invoices": "data.items" }) instead of guessing the list in the response'),
+}
+
 export const objectCreateBody = z.object({
   name: z.string().min(1).max(160),
   description: z.string().nullable().optional(),
   sources: z.array(objectSourceSchema).min(1),
+  ...objectShapeFields,
 })
 
 export const objectUpdateBody = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().nullable().optional(),
   sources: z.array(objectSourceSchema).min(1).optional().describe('Full replacement source list (rebuilds the generated reference outputs)'),
+  ...objectShapeFields,
 })
 
 export const objectTestBody = z.object({
   inputs: z.record(z.string(), z.any()).default({}).describe('limit (default 50, at most 500), offset, filter_column + filter_value (equality on a primary field), and each reference source\'s inputs as { "<alias>": { "<input>": value } } or "<alias>.<input>"'),
   sources: z.array(objectSourceSchema).min(1).optional().describe('Test these sources instead of the stored ones (nothing is saved)'),
+  ...objectShapeFields,
 })
 
 export const connectorCategorySchema = z.enum(['cloud', 'communication', 'ai', 'payments', 'productivity', 'database'])
@@ -265,7 +282,13 @@ export const executeReferenceEndpoint = defineEndpoint({
   method: 'POST', path: '/references/{id}/execute', operationId: 'executeReference', tags: referenceTags,
   summary: 'Call a reference with input values', permission: 'integrations.test',
   params: idParams, body: referenceExecuteBody,
-  response: z.looseObject({ status: z.number().int(), data: z.any(), headers: z.record(z.string(), z.string()).optional(), response_schema: looseObject.optional() }),
+  response: z.looseObject({
+    status: z.number().int(), data: z.any(), headers: z.record(z.string(), z.string()).optional(), response_schema: looseObject.optional(),
+    stats: z.looseObject({
+      truncated: z.boolean(), limit: z.number().optional(), stopped_by: z.string().optional(), more_pages: z.boolean().optional(),
+      pages: z.number().optional(), fetched: z.number().optional(), returned: z.number().optional(), matched: z.number().optional(),
+    }).optional().describe('Custom list references only: the row-limit stats of the read (truncated: stopped at its row limit; stopped_by: rows, pages, time, bytes or error; more_pages: the source had more)'),
+  }),
   cli: { resource: 'references', verb: 'execute', positional: ['id'] },
 })
 

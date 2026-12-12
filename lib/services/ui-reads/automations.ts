@@ -9,7 +9,7 @@ import { resolveRuleGroups } from '@/lib/tasks/task-rules-runtime'
 import { normaliseTaskRules } from '@/lib/tasks/task-rules'
 import { normalizeAgentSettings } from '@/lib/assistants/config'
 import { canDesignObject } from '../design-access'
-import { canAccessObject, deniedObjectIds, filterAccessibleObjects } from '../object-access'
+import { canAccessObject, deniedObjectIds, filterAccessibleObjects, applyIdFilter } from '../object-access'
 import { getDirectoryCapabilities, searchDirectoryEntraGroups } from '../directory-groups'
 import { applyScope, queueJobInScope, resolveRunScope, runInScope, runScopeFilter } from '../run-visibility'
 import { fetchLiveInstanceCounts } from '@/lib/workflow-live-counts'
@@ -206,6 +206,18 @@ export const reads = {
     args: NO_ARGS,
     perm: VIEW,
     run: async (ctx) => {
+      // One aggregate in the database (migration 20270218120000; RLS applies):
+      // the old select read every workflow and was cut at 1,000 rows (pen test SC-F9).
+      const facets = await (getDb(ctx) as any).rpc('workflow_list_facets')
+      if (!facets.error) {
+        const row = (Array.isArray(facets.data) ? facets.data[0] : facets.data) ?? {}
+        return {
+          tags: ((row.tags ?? []) as unknown[]).map(String),
+          triggers: ((row.triggers ?? []) as unknown[]).map(String),
+          total: Number(row.total ?? 0),
+        }
+      }
+      if (facets.error.code !== 'PGRST202' && facets.error.code !== '42883') throw new Error(facets.error.message)
       const { data, error } = await (getDb(ctx) as any).from('workflows').select('trigger_type, tags')
       if (error) throw new Error(error.message)
       const tags = new Set<string>()
@@ -625,7 +637,18 @@ export const reads = {
         tasks = await loadRunTasks(ctx, { id: run.id, workflow_id: run.workflow_id ?? null }, { labels })
       }
 
-      return { workflow, run, logs, compareRun, versionNumber, tasks, definitionKey, runKey, logsMode, unchanged }
+      // Who started it (the header's "Started by"): name, and the email for viewers who may see members' details.
+      let startedBy: { id: string; name: string; avatar_url: string | null; email?: string } | null = null
+      if (run?.started_by) {
+        const { memberEmailVisibility } = await import('../member-emails')
+        const { data: starter } = await (await serviceRoleClient(ctx) as any).from('users').select('id, display_name, email, avatar_url').eq('id', run.started_by).maybeSingle()
+        if (starter) {
+          const email = memberEmailVisibility(ctx)(String(starter.id), starter.email)
+          startedBy = { id: String(starter.id), name: String(starter.display_name || (starter.email ? String(starter.email).split('@')[0] : '') || 'Someone'), avatar_url: starter.avatar_url ?? null, ...(email ? { email } : {}) }
+        }
+      }
+
+      return { workflow, run, logs, compareRun, versionNumber, tasks, startedBy, definitionKey, runKey, logsMode, unchanged }
     },
   }),
 
@@ -727,6 +750,17 @@ export const reads = {
       const { data } = await (getDb(ctx) as any).from('workflows').select('id, name, trigger_type, user_variables, is_active').order('name')
       return (data ?? []) as { id: string; name: string; trigger_type: string; user_variables: any; is_active: boolean | null }[]
     },
+  }),
+
+  /**
+   * A workflow's User Task steps (outcomes, fields an action may fill) and its
+   * input variables — the "Workflow task" action builder in apps and forms
+   * (lib/services/workflow-task-actions.ts).
+   */
+  'automations.workflowTaskSteps': defineRead({
+    args: z.object({ id }),
+    perm: VIEW,
+    run: async (ctx, { id: workflowId }) => (await import('../workflow-task-actions')).workflowTaskSteps(ctx, workflowId),
   }),
 
   /** Workflows an error / SLA trigger can watch (all but other triggers of that kind). */
@@ -927,7 +961,7 @@ export const reads = {
     run: async (ctx, args) => {
       let query = (getDb(ctx) as any).from('custom_tables').select(args?.columns ? 'id, name, columns' : 'id, name').order('name')
       const hidden = await deniedObjectIds(ctx, 'data_table', 'view')
-      if (hidden.size) query = query.not('id', 'in', `(${[...hidden].join(',')})`)
+      query = applyIdFilter(query, hidden)
       if (args?.limit) query = query.limit(args.limit)
       const { data } = await query
       return (data ?? []) as any[]

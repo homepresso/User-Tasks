@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Download, Moon, MoreHorizontal, Redo2, RotateCcw, Sun, Undo2, Upload } from "lucide-react"
+import Link from "next/link"
+import { CopyPlus, Download, Moon, MoreHorizontal, Plus, Redo2, RotateCcw, Sun, Undo2, Upload } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -14,12 +15,14 @@ import { formatAbsolute, formatRelative } from "@/lib/format/date"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { InlineNotice } from "@/components/ui/inline-notice"
 import { useWorkspaceTheme } from "@/components/providers/theme-provider"
-import { getThemeDesignerData, saveWorkspaceTheme, type ThemeDesignerData } from "@/app/actions/workspace-theme"
+import { deleteSavedWorkspaceTheme, getThemeDesignerData, listSavedWorkspaceThemes, saveWorkspaceTheme, saveWorkspaceThemeAs, type ThemeDesignerData } from "@/app/actions/workspace-theme"
+import type { SavedWorkspaceTheme } from "@/lib/services/workspace-theme"
+import { NewThemeDialog, SaveAsThemeDialog, SavedThemesSection } from "./saved-themes"
 import { blockingContrastIssues } from "@/lib/theme/contrast"
 import { designerReducer, exportThemeJson, initDesigner, isDirty, parseThemeImport, type ThemePath } from "@/lib/theme/designer-state"
 import { presetToWorkspaceTheme } from "@/lib/theme/presets"
 import { WorkspaceThemeSchema, formatThemeIssues, type ThemeMode } from "@/lib/theme/schema"
-import { ChromeSection, BrandingSection, ColorsSection, DensityField, LayoutSection, ShapeSection, TemplateSection, TypographySection } from "./sections"
+import { ChromeSection, PageBackgroundSection, BrandingSection, ColorsSection, DensityField, LayoutSection, ShapeSection, TemplateSection, TypographySection } from "./sections"
 import { SegmentedField, TextField } from "./controls"
 import { ThemePreview } from "./theme-preview"
 
@@ -40,6 +43,22 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
   const [notice, setNotice] = useState<{ tone: "success" | "warning" | "error"; message: string } | null>(null)
   const [conflict, setConflict] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
+  // B2: the workspace's saved themes, "New theme…" and "Save as new theme…".
+  const [saved, setSaved] = useState<SavedWorkspaceTheme[]>([])
+  const [savedAvailable, setSavedAvailable] = useState(true)
+  const [newOpen, setNewOpen] = useState(false)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [deleting, setDeleting] = useState<SavedWorkspaceTheme | null>(null)
+  const loadSaved = useCallback(async () => {
+    const result = await listSavedWorkspaceThemes()
+    if ("ok" in result) { setSaved(result.themes); setSavedAvailable(result.available) }
+  }, [])
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads once after mount
+    void loadSaved()
+    // "+ New → Theme" lands here with ?new=1.
+    if (editable && new URLSearchParams(window.location.search).get("new") === "1") setNewOpen(true)
+  }, [loadSaved, editable])
 
   const theme = state.present
   const dirty = isDirty(state)
@@ -140,6 +159,29 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
     setNotice({ tone: "success", message: `Imported “${result.theme.meta.name}”. Review it, then save to apply it to the workspace.` })
   }
 
+  async function saveAs(name: string): Promise<string | null> {
+    if (!validation.success) return "Fix the draft's errors first"
+    const result = await saveWorkspaceThemeAs(validation.data, name)
+    if ("error" in result) return result.error
+    setSaved((list) => [result.saved, ...list.filter((t) => t.id !== result.saved.id)])
+    setNotice({ tone: "success", message: `Saved “${result.saved.name}” to this workspace’s themes. It isn’t applied — “Save for workspace” applies the theme you are designing.` })
+    return null
+  }
+
+  function loadSavedTheme(t: SavedWorkspaceTheme) {
+    // The workspace's own logos stay; the saved theme's colours, fonts and shapes come in.
+    dispatch({ type: "replace", theme: { ...t.theme, branding: theme.branding } })
+    setNotice({ tone: "success", message: `Loaded “${t.name}” into the designer. Save for workspace to apply it.` })
+  }
+
+  async function removeSaved(t: SavedWorkspaceTheme) {
+    const result = await deleteSavedWorkspaceTheme(t.id)
+    setDeleting(null)
+    if ("error" in result) { setNotice({ tone: "error", message: result.error }); return }
+    setSaved((list) => list.filter((x) => x.id !== t.id))
+    setNotice({ tone: "success", message: `Deleted the saved theme “${t.name}”.` })
+  }
+
   const members = initial.memberCount
   const memberText = members > 0 ? `all ${members} member${members === 1 ? "" : "s"}` : "every member"
 
@@ -154,12 +196,15 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
           The brand theme everyone in this workspace sees.{" "}
           {state.version > 0
             ? <>Version <span className="num">{state.version}</span>{initial.updatedAt && state.version === initial.version ? <>, saved <Tooltip content={formatAbsolute(initial.updatedAt)}><span tabIndex={0}>{formatRelative(initial.updatedAt)}</span></Tooltip></> : null}.</>
-            : "Not customised yet (platform default)."}
+            : "Not customised yet (platform default)."}{" "}
+          <Link href="/automations/forms?tab=themes" className="text-primary-text hover:underline" data-link-form-themes>Form themes →</Link>
         </>}
         actions={
           <div className="flex items-center gap-1.5" role="toolbar" aria-label="Theme actions">
             {editable && (
               <>
+                <Button variant="secondary" size="sm" leadingIcon={<Plus />} onClick={() => setNewOpen(true)} data-new-theme>New theme…</Button>
+                <Button variant="secondary" size="sm" leadingIcon={<CopyPlus />} onClick={() => setSaveAsOpen(true)} disabled={!validation.success} data-save-as-new-theme>Save as new theme…</Button>
                 <IconButton label="Undo" kbd="⌘Z" icon={<Undo2 />} onClick={() => dispatch({ type: "undo" })} disabled={!state.past.length} />
                 <IconButton label="Redo" kbd="⇧⌘Z" icon={<Redo2 />} onClick={() => dispatch({ type: "redo" })} disabled={!state.future.length} />
                 <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={importJson} aria-label="Import a theme JSON file" />
@@ -198,7 +243,7 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
       />
 
       {!editable && (
-        <InlineNotice tone="warning" message="You can look at the workspace theme. Members who can edit workspace settings can change it." />
+        <InlineNotice tone="warning" message="You can view the workspace theme. Changing it, or creating a new theme, needs Settings edit — ask an admin." />
       )}
       {notice && <div role="status"><InlineNotice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} /></div>}
       {conflict && (
@@ -216,7 +261,7 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
       )}
 
       {/* The preview is the hero: it takes the wide column; the settings pane is a narrow, scrolling rail. */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(340px,420px)_minmax(0,1fr)]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(340px,420px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(420px,520px)_minmax(0,1fr)]">
         <div className="min-w-0 rounded-lg border border-border bg-panel lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto scrollbar-thin">
           <fieldset disabled={!editable} className="m-0 min-w-0 border-0 p-0">
             <legend className="sr-only">Theme settings</legend>
@@ -236,12 +281,14 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
               />
               <DensityField theme={theme} set={set} />
             </div>
+            <SavedThemesSection themes={saved} available={savedAvailable} editable={editable} onLoad={loadSavedTheme} onDelete={setDeleting} />
             <TemplateSection theme={theme} mode={mode} onApply={applyTemplate} />
             <ColorsSection theme={theme} set={set} mode={mode} onModeChange={setMode} />
             <TypographySection theme={theme} set={set} mode={mode} />
             <ShapeSection theme={theme} set={set} mode={mode} />
             <LayoutSection theme={theme} set={set} mode={mode} />
             <ChromeSection theme={theme} set={set} mode={mode} />
+            <PageBackgroundSection theme={theme} set={set} mode={mode} />
             <BrandingSection theme={theme} set={set} mode={mode} tenantId={initial.tenantId} readOnly={!editable} />
           </fieldset>
         </div>
@@ -269,6 +316,18 @@ export function ThemeDesigner({ initial, editable, workspaceLogoUrl }: { initial
         confirmLabel="Save and apply"
         busy={saving}
         onConfirm={() => save()}
+      />
+      <NewThemeDialog open={newOpen} onOpenChange={setNewOpen} current={theme} saved={saved}
+        onStart={(t) => { dispatch({ type: "replace", theme: t }); setNotice({ tone: "success", message: `Started “${t.meta.name}”. Save it as a new theme to keep it, or save for workspace to apply it.` }) }} />
+      <SaveAsThemeDialog open={saveAsOpen} onOpenChange={setSaveAsOpen} current={theme} onSave={saveAs} />
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        onOpenChange={(o) => { if (!o) setDeleting(null) }}
+        title={deleting ? `Delete the saved theme “${deleting.name}”?` : "Delete saved theme?"}
+        description="The workspace's applied theme is not affected."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => { if (deleting) void removeSaved(deleting) }}
       />
     </div>
   )

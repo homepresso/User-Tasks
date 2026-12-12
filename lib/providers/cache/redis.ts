@@ -56,6 +56,37 @@ const HIT_SCRIPT = [
   'return {c, t}',
 ].join('\n')
 
+// Token buckets (lib/api-request-limit): take ARGV[1] tokens from every
+// bucket KEYS[i] (capacity ARGV[2i], refill/s ARGV[2i+1]) or from none.
+// State per bucket: hash {t = tokens, ts = last refill ms}. Floats go back as
+// strings (Lua numbers become integers in replies).
+const TAKE_SCRIPT = [
+  "local cost = tonumber(ARGV[1])",
+  "local now = redis.call('TIME')",
+  "local ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)",
+  "local levels = {}",
+  "local worst, wait = -1, 0",
+  "for i = 1, #KEYS do",
+  "  local cap = math.max(tonumber(ARGV[2 * i]), 1)",
+  "  local rate = math.max(tonumber(ARGV[2 * i + 1]), 0.000001)",
+  "  local s = redis.call('HMGET', KEYS[i], 't', 'ts')",
+  "  local t = tonumber(s[1])",
+  "  if t == nil then t = cap else t = math.min(cap, t + math.max(0, ms - tonumber(s[2])) / 1000 * rate) end",
+  "  levels[i] = t",
+  "  if t < cost then local w = math.ceil((cost - t) / rate * 1000) if w > wait then wait = w worst = i - 1 end end",
+  "end",
+  "local out = {}",
+  "for i = 1, #KEYS do",
+  "  local cap = math.max(tonumber(ARGV[2 * i]), 1)",
+  "  local rate = math.max(tonumber(ARGV[2 * i + 1]), 0.000001)",
+  "  if worst < 0 then levels[i] = levels[i] - cost end",
+  "  redis.call('HSET', KEYS[i], 't', tostring(levels[i]), 'ts', ms)",
+  "  redis.call('PEXPIRE', KEYS[i], math.ceil((cap - levels[i]) / rate * 1000) + 60000)",
+  "  out[i] = tostring(levels[i])",
+  "end",
+  "return {worst, wait, out}",
+].join('\n')
+
 type TokenSource = () => Promise<RespCredentials>
 
 export interface RedisStoreDeps {
@@ -237,6 +268,12 @@ export function createRedisCacheStore(options: CacheOptions, deps: RedisStoreDep
       const [count, ttl] = Array.isArray(reply) ? reply.map(Number) : [NaN, NaN]
       if (!Number.isFinite(count)) throw new CacheStoreError('Redis returned an unexpected rate-limit reply')
       return windowResult(count, ttl, max)
+    },
+    async take(list, cost = 1) {
+      const reply = await run(['EVAL', TAKE_SCRIPT, list.length, ...list.map((bucket) => k(bucket.key)), cost, ...list.flatMap((bucket) => [bucket.capacity, bucket.refillPerSec])])
+      if (!Array.isArray(reply) || reply.length < 3 || !Array.isArray(reply[2])) throw new CacheStoreError('Redis returned an unexpected token-bucket reply')
+      const worst = Number(reply[0])
+      return { ok: worst < 0, limitedIndex: worst < 0 ? null : worst, retryAfterMs: Number(reply[1]), remaining: (reply[2] as unknown[]).map(Number) }
     },
     async incr(key) {
       return Number(await run(['INCR', k(key)]))

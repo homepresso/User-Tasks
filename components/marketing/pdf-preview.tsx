@@ -2,20 +2,20 @@
 
 import { useRef, useState } from "react"
 import dynamic from "next/dynamic"
-import { AlertTriangle, ArrowRight, Check, FileUp, Loader2, Upload } from "lucide-react"
+import { AlertTriangle, Check, FileUp, Loader2, Upload } from "lucide-react"
 import type { PublicPdfSummary } from "@/lib/importers/pdf/public-summary"
 import { pdfImporterHref, savePendingInfoPath } from "@/lib/infopath/pending-file"
 
 /**
  * "Try a PDF form" on /forms: drop a fillable PDF, get an analyze-only
  * preview from /api/public/pdf/analyze (nothing stored, no AI), then
- * "Create this form in UserTasks" — the importer when signed in, sign-up
+ * "Create this form in UserTasks": the importer when signed in, sign-up
  * first otherwise. The file stays in this browser (lib/infopath/pending-file).
  */
 
 const FormPreview = dynamic(() => import("./pdf-form-preview").then((m) => m.PdfFormPreview), {
   ssr: false,
-  loading: () => <p className="p-6 text-sm text-(color:--mkt-muted)">Loading the preview…</p>,
+  loading: () => <p className="p-6 text-sm text-(color:--site-fg-muted)">Loading the preview…</p>,
 })
 
 const MAX = 4 * 1024 * 1024
@@ -55,25 +55,25 @@ export function PdfPreview() {
   }
 
   return (
-    <div className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-3 sm:p-4" data-testid="pdf-preview-box">
+    <div className="s-light rounded-(--site-radius-xl) border border-(color:--site-line) bg-(color:--site-bg) p-3 shadow-(--site-shadow-frame) sm:p-4" data-testid="pdf-preview-box">
       <input ref={honeypot} type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute left-[-9999px] h-px w-px opacity-0" />
       {state.kind !== "done" ? (
         <div
-          role="button" tabIndex={0} aria-label="Upload a PDF form" data-testid="pdf-public-drop"
+          role="button" tabIndex={0} data-testid="pdf-public-drop"
           onClick={() => state.kind !== "busy" && input.current?.click()}
           onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && state.kind !== "busy") { e.preventDefault(); input.current?.click() } }}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void analyse(f) }}
-          className="flex min-h-[220px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-(color:--mkt-ink)/20 px-6 py-8 text-center hover:border-(color:--mkt-bronze)"
+          className="flex min-h-[220px] cursor-pointer flex-col items-center justify-center gap-2 rounded-(--site-radius-lg) border-2 border-dashed border-(color:--site-line-strong) px-6 py-8 text-center hover:border-(color:--site-accent-ink)"
         >
           {state.kind === "busy" ? (
-            <><Loader2 className="size-8 animate-spin text-(color:--mkt-bronze)" aria-hidden="true" /><p className="font-semibold" aria-live="polite">Reading {state.name}…</p></>
+            <><Loader2 className="size-8 animate-spin text-(color:--site-accent-ink)" aria-hidden="true" /><p className="font-semibold text-(color:--site-fg)" aria-live="polite">Reading {state.name}…</p></>
           ) : (
             <>
-              <Upload className="size-8 text-(color:--mkt-bronze)" aria-hidden="true" />
-              <p className="font-semibold">Drop a fillable PDF form here</p>
-              <p className="max-w-md text-sm text-(color:--mkt-muted)">Up to 4 MB. We read it to show you the form it becomes, then forget it: nothing is stored, and scripts in it are never run.</p>
-              {state.kind === "error" && <p role="alert" className="mt-2 flex max-w-md items-start gap-2 text-left text-sm text-(color:--mkt-coral)"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{state.message}</p>}
+              <Upload className="size-8 text-(color:--site-accent-ink)" aria-hidden="true" />
+              <p className="font-semibold text-(color:--site-fg)">Drop a fillable PDF form here</p>
+              <p className="max-w-md text-sm text-(color:--site-fg-muted)">Up to 4 MB. We read it to show you the form it becomes, then forget it: nothing is stored, and scripts in it are never run.</p>
+              {state.kind === "error" && <p role="alert" className="s-form-error flex max-w-md items-start gap-2 text-left"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{state.message}</p>}
             </>
           )}
           <input ref={input} type="file" accept=".pdf,application/pdf" className="hidden" data-testid="pdf-public-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) void analyse(f); e.target.value = "" }} />
@@ -82,10 +82,10 @@ export function PdfPreview() {
         <div className="space-y-3" data-testid="pdf-public-result">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <p className="flex items-center gap-2"><FileUp className="size-4" aria-hidden="true" /><strong>{state.file.name}</strong> · {state.summary.name}</p>
-            <button type="button" onClick={() => setState({ kind: "idle" })} className="font-semibold text-(color:--mkt-bronze) hover:underline">Try another PDF</button>
+            <button type="button" onClick={() => setState({ kind: "idle" })} className="font-semibold text-(color:--site-accent-ink) hover:underline">Try another PDF</button>
           </div>
           {state.summary.counts.fields === 0 ? (
-            <p className="rounded-xl bg-(color:--mkt-gold)/15 px-3 py-2 text-sm">
+            <p className="rounded-(--site-radius) bg-(color:--site-accent-wash) px-3 py-2 text-sm text-(color:--site-fg-body)">
               <strong>This PDF has no fillable fields</strong> ({state.summary.kind === "scanned" ? "it looks scanned" : "a flat, print-only form"}). In UserTasks you can let your own AI provider read its questions, or build the form in the designer.
             </p>
           ) : (
@@ -96,21 +96,21 @@ export function PdfPreview() {
                 <Tile label="Rules" value={`${state.summary.counts.rules_enabled} of ${state.summary.counts.rules}`} hint="ready to use" />
                 <Tile label="Merged boxes" value={String(state.summary.counts.merged)} hint="dates, Yes / No pairs" />
               </dl>
-              <p className="text-sm"><Check className="mr-1 inline size-4 align-[-3px] text-(color:--mkt-bronze)" aria-hidden="true" />{state.summary.attention.length ? `${state.summary.attention.length} item${state.summary.attention.length === 1 ? " needs" : "s need"} a person afterwards — kept as notes, never dropped.` : "Everything converts."}</p>
-              <div role="tablist" aria-label="Preview" className="flex gap-1 rounded-xl bg-(color:--mkt-canvas) p-1 text-sm">
+              <p className="text-sm"><Check className="mr-1 inline size-4 align-[-3px] text-(color:--site-accent-ink)" aria-hidden="true" />{state.summary.attention.length ? `${state.summary.attention.length} item${state.summary.attention.length === 1 ? " needs" : "s need"} a person afterwards. They are kept as notes, never dropped.` : "Everything converts."}</p>
+              <div role="tablist" aria-label="Preview" className="flex gap-1 rounded-(--site-radius) bg-(color:--site-bg-muted) p-1 text-sm">
                 {([["preview", "Preview"], ["fields", "Fields"], ["attention", `Needs a person (${state.summary.attention.length})`]] as const).map(([id, label]) => (
-                  <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-lg px-3 py-1.5 font-semibold ${tab === id ? "bg-(color:--mkt-white) shadow-sm" : "text-(color:--mkt-muted)"}`}>{label}</button>
+                  <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-(--site-radius-sm) px-3 py-1.5 font-semibold ${tab === id ? "bg-(color:--site-bg) text-(color:--site-fg) shadow-sm" : "text-(color:--site-fg-muted)"}`}>{label}</button>
                 ))}
               </div>
-              <div className="max-h-[420px] overflow-auto rounded-xl border border-(color:--mkt-ink)/[0.08]">
+              <div className="max-h-[420px] overflow-auto rounded-(--site-radius-lg) border border-(color:--site-line)">
                 {tab === "preview" && (state.summary.preview ? <FormPreview preview={state.summary.preview} name={state.summary.name} /> : <p className="p-6 text-sm">Nothing to preview.</p>)}
-                {tab === "fields" && <ul className="grid gap-1 p-4 text-sm sm:grid-cols-2">{state.summary.fields.map((f, i) => <li key={i} className="flex justify-between gap-2 border-b border-(color:--mkt-ink)/[0.06] py-1"><span>{f.label}{f.required && <span className="text-(color:--mkt-coral)"> *</span>}</span><span className="shrink-0 text-(color:--mkt-muted)">{f.type}</span></li>)}</ul>}
-                {tab === "attention" && <ul className="space-y-2 p-4 text-sm">{state.summary.attention.length ? state.summary.attention.map((a, i) => <li key={i}><strong>{a.name}</strong> <span className="text-(color:--mkt-muted)">— {a.detail}</span></li>) : <li>Nothing needs a person.</li>}</ul>}
+                {tab === "fields" && <ul className="grid gap-1 p-4 text-sm sm:grid-cols-2">{state.summary.fields.map((f, i) => <li key={i} className="flex justify-between gap-2 border-b border-(color:--site-line) py-1"><span>{f.label}{f.required && <span className="text-(color:--mkt-red)"> *</span>}</span><span className="shrink-0 text-(color:--site-fg-muted)">{f.type}</span></li>)}</ul>}
+                {tab === "attention" && <ul className="space-y-2 p-4 text-sm">{state.summary.attention.length ? state.summary.attention.map((a, i) => <li key={i}><strong>{a.name}</strong> <span className="text-(color:--site-fg-muted)">: {a.detail}</span></li>) : <li>Nothing needs a person.</li>}</ul>}
               </div>
             </>
           )}
-          <button type="button" onClick={() => void create()} disabled={going} className="mkt-btn-ember inline-flex items-center gap-2 rounded-xl px-5 py-3 font-semibold disabled:opacity-70" data-testid="pdf-public-create">
-            {going ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}Create this form in UserTasks <ArrowRight size={16} aria-hidden="true" />
+          <button type="button" onClick={() => void create()} disabled={going} className="s-button" data-variant="primary" data-size="lg" data-testid="pdf-public-create">
+            {going ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}Create this form in UserTasks
           </button>
         </div>
       )}
@@ -120,10 +120,10 @@ export function PdfPreview() {
 
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-xl border border-(color:--mkt-ink)/[0.08] px-3 py-2">
-      <dt className="text-2xs uppercase tracking-wider text-(color:--mkt-muted)">{label}</dt>
-      <dd className="font-display text-2xl font-bold">{value}</dd>
-      {hint && <dd className="text-xs text-(color:--mkt-muted)">{hint}</dd>}
+    <div className="rounded-(--site-radius) border border-(color:--site-line) px-3 py-2">
+      <dt className="text-xs text-(color:--site-fg-muted)">{label}</dt>
+      <dd className="s-font-heading text-2xl font-bold text-(color:--site-fg)">{value}</dd>
+      {hint && <dd className="text-xs text-(color:--site-fg-muted)">{hint}</dd>}
     </div>
   )
 }

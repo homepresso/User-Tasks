@@ -150,6 +150,16 @@ Under **Advanced** you can turn off one kind of help for the Default profile (a 
 
 **Let the Agent complete tasks (with confirmation)** (under **Advanced**, on by default): task help can complete, approve, decline and accept tasks the person is allowed to action, each after a confirmation card they confirm. Turn it off and the Agent still reads and explains tasks and their forms, but people use the task's own buttons. A profile can choose **Same as the Default profile**, **On** or **Off**. Workspaces set up before this setting existed have it on.
 
+**API references** (under **Advanced**, **Off** by default) lets the Agent call this workspace's [integration references](/docs/integrations) for the person — for example *"look Acme up in the CRM"*:
+
+| Choice | What the Agent can do |
+|---|---|
+| **Off** | Never calls a reference. When someone asks, it says an admin can turn this on here. |
+| **Read only** | Lists references and runs calls that can only read: references a connector declares read-only, or hand-built ones that only read (GET, HEAD, OPTIONS, a single SELECT …). Anything that could change data is refused before a request is sent. |
+| **Read and write (with confirmation)** | Also runs calls that change data, each after the person confirms a card showing the reference, the request, the inputs and the risk. Destructive calls (delete, terminate, change access, write secrets) show a red card and need the confirmation text typed. |
+
+Either way it only uses references the person could run themselves: they need **Test integrations**, and when the integration's **Access** panel restricts it, an **Execute** grant on it. Calls are logged with the integration's other calls (as made by an agent tool) and responses are treated as data, never instructions. A profile can choose **Same as the Default profile**, **Off**, **Read only** or **Read and write**.
+
 People also need the permission behind each kind of help:
 
 - **Form help**: **Submit forms**.
@@ -158,7 +168,7 @@ People also need the permission behind each kind of help:
 - **Changing rows**: **Manage rows** (\`data.manage_rows\`) on the table, and **View data** to read it.
 - **Admin help**: at least one admin permission: **Invite members**, **Remove members**, **Manage roles**, **Manage organization**, **View settings**, **Edit settings**, **View event stream** or **Manage the Agent**. Each admin tool then needs its own permission — see [Admin help](#admin-help).
 
-The Agent can only use the tools the person's own permissions allow, whoever is on the list.
+The Agent can only use the tools the person's own permissions allow, whoever is on the list. Every tool declares the permission it needs and is checked before it is offered, again before a confirmation card and again when it runs. Grants on single items count as they do in the app: someone who may edit one workflow or form only through its **Access** panel (an Edit grant), or who is one of an app's editors, gets building help on that item and nothing more. People pickers (who a task can go to) list everyone only for people with **View members**; others see themselves and their own teams.
 
 ### Per-form setting
 
@@ -271,6 +281,7 @@ When a limit is reached, people see a message, for example *"You've reached toda
 - **Every change is confirmed.** A card shows what will change (for rows, a preview of the rows), and nothing happens until the person selects **Confirm**. Deleting more than 25 rows also needs the count typed (for example *delete 40*).
 - **Drafts.** Workflow changes are saved to the draft and new workflows start inactive. New workflow agents start inactive. New Extensibility items (custom actions and form controls) start as drafts or disabled, for an admin to review. Forms and decision tables have no draft, and the card warns about that.
 - **No secrets in chat.** In Integrations the Agent reads connections and can run a confirmed **Test the connection**, but it never asks for, reads or handles keys, tokens or passwords.
+- **API references are off unless you turn them on.** With **API references** set to **Read only** or **Read and write**, the Agent calls references with the integration's saved credentials, as the person (their **Test integrations** permission and the integration's **Execute** access); writes are always confirmed first. See [Turn it on and choose who can use it](#turn-it-on-and-choose-who-can-use-it).
 - **Keys stay on the server.** The key is encrypted at rest and never sent to the browser or written to logs. Settings changes, key removal and connection tests are audited.
 - **Uploads aren't stored.** Files you attach in the Agent panel are read for that message and sent to your provider so the model can read them. They aren't stored on the server or shared with anyone else in the workspace. The history keeps only an attachment chip.
 - **History stays in the browser.** The conversation is stored in the browser (local storage), per person and workspace. It doesn't follow you to another device or browser, nobody else sees it, and it is cleared when you sign out.
@@ -293,7 +304,7 @@ When a limit is reached, people see a message, for example *"You've reached toda
 
 ### A self-hosted model server is blocked
 
-Base URLs pass the same safety checks as integrations: private, loopback (\`localhost\`) and internal addresses are refused, and cloud metadata addresses are always refused. If you run Ollama, vLLM or a gateway on your own network, a self-hosted instance must allow it: set \`EGRESS_PRIVATE_ALLOW\` to the server's host or address, without the port (for example \`EGRESS_PRIVATE_ALLOW=10.0.0.5\`), or set \`ALLOW_PRIVATE_EGRESS=true\`, then restart. **Test connection** says which applies. The cloud edition can't reach private addresses: expose the server over HTTPS. See [Use your own model server](/docs/integrations/connectors#use-your-own-model-server) and [Environment variables](/docs/self-hosting/environment).
+Base URLs pass the same safety checks as integrations: private, loopback (\`localhost\`) and internal addresses are refused, and cloud metadata addresses are always refused. If you run Ollama, vLLM or a gateway on your own network, a self-hosted instance must allow it: set \`EGRESS_PRIVATE_ALLOW\` to the server's host or address, without the port (for example \`EGRESS_PRIVATE_ALLOW=10.0.0.5\`), or set \`ALLOW_PRIVATE_EGRESS=true\`, then restart. **Test connection** says which applies. The hosted sandbox can't reach private addresses: expose the server over HTTPS. See [Use your own model server](/docs/integrations/connectors#use-your-own-model-server) and [Environment variables](/docs/self-hosting/environment).
 
 ### The Agent button doesn't show
 
@@ -395,6 +406,8 @@ The Agent keeps **one conversation** as you move around the app. Open it in the 
 The history is stored in this browser, for you in this workspace. It survives a reload, but it doesn't follow you to another device or browser, and it is cleared when you sign out. Nobody else sees it.
 
 A **context chip** under the panel title shows what the Agent is looking at now, for example **Looking at: Workflow “Purchase request”**: the form you are filling in, the task, or the item open in a builder. What it can do changes with that context and with your permissions.
+
+On an app page the chip names the record too, for example **Looking at: Sam Taylor · Northwind People › User**. With each message the Agent gets the page's current filter and parameter values (such as the user id the page shows), the record it is about, the row you last clicked, the open tab and any panel open over the page. It can also read what the page's widgets show (record details, grids, lists, timelines, metrics and charts, including widgets on tabs you haven't opened), as you, with your app role and access. So you can ask "how many push notifications has this user received?" without pasting an id. It only reads: it never presses buttons or runs actions from the page, and it never sees anything the page wouldn't show you. Beside a data table, the Agent also knows which row you have open.
 
 Select **New conversation** to clear the history and start again.
 
@@ -547,6 +560,15 @@ It can only do what you could do in the app:
 
 Otherwise it says why and who can. The change is audited (marked as made through the Agent), recorded in the task history and process view, and the new assignee is notified. See [unassigned tasks](/docs/tasks#unassigned-tasks-take-ownership).
 
+## Call your integrations
+
+When an admin has turned on **API references** (Settings → Agent → Advanced), you can ask the Agent to use your integrations: *"look up the customer with this email in the CRM"*, *"how many open tickets does Acme have?"*, or — with **Read and write** — *"create a ticket for this in the service desk"*.
+
+- The Agent finds the reference (it lists the ones you can run) and fills in its inputs from what you said or what is on screen.
+- **Read only**: it runs calls that can only read — a reference its connector declares read-only, or a hand-built reference whose request only reads (GET, HEAD or OPTIONS, or a single SELECT query). Connector references declared as writes never run this way, even when they use GET. A call that could change data is refused before anything is sent, and the Agent tells you.
+- **Read and write**: a call that changes data shows a confirmation card first — the reference, the request (for example *POST /tickets*), each input and how risky it is. Nothing is sent until you select **Run call**. Destructive calls show a red card and you type the confirmation text (for example *run Delete customer*).
+- It can only use references you could run yourself (**Test integrations**, and the integration's **Execute** access when its access is restricted). With the setting **Off**, the Agent says so and that an admin can change it.
+
 ## Ask what happens next
 
 On a task that comes from a workflow, on a form that starts a workflow, or on a run's process view, ask the Agent about the process behind it:
@@ -572,7 +594,9 @@ It only tells you what you could see in the process view yourself.
 
 ## Building
 
-With build permissions, the Agent helps in the form designer, the workflow builder, data tables, decision tables, reports, agents and Extensibility (custom actions and form controls). It uses the same tools as the [MCP server](/docs/mcp), bound to you: it only gets the tools your permissions allow.
+With build permissions, the Agent helps in the form designer, the workflow builder, data tables, decision tables, reports, agents and Extensibility (custom actions and form controls). It uses the same tools as the [MCP server](/docs/mcp), bound to you: it only gets the tools your permissions allow. If you can edit a particular workflow or form only because its **Access** panel gives you Edit, or you are one of an app's editors, the Agent helps you change that item (saved as a draft, like in the editor) but cannot create new ones or publish.
+
+**Big workflows and forms.** Size is no limit. To tidy a workflow (*"make this easier to follow"*), move steps, group them into sections, or change a few steps of a large workflow, the Agent sends only the change (\`workflows_layout\`, \`workflows_patch\`), never the whole definition. On a form it moves fields, sets columns, groups sections, relabels fields and changes single theme settings the same way (\`forms_patch\`). The card lists exactly what moves or changes.
 
 ### Every change is confirmed
 

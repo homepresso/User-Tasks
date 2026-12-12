@@ -19,6 +19,12 @@ export function repositoryUrl(): string {
   }
 }
 
+/** `text` with the default repository URL swapped for repositoryUrl() (copy is written against REPOSITORY_URL; a fork's override still applies). */
+export function withRepositoryUrl(text: string): string {
+  const repo = repositoryUrl()
+  return repo === REPOSITORY_URL ? text : text.split(REPOSITORY_URL).join(repo)
+}
+
 /** Shown where a repository call to action would otherwise sit. */
 export const SOURCE_RELEASE_NOTE = 'Open source (Apache-2.0) — source release coming at launch'
 

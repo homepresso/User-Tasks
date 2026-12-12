@@ -118,6 +118,10 @@ async function runOp(ctx: ServiceContext, sys: AnySupabaseClient, config: TableC
         timeout: REFERENCE_TIMEOUT_MS,
         expectedTenantId: ctx.tenantId,
         caller: { traceId: newTraceId(), callerType: 'form_submit', callerId },
+        // The person who submitted (none on a public link); row values come from the submission,
+        // so they never choose who the call acts as (Firebase as_uid …).
+        actor: ctx.actorId ? { userId: ctx.actorId } : null,
+        inputTrust: { fixed: [] },
       })
       const status = result.status ?? 200
       if (status >= 400) return { ...base, status: 'failed', http_status: status, error: `The API answered ${status}${result.error_message ? `: ${String(result.error_message).slice(0, 200)}` : ''}`, response: excerpt(result.data) }

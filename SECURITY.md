@@ -4,9 +4,8 @@
 
 Please report security vulnerabilities privately, through GitHub's
 [private vulnerability reporting](https://github.com/homepresso/User-Tasks/security/advisories/new) (the repository's
-**Security** tab → **Report a vulnerability**). If you cannot use GitHub,
-use the contact form at <https://usertasks.com/contact> and start the
-message with "Security". Do not report a suspected vulnerability in a
+**Security** tab → **Report a vulnerability**), or email
+<support@usertasks.com> with "Security" at the start of the subject. Do not report a suspected vulnerability in a
 public issue, pull request, discussion or forum post.
 
 Include as much of the following as you can:
@@ -23,8 +22,22 @@ Please give us reasonable time to release a fix before disclosing details.
 
 ## Supported versions
 
-Security fixes are made on the `main` branch. Self-hosted installations
-should track `main` or the latest release.
+UserTasks follows [semantic versioning](https://semver.org) from 1.0.0:
+
+- **Patch releases** (1.0.x) contain fixes, including security fixes.
+- **Minor releases** (1.x.0) add features without breaking existing APIs,
+  configuration or data. Database migrations are additive, and upgrades never
+  remove data.
+- **Major releases** (2.0.0 and later) may contain breaking changes, which are
+  listed with upgrade steps in [CHANGELOG.md](CHANGELOG.md).
+
+| Version | Security fixes |
+|---------|----------------|
+| Latest 1.x release | Yes |
+| Earlier 1.x releases | Upgrade to the latest 1.x (`usertasks upgrade`) |
+| 0.x | No; upgrade to 1.x |
+
+Security fixes are made on `main` and shipped in a new patch release.
 
 ## Scope
 

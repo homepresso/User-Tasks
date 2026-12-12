@@ -95,6 +95,7 @@
  * Pure and isomorphic.
  */
 
+import { escapeRegExp } from '@/lib/safe-regex'
 import { isPlainObject } from '@/lib/utils/guards'
 import { orderedMatch } from '@/lib/conditions'
 import { pathValue } from './lookup'
@@ -525,7 +526,7 @@ export function renameRuleKey(rule: FormRule, from: string, to: string): FormRul
     if (a.on_failure) next.on_failure = a.on_failure.map(renameAction)
     if (a.clear_fields) next.clear_fields = a.clear_fields.map((k) => (k === from ? to : k))
     if (a.require) next.require = a.require.map((k) => (k === from ? to : k))
-    if (a.values) next.values = Object.fromEntries(Object.entries(a.values).map(([c, v]) => [c, v.replace(new RegExp(`\\{\\{(\\s*(?:form\\.)?)${from}(\\s*)\\}\\}`, 'g'), `{{$1${to}$2}}`)]))
+    if (a.values) next.values = Object.fromEntries(Object.entries(a.values).map(([c, v]) => [c, v.replace(new RegExp(`\\{\\{(\\s*(?:form\\.)?)${escapeRegExp(from)}(\\s*)\\}\\}`, 'g'), `{{$1${to}$2}}`)]))
     if (a.field === from) next.field = to
     if (a.results) next.results = Object.fromEntries(Object.entries(a.results).map(([p, k]) => [p, k === from ? to : k]))
     if (a.prompt) next.prompt = { ...a.prompt, buttons: a.prompt.buttons.map((b) => (b.then ? { ...b, then: b.then.map(renameAction) } : b)) }

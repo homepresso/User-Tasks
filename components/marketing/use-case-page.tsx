@@ -1,17 +1,18 @@
 import Link from "next/link"
-import { ArrowRight, Check, CircleAlert, ExternalLink, Package } from "lucide-react"
-import { MarketingFooter, MarketingHeader, SectionHeading, Shot, Snippet, USE_CASE_ICONS } from "@/components/marketing/marketing-ui"
+import { ExternalLink } from "lucide-react"
+import { CheckList, MarketingFooter, MarketingHeader, SectionHeading, Shot, Snippet, USE_CASE_ICONS } from "@/components/marketing/marketing-ui"
 import { UseCaseDiagramSvg } from "@/components/marketing/use-case-diagram"
+import { Button, CtaBand, FaqAccordion, Heading, Hero, Section, Split, Stack, Text } from "@/components/site"
 import { publicBaseUrl } from "@/lib/deployment"
 import { getGalleryPackage, needLabel, triggerLabel } from "@/lib/gallery/site"
 import { getUseCase, type UseCase } from "@/lib/use-cases"
 
-/** Cream paper backdrop shared by the use-case index and detail pages. */
+/** Page shell shared by the use-case index and detail pages (and the gallery pages): the site nav, a white page and the site footer. */
 export function UseCaseShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)">
+    <div className="mkt relative min-h-screen bg-(color:--site-bg) text-(color:--site-fg)">
       {/* Fixed backdrop so overscroll never shows the app body background. */}
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-(color:--mkt-paper)" aria-hidden="true" />
+      <div className="pointer-events-none fixed inset-0 -z-10 bg-(color:--site-bg)" aria-hidden="true" />
       <MarketingHeader />
       {children}
       <MarketingFooter />
@@ -19,43 +20,55 @@ export function UseCaseShell({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** A use case as a site card (icon, area, title, summary); the whole card is the link. */
 export function UseCaseCard({ useCase }: { useCase: UseCase }) {
   const Icon = USE_CASE_ICONS[useCase.icon]
   return (
-    <Link href={`/use-cases/${useCase.slug}`} className="group flex h-full flex-col rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-6 transition hover:border-(color:--mkt-bronze)/40 hover:shadow-md">
-      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-(color:--mkt-gold)/[0.12] text-(color:--mkt-bronze)"><Icon size={20} aria-hidden="true" /></span>
-      <p className="mt-4 text-xs font-semibold uppercase tracking-[0.16em] text-(color:--mkt-bronze)">{useCase.eyebrow}</p>
-      <h3 className="mt-1 text-lg font-semibold leading-snug">{useCase.title}</h3>
-      <p className="mt-2 flex-1 text-sm leading-6 text-(color:--mkt-text)">{useCase.summary}</p>
-      <span className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-(color:--mkt-bronze) group-hover:underline">Read the use case <ArrowRight size={14} aria-hidden="true" /></span>
+    <Link href={`/use-cases/${useCase.slug}`} className="s-card s-card-link h-full grid-rows-[auto_auto_auto_1fr_auto]">
+      <span className="s-card-icon"><Icon size={19} aria-hidden="true" /></span>
+      <span className="s-small font-semibold text-(color:--site-accent-ink)">{useCase.eyebrow}</span>
+      <h3 className="s-heading" data-size="h4">{useCase.title}</h3>
+      <span className="s-small">{useCase.summary}</span>
+      <span className="mt-2 text-sm font-semibold text-(color:--site-link)">Read the use case</span>
     </Link>
   )
 }
 
+/** Small label above an in-card heading (sentence case, accent ink). */
+function CardLabel({ children }: { children: React.ReactNode }) {
+  return <p className="s-small font-semibold text-(color:--site-accent-ink)">{children}</p>
+}
+
 function ProblemSolution({ useCase }: { useCase: UseCase }) {
   return (
-    <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <article className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-sand) p-7">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-(color:--mkt-bronze)">The problem</p>
-          <h2 className="mt-3 font-display text-2xl font-bold tracking-tight">{useCase.problem.title}</h2>
-          <p className="mt-4 leading-7 text-(color:--mkt-text)">{useCase.problem.body}</p>
-          <ul className="mt-5 space-y-2 text-sm text-(color:--mkt-text)">
-            {useCase.problem.points.map((point) => <li key={point} className="flex gap-2"><CircleAlert size={16} className="mt-0.5 shrink-0 text-(color:--mkt-gold-deep)" aria-hidden="true" />{point}</li>)}
-          </ul>
-        </article>
-        <article className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-7">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-(color:--mkt-bronze)">How UserTasks solves it</p>
-          <h2 className="mt-3 font-display text-2xl font-bold tracking-tight">{useCase.solution.title}</h2>
-          <p className="mt-4 leading-7 text-(color:--mkt-text)">{useCase.solution.body}</p>
-          <ul className="mt-5 space-y-2 text-sm text-(color:--mkt-text)">
-            {useCase.solution.points.map((point) => <li key={point} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-(color:--mkt-green)" aria-hidden="true" />{point}</li>)}
-          </ul>
-        </article>
-      </div>
-    </section>
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <article className="s-panel s-stack">
+        <CardLabel>The problem</CardLabel>
+        <Heading size="h3">{useCase.problem.title}</Heading>
+        <Text>{useCase.problem.body}</Text>
+        <ul className="s-points text-sm">
+          {useCase.problem.points.map((point) => <li key={point}>{point}</li>)}
+        </ul>
+      </article>
+      <article className="s-panel s-stack">
+        <CardLabel>How UserTasks solves it</CardLabel>
+        <Heading size="h3">{useCase.solution.title}</Heading>
+        <Text>{useCase.solution.body}</Text>
+        <CheckList items={useCase.solution.points} />
+      </article>
+    </div>
   )
 }
+
+const BUILDING_BLOCKS = [
+  { href: "/workflows", label: "Complex workflows" },
+  { href: "/connectors", label: "Integrations and AI" },
+  { href: "/forms", label: "Forms and attachments" },
+  { href: "/documents", label: "Document actions" },
+  { href: "/media", label: "Images, audio and video" },
+  { href: "/gallery", label: "Package gallery" },
+  { href: "/deploy-anywhere", label: "Deploy anywhere" },
+]
 
 export function UseCasePage({ useCase }: { useCase: UseCase }) {
   const baseUrl = publicBaseUrl()
@@ -78,197 +91,201 @@ export function UseCasePage({ useCase }: { useCase: UseCase }) {
     ],
   }
 
-  return (
-    <UseCaseShell>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
-        {/* Hero */}
-        <section className="border-b border-(color:--mkt-ink)/[0.06] bg-[radial-gradient(circle_at_50%_0%,rgba(176,138,84,0.14),transparent_45%)]">
-          <div className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
-            <nav aria-label="Breadcrumb" className="text-xs text-(color:--mkt-subtle)">
-              <Link href="/" className="hover:text-(color:--mkt-bronze)">UserTasks</Link><span className="px-2">/</span>
-              <Link href="/use-cases" className="hover:text-(color:--mkt-bronze)">Use cases</Link><span className="px-2">/</span>
-              <span aria-current="page">{useCase.eyebrow}</span>
-            </nav>
-            <p className="mt-8 text-xs font-semibold uppercase tracking-[0.22em] text-(color:--mkt-bronze)">{useCase.eyebrow}</p>
-            <h1 className="mt-4 max-w-4xl font-display text-display font-bold">{useCase.title}</h1>
-            <p className="mt-6 max-w-3xl mkt-body text-(color:--mkt-text)">{useCase.description}</p>
-            {useCase.disclaimer && <p className="mt-4 max-w-3xl text-xs leading-5 text-(color:--mkt-subtle)">{useCase.disclaimer}</p>}
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link href="/login" className="inline-flex items-center justify-center gap-2 rounded-lg bg-(color:--mkt-primary) px-6 py-3 font-semibold text-(color:--mkt-paper) hover:bg-(color:--mkt-primary-hover)">Get started <ArrowRight size={16} aria-hidden="true" /></Link>
-              {pkg && <Link href={`/gallery/${pkg.slug}`} className="inline-flex items-center justify-center gap-2 rounded-lg border border-(color:--mkt-bronze)/40 bg-(color:--mkt-gold)/[0.1] px-6 py-3 font-semibold text-[#6F522B] hover:border-(color:--mkt-bronze)/70"><Package size={16} aria-hidden="true" />Install the package</Link>}
-              <Link href={useCase.features[0].href} className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Read the docs</Link>
+  const actions = [
+    { href: "/login", label: "Get started" },
+    ...(pkg ? [{ href: `/gallery/${pkg.slug}`, label: "Install the package" }] : []),
+    { href: useCase.features[0].href, label: "Read the docs" },
+  ]
+
+  // The bands below the hero alternate plain and muted, whichever optional ones a use case has.
+  const bands: Array<{ key: string; id?: string; label: string; render: () => React.ReactNode }> = [
+    { key: "problem", label: "The problem and the solution", render: () => <ProblemSolution useCase={useCase} /> },
+    {
+      key: "architecture", label: "Architecture", render: () => (
+        <>
+          <SectionHeading eyebrow="Architecture" title="How the pieces fit" />
+          <figure className="m-0">
+            <div tabIndex={0} className="overflow-x-auto rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg) p-3 shadow-(--site-shadow-frame) sm:p-5">
+              <UseCaseDiagramSvg id={`uc-${useCase.slug}`} diagram={useCase.diagram} />
             </div>
-          </div>
-        </section>
-
-        <ProblemSolution useCase={useCase} />
-
-        {/* Architecture */}
-        <section className="border-y border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-            <SectionHeading eyebrow="Architecture" title="How the pieces fit" />
-            <figure className="mt-8">
-              <div className="overflow-x-auto rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-3 sm:p-5">
-                <UseCaseDiagramSvg id={`uc-${useCase.slug}`} diagram={useCase.diagram} />
-              </div>
-              <figcaption className="mt-3 max-w-3xl text-sm leading-6 text-(color:--mkt-muted)">{useCase.diagram.desc}</figcaption>
-            </figure>
-          </div>
-        </section>
-
-        {/* Timeline (dated facts with sources) */}
-        {useCase.timeline && (
-          <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-            <SectionHeading eyebrow="Timeline" title={useCase.timeline.title}>{useCase.timeline.body}</SectionHeading>
-            <ol className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {useCase.timeline.events.map((event) => (
-                <li key={event.date} className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-5">
-                  <p className="font-display text-lg font-bold">{event.date}</p>
-                  <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">{event.text}</p>
-                </li>
-              ))}
-            </ol>
-            <p className="mt-5 text-sm text-(color:--mkt-muted)">
-              Sources:{" "}
-              {useCase.timeline.sources.map((source, index) => (
-                <span key={source.href}>
-                  {index > 0 && " · "}
-                  <a href={source.href} rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-(color:--mkt-bronze) hover:underline">{source.label}<ExternalLink size={12} aria-hidden="true" /></a>
-                </span>
-              ))}
-            </p>
-          </section>
-        )}
-
-        {/* Concept mapping */}
-        {useCase.mapping && (
-          <section className={`mx-auto max-w-6xl px-4 sm:px-6 ${useCase.timeline ? "pb-16" : "py-16"}`}>
-            <SectionHeading eyebrow="Concept map" title={useCase.mapping.title}>{useCase.mapping.body}</SectionHeading>
-            <div className="mt-8 overflow-x-auto rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)">
-              <table className="w-full min-w-[560px] text-left text-sm">
-                <thead className="bg-(color:--mkt-sand) text-xs uppercase tracking-[0.12em] text-(color:--mkt-muted)">
-                  <tr><th scope="col" className="px-5 py-3 font-semibold">{useCase.mapping.from}</th><th scope="col" className="px-5 py-3 font-semibold">In UserTasks</th></tr>
-                </thead>
-                <tbody>
-                  {useCase.mapping.rows.map((row) => (
-                    <tr key={row.from} className="border-t border-(color:--mkt-ink)/[0.06] align-top">
-                      <th scope="row" className="w-2/5 px-5 py-3.5 font-semibold text-(color:--mkt-ink)">{row.from}</th>
-                      <td className="px-5 py-3.5 leading-6 text-(color:--mkt-text)">
-                        {row.to}
-                        {row.href && <> <Link href={row.href} className="whitespace-nowrap font-medium text-(color:--mkt-bronze) hover:underline">Docs →</Link></>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        {/* Features */}
-        <section className="border-y border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-            <SectionHeading eyebrow="Key features" title="What you will use" />
-            <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {useCase.features.map((feature) => (
-                <li key={feature.title}>
-                  <Link href={feature.href} className="group block h-full rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-5 transition hover:border-(color:--mkt-bronze)/40">
-                    <span className="flex items-center justify-between gap-2 font-semibold">{feature.title}<ArrowRight size={14} className="text-(color:--mkt-bronze) opacity-60 group-hover:opacity-100" aria-hidden="true" /></span>
-                    <span className="mt-1 block text-sm leading-6 text-(color:--mkt-text)">{feature.body}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        {/* Snippet + screenshot */}
-        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-          <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-2">
-            <div className="min-w-0">
-              <SectionHeading eyebrow="In practice" title={useCase.snippet.title}>{useCase.snippet.body}</SectionHeading>
-              <div className="mt-6"><Snippet code={useCase.snippet.code} language={useCase.snippet.language} /></div>
-            </div>
-            <figure className="min-w-0 lg:pt-10">
-              <Shot name={useCase.screenshot.name} alt={useCase.screenshot.alt} sizes="(min-width: 1024px) 540px, 100vw" />
-              <figcaption className="mt-2 text-sm text-(color:--mkt-muted)">{useCase.screenshot.caption}</figcaption>
-            </figure>
-          </div>
-        </section>
-
-        {/* Migration steps */}
-        {useCase.steps && (
-          <section className="border-y border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-canvas)">
-            <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-              <SectionHeading eyebrow={useCase.stepsHeading?.eyebrow ?? "Plan"} title={useCase.stepsHeading?.title ?? "A migration path that holds up"} />
-              <ol className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                {useCase.steps.map((step, index) => (
-                  <li key={step.title} className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-5">
-                    <span className="text-xs font-bold text-(color:--mkt-bronze)">STEP {index + 1}</span>
-                    <h3 className="mt-2 font-semibold">{step.title}</h3>
-                    <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">{step.body}</p>
+            <figcaption className="s-caption max-w-3xl">{useCase.diagram.desc}</figcaption>
+          </figure>
+        </>
+      ),
+    },
+  ]
+  if (useCase.timeline || useCase.mapping) {
+    bands.push({
+      key: "context", label: useCase.timeline?.title ?? useCase.mapping?.title ?? "Context", render: () => (
+        <Stack gap="lg">
+          {useCase.timeline && (
+            <div>
+              <SectionHeading eyebrow="Timeline" title={useCase.timeline.title}>{useCase.timeline.body}</SectionHeading>
+              <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {useCase.timeline.events.map((event) => (
+                  <li key={event.date} className="s-card">
+                    <p className="s-heading" data-size="h4">{event.date}</p>
+                    <p className="s-small">{event.text}</p>
                   </li>
                 ))}
               </ol>
+              <p className="s-small mt-5">
+                Sources:{" "}
+                {useCase.timeline.sources.map((source, index) => (
+                  <span key={source.href}>
+                    {index > 0 && " · "}
+                    <a href={source.href} rel="noopener noreferrer" className="s-link inline-flex items-center gap-1">{source.label}<ExternalLink size={12} aria-hidden="true" /></a>
+                  </span>
+                ))}
+              </p>
             </div>
-          </section>
-        )}
-
-        {/* Ready-made gallery package */}
-        {pkg && (
-          <section className="mx-auto max-w-6xl px-4 pt-16 sm:px-6">
-            <div className="flex flex-col gap-6 rounded-3xl border border-(color:--mkt-bronze)/25 bg-(color:--mkt-white) p-7 sm:flex-row sm:items-center sm:justify-between sm:p-9">
-              <div className="max-w-3xl">
-                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-(color:--mkt-bronze)">Ready-made package</p>
-                <h2 className="mt-2 font-display text-2xl font-bold tracking-tight">{pkg.title}</h2>
-                <p className="mt-3 leading-7 text-(color:--mkt-text)">{pkg.summary}</p>
-                <p className="mt-3 text-sm text-(color:--mkt-muted)">{triggerLabel(pkg.trigger)} · needs {pkg.needs.map(needLabel).join(", ")} · about {pkg.setup_minutes} minutes to set up · signed, free to install</p>
+          )}
+          {useCase.mapping && (
+            <div className={useCase.timeline ? "mt-12" : undefined}>
+              <SectionHeading eyebrow="Concept map" title={useCase.mapping.title}>{useCase.mapping.body}</SectionHeading>
+              <div tabIndex={0} className="overflow-x-auto rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg)">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <thead className="bg-(color:--site-bg-muted) text-(color:--site-fg-muted)">
+                    <tr><th scope="col" className="px-5 py-3 font-semibold">{useCase.mapping.from}</th><th scope="col" className="px-5 py-3 font-semibold">In UserTasks</th></tr>
+                  </thead>
+                  <tbody>
+                    {useCase.mapping.rows.map((row) => (
+                      <tr key={row.from} className="border-t border-(color:--site-line) align-top">
+                        <th scope="row" className="w-2/5 px-5 py-3.5 font-semibold text-(color:--site-fg)">{row.from}</th>
+                        <td className="px-5 py-3.5 leading-6 text-(color:--site-fg-body)">
+                          {row.to}
+                          {row.href && <> <Link href={row.href} className="s-link whitespace-nowrap">Docs</Link></>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <Link href={`/gallery/${pkg.slug}`} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-(color:--mkt-primary) px-6 py-3 font-semibold text-(color:--mkt-paper) hover:bg-(color:--mkt-primary-hover)">See the package <ArrowRight size={16} aria-hidden="true" /></Link>
             </div>
-          </section>
-        )}
-
-        {/* FAQ */}
-        <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6">
-          <h2 className="text-center font-display text-3xl font-bold tracking-tight">Frequently asked questions</h2>
-          <div className="mt-8 space-y-3">
-            {useCase.faqs.map((faq) => (
-              <details key={faq.question} className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-sand) p-5">
-                <summary className="cursor-pointer"><h3 className="inline font-semibold">{faq.question}</h3></summary>
-                <p className="mt-3 text-sm leading-7 text-(color:--mkt-text)">{faq.answer}</p>
-              </details>
+          )}
+        </Stack>
+      ),
+    })
+  }
+  bands.push(
+    {
+      key: "features", label: "Key features", render: () => (
+        <>
+          <SectionHeading eyebrow="Key features" title="What you will use" />
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {useCase.features.map((feature) => (
+              <li key={feature.title} className="min-w-0">
+                <Link href={feature.href} className="s-card s-card-link h-full">
+                  <span className="s-heading" data-size="h4">{feature.title}</span>
+                  <span className="s-small">{feature.body}</span>
+                </Link>
+              </li>
             ))}
+          </ul>
+        </>
+      ),
+    },
+    {
+      key: "practice", label: "In practice", render: () => (
+        <Split>
+          <div className="min-w-0">
+            <SectionHeading eyebrow="In practice" title={useCase.snippet.title}>{useCase.snippet.body}</SectionHeading>
+            <div><Snippet code={useCase.snippet.code} language={useCase.snippet.language} /></div>
           </div>
-        </section>
-
-        {/* Related + CTA */}
-        <section className="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
-          <h2 className="font-display text-2xl font-bold tracking-tight">Related use cases</h2>
-          <div className="mt-6 grid gap-5 md:grid-cols-3">
+          <figure className="m-0 min-w-0 lg:pt-10">
+            <Shot name={useCase.screenshot.name} alt={useCase.screenshot.alt} sizes="(min-width: 1024px) 540px, 100vw" />
+            <figcaption className="s-caption">{useCase.screenshot.caption}</figcaption>
+          </figure>
+        </Split>
+      ),
+    },
+  )
+  if (useCase.steps) {
+    const steps = useCase.steps
+    bands.push({
+      key: "steps", label: useCase.stepsHeading?.title ?? "A migration path that holds up", render: () => (
+        <>
+          <SectionHeading eyebrow={useCase.stepsHeading?.eyebrow ?? "Plan"} title={useCase.stepsHeading?.title ?? "A migration path that holds up"} />
+          <ol className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {steps.map((step, index) => (
+              <li key={step.title} className="s-card">
+                <span className="s-small font-semibold text-(color:--site-accent-ink)">Step {index + 1}</span>
+                <h3 className="s-heading" data-size="h4">{step.title}</h3>
+                <p className="s-small">{step.body}</p>
+              </li>
+            ))}
+          </ol>
+        </>
+      ),
+    })
+  }
+  if (pkg) {
+    bands.push({
+      key: "package", label: "Ready-made package", render: () => (
+        <div className="s-panel flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="s-stack max-w-3xl">
+            <CardLabel>Ready-made package</CardLabel>
+            <Heading size="h3">{pkg.title}</Heading>
+            <Text>{pkg.summary}</Text>
+            <Text small>{triggerLabel(pkg.trigger)} · needs {pkg.needs.map(needLabel).join(", ")} · about {pkg.setup_minutes} minutes to set up · signed, free to install</Text>
+          </div>
+          <Button href={`/gallery/${pkg.slug}`} size="lg" className="shrink-0">See the package</Button>
+        </div>
+      ),
+    })
+  }
+  bands.push(
+    {
+      key: "faq", label: "Frequently asked questions", render: () => (
+        <Split ratio="wide-right">
+          <Heading>Frequently asked questions</Heading>
+          <FaqAccordion faqs={useCase.faqs} />
+        </Split>
+      ),
+    },
+    {
+      key: "related", label: "Related use cases", render: () => (
+        <>
+          <Heading>Related use cases</Heading>
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
             {related.map((item) => <UseCaseCard key={item.slug} useCase={item} />)}
           </div>
-          <p className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-(color:--mkt-text)">
-            <span className="font-semibold text-(color:--mkt-ink)">Building blocks:</span>
-            <Link href="/workflows" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Complex workflows <ArrowRight size={14} aria-hidden="true" /></Link>
-            <Link href="/connectors" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Integrations and AI <ArrowRight size={14} aria-hidden="true" /></Link>
-            <Link href="/forms" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Forms and attachments <ArrowRight size={14} aria-hidden="true" /></Link>
-            <Link href="/documents" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Document actions <ArrowRight size={14} aria-hidden="true" /></Link>
-            <Link href="/media" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Images, audio and video <ArrowRight size={14} aria-hidden="true" /></Link>
-            <Link href="/gallery" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Package gallery <ArrowRight size={14} aria-hidden="true" /></Link>
-            <Link href="/deploy-anywhere" className="inline-flex items-center gap-1 font-semibold text-(color:--mkt-bronze) hover:underline">Deploy anywhere <ArrowRight size={14} aria-hidden="true" /></Link>
-          </p>
-          <div className="mt-14 rounded-3xl border border-(color:--mkt-ink)/10 bg-gradient-to-br from-(color:--mkt-primary)/[0.06] via-transparent to-(color:--mkt-gold)/[0.12] p-8 text-center sm:p-12">
-            <h2 className="font-display text-3xl font-bold tracking-tight">Build it on an engine you control.</h2>
-            <p className="mx-auto mt-3 max-w-2xl text-(color:--mkt-text)">Open source under Apache-2.0. Use the cloud, or self-host it next to your own systems.</p>
-            <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
-              <Link href="/login" className="inline-flex items-center justify-center gap-2 rounded-lg bg-(color:--mkt-primary) px-6 py-3 font-semibold text-(color:--mkt-paper) hover:bg-(color:--mkt-primary-hover)">Get started <ArrowRight size={16} aria-hidden="true" /></Link>
-              <Link href="/docs/quickstart/cloud" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Quickstart</Link>
-              <Link href="/contact" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Talk to us</Link>
-            </div>
+          <div className="s-actions mt-8">
+            <span className="s-small font-semibold text-(color:--site-fg)">Building blocks:</span>
+            {BUILDING_BLOCKS.map((block) => <Button key={block.href} href={block.href} variant="text">{block.label}</Button>)}
           </div>
-        </section>
+        </>
+      ),
+    },
+  )
+
+  return (
+    <UseCaseShell>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <main id="main">
+        <Hero
+          crumbs={[{ label: "Use cases", href: "/use-cases" }, useCase.eyebrow]}
+          heading={useCase.title}
+          intro={useCase.description}
+          actions={actions}
+          after={useCase.disclaimer ? <p className="s-small max-w-3xl">{useCase.disclaimer}</p> : undefined}
+        />
+
+        {bands.map((band, index) => (
+          <Section key={band.key} tone={index % 2 === 1 ? "muted" : "light"} label={band.label}>
+            {band.render()}
+          </Section>
+        ))}
+
+        <CtaBand
+          heading="Build it on an engine you control."
+          intro="Open source under Apache-2.0. Use the cloud, or self-host it next to your own systems."
+          actions={[
+            { href: "/login", label: "Get started" },
+            { href: "/docs/quickstart/cloud", label: "Quickstart" },
+            { href: "/contact", label: "Talk to us" },
+          ]}
+        />
       </main>
     </UseCaseShell>
   )

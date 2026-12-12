@@ -102,3 +102,23 @@ describe('describeSchedule', () => {
     expect(describeSchedule(null)).toBe('Not configured')
   })
 })
+
+describe('cron schedules', async () => {
+  const { scheduleFieldsFromCron, normalizeScheduleConfig: norm, expandCronSchedule } = await import('@/lib/workflow-schedule')
+  it('maps the forms a schedule can repeat on', () => {
+    expect(scheduleFieldsFromCron('*/15 * * * *')).toEqual({ schedule_mode: 'every_minutes', interval_minutes: 15 })
+    expect(scheduleFieldsFromCron('5 * * * *')).toEqual({ schedule_mode: 'hourly', minute_of_hour: 5 })
+    expect(scheduleFieldsFromCron('0 9 * * *')).toEqual({ schedule_mode: 'daily', time_of_day: '09:00' })
+    expect(scheduleFieldsFromCron('30 7 * * 1')).toEqual({ schedule_mode: 'weekly', time_of_day: '07:30', day_of_week: 1 })
+    expect(scheduleFieldsFromCron('0 9 * * 7')).toEqual({ schedule_mode: 'weekly', time_of_day: '09:00', day_of_week: 0 })
+    expect(scheduleFieldsFromCron('0 6 1 * *')).toEqual({ schedule_mode: 'monthly', time_of_day: '06:00', day_of_month: 1 })
+  })
+  it('refuses what it cannot express', () => {
+    for (const c of ['0 9 * * 1-5', '0 9,17 * * *', '0 9 1 1 *', '0 */2 * * *', 'nonsense', '0 9 1 * 1']) expect(scheduleFieldsFromCron(c), c).toBeNull()
+  })
+  it('normalizes a {cron, timezone} config and expands it for the designer', () => {
+    expect(norm({ cron: '0 9 * * 1', timezone: 'UTC' })).toMatchObject({ schedule_mode: 'weekly', day_of_week: 1, time_of_day: '09:00', timezone: 'UTC' })
+    expect(expandCronSchedule({ cron: '0 9 * * *' })).toMatchObject({ cron: '0 9 * * *', schedule_mode: 'daily', time_of_day: '09:00' })
+    expect(norm({ cron: '0 9 * * 1-5' })).toBeNull()
+  })
+})

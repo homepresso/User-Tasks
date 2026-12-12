@@ -301,8 +301,9 @@ async function afterOnBehalf(ctx: ServiceContext, db: AnySupabaseClient, task: R
       task_id: task.id,
     })
     const assignee = byId.get(target)
-    if (assignee?.email) {
-      const [{ sendEmail }, { appUrlOrLocalhost }] = await Promise.all([import('@/lib/email'), import('@/lib/config/bootstrap')])
+    const [{ sendEmail, outboundEmailBudget }, { appUrlOrLocalhost }] = await Promise.all([import('@/lib/email'), import('@/lib/config/bootstrap')])
+    // The workspace's outbound email budget (pen test SURF-FM-1): the notification above always goes.
+    if (assignee?.email && (await outboundEmailBudget(String(task.tenant_id), 'share')).ok) {
       const link = `${appUrlOrLocalhost().replace(/\/$/, '')}/tasks/${task.id}`
       await sendEmail({
         to: assignee.email,

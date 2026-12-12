@@ -52,13 +52,13 @@ services:
 
   azurite:
     profiles: [azure]
-    image: mcr.microsoft.com/azure-storage/azurite:latest
+    image: ${AZURITE_IMAGE:-mcr.microsoft.com/azure-storage/azurite:latest@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec}
     command: ["azurite-blob", "--blobHost", "0.0.0.0", "--skipApiVersionCheck", "--loose"]
     restart: unless-stopped
 
   mocks:
     profiles: [azure]
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
     command: ["node", "/mocks/cloud-mocks.mjs"]
     environment:
       MOCK_HTTP_PORT: "8080"
@@ -81,7 +81,7 @@ services:
   # The Container Apps Job: POST /api/cron/tick every minute.
   tick:
     profiles: [azure]
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
     env_file:
       - path: ${USERTASKS_ENV_FILE:-.env}
         required: false

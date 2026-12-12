@@ -16,7 +16,7 @@ import { FontLinks } from './font-links'
  * the bundled catalogue — searchable, filtered by category, each name drawn
  * in its own face (loaded only as it scrolls into view, from this origin's
  * /fonts/g/… route). With remote font fetching off on the instance
- * (air-gapped: FONTS_REMOTE=off) only the families already stored are
+ * (the self-hosted default; FONTS_REMOTE=on enables it) only the families already stored are
  * offered (GET /fonts/status).
  *
  * Values are opaque strings; a Google family is `google:<Family>` unless the

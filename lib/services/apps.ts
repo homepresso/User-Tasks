@@ -27,26 +27,30 @@
  */
 
 import { z } from 'zod'
+import { widgetReference } from '@/lib/apps/reference-source'
+import { derivedButtonRules } from '@/lib/apps/button-rules'
 import { appAccessLevel, appRoleFor, inAudience, type AppViewer } from '@/lib/apps/access'
 import { presentLayout, presentMenu, presentRules, referencedIds } from '@/lib/apps/governance'
 import { analyseAppAccess, objectFactsFor, type AccessAnalysis } from './app-access'
-import { WIDGET_CATALOG } from '@/lib/apps/widgets'
-import { ACTION_LABELS, ACTION_TYPES, SERVER_ACTIONS, TRIGGER_LABELS, TRIGGER_PAYLOAD, RULE_TRIGGERS, APP_RULE_LIMITS, appRuleSchema, normaliseRules, ruleActions, type AppRule } from '@/lib/apps/rules'
+import { WIDGET_CATALOG, widgetsRaising } from '@/lib/apps/widgets'
+import { CLICK_DATA, NAMED_ONLY } from '@/lib/apps/widget-events'
+import { ACTION_LABELS, ACTION_TYPES, SERVER_ACTIONS, TRIGGER_LABELS, TRIGGER_PAYLOAD, RULE_TRIGGERS, APP_RULE_LIMITS, appRuleSchema, describeUnreadable, normaliseRules, ruleActions, type AppRule } from '@/lib/apps/rules'
 import { SYSTEM_PATHS, VAR_TYPES, normaliseParams, normaliseVariables, paramDeclSchema, variableDeclSchema } from '@/lib/apps/variables'
 import {
   normaliseAppStyle, MAX_LAYOUT_BYTES, MAX_PAGES, SLUG_RE, WIDGET_CONFIG_SCHEMAS, appCreateSchema, appUpdateSchema, normaliseMenu, normaliseNav, pageAllowed, pageOptionsSchema, DEFAULT_PAGE_OPTIONS, normalisePageFilters, normalisePageLayout,
-  pageCreateSchema, pageUpdateSchema, RESERVED_APP_SLUGS, slugFrom, uniqueSlug,
+  pageCreateSchema, pageUpdateSchema, RESERVED_APP_SLUGS, mergeUnknownWidgets, splitUnknownWidgets, unexpectedUnknownWidgets, slugFrom, uniqueSlug,
   type AppAccess, type AppCreateInput, type AppDetail, type AppPage, type AppSummary, type AppUpdateInput, type AudienceEntry,
   type PageCreateInput, type PageUpdateInput, type PageLayout,
 } from '@/lib/apps/schema'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient, syncChange } from './_shared'
-import { appDraftsAvailable, loadPublishedSnapshot, loadPublishedSummaries } from './app-published'
+import { appDraftsAvailable, loadPublishedNavs, loadPublishedSnapshot, loadPublishedSummaries, type PublishedNav } from './app-published'
 import { snapshotPages, UNVERSIONED_SETTINGS, type SnapshotSummary } from '@/lib/apps/versions'
 import { isMissingTagsColumn, rowTags, selectWithTags, tagsNotApplied, tagsSafeWrite, validTags } from './tags-column'
 import { tagFilterValues } from '@/lib/tags/normalize'
 import { parseAppSignInChoice } from '@/lib/forms/sign-in-page'
 import { appLinks, type AppLinks } from '@/lib/apps/links'
+import { navSearchEntries, type NavSearchEntry } from '@/lib/apps/nav-search'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables not in database.types */
 
@@ -179,10 +183,13 @@ function toSummary(row: AppRow, access: AppAccess, homePage: string | null, view
 }
 
 function toPage(row: any): AppPage {
-  return {
+  let unreadable: string[] = []
+  const page: AppPage = {
     id: row.id, app_id: row.app_id, slug: row.slug, title: row.title, icon: row.icon ?? null, position: row.position ?? 0,
-    layout: normalisePageLayout(row.layout), filters: normalisePageFilters(row.filters), updated_at: row.updated_at,
+    layout: normalisePageLayout(row.layout, { onUnreadableRules: (l) => { unreadable = describeUnreadable(l) } }), filters: normalisePageFilters(row.filters), updated_at: row.updated_at,
   }
+  if (unreadable.length) page.rules_unreadable = unreadable
+  return page
 }
 
 /* ── Reads ───────────────────────────────────────────────────────────── */
@@ -192,6 +199,19 @@ function toPage(row: any): AppPage {
  * description; `editable` keeps only the ones they can edit.
  */
 export async function listApps(ctx: ServiceContext, input: { search?: string | null; editable?: boolean; tag?: string | null } = {}): Promise<AppSummary[]> {
+  return (await visibleApps(ctx, input)).list.map((v) => v.summary)
+}
+
+interface VisibleApps {
+  db: AnySupabaseClient
+  drafts: boolean
+  viewer: AppViewer
+  /** In name order: the stored row, the caller's access and the summary they are shown. */
+  list: Array<{ row: AppRow; access: AppAccess; summary: AppSummary }>
+}
+
+/** listApps with what it read (the viewer, the rows), for callers that go on to read the apps' content. `ids`: only these apps (still every access rule). */
+async function visibleApps(ctx: ServiceContext, input: { search?: string | null; editable?: boolean; tag?: string | null; ids?: readonly string[] | null }): Promise<VisibleApps> {
   requireAppsAccess(ctx)
   const db = await serviceRoleClient(ctx)
   const drafts = await appDraftsAvailable(db)
@@ -204,10 +224,13 @@ export async function listApps(ctx: ServiceContext, input: { search?: string | n
       query = query.or(`name.ilike.%${safe}%,subtitle.ilike.%${safe}%,description.ilike.%${safe}%`)
     }
     if (tagValues.length) query = query.overlaps('tags', tagValues)
+    if (input.ids) query = query.in('id', input.ids.length ? [...input.ids] : ['00000000-0000-0000-0000-000000000000'])
     return query
   })
   if (error) throw tagValues.length && isMissingTagsColumn(error) ? tagsNotApplied('apps') : dbError(error)
   const rows = (data ?? []) as AppRow[]
+  // No apps (or none matching): nothing to check access for.
+  if (!rows.length) return { db, drafts, viewer: { userId: ctx.actorId ?? null, teamIds: [], roleIds: [], can: (p: string) => hasPerm(ctx, p) }, list: [] }
   const [viewer, facts] = await Promise.all([loadAppViewer(ctx, db), loadFacts(db, ctx.tenantId, rows.map((r) => r.id))])
   const visible = rows.flatMap((row) => {
     const access = accessOf(viewer, facts, row.id)
@@ -220,10 +243,100 @@ export async function listApps(ctx: ServiceContext, input: { search?: string | n
   const showPublished = (row: AppRow) => drafts && !input.editable && row.published_version != null
   const summaries = await loadPublishedSummaries(db, ctx.tenantId, visible.filter((v) => showPublished(v.row)).map((v) => ({ id: v.row.id, version: Number(v.row.published_version) })))
   const homes = await homePages(db, ctx.tenantId, visible.filter((v) => !summaries.has(v.row.id)).map((v) => v.row.id))
-  return visible.map(({ row, access }) => {
-    const shown = summaries.get(row.id) ?? null
-    return toSummary(row, access, shown ? shown.home_page : homes.get(row.id) ?? null, viewer, facts, drafts, shown)
+  return {
+    db, drafts, viewer,
+    list: visible.map(({ row, access }) => {
+      const shown = summaries.get(row.id) ?? null
+      return { row, access, summary: toSummary(row, access, shown ? shown.home_page : homes.get(row.id) ?? null, viewer, facts, drafts, shown) }
+    }),
+  }
+}
+
+export interface AppWithNavigation {
+  app: AppSummary
+  /** The app's navigation entries the caller may open (lib/apps/nav-search.ts). */
+  entries: NavSearchEntry[]
+}
+
+/** At most this many apps have their navigation read per call (in name order). */
+export const NAV_SEARCH_MAX_APPS = 200
+
+/**
+ * The apps the caller can open (listApps) with their navigation as the app
+ * shell shows it to them (global search): the version they use (published;
+ * the draft for editors while never published; the rows without drafts), its
+ * pages they may open (pageAllowed for their app role) and its menu after
+ * governance (presentMenu, as getAppPageView). Constant reads whatever the
+ * number of apps: the live versions' navigation in one read (cached per
+ * version), the draft pages in one, the menu objects' facts in one pass.
+ */
+export async function listAppsWithNavigation(ctx: ServiceContext, opts: { perApp?: number; ids?: readonly string[] | null } = {}): Promise<AppWithNavigation[]> {
+  const { db, drafts, viewer, list } = await visibleApps(ctx, { ids: opts.ids ?? null })
+  const scan = list.slice(0, NAV_SEARCH_MAX_APPS)
+  if (!scan.length) return []
+  const published = (row: AppRow) => drafts && row.published_version != null
+  const fromRows = scan.filter((v) => !published(v.row)).map((v) => v.row.id)
+  const [navs, draftPages] = await Promise.all([
+    loadPublishedNavs(db, ctx.tenantId, scan.filter((v) => published(v.row)).map((v) => ({ id: v.row.id, version: Number(v.row.published_version) }))),
+    fromRows.length
+      ? from(db, 'app_pages').select('app_id, id, slug, title, icon, position, options:layout->options').eq('tenant_id', ctx.tenantId).in('app_id', fromRows)
+        .order('position', { ascending: true }).order('created_at', { ascending: true })
+      : Promise.resolve({ data: [], error: null }),
+  ])
+  if (draftPages.error) throw dbError(draftPages.error)
+  const pagesByApp = new Map<string, PublishedNav['pages']>()
+  for (const p of (draftPages.data ?? []) as any[]) {
+    const pages = pagesByApp.get(p.app_id) ?? []
+    // (Stores without JSON path selects return the whole row: read options from the layout then.)
+    pages.push({ id: p.id, slug: p.slug, title: p.title, icon: p.icon ?? null, position: p.position ?? 0, options: p.options ?? p.layout?.options })
+    pagesByApp.set(p.app_id, pages)
+  }
+  const content = scan.map((v) => {
+    const nav = published(v.row) ? navs.get(v.row.id) : { menu: v.row.menu, pages: pagesByApp.get(v.row.id) ?? [] }
+    return { ...v, menu: normaliseMenu(nav?.menu), pages: nav?.pages ?? [] }
   })
+  const facts = await objectFactsFor(ctx, db, viewer, referencedIds([], content.flatMap((c) => c.menu)))
+  return content.map(({ summary, access, menu, pages }) => {
+    const role: AppViewRole = access === 'edit' ? 'editor' : summary.app_role === 'contributor' ? 'contributor' : 'viewer'
+    const allowed = pages.map((p) => {
+      const options = pageOptionsSchema.safeParse(p.options ?? {})
+      const o = options.success ? options.data : DEFAULT_PAGE_OPTIONS
+      return { slug: p.slug, title: p.title, hidden: o.hidden, min_role: o.min_role }
+    }).filter((p) => pageAllowed({ hidden: p.hidden, min_role: p.min_role }, role))
+    const entries = navSearchEntries({ slug: summary.slug, home_page: summary.home_page, pages: allowed, menu: presentMenu(menu, facts, role, viewer) }, opts.perApp)
+    return { app: summary, entries }
+  })
+}
+
+/** The apps among `ids` the caller can open (every listApps rule), by name. */
+export async function listAppsByIds(ctx: ServiceContext, ids: readonly string[]): Promise<AppSummary[]> {
+  const valid = ids.filter((id) => UUID_RE.test(id))
+  if (!valid.length) return []
+  return (await visibleApps(ctx, { ids: valid })).list.map((v) => v.summary)
+}
+
+/** At most this many navigation entries per app in the side menu (Favourites). */
+export const APP_NAV_CAP = 60
+
+/**
+ * One app's navigation as the caller may use it (the side menu's Favourites
+ * expand to it; same entries and links as global search): 404 when they
+ * can't open the app.
+ */
+export async function getAppNavigation(ctx: ServiceContext, idOrSlug: string): Promise<AppWithNavigation> {
+  const key = String(idOrSlug ?? '').trim()
+  if (!key || (!UUID_RE.test(key) && !SLUG_RE.test(key))) throw ServiceError.notFound(NOT_FOUND)
+  let id = key
+  if (!UUID_RE.test(key)) {
+    const db = await serviceRoleClient(ctx)
+    const { data, error } = await from(db, 'apps').select('id').eq('tenant_id', ctx.tenantId).eq('slug', key.toLowerCase()).maybeSingle()
+    if (error) throw dbError(error)
+    if (!data) throw ServiceError.notFound(NOT_FOUND)
+    id = String((data as { id: string }).id)
+  }
+  const [found] = await listAppsWithNavigation(ctx, { ids: [id], perApp: APP_NAV_CAP })
+  if (!found) throw ServiceError.notFound(NOT_FOUND)
+  return found
 }
 
 /** apps.view or apps.manage (or an editor, who reaches their app through access checks). */
@@ -289,7 +402,7 @@ export interface PreviewOptions {
   as_role?: 'viewer' | 'contributor' | null
 }
 
-export interface PageHead { id: string; slug: string; title: string; icon: string | null; position: number; options: unknown }
+export interface PageHead { id: string; slug: string; title: string; icon: string | null; position: number; options: unknown; filters?: unknown }
 
 export interface AppContent {
   /** live: no drafts on this server (the rows are what everyone sees). */
@@ -307,11 +420,11 @@ function draftContent(ctx: ServiceContext, loaded: LoadedApp): AppContent {
   return {
     source: loaded.drafts ? 'draft' : 'live', version: null, row: loaded.row,
     heads: async () => {
-      const { data, error } = await from(loaded.db, 'app_pages').select('id, slug, title, icon, position, options:layout->options').eq('tenant_id', ctx.tenantId).eq('app_id', loaded.row.id)
+      const { data, error } = await from(loaded.db, 'app_pages').select('id, slug, title, icon, position, filters, options:layout->options').eq('tenant_id', ctx.tenantId).eq('app_id', loaded.row.id)
         .order('position', { ascending: true }).order('created_at', { ascending: true })
       if (error) throw dbError(error)
       // (Stores without JSON path selects return the whole row: read options from the layout then.)
-      return ((data ?? []) as any[]).map((p) => ({ id: p.id, slug: p.slug, title: p.title, icon: p.icon ?? null, position: p.position ?? 0, options: p.options ?? p.layout?.options }))
+      return ((data ?? []) as any[]).map((p) => ({ id: p.id, slug: p.slug, title: p.title, icon: p.icon ?? null, position: p.position ?? 0, options: p.options ?? p.layout?.options, filters: p.filters }))
     },
     page: (key) => loadPage(ctx, loaded.db, loaded.row.id, key),
     all: () => rawPages(ctx, loaded.db, loaded.row.id),
@@ -330,7 +443,7 @@ async function publishedContent(ctx: ServiceContext, loaded: LoadedApp): Promise
   const pages = snapshotPages(published.snapshot, loaded.row.id, published.published_at || loaded.row.updated_at)
   return {
     source: 'published', version, row,
-    heads: async () => pages.map((p) => ({ id: p.id, slug: p.slug, title: p.title, icon: p.icon, position: p.position, options: p.layout.options })),
+    heads: async () => pages.map((p) => ({ id: p.id, slug: p.slug, title: p.title, icon: p.icon, position: p.position, options: p.layout.options, filters: p.filters })),
     page: async (key) => {
       const k = String(key ?? '').trim().toLowerCase()
       const page = pages.find((p) => p.id.toLowerCase() === k || p.slug === k)
@@ -404,15 +517,27 @@ function publishStateOf(loaded: LoadedApp): AppDetail['publish_state'] {
   }
 }
 
+/** A page's filters as id + label (for editors' pickers); bad entries are skipped. */
+function pageFilterHeads(raw: unknown): Array<{ id: string; label: string }> {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((f) => (f && typeof f === 'object' && typeof (f as { id?: unknown }).id === 'string'
+    ? [{ id: (f as { id: string }).id, label: typeof (f as { label?: unknown }).label === 'string' && (f as { label: string }).label ? (f as { label: string }).label : (f as { id: string }).id }] : [])).slice(0, 16)
+}
+
 async function detailOf(ctx: ServiceContext, loaded: LoadedApp, content: AppContent): Promise<AppDetail> {
   const { access, facts, viewer, role } = loaded
   const row = content.row
   const pages = (await content.heads()).map((p) => {
     const options = pageOptionsSchema.safeParse(p.options ?? {})
     const o = options.success ? options.data : DEFAULT_PAGE_OPTIONS
-    return { id: p.id, slug: p.slug, title: p.title, icon: p.icon ?? null, position: p.position ?? 0, hidden: o.hidden, min_role: o.min_role }
+    // Editors: each page's filters (id + label), so rules and buttons that open it can offer them.
+    const filters = access === 'edit' ? pageFilterHeads(p.filters) : undefined
+    return { id: p.id, slug: p.slug, title: p.title, icon: p.icon ?? null, position: p.position ?? 0, hidden: o.hidden, min_role: o.min_role, ...(filters ? { filters } : {}) }
   }).filter((p) => pageAllowed({ hidden: p.hidden, min_role: p.min_role }, role))
   const home = pages.find((p) => !p.hidden) ?? pages[0]
+  // Editors see app rules that could not be read (never silently dropped).
+  let unreadable: string[] = []
+  const rules = normaliseRules((row.settings as { rules?: unknown } | null)?.rules, (l) => { unreadable = describeUnreadable(l) })
   const summary = toSummary(loaded.row, access, home?.slug ?? null, viewer, facts, loaded.drafts, { name: row.name, subtitle: row.subtitle, description: row.description, icon: row.icon, color: row.color, home_page: null })
   return {
     ...summary,
@@ -425,7 +550,8 @@ async function detailOf(ctx: ServiceContext, loaded: LoadedApp, content: AppCont
     nav: normaliseNav((row.settings as { nav?: unknown } | null)?.nav),
     params: normaliseParams((row.settings as { params?: unknown } | null)?.params),
     variables: normaliseVariables((row.settings as { variables?: unknown } | null)?.variables),
-    rules: normaliseRules((row.settings as { rules?: unknown } | null)?.rules),
+    rules,
+    ...(access === 'edit' && unreadable.length ? { rules_unreadable: unreadable } : {}),
     style: normaliseAppStyle((row.settings as { style?: unknown } | null)?.style),
     pages,
     audience: access === 'edit' ? (facts.audience.get(row.id) ?? []) : null,
@@ -477,7 +603,10 @@ async function presentPage(ctx: ServiceContext, loaded: Loaded, page: AppPage): 
       return w
     })
   }
-  return { ...page, layout }
+  // Unreadable stored rules are for the page's editors only.
+  const { rules_unreadable: _unreadable, ...shown } = page
+  void _unreadable
+  return { ...shown, layout }
 }
 
 /* ── Writes ──────────────────────────────────────────────────────────── */
@@ -715,23 +844,26 @@ export async function getAppPageView(ctx: ServiceContext, appSlug: string, pageS
  * under its lowest app role). Rules come from the SAVED app — never from the
  * request.
  */
-export async function loadRuleForAction(ctx: ServiceContext, appKey: string, pageKey: string | null, ruleId: string, preview?: PreviewOptions): Promise<{ db: AnySupabaseClient; app: { id: string; name: string }; page: { id: string; title: string } | null; role: 'editor' | 'contributor' | 'viewer'; viewer: AppViewer; rule: AppRule }> {
+export async function loadRuleForAction(ctx: ServiceContext, appKey: string, pageKey: string | null, ruleId: string, preview?: PreviewOptions): Promise<{ db: AnySupabaseClient; app: { id: string; name: string }; page: { id: string; title: string } | null; role: 'editor' | 'contributor' | 'viewer'; viewer: AppViewer; rule: AppRule; /** Page rules: the saved page's widgets and rules (the button a rule answers is checked against them). */ layout?: Pick<PageLayout, 'widgets' | 'rules'> }> {
   // The audience runs the PUBLISHED rule; editors previewing the draft run the draft's.
   const { loaded, content } = await runtimeContent(ctx, await loadApp(ctx, appKey), preview)
   const role = loaded.role
   let rules: AppRule[]
   let page: { id: string; title: string } | null = null
+  let layout: Pick<PageLayout, 'widgets' | 'rules'> | undefined
   if (pageKey) {
     const p = await content.page(pageKey)
     if (!pageAllowed(p.layout.options, role)) throw ServiceError.notFound('Page not found')
-    rules = p.layout.rules ?? []
+    // Saved rules, and the rules the page's buttons imply (a workflow started with inputs — lib/apps/button-rules.ts).
+    rules = [...(p.layout.rules ?? []), ...derivedButtonRules(p.layout)]
     page = { id: p.id, title: p.title }
+    layout = { widgets: p.layout.widgets, rules: p.layout.rules ?? [] }
   } else {
     rules = normaliseRules((content.row.settings as { rules?: unknown } | null)?.rules)
   }
   const rule = rules.find((r) => r.id === ruleId && r.enabled)
   if (!rule) throw ServiceError.notFound('That rule does not exist')
-  return { db: loaded.db, app: { id: loaded.row.id, name: content.row.name }, page, role, viewer: loaded.viewer, rule }
+  return { db: loaded.db, app: { id: loaded.row.id, name: content.row.name }, page, role, viewer: loaded.viewer, rule, ...(layout ? { layout } : {}) }
 }
 
 /* ── Access analysis ─────────────────────────────────────────────────── */
@@ -812,13 +944,20 @@ export async function grantAppAccess(ctx: ServiceContext, idOrSlug: string, keys
  * editors can still save the page.
  */
 export async function checkCardReferences(ctx: ServiceContext, appId: string, before: PageLayout | null, after: PageLayout): Promise<void> {
-  const refs = (layout: PageLayout | null) => new Map((layout?.widgets ?? []).filter((w) => w.type === 'card_view' && (w.config as any).source === 'reference')
-    .map((w) => [w.id, { ref: (w.config as any).reference_id ?? null, inputs: JSON.stringify((w.config as any).reference_inputs ?? {}), allow: (w.config as any).allow_viewers === true }]))
+  const refs = (layout: PageLayout | null) => new Map((layout?.widgets ?? []).flatMap((w) => {
+    const r = widgetReference(w)
+    // Lookup columns read other references with the widget's access: they count as part of its binding.
+    // …as does a ratio's second reference.
+    const cfg = w.config as { lookups?: Array<{ reference_id?: string; reference_inputs?: unknown }>; ratio_of?: { reference_id?: string | null; reference_inputs?: unknown } | null } | undefined
+    const lookups = [...(cfg?.lookups ?? []), ...(cfg?.ratio_of?.reference_id ? [{ reference_id: cfg.ratio_of.reference_id, reference_inputs: cfg.ratio_of.reference_inputs }] : [])]
+    const lookupRefs = lookups.map((l) => l.reference_id ?? '').join(',')
+    return r ? [[w.id, { ref: lookupRefs ? `${r.reference_id}+${lookupRefs}` : r.reference_id, inputs: lookups.length ? `${r.inputs}|${JSON.stringify(lookups)}` : r.inputs, allow: r.allow_viewers }] as const] : []
+  }))
   const old = refs(before)
   for (const [id, now] of refs(after)) {
     const was = old.get(id)
     const rebound = !was || was.ref !== now.ref || was.inputs !== now.inputs
-    if (rebound && now.ref && !hasPerm(ctx, 'integrations.view')) throw ServiceError.forbidden('Binding an API reference to a card view needs View integrations')
+    if (rebound && now.ref && !hasPerm(ctx, 'integrations.view')) throw ServiceError.forbidden('Binding an API reference to a card view or other widget needs View integrations')
     if (now.allow && (!was || !was.allow || was.ref !== now.ref)) {
       if (!hasPerm(ctx, 'integrations.manage_references')) throw ServiceError.forbidden('Allowing app viewers to see API data needs Manage references')
       await audit(ctx, { objectType: 'app', objectId: appId, action: 'update', summary: `Allowed app viewers to see API reference data (widget ${id})`, metadata: { widget_id: id, reference_id: now.ref, allow_viewers: true } })
@@ -835,6 +974,9 @@ export async function checkCardReferences(ctx: ServiceContext, appId: string, be
  * Unchanged actions pass, so other editors can still save.
  */
 export async function checkRuleGovernance(ctx: ServiceContext, appId: string | null, before: readonly AppRule[], after: readonly AppRule[], where: string): Promise<void> {
+  // UserTasks instance rules: instance admins only (pen test F-3).
+  const { assertInstanceSave } = await import('./instance-admin/authoring')
+  await assertInstanceSave(ctx, before, after, 'app')
   const index = (rules: readonly AppRule[]) => new Map(rules.flatMap((r) => ruleActions(r).map(({ path, action }) => [`${r.id}:${path}`, action] as const)))
   const old = index(before)
   for (const [key, a] of index(after)) {
@@ -855,6 +997,18 @@ export async function checkRuleGovernance(ctx: ServiceContext, appId: string | n
   }
 }
 
+/**
+ * Validate a page write with its unknown-type widgets (saved by a newer
+ * version) set aside, then put them back verbatim — so a page saved by an
+ * older designer never loses them.
+ */
+export function withKeptWidgets<T extends { layout?: unknown }>(input: Record<string, unknown> & { layout?: unknown }, check: (clean: never) => T): T {
+  const { layout, kept } = splitUnknownWidgets(input?.layout)
+  const body = check({ ...input, ...(input?.layout !== undefined ? { layout } : {}) } as never)
+  if (!kept.length || !body.layout) return body
+  try { return { ...body, layout: mergeUnknownWidgets(body.layout as { widgets: unknown[] }, kept) } } catch (e) { throw ServiceError.validation(e instanceof Error ? e.message : 'Invalid layout') }
+}
+
 function checkLayoutSize(layout: unknown): void {
   if (layout !== undefined && JSON.stringify(layout).length > MAX_LAYOUT_BYTES) {
     throw ServiceError.validation(`The page layout is too large (over ${MAX_LAYOUT_BYTES / 1024} KB)`)
@@ -862,8 +1016,11 @@ function checkLayoutSize(layout: unknown): void {
 }
 
 export async function createPage(ctx: ServiceContext, appIdOrSlug: string, input: PageCreateInput): Promise<AppPage> {
-  const body = validate(pageCreateSchema, input)
+  const body = withKeptWidgets(input, (clean) => validate(pageCreateSchema, clean))
   checkLayoutSize(body.layout)
+  // A new page has no widgets from a newer version to keep: an unknown type is an error.
+  const unknownTypes = unexpectedUnknownWidgets(body.layout as { widgets?: unknown[] } | undefined, null)
+  if (unknownTypes.length) throw ServiceError.validation(`layout.widgets: unknown widget type "${unknownTypes[0]}"`)
   const { db, row } = await loadApp(ctx, appIdOrSlug, 'edit')
   if (body.layout) await checkCardReferences(ctx, row.id, null, normalisePageLayout(body.layout))
   if (body.layout) await checkRuleGovernance(ctx, row.id, [], normalisePageLayout(body.layout).rules ?? [], `page "${body.title}"`)
@@ -885,10 +1042,13 @@ export async function createPage(ctx: ServiceContext, appIdOrSlug: string, input
 }
 
 export async function updatePage(ctx: ServiceContext, appIdOrSlug: string, pageIdOrSlug: string, input: PageUpdateInput): Promise<AppPage> {
-  const body = validate(pageUpdateSchema, input)
+  const body = withKeptWidgets(input, (clean) => validate(pageUpdateSchema, clean))
   checkLayoutSize(body.layout)
   const { db, row } = await loadApp(ctx, appIdOrSlug, 'edit')
   const page = await loadPage(ctx, db, row.id, pageIdOrSlug)
+  // Only unknown-type widgets the page already has (saved by a newer version) are kept; a new one is an error.
+  const unknownTypes = unexpectedUnknownWidgets(body.layout as { widgets?: unknown[] } | undefined, page.layout)
+  if (unknownTypes.length) throw ServiceError.validation(`layout.widgets: unknown widget type "${unknownTypes[0]}"`)
   if (body.layout) await checkCardReferences(ctx, row.id, page.layout, normalisePageLayout(body.layout))
   if (body.layout) await checkRuleGovernance(ctx, row.id, page.layout.rules ?? [], normalisePageLayout(body.layout).rules ?? [], `page "${page.title}"`)
   const patch: Record<string, unknown> = {}
@@ -950,6 +1110,9 @@ export function listWidgetTypes(): Array<Record<string, unknown>> {
     return {
       type: e.type, title: e.title, description: e.description, group: e.group,
       size: { w: e.w, h: e.h, min_w: e.minW, max_w: e.maxW, min_h: e.minH, max_h: e.maxH },
+      ...(e.events?.length ? { events: e.events } : {}),
+      ...(e.events?.length && CLICK_DATA[e.type] ? { click_data: CLICK_DATA[e.type] } : {}),
+      ...(NAMED_ONLY.has(e.type) ? { clicks_for_named_rules_only: true } : {}),
       config_schema: schema,
     }
   })
@@ -959,12 +1122,16 @@ export function listWidgetTypes(): Array<Record<string, unknown>> {
 export function listRuleTypes(): Record<string, unknown> {
   const schema = (zs: z.ZodType) => { try { return z.toJSONSchema(zs, { io: 'input', unrepresentable: 'any' }) } catch { return null } }
   return {
-    triggers: RULE_TRIGGERS.map((t) => ({ type: t, label: TRIGGER_LABELS[t], payload: TRIGGER_PAYLOAD[t] })),
+    // widgets: the widget types that raise it (catalogue events) — when.widget must be one of those on the page.
+    triggers: RULE_TRIGGERS.map((t) => { const widgets = widgetsRaising(t); return { type: t, label: TRIGGER_LABELS[t], payload: TRIGGER_PAYLOAD[t], ...(widgets.length ? { widgets } : {}), ...(widgets.some((w) => NAMED_ONLY.has(w)) ? { named_only: widgets.filter((w) => NAMED_ONLY.has(w)) } : {}) } }),
+    clicks: 'Click triggers (row_click, card_click, segment_click) carry {{event.value}}, the row / card and per widget the keys in apps_widget_types click_data (label, count, series, column, cell…). Widgets in a trigger\'s named_only list raise it only for rules whose when.widget names them. Set when.widget to the widget id the rule is for (a rule without one runs for every such widget on the page).',
+    card_click: 'The whole card is clickable (mouse anywhere, Enter / Space). {{event.card.id}}, {{event.card.key}} (the clicked value: click_key, else the id), {{event.card.title}} / subtitle / description / image / badge / footer (as the card shows them), {{event.card.<key>}} (a record key), {{event.card.<field key>_text}} (a template field as formatted, e.g. "$12,000"), {{event.row.<column>}} (the record: every column for table / report / instance sources; for API reference cards the template keys, keys this page\'s rules read and card_view click_fields). Kanban table cards carry the same.',
     actions: ACTION_TYPES.map((t) => ({ type: t, label: ACTION_LABELS[t], server: SERVER_ACTIONS.has(t) })),
     system_variables: SYSTEM_PATHS,
     variable_types: VAR_TYPES,
     limits: APP_RULE_LIMITS,
-    templates: 'Values are templates: {{param.x}}, {{var.x}}, {{sys.user.name}}, {{sys.today}}, {{filter.x}}, {{event.row.id}}, {{result.x}}, or expressions {{= var.qty * 2 }}.',
+    templates: 'Values are templates: {{param.x}}, {{var.x}}, {{sys.user.name}}, {{sys.today}}, {{filter.x}}, {{event.row.id}}, {{result.x}}, or expressions {{= var.qty * 2 }}. Declare every variable a rule reads; one a rule stores into (set_variable, output.var / result_var) that is not declared is declared by apps_plan (page rules on the page, app rules on the app; type inferred) and the plan says so.',
+    outputs: 'Any action can store its output: output: { var: "customers", path?: "data.items", columns?: { name: "customer.name", total: "amount" }, mode?: "append" }. path keeps part of the result; columns turn a list into rows of those columns (one object: a record of them); append adds rows to a list variable. Server actions (API references, table lookups…) apply path and columns on the server. result_var: "x" is the older form of output: { var: "x" } and still works.',
     rule_schema: schema(appRuleSchema),
     param_schema: schema(paramDeclSchema),
     variable_schema: schema(variableDeclSchema),

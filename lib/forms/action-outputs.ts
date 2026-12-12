@@ -32,6 +32,31 @@ export interface MappedOutputs {
   options: Record<string, RuleOption[]>
 }
 
+/** One item's columns, each from its path in the item (a missing path: no key). */
+export function pickColumns(item: unknown, columns: Record<string, string>): Record<string, unknown> {
+  const row: Record<string, unknown> = {}
+  if (!isPlainObject(item) && !Array.isArray(item)) return row
+  for (const [key, path] of Object.entries(columns)) {
+    const v = readActionResult(item, path || key)
+    if (v !== undefined) row[key] = bounded(v, 4000)
+  }
+  return row
+}
+
+/**
+ * A result projected for storing (app rules' outputs; lib/apps/rules.ts):
+ * the part at `path`, then — with columns — a list of rows of those columns
+ * (an array, at most DATA_ACTION_LIMITS.listRows) or one record (an object).
+ */
+export function projectResult(result: unknown, path: string | null | undefined, columns: Record<string, string> | null | undefined): unknown {
+  let value = path ? readActionResult(result, path) : result
+  if (value === undefined) value = null
+  if (!columns || !Object.keys(columns).length) return value
+  if (Array.isArray(value)) return value.slice(0, DATA_ACTION_LIMITS.listRows).map((item) => pickColumns(item, columns))
+  if (isPlainObject(value)) return pickColumns(value, columns)
+  return value
+}
+
 /** Rows for a List from an array of items: each column from its path (default: the same name), typed by the list. */
 export function itemsToListRows(config: ListFieldConfig, items: unknown, columns?: Record<string, string>): Record<string, unknown>[] {
   const list = Array.isArray(items) ? items : isPlainObject(items) ? [items] : []

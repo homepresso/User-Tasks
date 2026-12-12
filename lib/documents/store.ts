@@ -11,7 +11,8 @@
 
 import { createHash } from 'node:crypto'
 import type { SupabaseStorageClient } from '@/lib/providers/storage/supabase'
-import { storeWorkflowFile, TASK_FILES_BUCKET } from '@/lib/storage/files'
+import { storeWorkflowFile } from '@/lib/storage/files'
+import { CONFIDENTIAL_FILES_BUCKET } from '@/lib/storage/buckets'
 import { formatStorageRef } from '@/lib/storage/refs'
 
 export interface DocumentFileObject {
@@ -55,7 +56,7 @@ export async function storeDocumentFile(client: SupabaseStorageClient, tenantId:
     content_type: mime,
     url: stored.url,
     path: stored.path,
-    storage_ref: formatStorageRef(TASK_FILES_BUCKET, stored.path),
+    storage_ref: formatStorageRef(CONFIDENTIAL_FILES_BUCKET, stored.path),
     ...(stored.ref ? { ref: stored.ref } : {}),
     uploaded_by: null,
     uploaded_at: new Date().toISOString(),

@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { credentialCeiling } from '@/lib/agents/ceiling'
 import { validateApiKey, requireApiPermission, ok, err } from '@/lib/api-auth'
 import { agentExecutionRateLimit } from '@/lib/rate-limit'
 import { fromApiAuth, isServiceError } from '@/lib/services/context'
@@ -8,6 +9,8 @@ import { AgentRunError } from '@/lib/agents/prepare'
 import { loadAndRunAgent } from '@/lib/agents/run'
 import { newTraceId } from '@/lib/trace'
 import { coalescedAgentEvents } from '@/lib/agents/stream'
+import { AgentParameterError } from '@/lib/agents/parameters'
+import { prepareParametersForAgent, type PreparedAgentParameters } from '@/lib/agents/parameter-resolve'
 
 // Vercel's default function timeout (10-15s) is far shorter than an agent run
 // can take. 60 is the Hobby-plan ceiling; raise to 300 once on a Pro+ plan.
@@ -18,6 +21,9 @@ export const maxDuration = 60
  * (tenant keys: no acting user, so task / workflow write tools are refused).
  * Sync by default; `async: true` queues it (poll GET /agents/queue/{job_id});
  * `stream: true` streams Server-Sent Events (reply tokens as `delta`).
+ * `parameters`: the agent's typed parameters ({ name: value }), validated
+ * against its declarations and resolved as the credential's user (400 with
+ * the problems; unknown names are refused).
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await validateApiKey(request)
@@ -47,11 +53,20 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   if (body.async) {
     try {
-      return ok(await enqueueAgentRun(fromApiAuth(auth), id, { message, shared_context: body.shared_context, max_iterations: body.max_iterations }), 202)
+      return ok(await enqueueAgentRun(fromApiAuth(auth), id, { message, shared_context: body.shared_context, max_iterations: body.max_iterations, via: 'api', parameters: body.parameters }), 202)
     } catch (error) {
       if (isServiceError(error)) return err(error.message, error.status)
       return err(`Failed to enqueue: ${(error as Error)?.message}`, 500)
     }
+  }
+
+  // Typed parameters: checked against the agent's declarations and resolved as the caller before the run starts.
+  let parameters: PreparedAgentParameters | null = null
+  try {
+    parameters = await prepareParametersForAgent(supabase, String(tenantId), id, body.parameters, { ctx: fromApiAuth(auth), source: 'external' })
+  } catch (error) {
+    if (error instanceof AgentParameterError) return err(error.message, error.status)
+    throw error
   }
 
   const history = Array.isArray(body.history)
@@ -73,10 +88,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         try {
           const outcome = await loadAndRunAgent({
             db: supabase, tenantId: String(tenantId), agentId: id, message, history,
-            actingUserId: auth.actingUserId ?? null, callerType: 'api', callerId: auth.keyId ?? null, traceId: newTraceId(),
+            actingUserId: auth.actingUserId ?? null, ceiling: credentialCeiling(fromApiAuth(auth)), callerType: 'api', callerId: auth.keyId ?? null, traceId: newTraceId(),
             sharedContext: body.shared_context && typeof body.shared_context === 'object' ? body.shared_context : undefined,
             includeSharedContext: Boolean(body.shared_context),
-            overrides: { maxIterations: body.max_iterations },
+            overrides: { maxIterations: body.max_iterations }, parameters,
             stream: true, signal: abort.signal, onEvent: (event) => relay.onEvent(event),
           })
           relay.close()
@@ -99,10 +114,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const outcome = await loadAndRunAgent({
       db: supabase, tenantId: String(tenantId), agentId: id, message, history,
-      actingUserId: auth.actingUserId ?? null, callerType: 'api', callerId: auth.keyId ?? null, traceId: newTraceId(),
+      actingUserId: auth.actingUserId ?? null, ceiling: credentialCeiling(fromApiAuth(auth)), callerType: 'api', callerId: auth.keyId ?? null, traceId: newTraceId(),
       sharedContext: body.shared_context && typeof body.shared_context === 'object' ? body.shared_context : undefined,
       includeSharedContext: Boolean(body.shared_context),
-      overrides: { maxIterations: body.max_iterations },
+      overrides: { maxIterations: body.max_iterations }, parameters,
     })
     const { result, runId } = outcome
     if (result.status === 'awaiting_approval') {
@@ -126,6 +141,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     })
   } catch (e: any) {
     if (e instanceof AgentRunError) return err(e.message, e.status)
+    if (e instanceof AgentParameterError) return err(e.message, e.status)
     return err(`Agent execution failed: ${e?.message ?? 'error'}`, 500)
   }
 }

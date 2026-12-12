@@ -11,7 +11,7 @@
 import { useMemo, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
-  ArrowDown, ArrowUp, ArrowUpRight, Box, Braces, LayoutGrid, Link2, List, MoreHorizontal, Pencil, Play, Plus, Star, Table, Trash2, Wand2, X,
+  ArrowDown, ArrowUp, ArrowUpRight, Box, LayoutGrid, Link2, List, MoreHorizontal, Pencil, Play, Plus, Table, Trash2, Wand2, X,
 } from "lucide-react"
 import { serverRead } from "@/lib/server-read"
 import { usePermissions } from "@/lib/permissions-context"
@@ -34,14 +34,18 @@ import { InlineNotice } from "@/components/ui/inline-notice"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Table as DataTable, TableSkeleton, TBody, TD, TDActions, TH, THead, TR } from "@/components/ui/table"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { JsonViewer } from "@/components/integrations/json-viewer"
+import { ResultView } from "@/components/integrations/result-view"
 import {
   createIntegrationObject, deleteIntegrationObject, generateIntegrationObjectReferences, testIntegrationObject, updateIntegrationObject,
 } from "@/app/actions/integration-objects"
 import {
-  OBJECT_JOIN_LABELS, OBJECT_LIMITS, isObjectReference, objectSourceIssues, referenceObjectFields, tableObjectFields,
-  type ObjectField, type ObjectJoinType, type ObjectSourceIssue,
+  OBJECT_COLUMN_LIMIT, OBJECT_JOIN_LABELS, OBJECT_LIMITS, aliasFromName, defaultObjectColumns, displayReferenceName, isObjectReference, normalizeObjectConfig, objectConfigIssues, objectSourceIssues,
+  referenceObjectFields, referenceRowFields, suggestJoinFields, tableObjectFields,
+  type ObjectField, type ObjectJoinType, type ObjectShape, type ObjectSourceIssue,
 } from "@/lib/objects/model"
+import { ColumnPicker, LevelPicker, type ColumnGroup } from "@/components/integrations/column-picker"
+import { levelFields, suggestLevel, type PickedColumn } from "@/lib/data-sources/result-table"
+import { customKindOf } from "@/lib/custom-references/types"
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the reads return them */
 
@@ -57,6 +61,8 @@ interface DraftSource {
   joinOnLocal?: string
   joinOnForeign?: string
   joinToAlias?: string
+  /** The alias was typed (it no longer follows the source's name). */
+  aliasEdited?: boolean
 }
 
 interface DraftObject {
@@ -64,13 +70,20 @@ interface DraftObject {
   name: string
   description: string
   sources: DraftSource[]
+  /** New objects: flat rows; saved objects keep theirs (nested unless switched). */
+  shape: ObjectShape
+  /** Flat columns (null = every field, the join keys once). */
+  columns: PickedColumn[] | null
+  /** Reference sources: the JSON level their rows come from. */
+  levels: Record<string, string>
 }
 
 const JOIN_OPTIONS = (["left", "inner", "right", "full", "cross"] as const).map((value) => ({ value, label: OBJECT_JOIN_LABELS[value] }))
 const JOIN_WORD: Record<string, string> = { left: "LEFT JOIN", inner: "INNER JOIN", right: "RIGHT JOIN", full: "FULL JOIN", cross: "CROSS JOIN" }
 
 function draftFromObject(obj: any | null): DraftObject {
-  if (!obj) return { id: null, name: "", description: "", sources: [] }
+  if (!obj) return { id: null, name: "", description: "", sources: [], shape: "flat", columns: null, levels: {} }
+  const config = normalizeObjectConfig(obj.config)
   const rows = [...(obj.sources ?? [])].sort((a: any, b: any) => Number(b.is_primary) - Number(a.is_primary) || (a.sort_order ?? 0) - (b.sort_order ?? 0))
   return {
     id: obj.id,
@@ -87,13 +100,26 @@ function draftFromObject(obj: any | null): DraftObject {
       joinOnLocal: s.join_on_local ?? undefined,
       joinOnForeign: s.join_on_foreign ?? undefined,
       joinToAlias: s.join_to_alias ?? undefined,
+      aliasEdited: true,
     })),
+    shape: config.shape === "flat" ? "flat" : "nested",
+    columns: config.columns?.map((c) => ({ group: c.alias, path: c.field, name: c.name, ...(c.type ? { type: c.type } : {}) })) ?? null,
+    levels: config.levels ?? {},
+  }
+}
+
+/** shape / columns / levels as the actions take them. */
+function configPayload(draft: DraftObject) {
+  return {
+    shape: draft.shape,
+    columns: draft.shape === "flat" && draft.columns ? draft.columns.map((c) => ({ alias: c.group ?? "", field: c.path, name: c.name, ...(c.type ? { type: c.type } : {}) })) : null,
+    levels: Object.keys(draft.levels).length ? draft.levels : null,
   }
 }
 
 /** What the actions take (no builder-only keys). */
 function sourcesPayload(sources: DraftSource[]) {
-  return sources.map(({ key: _key, ...source }) => ({
+  return sources.map(({ key: _key, aliasEdited: _edited, ...source }) => ({
     ...source,
     joinType: source.isPrimary ? undefined : source.joinType ?? "left",
   }))
@@ -159,7 +185,7 @@ export function ObjectsPanel({ references }: { references: any[] }) {
     }
     refresh()
     const parts = [created ? `created ${plural(created, "reference")}` : "", updated ? `refreshed ${plural(updated, "reference")}` : ""].filter(Boolean)
-    setNotice({ tone: "success", message: `${obj.name}: ${parts.join(" and ")}. Find them on the References tab under “__objects__”.` })
+    setNotice({ tone: "success", message: `${obj.name}: ${parts.join(" and ")}. Find them on the References tab, under Objects.` })
   }
 
   async function handleDelete(obj: any) {
@@ -220,8 +246,8 @@ export function ObjectsPanel({ references }: { references: any[] }) {
       {notice && <InlineNotice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} />}
 
       <p className="max-w-[72ch] text-ui text-fg-muted">
-        Objects join data tables and API references into one queryable entity. Each object has its own reference
-        (<span className="font-mono text-xs">Object: name</span>) that workflows, agents, forms and reports can call; Test runs it here.
+        Objects join data tables and API references into one queryable entity. Each object has its own reference,
+        listed under References → Objects, that workflows, agents, forms and reports can call; Test runs it here.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -357,6 +383,17 @@ export function ObjectsPanel({ references }: { references: any[] }) {
 
 // ─── Builder (create / edit) ────────────────────────────────────────────
 
+type BuilderStep = "start" | "join" | "columns" | "test"
+const BUILDER_STEPS: Array<{ id: BuilderStep; label: string }> = [
+  { id: "start", label: "1. Start from" }, { id: "join", label: "2. Join" }, { id: "columns", label: "3. Columns" }, { id: "test", label: "4. Test and save" },
+]
+
+/**
+ * The stepped object builder (R2): start from a table or reference (with
+ * the JSON level its rows come from), join related data written as a
+ * sentence, pick and rename columns grouped by source (the shared column
+ * picker; flat rows for new objects), then test and save.
+ */
 function ObjectBuilderDialog({ initial, tables, references, canTest, onClose, onSaved }: {
   initial: DraftObject
   tables: any[]
@@ -367,14 +404,18 @@ function ObjectBuilderDialog({ initial, tables, references, canTest, onClose, on
 }) {
   const editing = Boolean(initial.id)
   const [draft, setDraft] = useState<DraftObject>(initial)
+  const [step, setStep] = useState<BuilderStep>(editing ? "columns" : "start")
   const [attempted, setAttempted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<any | null>(null)
   const [testing, setTesting] = useState(false)
+  // Reference samples (by source key), for the level picker and the fields.
+  const [samples, setSamples] = useState<Record<string, { loading?: boolean; data?: unknown; error?: string }>>({})
   const guard = useSubmitGuard()
   const sources = draft.sources
 
   const issues = useMemo(() => objectSourceIssues(sourcesPayload(sources)), [sources])
+  const configIssues = useMemo(() => objectConfigIssues(configPayload(draft), sources.map((s) => ({ alias: s.alias, sourceType: s.sourceType }))), [draft, sources])
   const nameMissing = !draft.name.trim()
   const issuesFor = (index: number, field?: ObjectSourceIssue["field"]) =>
     issues.filter((issue) => issue.index === index && (!field || issue.field === field))
@@ -384,30 +425,57 @@ function ObjectBuilderDialog({ initial, tables, references, canTest, onClose, on
   const fieldsOf = (source: DraftSource | undefined): ObjectField[] => {
     if (!source) return []
     if (source.sourceType === "table") return tableObjectFields(tables.find((t) => t.id === source.tableId)?.columns)
-    return referenceObjectFields(references.find((r) => r.id === source.referenceId)?.outputs)
+    const sample = samples[source.key]?.data
+    if (sample !== undefined) {
+      const fromSample = levelFields(sample, draft.levels[source.alias] ?? suggestLevel(sample)).map((f) => ({ key: f.path, label: f.path, type: f.type }))
+      if (fromSample.length) return fromSample
+    }
+    const declared = referenceRowFields(references.find((r) => r.id === source.referenceId)?.outputs)
+    if (declared.length) return declared
+    // The last test's fields of this source.
+    const tested = (testResult?.sources as any[] | undefined)?.find((s) => s.alias === source.alias)?.fields as string[] | undefined
+    return (tested ?? []).map((key) => ({ key, label: key, type: "string" }))
   }
-  const sourceTitle = (source: DraftSource) => source.sourceType === "table"
-    ? tables.find((t) => t.id === source.tableId)?.name ?? "Choose a table"
-    : references.find((r) => r.id === source.referenceId)?.name ?? "Choose a reference"
+  const sourceName = (source: DraftSource) => source.sourceType === "table"
+    ? tables.find((t) => t.id === source.tableId)?.name ?? null
+    : (() => { const r = references.find((x) => x.id === source.referenceId); return r ? displayReferenceName(r) : null })()
 
   function setSources(next: (prev: DraftSource[]) => DraftSource[]) {
     setDraft((d) => ({ ...d, sources: next(d.sources) }))
     setTestResult(null)
   }
 
+  /** Pick the source of a card: the alias follows its name until edited by hand; joins get suggested fields. */
+  function chooseSource(key: string, type: "table" | "reference", id: string | undefined) {
+    setSources((prev) => {
+      const src = prev.find((s) => s.key === key)
+      if (!src) return prev
+      const name = id ? (type === "table" ? tables.find((t) => t.id === id)?.name : displayReferenceName(references.find((r) => r.id === id))) : null
+      const autoAlias = !src.aliasEdited && name ? aliasFromName(name, prev.filter((s) => s.key !== key).map((s) => s.alias)) : src.alias
+      let next = prev.map((s) => {
+        if (s.key === key) return { ...s, sourceType: type, tableId: type === "table" ? id : undefined, referenceId: type === "reference" ? id : undefined, alias: autoAlias, joinOnLocal: undefined }
+        if (s.joinToAlias === src.alias) return { ...s, joinToAlias: autoAlias, joinOnForeign: undefined }
+        return s
+      })
+      next = next.map((s) => (s.isPrimary || s.joinOnLocal || s.joinOnForeign ? s : withSuggestedJoin(s, next)))
+      return next
+    })
+    setDraft((d) => ({ ...d, columns: null }))
+  }
+
+  function withSuggestedJoin(s: DraftSource, list: DraftSource[]): DraftSource {
+    const target = list.find((x) => x.alias === s.joinToAlias)
+    const suggestion = target ? suggestJoinFields(fieldsOf(s), fieldsOf(target), target.alias, s.alias) : null
+    return suggestion ? { ...s, joinOnLocal: suggestion.local, joinOnForeign: suggestion.foreign } : s
+  }
+
   function addSource(type: "table" | "reference") {
     setSources((prev) => {
-      const prefix = type === "table" ? "t" : "r"
-      let n = prev.filter((s) => s.sourceType === type).length + 1
-      while (prev.some((s) => s.alias === `${prefix}${n}`)) n++
       const isPrimary = prev.length === 0
+      const alias = aliasFromName(type === "table" ? "table" : "reference", prev.map((s) => s.alias))
       return [...prev, {
-        key: globalThis.crypto.randomUUID(),
-        sourceType: type,
-        alias: `${prefix}${n}`,
-        isPrimary,
+        key: globalThis.crypto.randomUUID(), sourceType: type, alias, isPrimary,
         joinType: isPrimary ? undefined : "left",
-        // A new joined source joins to the primary until changed.
         joinToAlias: isPrimary ? undefined : prev.find((s) => s.isPrimary)?.alias,
       }]
     })
@@ -418,23 +486,9 @@ function ObjectBuilderDialog({ initial, tables, references, canTest, onClose, on
       const removed = prev.find((s) => s.key === key)
       let next = prev.filter((s) => s.key !== key)
       if (removed?.isPrimary && next.length) next = [{ ...next[0], isPrimary: true, joinType: undefined, joinToAlias: undefined, joinOnLocal: undefined, joinOnForeign: undefined }, ...next.slice(1)]
-      // Joins to the removed source must be re-pointed.
       return next.map((s) => (s.joinToAlias && s.joinToAlias === removed?.alias ? { ...s, joinToAlias: undefined, joinOnForeign: undefined } : s))
     })
-  }
-
-  function makePrimary(key: string) {
-    setSources((prev) => {
-      const chosen = prev.find((s) => s.key === key)
-      if (!chosen || chosen.isPrimary) return prev
-      // The old primary now joins to the chosen source — on the same fields when they were joined directly.
-      const rest = prev.filter((s) => s.key !== key).map((s) => {
-        if (!s.isPrimary) return s
-        const direct = chosen.joinToAlias === s.alias
-        return { ...s, isPrimary: false, joinType: "left" as const, joinToAlias: chosen.alias, joinOnLocal: direct ? chosen.joinOnForeign : undefined, joinOnForeign: direct ? chosen.joinOnLocal : undefined }
-      })
-      return [{ ...chosen, isPrimary: true, joinType: undefined, joinToAlias: undefined, joinOnLocal: undefined, joinOnForeign: undefined }, ...rest]
-    })
+    setDraft((d) => ({ ...d, columns: d.columns?.filter((c) => c.group !== sources.find((s) => s.key === key)?.alias) ?? null }))
   }
 
   function updateSource(key: string, patch: Partial<DraftSource>) {
@@ -443,26 +497,60 @@ function ObjectBuilderDialog({ initial, tables, references, canTest, onClose, on
       return prev.map((s) => {
         if (s.key === key) {
           const next = { ...s, ...patch }
-          // A different table / reference has different fields.
-          if (("tableId" in patch && patch.tableId !== s.tableId) || ("referenceId" in patch && patch.referenceId !== s.referenceId)) next.joinOnLocal = undefined
-          if ("joinToAlias" in patch && patch.joinToAlias !== s.joinToAlias) next.joinOnForeign = undefined
+          if ("joinToAlias" in patch && patch.joinToAlias !== s.joinToAlias) { next.joinOnForeign = undefined; return withSuggestedJoin({ ...next, joinOnLocal: undefined }, prev) }
           return next
         }
-        // Renaming an alias keeps the joins that point at it.
         if (patch.alias !== undefined && before && s.joinToAlias === before.alias) return { ...s, joinToAlias: patch.alias }
-        // Fields of the source this one joins to changed.
-        if (before && s.joinToAlias === before.alias && (("tableId" in patch && patch.tableId !== before.tableId) || ("referenceId" in patch && patch.referenceId !== before.referenceId))) return { ...s, joinOnForeign: undefined }
         return s
       })
     })
+    if (patch.alias !== undefined) {
+      const old = sources.find((s) => s.key === key)?.alias
+      setDraft((d) => ({
+        ...d,
+        columns: d.columns?.map((c) => (c.group === old ? { ...c, group: patch.alias } : c)) ?? null,
+        levels: old && old in d.levels ? Object.fromEntries(Object.entries(d.levels).map(([a, v]) => [a === old ? patch.alias! : a, v])) : d.levels,
+      }))
+    }
+  }
+
+  async function loadSample(src: DraftSource) {
+    if (!src.referenceId) return
+    setSamples((s) => ({ ...s, [src.key]: { loading: true } }))
+    try {
+      const resp = await fetch("/api/integrations/test-reference", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reference_id: src.referenceId, inputs: {} }) })
+      const json = await resp.json()
+      if (!resp.ok || json.error) throw new Error(json.error ?? `Failed (${resp.status})`)
+      setSamples((s) => ({ ...s, [src.key]: { data: json.data } }))
+      if (!draft.levels[src.alias]) {
+        const level = suggestLevel(json.data)
+        if (level) setDraft((d) => ({ ...d, levels: { ...d.levels, [src.alias]: level } }))
+      }
+    } catch (e: any) {
+      setSamples((s) => ({ ...s, [src.key]: { error: e?.message ?? "The test call failed" } }))
+    }
+  }
+
+  const fieldGroups: ColumnGroup[] = sources.map((s) => ({ id: s.alias, label: `${s.alias}${sourceName(s) ? ` · ${sourceName(s)}` : ""}`, fields: fieldsOf(s).map((f) => ({ path: f.key, type: f.type, label: f.label && f.label !== f.key ? `${f.key} (${f.label})` : f.key })) }))
+  const fieldsByAlias = new Map(sources.map((s) => [s.alias, fieldsOf(s)]))
+  const defaultCols: PickedColumn[] = defaultObjectColumns(sourcesPayload(sources) as any, fieldsByAlias).map((c) => ({ group: c.alias, path: c.field, name: c.name, ...(c.type ? { type: c.type } : {}) }))
+  const picked = draft.columns ?? defaultCols
+  const switchedShape = editing && initial.shape !== draft.shape
+
+  function payload() {
+    return {
+      name: draft.name.trim(), description: draft.description.trim() || null, sources: sourcesPayload(sources) as any,
+      ...configPayload(draft),
+    }
   }
 
   async function runTest() {
     setAttempted(true)
-    if (issues.length) return
+    if (issues.length || configIssues.length) return
     setTesting(true)
     setError(null)
-    const result = await testIntegrationObject({ objectId: draft.id, sources: sourcesPayload(sources) as any, inputs: { limit: 20 } })
+    const { name: _n, description: _d, ...rest } = payload()
+    const result = await testIntegrationObject({ objectId: draft.id, ...rest, inputs: { limit: 20 } })
     setTesting(false)
     if (!result.ok) { setError(result.error); setTestResult(null); return }
     setTestResult(result.data)
@@ -471,156 +559,211 @@ function ObjectBuilderDialog({ initial, tables, references, canTest, onClose, on
   async function save() {
     await guard.run(async () => {
       setAttempted(true)
-      if (nameMissing || issues.length) return
+      if (nameMissing || issues.length || configIssues.length) { setStep(nameMissing || issues.some((i) => i.index === 0 || i.index === null) ? "start" : issues.length ? "join" : "columns"); return }
       setError(null)
-      const payload = { name: draft.name.trim(), description: draft.description.trim() || null, sources: sourcesPayload(sources) as any }
-      const result = draft.id ? await updateIntegrationObject(draft.id, payload) : await createIntegrationObject(payload)
+      const body = payload()
+      const result = draft.id ? await updateIntegrationObject(draft.id, body) : await createIntegrationObject(body)
       if (!result.ok) { setError(result.error); return }
       onSaved(draft.id
-        ? ((result.data as any).changed ? `Saved ${payload.name}.` : `No changes to ${payload.name}.`)
-        : `Created ${payload.name}. Call it from workflows as the reference “Object: ${payload.name}”.`)
+        ? ((result.data as any).changed ? `Saved ${body.name}.` : `No changes to ${body.name}.`)
+        : `Created ${body.name}. Call it from workflows, forms and reports as the reference “${body.name}” (References → Objects).`)
     })
+  }
+
+  const primary = sources.find((s) => s.isPrimary)
+  const joined = sources.filter((s) => !s.isPrimary)
+  const order = BUILDER_STEPS.map((s) => s.id)
+
+  const sourcePicker = (src: DraftSource, label: string) => {
+    const isRef = src.sourceType === "reference"
+    const index = sources.indexOf(src)
+    return (
+      <div className="grid gap-2 sm:grid-cols-[8rem_1fr]">
+        <Select size="sm" aria-label={`${label}: kind`} value={src.sourceType} onChange={(e) => chooseSource(src.key, e.target.value as "table" | "reference", undefined)}
+          options={[{ value: "table", label: "Data table" }, { value: "reference", label: "Reference" }]} />
+        <div>
+          <Select size="sm" aria-label={label} value={isRef ? src.referenceId ?? "" : src.tableId ?? ""}
+            onChange={(e) => chooseSource(src.key, src.sourceType, e.target.value || undefined)}
+            placeholder={isRef ? (references.length ? "Choose a reference…" : "No references yet") : (tables.length ? "Choose a data table…" : "No data tables yet")}>
+            {isRef
+              ? references.map((r) => <option key={r.id} value={r.id}>{displayReferenceName(r)}{r.integration ? ` (${r.integration.name})` : ""}</option>)
+              : tables.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </Select>
+          {show && issuesFor(index, "source")[0] && <p role="alert" className="mt-1 text-xs text-danger">{issuesFor(index, "source")[0].message}</p>}
+        </div>
+      </div>
+    )
+  }
+
+  const levelBlock = (src: DraftSource) => {
+    if (src.sourceType !== "reference" || !src.referenceId) return null
+    const ref = references.find((r) => r.id === src.referenceId)
+    if (customKindOf(ref) === "list") return <p className="text-xs text-fg-muted">Rows: all of them (the reference returns a list at its chosen level).</p>
+    const sample = samples[src.key]
+    return (
+      <div className="space-y-1.5 rounded-md border border-border-subtle bg-panel p-2" data-object-level={src.alias}>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-xs text-fg">Rows from <code className="font-mono">{draft.levels[src.alias] || "automatic"}</code></p>
+          <Button size="sm" variant="secondary" loading={sample?.loading} onClick={() => void loadSample(src)}>{sample?.data !== undefined ? "Reload sample" : "Load a sample to pick the level"}</Button>
+          <Input size="sm" wrapperClassName="w-48" className="font-mono" aria-label={`Level of ${src.alias}`} placeholder="or type it, e.g. data.items" value={draft.levels[src.alias] ?? ""}
+            onChange={(e) => { const v = e.target.value.replace(/[^A-Za-z0-9_.[\]$@-]/g, ""); setDraft((d) => { const levels = { ...d.levels }; if (v) levels[src.alias] = v; else delete levels[src.alias]; return { ...d, levels } }) }} />
+        </div>
+        {sample?.error && <p className="text-xs text-danger">{sample.error}</p>}
+        {sample?.data !== undefined && (
+          <LevelPicker sample={sample.data} value={draft.levels[src.alias] ?? ""} objects={false} label="Which list holds the rows?"
+            onChange={(p) => setDraft((d) => { const levels = { ...d.levels }; if (p) levels[src.alias] = p; else delete levels[src.alias]; return { ...d, levels, columns: null } })} />
+        )}
+      </div>
+    )
   }
 
   return (
     <UIDialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent
-        size="xl"
-        title={editing ? `Edit “${initial.name}”` : "New object"}
-        description="Pick a primary source, then join other tables or references to it by matching a field of each. Test runs the object with the current sources before you save."
-      >
+      <DialogContent size="wide" title={editing ? `Edit “${initial.name}”` : "New object"}
+        description="Start from a table or reference, join related data to it, pick the columns, then test it.">
         <DialogBody className="space-y-4">
+          <nav aria-label="Steps" className="flex flex-wrap gap-1">
+            {BUILDER_STEPS.map((s) => (
+              <button key={s.id} type="button" onClick={() => setStep(s.id)} aria-current={step === s.id ? "step" : undefined}
+                className={cn("rounded-full px-2.5 py-0.5 text-xs", step === s.id ? "bg-primary-wash font-medium text-primary-text" : "text-fg-muted hover:text-fg")} data-builder-step={s.id}>{s.label}</button>
+            ))}
+          </nav>
           {error && <InlineNotice tone="danger" title={editing ? "The object was not saved" : "The object was not created"} message={error} onDismiss={() => setError(null)} />}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Name" required error={show && nameMissing ? "Give the object a name" : undefined}>
-              <Input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder="e.g. Customer orders" maxLength={160} />
-            </Field>
-            <Field label="Description" optional>
-              <Input value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="What this object represents" />
-            </Field>
-          </div>
 
-          <section aria-labelledby="object-sources-heading" className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 id="object-sources-heading" className="text-ui font-medium text-fg">Sources</h3>
-                <p className="text-xs text-fg-muted">The primary source decides the rows; each joined source adds its matching rows under its alias.</p>
+          {step === "start" && (
+            <section className="max-w-[80rem] space-y-3" aria-label="Start from">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Name" required error={show && nameMissing ? "Give the object a name" : undefined}>
+                  <Input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder="e.g. Customer orders" maxLength={160} />
+                </Field>
+                <Field label="Description" optional>
+                  <Input value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="What this object represents" />
+                </Field>
+              </div>
+              <div className="space-y-2 rounded-lg border border-primary bg-primary-wash p-3">
+                <p className="text-ui font-medium text-fg">Start from: the rows you want</p>
+                {primary ? (
+                  <>
+                    {sourcePicker(primary, "Start from")}
+                    {levelBlock(primary)}
+                  </>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" leadingIcon={<Table />} onClick={() => addSource("table")}>A data table</Button>
+                    <Button size="sm" variant="secondary" leadingIcon={<Link2 />} onClick={() => addSource("reference")}>A reference</Button>
+                    {tables.length === 0 && references.length === 0 && <p className="w-full text-xs text-fg-muted">There are no data tables or references in this workspace yet: create one under Data or Integrations first.</p>}
+                  </div>
+                )}
+              </div>
+              {show && listIssues.map((issue) => <p key={issue.message} className="text-xs text-danger" role="alert">{issue.message}</p>)}
+            </section>
+          )}
+
+          {step === "join" && (
+            <section className="space-y-2" aria-label="Join">
+              <p className="text-xs text-fg-muted">Add related data: each joined source adds its matching rows.</p>
+              {/* Wide: the joins side by side. */}
+              <div className="grid items-start gap-2 2xl:grid-cols-2">
+              {joined.map((src) => {
+                const index = sources.indexOf(src)
+                const above = sources.slice(0, index)
+                const target = sources.find((s) => s.alias === src.joinToAlias)
+                const err = (field: ObjectSourceIssue["field"]) => (show ? issuesFor(index, field)[0]?.message : undefined)
+                const joinType = src.joinType ?? "left"
+                const keepLabel = `Keep ${target?.alias ?? "rows above"} without a match`
+                return (
+                  <div key={src.key} className="space-y-2 rounded-lg border border-border bg-subtle p-3" data-object-join={src.alias}>
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">{sourcePicker(src, `Joined source ${index}`)}</div>
+                      <IconButton size="sm" variant="danger-ghost" label={`Remove ${src.alias || "source"}`} icon={<X />} onClick={() => removeSource(src.key)} />
+                    </div>
+                    {levelBlock(src)}
+                    {joinType !== "cross" ? (
+                      <div className="flex flex-wrap items-end gap-1.5 text-ui" data-join-sentence>
+                        <span className="pb-2 font-medium">{src.alias || "This source"}</span><span className="pb-2 text-fg-muted">where</span>
+                        <div className="w-56"><JoinFieldPicker label="its field" value={src.joinOnLocal} fields={fieldsOf(src)} freeText={src.sourceType === "reference"} error={err("joinOnLocal")} onChange={(value) => updateSource(src.key, { joinOnLocal: value })} /></div>
+                        <span className="pb-2 text-fg-muted">matches</span>
+                        <div className="w-48">
+                          <Field label="source" error={err("joinToAlias")}>
+                            <Select size="sm" value={src.joinToAlias ?? ""} onChange={(e) => updateSource(src.key, { joinToAlias: e.target.value || undefined })} placeholder="Choose…">
+                              {above.map((s) => <option key={s.key} value={s.alias}>{s.alias}</option>)}
+                            </Select>
+                          </Field>
+                        </div>
+                        <span className="pb-2 font-mono text-fg-muted">.</span>
+                        <div className="w-56"><JoinFieldPicker label="field" value={src.joinOnForeign} fields={fieldsOf(target)} freeText={target?.sourceType === "reference"} disabledHint={!target ? "Choose the source first" : undefined} error={err("joinOnForeign")} onChange={(value) => updateSource(src.key, { joinOnForeign: value })} /></div>
+                      </div>
+                    ) : <p className="text-xs text-fg-muted">Every combination of rows (cross join).</p>}
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      {(joinType === "left" || joinType === "inner") && (
+                        <label className="flex items-center gap-1.5"><input type="checkbox" checked={joinType === "left"} onChange={(e) => updateSource(src.key, { joinType: e.target.checked ? "left" : "inner" })} /> {keepLabel}</label>
+                      )}
+                      <details>
+                        <summary className="cursor-pointer text-fg-muted">Other join types and the alias</summary>
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          <Select size="sm" wrapperClassName="w-72" aria-label="Join type" value={joinType} onChange={(e) => updateSource(src.key, { joinType: e.target.value as ObjectJoinType })} options={JOIN_OPTIONS} />
+                          <Field label="Alias" error={err("alias")}>
+                            <Input size="sm" value={src.alias} onChange={(e) => updateSource(src.key, { alias: e.target.value.replace(/\s+/g, "_"), aliasEdited: true })} className="font-mono" maxLength={OBJECT_LIMITS.aliasMax} />
+                          </Field>
+                        </div>
+                      </details>
+                    </div>
+                    {src.joinToAlias && src.joinOnLocal && src.joinOnForeign && joinType !== "cross" && (
+                      <p className="font-mono text-2xs text-fg-muted">{JOIN_WORD[joinType]} {src.alias} ON {src.alias}.{src.joinOnLocal} = {src.joinToAlias}.{src.joinOnForeign}</p>
+                    )}
+                  </div>
+                )
+              })}
               </div>
               <div className="flex gap-1">
-                <Button size="sm" variant="secondary" leadingIcon={<Table />} onClick={() => addSource("table")} disabled={sources.length >= OBJECT_LIMITS.maxSources}>Add table</Button>
-                <Button size="sm" variant="secondary" leadingIcon={<Link2 />} onClick={() => addSource("reference")} disabled={sources.length >= OBJECT_LIMITS.maxSources}>Add reference</Button>
+                <Button size="sm" variant="secondary" leadingIcon={<Table />} onClick={() => addSource("table")} disabled={!primary || sources.length >= OBJECT_LIMITS.maxSources}>Add a table</Button>
+                <Button size="sm" variant="secondary" leadingIcon={<Link2 />} onClick={() => addSource("reference")} disabled={!primary || sources.length >= OBJECT_LIMITS.maxSources}>Add a reference</Button>
               </div>
-            </div>
+              {!joined.length && <p className="text-xs text-fg-muted">No joins: the object returns the rows of {primary?.alias ?? "its source"} alone.</p>}
+            </section>
+          )}
 
-            {sources.length === 0 ? (
-              <div className={cn("rounded-lg border border-dashed p-6 text-center text-ui text-fg-muted", show ? "border-danger" : "border-border")}>
-                <p className="font-medium text-fg">No sources yet</p>
-                <p className="mt-1">Start with the table or reference whose rows you want, for example <em>Customers</em>. Then add a second source to join, such as <em>Orders</em>.</p>
-                {tables.length === 0 && references.length === 0 && <p className="mt-2 text-xs">There are no data tables or references in this workspace yet: create one under Data or Integrations first.</p>}
-              </div>
-            ) : (
-              <ol className="space-y-2">
-                {sources.map((src, index) => {
-                  const localFields = fieldsOf(src)
-                  const above = sources.slice(0, index)
-                  const target = sources.find((s) => s.alias === src.joinToAlias)
-                  const targetFields = fieldsOf(target)
-                  const err = (field: ObjectSourceIssue["field"]) => (show ? issuesFor(index, field)[0]?.message : undefined)
-                  const pickerError = err("source")
-                  const isRef = src.sourceType === "reference"
-                  return (
-                    <li key={src.key} className={cn("space-y-3 rounded-lg border p-3", src.isPrimary ? "border-primary bg-primary-wash" : "border-border bg-subtle")}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={src.isPrimary ? "brand" : "neutral"}>{src.isPrimary ? "Primary" : `Join ${index}`}</Badge>
-                        <span className="flex items-center gap-1 text-xs font-medium text-fg">
-                          {isRef ? <Link2 className="size-3.5" aria-hidden="true" /> : <Table className="size-3.5" aria-hidden="true" />}
-                          {isRef ? "Reference" : "Data table"}
-                        </span>
-                        <div className="flex-1" />
-                        {!src.isPrimary && <Button size="sm" variant="ghost" leadingIcon={<Star />} onClick={() => makePrimary(src.key)}>Make primary</Button>}
-                        <IconButton size="sm" variant="danger-ghost" label={`Remove ${src.alias || "source"}`} icon={<X />} onClick={() => removeSource(src.key)} />
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
-                        <Field label={isRef ? "Reference" : "Data table"} error={pickerError}>
-                          <Select
-                            size="sm"
-                            value={isRef ? src.referenceId ?? "" : src.tableId ?? ""}
-                            onChange={(e) => updateSource(src.key, isRef ? { referenceId: e.target.value || undefined } : { tableId: e.target.value || undefined })}
-                            placeholder={isRef ? (references.length ? "Choose a reference…" : "No references yet") : (tables.length ? "Choose a data table…" : "No data tables yet")}
-                          >
-                            {isRef
-                              ? references.map((r) => <option key={r.id} value={r.id}>{r.name}{r.integration ? ` (${r.integration.name})` : ""}</option>)
-                              : tables.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                          </Select>
-                        </Field>
-                        <Field label="Alias" error={err("alias")} description={!err("alias") ? <>Rows carry it as <code className="font-mono">{src.alias || "alias"}.field</code></> : undefined}>
-                          <Input size="sm" value={src.alias} onChange={(e) => updateSource(src.key, { alias: e.target.value.replace(/\s+/g, "_") })} className="font-mono" placeholder="alias" maxLength={OBJECT_LIMITS.aliasMax} />
-                        </Field>
-                      </div>
+          {step === "columns" && (
+            <section className="space-y-3" aria-label="Columns">
+              <SegmentedControl size="sm" aria-label="Row shape" value={draft.shape} onValueChange={(v) => setDraft((d) => ({ ...d, shape: v }))}
+                options={[{ value: "flat", text: "One column each (flat rows)" }, { value: "nested", text: "Keep sources separate (nested rows)" }]} />
+              {switchedShape && (
+                <InlineNotice tone="warning" title="This changes what callers read"
+                  message={draft.shape === "flat"
+                    ? "Workflows, forms and reports that read first.<source>.<field> must change to first.<column>. Check Usage on the References tab before saving."
+                    : "Callers that read first.<column> must change to first.<source>.<field>. Check Usage on the References tab before saving."} />
+              )}
+              {draft.shape === "flat" ? (
+                <>
+                  <p className="text-xs text-fg-muted">Rows come back with one key per column{draft.columns ? "" : " — every field, the join fields once, until you change them"}.</p>
+                  <ColumnPicker groups={fieldGroups} value={picked} max={OBJECT_COLUMN_LIMIT} freeText
+                    onChange={(list) => setDraft((d) => ({ ...d, columns: list }))} emptyText="Pick the sources first (references: load a sample or test)." />
+                  {draft.columns && <Button size="sm" variant="ghost" onClick={() => setDraft((d) => ({ ...d, columns: null }))}>Reset to every field</Button>}
+                  {show && configIssues.map((i) => <p key={i.message} role="alert" className="text-xs text-danger">{i.message}</p>)}
+                </>
+              ) : (
+                <p className="text-xs text-fg-muted">Rows come back nested by source: <code className="font-mono">{"{ "}{sources.map((s) => `${s.alias}: {…}`).join(", ")}{" }"}</code>, with every field of each.</p>
+              )}
+            </section>
+          )}
 
-                      {!src.isPrimary && (
-                        <div className="space-y-2 rounded-md border border-border-subtle bg-panel p-2.5">
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <Field label="Join type" error={err("joinType")}>
-                              <Select size="sm" value={src.joinType ?? "left"} onChange={(e) => updateSource(src.key, { joinType: e.target.value as ObjectJoinType })} options={JOIN_OPTIONS} />
-                            </Field>
-                            <Field label="Joins to" error={err("joinToAlias")}>
-                              <Select size="sm" value={src.joinToAlias ?? ""} onChange={(e) => updateSource(src.key, { joinToAlias: e.target.value || undefined })} placeholder="Choose a source above…">
-                                {above.map((s) => <option key={s.key} value={s.alias}>{s.alias} ({sourceTitle(s)})</option>)}
-                              </Select>
-                            </Field>
-                          </div>
-                          {(src.joinType ?? "left") !== "cross" && (
-                            <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto_1fr]">
-                              <JoinFieldPicker
-                                label={`Field of ${src.alias || "this source"}`}
-                                value={src.joinOnLocal}
-                                fields={localFields}
-                                freeText={isRef}
-                                disabledHint={isRef ? undefined : !src.tableId ? "Choose a data table first" : undefined}
-                                error={err("joinOnLocal")}
-                                onChange={(value) => updateSource(src.key, { joinOnLocal: value })}
-                              />
-                              <span className="pb-2 text-center font-mono text-sm text-fg-muted" aria-hidden="true">=</span>
-                              <JoinFieldPicker
-                                label={`Field of ${src.joinToAlias || "the source it joins to"}`}
-                                value={src.joinOnForeign}
-                                fields={targetFields}
-                                freeText={target?.sourceType === "reference"}
-                                disabledHint={!target ? "Choose what it joins to first" : target.sourceType === "table" && !target.tableId ? "That source has no table yet" : undefined}
-                                error={err("joinOnForeign")}
-                                onChange={(value) => updateSource(src.key, { joinOnForeign: value })}
-                              />
-                            </div>
-                          )}
-                          {src.joinToAlias && src.joinOnLocal && src.joinOnForeign && (src.joinType ?? "left") !== "cross" && (
-                            <p className="font-mono text-xs text-fg-muted">
-                              {JOIN_WORD[src.joinType ?? "left"]} {src.alias} ON {src.alias}.{src.joinOnLocal} = {src.joinToAlias}.{src.joinOnForeign}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </li>
-                  )
-                })}
-              </ol>
-            )}
-            {show && listIssues.map((issue) => <p key={issue.message} className="text-xs text-danger" role="alert">{issue.message}</p>)}
-          </section>
-
-          {testResult && (
-            <section aria-label="Test result" className="space-y-2 border-t border-border pt-3">
-              <ObjectTestResult result={testResult} />
+          {step === "test" && (
+            <section aria-label="Test result" className="space-y-2">
+              {!testResult && <p className="text-xs text-fg-muted">Test runs the object as it is now (20 rows, read only). Reference sources make real calls.</p>}
+              {show && [...issues, ...configIssues].slice(0, 3).map((i) => <p key={i.message} role="alert" className="text-xs text-danger">{i.message}</p>)}
+              {testResult && <ObjectTestResult result={testResult} />}
             </section>
           )}
         </DialogBody>
         <DialogFooter>
-          {canTest && (
+          {canTest && step === "test" && (
             <Button variant="secondary" className="mr-auto" leadingIcon={<Play />} loading={testing} onClick={() => void runTest()} disabled={sources.length === 0}>
               {testResult ? "Test again" : "Test"}
             </Button>
           )}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          {step !== "start" && <Button variant="secondary" onClick={() => setStep(order[order.indexOf(step) - 1])}>Back</Button>}
+          {step !== "test" && <Button variant="secondary" onClick={() => setStep(order[order.indexOf(step) + 1])} disabled={step === "start" && !primary}>Next</Button>}
           <Button onClick={() => void save()} loading={guard.pending}>{editing ? "Save changes" : "Create object"}</Button>
         </DialogFooter>
       </DialogContent>
@@ -691,9 +834,9 @@ function ObjectTestDialog({ object, tables, references, onClose }: { object: any
 
   return (
     <UIDialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent size="xl" title={`Test “${object.name}”`} description="Runs the object as its reference does in a workflow: reads the primary rows, then joins each source. Reference sources make real calls (shown in their call logs).">
+      <DialogContent size="wide" title={`Test “${object.name}”`} description="Runs the object as its reference does in a workflow: reads the primary rows, then joins each source. Reference sources make real calls (shown in their call logs).">
         <DialogBody className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid max-w-[72rem] gap-3 sm:grid-cols-4">
             <Field label="Rows (limit)" description={`At most ${OBJECT_LIMITS.maxLimit}`}>
               <Input size="sm" type="number" min={1} max={OBJECT_LIMITS.maxLimit} value={limit} onChange={(e) => setLimit(e.target.value)} className="num" />
             </Field>
@@ -716,7 +859,7 @@ function ObjectTestDialog({ object, tables, references, onClose }: { object: any
             return (
               <fieldset key={s.id ?? s.alias} className="space-y-2 rounded-md border border-border p-3">
                 <legend className="px-1 text-xs font-medium text-fg">Inputs for <span className="font-mono">{s.alias}</span> ({ref?.name})</legend>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                   {inputs.map((input: any) => (
                     <Field key={input.name} label={<code className="font-mono">{input.name}</code>} optional={!input.required}>
                       <Input size="sm" className="font-mono" value={refInputs[s.alias]?.[input.name] ?? ""} placeholder={input.default_value || input.name}
@@ -745,19 +888,12 @@ function ObjectTestDialog({ object, tables, references, onClose }: { object: any
 
 const SHOWN_ROWS = 100
 
-function cellText(value: unknown): string {
-  if (value === undefined || value === null) return ""
-  if (typeof value === "object") return JSON.stringify(value)
-  return String(value)
-}
-
 export function ObjectTestResult({ result }: { result: any }) {
-  const [showJson, setShowJson] = useState(false)
   const sources = (result?.sources ?? []) as any[]
   const rows = (result?.rows ?? []) as any[]
-  const columns = sources.flatMap((s) => (s.fields as string[]).map((field) => ({ alias: s.alias as string, field })))
   const errors = (result?.errors ?? []) as Array<{ alias: string; message: string }>
   const warnings = (result?.warnings ?? []) as string[]
+  const flat = rows.length > 0 && sources.length > 0 && !sources.some((s) => rows[0] && typeof rows[0] === "object" && s.alias in rows[0] && (rows[0][s.alias] === null || typeof rows[0][s.alias] === "object"))
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -765,8 +901,6 @@ export function ObjectTestResult({ result }: { result: any }) {
         <span className="num text-ui text-fg">{plural(result?.count ?? rows.length, "row")}</span>
         <span className="num text-ui text-fg-muted">in {result?.timing?.total_ms ?? 0} ms</span>
         {result?.truncated && <Badge tone="warning">Truncated</Badge>}
-        <div className="flex-1" />
-        <Button size="sm" variant="ghost" leadingIcon={showJson ? <Table /> : <Braces />} onClick={() => setShowJson((v) => !v)}>{showJson ? "Show table" : "Show JSON"}</Button>
       </div>
       <ul className="flex flex-wrap gap-1.5" aria-label="Sources">
         {sources.map((s) => (
@@ -782,39 +916,11 @@ export function ObjectTestResult({ result }: { result: any }) {
       </ul>
       {errors.map((e) => <InlineNotice key={e.alias} tone="danger" title={`Source “${e.alias}” failed`} message={e.message} />)}
       {warnings.length > 0 && <InlineNotice tone="warning" title="Partial result" message={<ul className="list-disc pl-4">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>} />}
-      {showJson ? (
-        <JsonViewer value={{ rows: rows.slice(0, SHOWN_ROWS), count: result?.count, first: rows[0] ?? null }} title="Rows" />
-      ) : rows.length === 0 ? (
-        <p className="rounded-md border border-dashed border-border p-4 text-center text-ui text-fg-muted">
-          {errors.length ? "No rows: fix the failing source and test again." : "No rows. The primary source is empty, the filter matched nothing, or an inner join had no matches."}
-        </p>
-      ) : (
-        <div className="max-h-96 overflow-auto rounded-md border border-border">
-          <DataTable label="Test rows">
-            <THead>
-              <tr>{columns.map((c) => <TH key={`${c.alias}.${c.field}`} className="whitespace-nowrap font-mono text-xs">{c.alias}.{c.field}</TH>)}</tr>
-            </THead>
-            <TBody>
-              {rows.slice(0, SHOWN_ROWS).map((row, i) => (
-                <TR key={i}>
-                  {columns.map((c) => {
-                    const record = row?.[c.alias]
-                    return (
-                      <TD key={`${c.alias}.${c.field}`} className={cn("max-w-64 truncate whitespace-nowrap text-xs", record == null && "text-fg-subtle")} title={record == null ? "No matching row" : cellText(record?.[c.field])}>
-                        {record == null ? "—" : cellText(record?.[c.field])}
-                      </TD>
-                    )
-                  })}
-                </TR>
-              ))}
-            </TBody>
-          </DataTable>
-        </div>
-      )}
-      {rows.length > SHOWN_ROWS && <p className="text-xs text-fg-muted">Showing the first {SHOWN_ROWS} of {rows.length} rows.</p>}
+      <ResultView value={rows} title="Rows" maxRows={SHOWN_ROWS} data-testid="object-test-rows"
+        emptyText={errors.length ? "No rows: fix the failing source and test again." : "No rows. The primary source is empty, the filter matched nothing, or an inner join had no matches."} />
       <p className="flex items-center gap-1 text-xs text-fg-muted">
         <ArrowUpRight className="size-3" aria-hidden="true" />
-        In a workflow the object&apos;s reference returns <code className="font-mono">rows</code>, <code className="font-mono">count</code> and <code className="font-mono">first</code> (the first row).
+        In a workflow the object&apos;s reference returns <code className="font-mono">rows</code>, <code className="font-mono">count</code> and <code className="font-mono">first</code> (the first row){flat ? <>, one key per column (<code className="font-mono">first.name</code>)</> : <>, nested by source (<code className="font-mono">first.{sources[0]?.alias ?? "alias"}.field</code>)</>}.
       </p>
     </div>
   )

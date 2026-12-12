@@ -43,6 +43,8 @@ export type AuthErrorCode =
   | 'signup_disabled'
   | 'sso_failed'
   | 'not_authenticated'
+  /** Changing the password needs the current one (no recent recovery link). */
+  | 'reauthentication_required'
   | 'provider_error'
 
 export class AuthError extends Error {
@@ -76,6 +78,8 @@ export interface SignUpInput {
   invited?: boolean
   /** Built-in: org / invite carried through the confirmation link. */
   pending?: { org?: string; invite?: string; redirect?: string }
+  /** Workspace an invitation (with a proven address) creates the account in, without a personal workspace. */
+  provisionTenantId?: string
 }
 
 export interface SignUpResult {
@@ -122,12 +126,41 @@ export interface LoginOptions {
   sso: SsoOption[]
   /** A workspace signs in with directory (LDAP / Active Directory) passwords: the form also takes user names. */
   directoryLogin?: boolean
+  /** "Email me a sign-in link" is offered (AUTH_MAGIC_LINK, and the instance can deliver email). */
+  magicLink?: boolean
+}
+
+/** Where a sign-in link goes once it is opened: carried by the link (built-in: stored server side). */
+export interface MagicLinkPending {
+  org?: string | null
+  invite?: string | null
+  redirect?: string | null
+}
+
+/** The link from a sign-in email, as /sign-in-link received it. */
+export interface MagicLinkProof {
+  /** Built-in: the one-time token. */
+  token?: string | null
+  /** Supabase: the template's {{ .TokenHash }}. */
+  tokenHash?: string | null
+  /** Supabase: the template's {{ .RedirectTo }} (this app's /auth/callback URL with redirect / org / invite). */
+  redirectTo?: string | null
+  /**
+   * Supabase: redirect / org / invite as top-level query parameters (an
+   * unencoded {{ .RedirectTo }} splits at its own `&`). Used when
+   * redirectTo lacks them; every one is checked again downstream.
+   */
+  loose?: MagicLinkPending
 }
 
 export interface CallbackResult {
   user: SessionUser
   redirect: string
   org: string | null
+  /** How the callback signed the person in: an OAuth / recovery `code`, or a confirmation link's `token_hash`. */
+  via?: 'code' | 'token_hash'
+  /** False when the link was verified but no session came back (then the person signs in themselves). */
+  signedIn?: boolean
 }
 
 export interface AuthProvider {
@@ -153,10 +186,33 @@ export interface AuthProvider {
   handleCallback(request: Request): Promise<CallbackResult>
   /** Send a password-reset email. Never reveals whether the account exists. */
   requestPasswordReset(email: string, options: { origin: string }, ctx?: AuthRequestContext): Promise<void>
-  /** Set a new password: with a reset token (built-in) or for the current session (Supabase recovery). Signs in. */
-  resetPassword(input: { token?: string; password: string }, ctx?: AuthRequestContext): Promise<SessionUser>
+  /**
+   * Set a new password: with a reset token (built-in), for a RECENT recovery
+   * session (Supabase: the reset link's session, amr `recovery` within
+   * RECOVERY_WINDOW_SECONDS; a sign-in link's `magiclink` / `otp` session
+   * does NOT count), or for the signed-in user with their verified
+   * `currentPassword` (a password change). Anything else is refused with
+   * 'reauthentication_required' (pen test DYN-04). Signs in.
+   */
+  resetPassword(input: { token?: string; password: string; currentPassword?: string }, ctx?: AuthRequestContext): Promise<SessionUser>
+  /**
+   * Send the confirmation link again to an account that hasn't confirmed its
+   * address. Never reveals whether the account exists (no error for an
+   * unknown or confirmed address). The link lands on `redirectTo`
+   * (Supabase: APP_URL/auth/callback).
+   */
+  resendConfirmation(email: string, options: { origin: string; redirectTo?: string }, ctx?: AuthRequestContext): Promise<void>
   /** Confirm an email address from the confirmation link; signs in. */
   verifyEmail(token: string, ctx?: AuthRequestContext): Promise<{ user: SessionUser; pending: SignUpInput['pending'] }>
+  /**
+   * Email a one-time sign-in link to an EXISTING account (never creates
+   * one). Silent for an unknown address and for mailer errors: the caller
+   * always answers the same (no account enumeration). Absent when the
+   * provider has no passwordless email sign-in (oidc / saml).
+   */
+  sendMagicLink?(email: string, options: { origin: string } & MagicLinkPending, ctx?: AuthRequestContext): Promise<void>
+  /** Finish a sign-in link (the /sign-in-link page's POST): verify it once and sign in. */
+  verifyMagicLink?(proof: MagicLinkProof, ctx?: AuthRequestContext): Promise<{ user: SessionUser; pending: MagicLinkPending }>
   /** Sign-in methods for the login page. */
   loginOptions(): Promise<LoginOptions>
   /** Short-lived token for a browser Supabase Realtime connection (RLS), or null. */

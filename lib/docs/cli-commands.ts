@@ -187,6 +187,23 @@ export const CLI_HANDWRITTEN_COMMANDS: CliCommandGroup[] = [
     ],
   },
   {
+    title: 'Agents',
+    commands: [
+      {
+        command: 'agents start',
+        args: '<id>',
+        description: 'Run an agent with its typed parameters (read from the agent: GET /agents/{id}). Values from -f, --param and --param-file are converted by the declared type; unknown names and missing required parameters stop the command (exit 2) before anything runs. The server checks them again and reads data-table references with your access.',
+        options: [
+          { flags: '-m, --message <text>', description: 'The message (default "Run with these parameters.")' },
+          { flags: '--param <key=value>', description: 'Parameter value (repeatable): numbers, true/false, JSON for objects and collections, comma-separated ids for files' },
+          { flags: '--param-file <key=@path>', description: 'Parameter from a file (repeatable): a file parameter gets the bytes inline (up to 10 MB in all); others get the file text (JSON for objects / collections)' },
+          { flags: '--async', description: 'Queue the run and print the job (follow it with `usertasks agents job <job-id>`)' },
+        ],
+        example: 'usertasks agents start <id> -m "Review this invoice" --param invoice_total=1250.50 --param currency=USD --param-file invoice=@./invoice.pdf',
+      },
+    ],
+  },
+  {
     title: 'Tasks',
     commands: [
       {

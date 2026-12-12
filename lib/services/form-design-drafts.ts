@@ -138,7 +138,7 @@ async function requireDrafts(db: AnySupabaseClient) {
 
 // ── reads ───────────────────────────────────────────────────────────────────
 
-async function loadFormRow(db: AnySupabaseClient, tenantId: string, formId: string): Promise<FormRow> {
+export async function loadFormRow(db: AnySupabaseClient, tenantId: string, formId: string): Promise<FormRow> {
   if (!UUID_RE.test(String(formId))) throw ServiceError.notFound('Form not found')
   const { data, error } = await (db as any).from('forms').select('id, name, fields, layout, theme, buttons, header, version, updated_at')
     .eq('id', formId).eq('tenant_id', tenantId).maybeSingle()
@@ -495,10 +495,13 @@ async function notifyReviewers(db: AnySupabaseClient, tenantId: string, form: { 
     }
     if (!people.direct.length) return
     const { data: users } = await (db as any).from('users').select('id, email').in('id', people.direct)
-    const [{ sendEmail }, { appUrlOrLocalhost }] = await Promise.all([import('@/lib/email'), import('@/lib/config/bootstrap')])
+    const [{ sendEmail, outboundEmailBudget }, { appUrlOrLocalhost }] = await Promise.all([import('@/lib/email'), import('@/lib/config/bootstrap')])
     const link = `${appUrlOrLocalhost().replace(/\/$/, '')}${draftPreviewPath(form.id)}`
     for (const u of (users ?? []) as any[]) {
       if (!u.email) continue
+      // The workspace's outbound email budget (pen test SURF-FM-1): the bell notification above always goes.
+      const budget = await outboundEmailBudget(tenantId, 'share')
+      if (!budget.ok) { console.warn('[form-design-drafts] sharing emails over budget:', budget.reason); break }
       await sendEmail({
         to: String(u.email),
         subject: title.slice(0, 200),

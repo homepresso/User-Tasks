@@ -11,7 +11,7 @@ export function InfoPathFormPreview({ preview }: { preview: NonNullable<PublicIn
   const [values, setValues] = useState<Record<string, unknown>>(() => defaultTaskFieldValues(preview.fields, (v) => (v.includes("{{") ? null : v)))
   return (
     <div className="p-5" data-testid="infopath-public-form">
-      <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-(color:--mkt-bronze)">{preview.name} · as a UserTasks form</p>
+      <p className="mb-3 text-xs font-semibold text-(color:--site-accent-ink)">{preview.name} · as a UserTasks form</p>
       <FormRenderer idPrefix="ip-public-" fields={preview.fields} layout={preview.layout} values={values} onChange={(k, v) => setValues((prev) => ({ ...prev, [k]: v }))} compact />
     </div>
   )

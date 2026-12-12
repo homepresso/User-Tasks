@@ -14,6 +14,7 @@ export function formTools(snapshot: FormSnapshot | null, options: { canEdit: boo
   const tools: AssistantToolDef[] = [
     {
       name: 'get_form',
+      requires: { none: 'reads the form on screen, which form help (availability: the form\'s own setting) already allowed' },
       description: 'Read the form on the person\'s screen: each visible field\'s key, label, type, whether it is required / read-only, its options, help text, limits, current value and any validation error.',
       parameters: { type: 'object', properties: {}, required: [] },
       mode: 'read',
@@ -22,6 +23,7 @@ export function formTools(snapshot: FormSnapshot | null, options: { canEdit: boo
     },
     {
       name: 'get_validation_problems',
+      requires: { none: 'checks the form on screen (no change)' },
       description: 'List the form\'s current problems: fields showing a validation error and required fields that are still empty.',
       parameters: { type: 'object', properties: {}, required: [] },
       mode: 'read',
@@ -42,6 +44,7 @@ export function formTools(snapshot: FormSnapshot | null, options: { canEdit: boo
   if (!options.canEdit) return tools
   tools.push({
     name: 'propose_field_values',
+    requires: { anyOf: ['forms.submit', 'tasks.complete'] },
     description: 'Propose values for fields of the form. The person sees a preview and chooses Apply / Apply all / Dismiss; nothing is set until they apply. Only visible, editable fields can be proposed. This never submits the form.',
     parameters: {
       type: 'object',

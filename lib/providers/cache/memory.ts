@@ -1,5 +1,5 @@
 import { cacheNumberOption, DEFAULT_INVALIDATION_CHECK_MS, type CacheOptions } from './options'
-import type { CacheStore, RateLimitOptions, RateLimitResult } from './types'
+import { takeFromBuckets, type CacheStore, type RateLimitOptions, type RateLimitResult, type TakeResult, type TokenBucket } from './types'
 
 /**
  * memory (default): this process only — exactly the per-instance Maps the
@@ -80,6 +80,15 @@ export function memoryHit(key: string, opts: RateLimitOptions): RateLimitResult 
   return { ok: true, remaining: opts.max - entry.count, retryAfterMs: 0 }
 }
 
+const tokenBuckets = new Map<string, { tokens: number; at: number }>()
+
+/** Token buckets in this process (memory store, and the fallback when a shared store fails). */
+export function memoryTake(list: TokenBucket[], cost = 1): TakeResult {
+  const result = takeFromBuckets(tokenBuckets, list, cost, Date.now())
+  while (tokenBuckets.size > MEMORY_CACHE_LIMITS.buckets) tokenBuckets.delete(tokenBuckets.keys().next().value as string)
+  return result
+}
+
 /** Forget the in-process window of `key` (an instance admin clearing a sign-in lockout). */
 export function memoryReset(key: string): void {
   buckets.delete(key)
@@ -133,6 +142,9 @@ export function createMemoryCacheStore(options: CacheOptions = {}): CacheStore {
     async hit(key, opts) {
       return memoryHit(key, opts)
     },
+    async take(list, cost = 1) {
+      return memoryTake(list, cost)
+    },
     async incr(key) {
       const now = Date.now()
       const next = (Number(live(key, now)) || 0) + 1
@@ -148,6 +160,7 @@ export function createMemoryCacheStore(options: CacheOptions = {}): CacheStore {
 /** Test helper: forget every window and value. */
 export function resetMemoryCacheForTests(): void {
   buckets.clear()
+  tokenBuckets.clear()
   values.clear()
   valueBytes = 0
   lastBucketSweep = 0

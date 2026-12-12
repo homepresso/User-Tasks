@@ -16,10 +16,20 @@ export interface RunAgentFiles {
 export async function loadRunAgentFilesWithSummary(values: unknown[], tenantId: string, loaded: LoadedAgent): Promise<RunAgentFiles> {
   const { loadStepFiles } = await import('@/lib/workflow-files')
   const { buildAgentFileParts, AGENT_FILE_LIMITS } = await import('@/lib/agent-files')
-  const loadedFiles = await loadStepFiles(values, { tenantId, maxFiles: AGENT_FILE_LIMITS.maxFiles, maxTotalBytes: AGENT_FILE_LIMITS.maxTotalBytes })
+  // Inline files (agent parameters' `{ name, mime_type, content_base64 }`, a sync run only): bytes already in hand.
+  const { isInlineFile } = await import('./parameters')
+  const { inlineStepFiles } = await import('./parameter-resolve')
+  const inline = inlineStepFiles(values)
+  const referenced = values.filter((v) => !isInlineFile(v))
+  if (inline.length + referenced.length > AGENT_FILE_LIMITS.maxFiles) throw new Error(`Too many files (${inline.length + referenced.length}; at most ${AGENT_FILE_LIMITS.maxFiles})`)
+  const loadedFiles = [
+    ...(referenced.length ? await loadStepFiles(referenced, { tenantId, maxFiles: AGENT_FILE_LIMITS.maxFiles, maxTotalBytes: AGENT_FILE_LIMITS.maxTotalBytes }) : []),
+    ...inline,
+  ]
+  if (loadedFiles.reduce((n, f) => n + f.size, 0) > AGENT_FILE_LIMITS.maxTotalBytes) throw new Error(`The files are larger than ${Math.round(AGENT_FILE_LIMITS.maxTotalBytes / 1024 / 1024)} MB together`)
   const endpoint = resolveAgentEndpoint(loaded.integration)
   const shaped = await buildAgentFileParts(loadedFiles, String(loaded.integration.config.base_url ?? ''), endpoint.kind)
-  const ids = values.map((v: any) => (v && typeof v === 'object' && typeof v.id === 'string' ? v.id.toLowerCase() : undefined))
+  const ids = [...referenced, ...values.filter((v) => isInlineFile(v))].map((v: any) => (v && typeof v === 'object' && typeof v.id === 'string' ? v.id.toLowerCase() : undefined))
   return {
     attachments: { parts: shaped.parts, files: loadedFiles.map((f, i) => ({ id: ids[i], name: f.name, mime_type: f.mime_type, bytes: f.bytes })) },
     summary: shaped.summary,

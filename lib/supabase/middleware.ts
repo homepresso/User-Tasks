@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr"
 import { supabaseAnonKey, supabaseUrl } from "@/lib/config/bootstrap"
 import { isSupabaseCookieName, SHARED_SUPABASE_COOKIE, sharedCookieDomain, supabaseCookieOptions, authCookieOptions, sessionCookieOptions } from "@/lib/providers/auth/cookies"
 import { NextResponse, type NextRequest } from "next/server"
+import { dbRequestTimeoutMs, timeoutFetch } from "@/lib/providers/db/timeout-fetch"
 
 /**
  * Middleware session refresh.
@@ -13,8 +14,10 @@ import { NextResponse, type NextRequest } from "next/server"
  * auth client entirely. Identity is validated lazily in server code via
  * getCachedUser() (lib/supabase/server.ts), deduped per request.
  */
-export async function updateSession(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request })
+export async function updateSession(request: NextRequest, rewriteTo?: URL) {
+  // `rewriteTo`: serve another route under this URL (the proxy's landing gate, lib/landing-gate.ts).
+  const pass = () => rewriteTo ? NextResponse.rewrite(rewriteTo, { request }) : NextResponse.next({ request })
+  let supabaseResponse = pass()
 
   // Fast path: no Supabase auth cookies means nothing to refresh.
   const hasSupabaseCookies = request.cookies.getAll().some(c => isSupabaseCookieName(c.name))
@@ -27,7 +30,7 @@ export async function updateSession(request: NextRequest) {
   // before is moved over once, so the switch signs nobody out.
   const domain = sharedCookieDomain(request.headers.get('x-forwarded-host') ?? request.headers.get('host'))
   const moved = domain ? adoptHostOnlySession(request) : []
-  if (moved.length) supabaseResponse = NextResponse.next({ request })
+  if (moved.length) supabaseResponse = pass()
 
   const supabase = createServerClient(
     supabaseUrl()!,
@@ -44,12 +47,14 @@ export async function updateSession(request: NextRequest) {
           cookiesToSet.forEach(({ name, value }) =>
             request.cookies.set(name, value)
           )
-          supabaseResponse = NextResponse.next({ request })
+          supabaseResponse = pass()
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           )
         },
       },
+      // A hung Supabase Auth must not hang every request (pen test SC-F3).
+      global: { fetch: timeoutFetch(dbRequestTimeoutMs()) },
     }
   )
 

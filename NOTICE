@@ -2,3 +2,8 @@ UserTasks
 Copyright 2026 UserTasks contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes icon path data from Material Symbols and Material
+Design Icons by Google (Apache License, Version 2.0), via the npm packages
+@material-symbols/svg-400 and @material-design-icons/svg — see
+public/icons/LICENSE-material-symbols.txt.

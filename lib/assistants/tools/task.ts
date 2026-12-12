@@ -57,6 +57,7 @@ export function taskTools(task: TaskContext, snapshot: FormSnapshot | null, load
   const tools: AssistantToolDef[] = [
     {
       name: 'get_task_history',
+      requires: { anyOf: ['tasks.view_own', 'tasks.view_all'] },
       description: 'Read the task\'s comments and activity (newest first): who did what and when, with comment text.',
       parameters: { type: 'object', properties: {}, required: [] },
       mode: 'read',
@@ -65,6 +66,7 @@ export function taskTools(task: TaskContext, snapshot: FormSnapshot | null, load
     },
     {
       name: 'draft_comment',
+      requires: { anyOf: ['tasks.view_own', 'tasks.view_all'] },
       description: 'Show the person a draft comment (or an outcome note) they can copy or post themselves. You cannot post it.',
       parameters: {
         type: 'object',
@@ -87,6 +89,7 @@ export function taskTools(task: TaskContext, snapshot: FormSnapshot | null, load
   if (canAct && task.outcomes.length) {
     tools.push({
       name: 'suggest_outcome',
+      requires: { anyOf: ['tasks.view_own', 'tasks.view_all'] },
       description: `Suggest which outcome the person might choose, with your reasoning. They decide — this never completes the task (only task_complete does, when they explicitly ask). Options: ${task.outcomes.join(', ')}.`,
       parameters: {
         type: 'object',

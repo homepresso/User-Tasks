@@ -141,7 +141,7 @@ async function loadBoundGrants(db: AnySupabaseClient, tenantId: string, ids: Rec
 }
 
 /** Integration-level denials mapped onto the references that use those integrations. */
-function onReferences(denied: ReadonlySet<string>, refIntegration: ReadonlyMap<string, string>): Set<string> {
+function onReferences(denied: { has(id: string): boolean }, refIntegration: ReadonlyMap<string, string>): Set<string> {
   const out = new Set<string>()
   for (const [ref, integration] of refIntegration) if (denied.has(integration)) out.add(ref)
   return out
@@ -158,7 +158,7 @@ function grantDeniedFor(person: Pick<Person, 'id' | 'roleIds' | 'teamIds'> & { p
     const type = kind === 'reference' ? 'integration' : kind
     const view = deniedFromGrants(type, rows, who, 'view')
     const use = deniedFromGrants(type, rows, who, USE_CAPABILITY[kind])
-    out[kind] = kind === 'reference' ? { view: new Set(), use: onReferences(new Set([...view, ...use]), bound.refIntegration) } : { view, use }
+    out[kind] = kind === 'reference' ? { view: new Set(), use: onReferences({ has: (id) => view.has(id) || use.has(id) }, bound.refIntegration) } : { view, use }
   }
   return out
 }
@@ -202,7 +202,7 @@ async function viewerGrantDenied(ctx: ServiceContext, db: AnySupabaseClient, ids
   if (ids.agent?.length) out.agent = await pair('agent', 'execute')
   if (refIntegration.size) {
     const integ = await pair('integration', 'execute')
-    out.reference = { view: new Set(), use: onReferences(new Set([...integ.view, ...integ.use]), refIntegration) }
+    out.reference = { view: new Set(), use: onReferences({ has: (id) => integ.view.has(id) || integ.use.has(id) }, refIntegration) }
   }
   return out
 }

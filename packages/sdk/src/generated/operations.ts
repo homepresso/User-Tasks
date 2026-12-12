@@ -106,6 +106,69 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "envelope": true
   },
   {
+    "operationId": "listFavoriteApps",
+    "method": "GET",
+    "path": "/home/favorite-apps",
+    "envelope": true,
+    "listKey": "apps"
+  },
+  {
+    "operationId": "reorderFavoriteApps",
+    "method": "PUT",
+    "path": "/home/favorite-apps/order",
+    "envelope": true
+  },
+  {
+    "operationId": "favoriteApp",
+    "method": "PUT",
+    "path": "/home/favorite-apps/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "updateFavoriteApp",
+    "method": "PATCH",
+    "path": "/home/favorite-apps/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "unfavoriteApp",
+    "method": "DELETE",
+    "path": "/home/favorite-apps/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "listFavoriteReports",
+    "method": "GET",
+    "path": "/home/favorite-reports",
+    "envelope": true,
+    "listKey": "reports"
+  },
+  {
+    "operationId": "favoriteReport",
+    "method": "PUT",
+    "path": "/home/favorite-reports/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "unfavoriteReport",
+    "method": "DELETE",
+    "path": "/home/favorite-reports/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "listFavorites",
+    "method": "GET",
+    "path": "/home/favorites",
+    "envelope": true,
+    "listKey": "items"
+  },
+  {
+    "operationId": "reorderFavorites",
+    "method": "PUT",
+    "path": "/home/favorites/order",
+    "envelope": true
+  },
+  {
     "operationId": "getHomePreferences",
     "method": "GET",
     "path": "/home/preferences",
@@ -133,6 +196,96 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "resetHomeLayout",
     "method": "DELETE",
     "path": "/home/layout",
+    "envelope": true
+  },
+  {
+    "operationId": "getHomeReportWidgets",
+    "method": "GET",
+    "path": "/home/report-widgets",
+    "envelope": true
+  },
+  {
+    "operationId": "addHomeReportWidget",
+    "method": "POST",
+    "path": "/home/report-widgets",
+    "envelope": true
+  },
+  {
+    "operationId": "updateHomeReportWidget",
+    "method": "PATCH",
+    "path": "/home/report-widgets/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "removeHomeReportWidget",
+    "method": "DELETE",
+    "path": "/home/report-widgets/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "getHomeReportWidgetData",
+    "method": "GET",
+    "path": "/home/report-widgets/{id}/data",
+    "envelope": true
+  },
+  {
+    "operationId": "getHomeAgentWidgets",
+    "method": "GET",
+    "path": "/home/agent-widgets",
+    "envelope": true
+  },
+  {
+    "operationId": "addHomeAgentWidget",
+    "method": "POST",
+    "path": "/home/agent-widgets",
+    "envelope": true
+  },
+  {
+    "operationId": "updateHomeAgentWidget",
+    "method": "PATCH",
+    "path": "/home/agent-widgets/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "removeHomeAgentWidget",
+    "method": "DELETE",
+    "path": "/home/agent-widgets/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "getHomeAgentWidgetData",
+    "method": "GET",
+    "path": "/home/agent-widgets/{id}/data",
+    "envelope": true
+  },
+  {
+    "operationId": "getWorkspaceReportWidgets",
+    "method": "GET",
+    "path": "/home/workspace-widgets",
+    "envelope": true
+  },
+  {
+    "operationId": "shareWorkspaceReportWidget",
+    "method": "POST",
+    "path": "/home/workspace-widgets",
+    "envelope": true
+  },
+  {
+    "operationId": "reorderWorkspaceReportWidgets",
+    "method": "PUT",
+    "path": "/home/workspace-widgets/order",
+    "envelope": true
+  },
+  {
+    "operationId": "updateWorkspaceReportWidget",
+    "method": "PATCH",
+    "path": "/home/workspace-widgets/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "removeWorkspaceReportWidget",
+    "method": "DELETE",
+    "path": "/home/workspace-widgets/{id}",
     "envelope": true
   },
   {
@@ -176,6 +329,18 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "getWorkflowDefinition",
     "method": "GET",
     "path": "/workflows/{id}/definition",
+    "envelope": true
+  },
+  {
+    "operationId": "layoutWorkflow",
+    "method": "POST",
+    "path": "/workflows/{id}/layout",
+    "envelope": true
+  },
+  {
+    "operationId": "patchWorkflow",
+    "method": "POST",
+    "path": "/workflows/{id}/patch",
     "envelope": true
   },
   {
@@ -437,6 +602,67 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "envelope": true
   },
   {
+    "operationId": "getOutOfOffice",
+    "method": "GET",
+    "path": "/out-of-office",
+    "envelope": true
+  },
+  {
+    "operationId": "setOutOfOffice",
+    "method": "PUT",
+    "path": "/out-of-office",
+    "envelope": true
+  },
+  {
+    "operationId": "clearOutOfOffice",
+    "method": "DELETE",
+    "path": "/out-of-office",
+    "envelope": true
+  },
+  {
+    "operationId": "getAwayStatus",
+    "method": "GET",
+    "path": "/out-of-office/away",
+    "envelope": true
+  },
+  {
+    "operationId": "listDelegations",
+    "method": "GET",
+    "path": "/delegations",
+    "envelope": true,
+    "listKey": "delegations"
+  },
+  {
+    "operationId": "createDelegation",
+    "method": "POST",
+    "path": "/delegations",
+    "envelope": true
+  },
+  {
+    "operationId": "reorderDelegations",
+    "method": "POST",
+    "path": "/delegations/reorder",
+    "envelope": true
+  },
+  {
+    "operationId": "getDelegation",
+    "method": "GET",
+    "path": "/delegations/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "updateDelegation",
+    "method": "PATCH",
+    "path": "/delegations/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "deleteDelegation",
+    "method": "DELETE",
+    "path": "/delegations/{id}",
+    "envelope": true
+  },
+  {
     "operationId": "getRunTimeline",
     "method": "GET",
     "path": "/workflows/runs/{id}/timeline",
@@ -527,6 +753,12 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "getWorkspaceAgentUsage",
     "method": "GET",
     "path": "/agents/usage",
+    "envelope": true
+  },
+  {
+    "operationId": "getAgentInsights",
+    "method": "GET",
+    "path": "/agents/insights",
     "envelope": true
   },
   {
@@ -1022,6 +1254,12 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "deleteForm",
     "method": "DELETE",
     "path": "/forms/{id}",
+    "envelope": true
+  },
+  {
+    "operationId": "patchForm",
+    "method": "POST",
+    "path": "/forms/{id}/patch",
     "envelope": true
   },
   {
@@ -1584,6 +1822,12 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "runAppAction",
     "method": "POST",
     "path": "/apps/{id}/actions",
+    "envelope": true
+  },
+  {
+    "operationId": "getAppRunStatus",
+    "method": "POST",
+    "path": "/apps/runs/status",
     "envelope": true
   },
   {
@@ -3048,6 +3292,13 @@ export const OPERATIONS: readonly OperationInfo[] = [
     "operationId": "listInstanceWorkspaceAudit",
     "method": "GET",
     "path": "/instance/workspaces/{id}/audit",
+    "envelope": true,
+    "listKey": "rows"
+  },
+  {
+    "operationId": "listInstanceWorkspaceInventory",
+    "method": "GET",
+    "path": "/instance/workspaces/{id}/assets/{kind}",
     "envelope": true,
     "listKey": "rows"
   },

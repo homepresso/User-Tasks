@@ -124,7 +124,7 @@ export function ConnectorSetupDialog({ definition, onClose, onEnabled }: SetupDi
   return (
     // The shared Dialog primitive: focus trap, Esc, focus return, dialog role named by the title below.
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent size="md" className="max-w-lg rounded-2xl" aria-describedby={undefined}>
+      <DialogContent size="wide" className="rounded-2xl" aria-describedby={undefined}>
         {/* Header */}
         <div className="flex items-center gap-3 px-6 py-4 border-b border-border">
           <div
@@ -158,7 +158,7 @@ export function ConnectorSetupDialog({ definition, onClose, onEnabled }: SetupDi
         </div>
 
         {/* Body */}
-        <div className="px-6 py-5 max-h-[60vh] overflow-y-auto">
+        <div className="px-6 py-5 min-h-0 flex-1 overflow-y-auto">
           {currentStep === 'credentials' && (
             <div className="space-y-4">
               <div>

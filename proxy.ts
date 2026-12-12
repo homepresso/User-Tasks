@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { APP_FRAME_SRC, contentSecurityPolicy, isAppPagePath } from "@/lib/csp"
-import { configuredAppUrl } from "@/lib/config/bootstrap"
+import { APP_FRAME_SRC, contentSecurityPolicy, isAppPagePath, routeOwnsCsp } from "@/lib/csp"
+import { configuredAppUrl, getBootstrapConfig } from "@/lib/config/bootstrap"
+import { LANDING_GATE_PATH, landingNeedsGate } from "@/lib/landing-gate"
 import { updateSession } from "@/lib/supabase/middleware"
-import { FRAME_PATH_PREFIX } from "@/lib/forms/custom-controls/frame"
+import { bodyTooLargeJson, oversizedBody } from "@/lib/request-body-guard"
 import { isFrameableFormPath } from "@/lib/forms/embed"
 import { embedFrameAncestors, framedSessionsEnabled, getEmbedPolicy, isEmbedPath, sessionCookiesAllowed, workspaceEmbeddingEnabled } from "@/lib/embedding"
 import { EMBED_TOKEN_PARAM, verifyEmbedToken } from "@/lib/embedding-token"
@@ -37,6 +38,14 @@ export async function proxy(request: NextRequest) {
     const target = `${pathname.replace(/\/+$/, "").replace(/^\/{2,}/, "/") || "/"}${request.nextUrl.search}`
     return NextResponse.redirect(new URL(target, new URL(request.url).origin), 308)
   }
+
+  // Request body cap by route before anything reads the body (pen test SC-F12, lib/request-body-guard.ts).
+  const bodyLimit = oversizedBody({
+    method: request.method, pathname, contentLength: request.headers.get("content-length"),
+    serverAction: request.headers.has("next-action"),
+    hasSessionCookie: request.cookies.getAll().some((c) => SESSION_COOKIE_RE.test(c.name)),
+  })
+  if (bodyLimit !== null) return NextResponse.json(bodyTooLargeJson(bodyLimit), { status: 413 })
 
   // Correlation id (lib/request-id.ts): forwarded to the server, echoed on the response.
   const requestId = resolveRequestId(request.headers.get(REQUEST_ID_HEADER))
@@ -81,14 +90,20 @@ export async function proxy(request: NextRequest) {
     for (const c of request.cookies.getAll()) if (SESSION_COOKIE_RE.test(c.name)) request.cookies.delete(c.name)
   }
 
-  const response = await updateSession(request)
+  // `/`: the static landing page unless the request needs a decision (pen test SC-F4, lib/landing-gate.ts).
+  const landingGate = landingNeedsGate({
+    pathname,
+    cloud: getBootstrapConfig().deploymentMode === "cloud",
+    hostKind: host.kind,
+    hasSessionCookie: request.cookies.getAll().some((c) => SESSION_COOKIE_RE.test(c.name)),
+  })
+  const response = await updateSession(request, landingGate ? new URL(LANDING_GATE_PATH, request.url) : undefined)
   response.headers.set(REQUEST_ID_HEADER, requestId)
-  // Custom form control frames carry their own (much stricter) CSP.
-  if (request.nextUrl.pathname.startsWith(FRAME_PATH_PREFIX)) return response
-  // Stored files (/files/<bucket>/<key>, lib/storage/serve.ts) carry their own
-  // sandboxing CSP; Next keeps a header the proxy already set over the route's,
-  // so the app policy (inline scripts allowed) must not be set here.
-  if (request.nextUrl.pathname.startsWith("/files/")) return response
+  // Routes that carry their own CSP (sandboxed files and images, control
+  // frames, webhook replies — lib/csp.ts ROUTE_OWNED_CSP): Next keeps a header
+  // the proxy already set over the route's, so the app policy (inline scripts
+  // allowed) must not be set here.
+  if (routeOwnsCsp(request.nextUrl.pathname)) return response
   // Per-request CSP from the runtime config (replaces next.config's
   // build-time header on every proxied path).
   // Public form links (/p/<token>, and /form/<name> for a visitor without a
@@ -129,7 +144,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 }
 

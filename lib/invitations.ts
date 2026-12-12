@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { sendEmail } from '@/lib/email'
+import { outboundEmailBudget, sendEmail } from '@/lib/email'
 import { INVITABLE_ROLES } from '@/lib/invitation-roles'
 import { appUrlOrLocalhost } from '@/lib/config/bootstrap'
 
@@ -166,7 +166,11 @@ export async function ensureTenantInvitation(params: {
     throw new Error(`Failed to create invitation: ${error.message}`)
   }
 
-  const emailResult = await sendEmail({
+  // The workspace's outbound email budget (pen test SURF-FM-1): over it, the
+  // invitation is kept (the task still reaches the person once they join) but
+  // not emailed now; it can be resent later.
+  const budget = await outboundEmailBudget(params.tenantId, 'invitation')
+  const emailResult = !budget.ok ? { success: false as const, error: budget.reason ?? 'Too many invitation emails: try again later' } : await sendEmail({
     to: normalizedEmail,
     subject: `You're invited to join ${tenant?.name ?? 'an organisation'} on UserTasks`,
     body: buildInviteEmail({

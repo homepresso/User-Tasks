@@ -32,6 +32,7 @@ function data(step: WizardPageData['step'], extra: Partial<WizardPageData> = {})
     viewerEmail: 'owner@example.com',
     appUrl: 'http://localhost:3490',
     address: checkAddress('http://localhost:3490', 'http://localhost:3490'),
+    proxy: { hops: 0, source: 'default', forwardedSeen: false },
     organisation: { name: 'Acme Inc', slug: 'acme-inc', contactName: '', contactEmail: 'owner@example.com' },
     services: {
       areas: [
@@ -71,6 +72,13 @@ describe('setup wizard steps (rendered)', () => {
     expect(html).toContain('You opened http://10.0.0.5:3490, but APP_URL is https://tasks.example.com')
     expect(html).toContain('Save and continue')
     expect(html).not.toContain('>Back<')
+  })
+
+  it('organisation: asks whether a reverse proxy is in front, and warns when one evidently is', () => {
+    expect(render(data('organisation'))).toContain('Is UserTasks behind a reverse proxy or load balancer?')
+    const html = render(data('organisation', { proxy: { hops: 0, source: 'default', forwardedSeen: true } }))
+    expect(html).toContain('This page came through a proxy')
+    expect(render(data('organisation', { proxy: { hops: 1, source: 'env', forwardedSeen: true } }))).not.toContain('This page came through a proxy')
   })
 
   it('services: green / amber / red per area, change with the add-on, moving off Supabase', () => {

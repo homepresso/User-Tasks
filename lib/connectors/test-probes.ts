@@ -552,6 +552,34 @@ async function probeBaseten(integrationConfig: IntegrationConfig, config: Record
   return { ok: false, message: `${detail}${hint}`, statusCode: resp.status }
 }
 
+/**
+ * Map connectors (Google Maps Platform, Azure Maps): one cheap autocomplete
+ * call through the same runtime the Address autocomplete control uses
+ * (lib/address/runtime.ts) — validates the key, the API being enabled and
+ * the key's API restrictions.
+ */
+async function probeAddress(connectorKey: string, integrationConfig: IntegrationConfig, config: Record<string, any>): Promise<ConnectorProbeResult> {
+  const { addressConnectionFrom, addressAutocomplete, AddressProviderError } = await import('@/lib/address/runtime')
+  const conn = addressConnectionFrom(connectorKey, config, integrationConfig as unknown as Record<string, any>)
+  const name = connectorKey === 'google_maps' ? 'Google Places API (New)' : 'Azure Maps'
+  if (!conn) return { ok: false, message: `Set the ${connectorKey === 'google_maps' ? 'API key' : 'subscription key'} to test the connection.` }
+  const fetchImpl = await resolveTransportFetch({ tenantId: probeWorkspace.getStore() ?? null, integrationConfig: integrationConfig as unknown as Record<string, unknown> })
+  try {
+    const suggestions = await addressAutocomplete(conn, { query: '1600 Amphitheatre Parkway' }, {
+      fetchImpl: (url, init) => connectorFetch(url, init, { timeoutMs: TEST_TIMEOUT_MS, maxAttempts: 1, fetchImpl }),
+    })
+    return { ok: true, message: `Connected to ${name}: an address search returned ${suggestions.length} suggestion${suggestions.length === 1 ? '' : 's'}`, statusCode: 200 }
+  } catch (e) {
+    if (!(e instanceof AddressProviderError)) throw e
+    const hint = e.status === 401 || e.status === 403
+      ? connectorKey === 'google_maps'
+        ? ' — check the API key, that Places API (New) is enabled in the project, and that the key\'s API restrictions allow it'
+        : ' — check the subscription key and the geography'
+      : e.status === 429 ? ' — the provider is rate limiting this key' : ''
+    return { ok: false, message: `${e.message}${hint}`, ...(e.status ? { statusCode: e.status } : {}) }
+  }
+}
+
 async function probeGeneric(connectorKey: string, integrationConfig: IntegrationConfig, config: Record<string, any>, credentials: Record<string, any>) {
   const resp = await performProbe(connectorKey, integrationConfig, config, credentials, {
     url: integrationConfig.base_url,
@@ -601,15 +629,18 @@ async function probeEsign(connectorKey: string, integrationConfig: IntegrationCo
  * workspace — an on-premises gateway — need it).
  */
 const probeWorkspace = new AsyncLocalStorage<string | null>()
+/** The person running the test (server-side session), for probes that check "act as the signed-in person". */
+const probeActor = new AsyncLocalStorage<string | null>()
 
 export async function runConnectorProbe(
   connectorKey: string,
   rawConfig: Record<string, any>,
   rawCredentials: Record<string, any>,
   rawIntegrationConfig: IntegrationConfig,
-  options: { tenantId?: string | null } = {},
+  options: { tenantId?: string | null; actorUserId?: string | null } = {},
 ): Promise<ConnectorProbeResult> {
-  return probeWorkspace.run(options.tenantId ?? null, () => runConnectorProbeInner(connectorKey, rawConfig, rawCredentials, rawIntegrationConfig))
+  return probeActor.run(options.actorUserId ?? null, () =>
+    probeWorkspace.run(options.tenantId ?? null, () => runConnectorProbeInner(connectorKey, rawConfig, rawCredentials, rawIntegrationConfig)))
 }
 
 async function runConnectorProbeInner(
@@ -692,14 +723,31 @@ async function runConnectorProbeInner(
       return probeBaseten(integrationConfig, config, credentials)
     case 'perplexity':
       return probePerplexity(integrationConfig, config, credentials)
-    case 'firebase':
-      return probeFirebase(integrationConfig, config, credentials)
+    case 'firebase': {
+      // Integrations still on the generic executor (not yet upgraded) keep the Firestore-only probe.
+      if (integrationConfig.auth_config?._executor !== 'firebase') return probeFirebase(integrationConfig, config, credentials)
+      const { probeFirebase: probeAll } = await import('./firebase/probe')
+      const actorUserId = probeActor.getStore() ?? null
+      const result = await probeAll(integrationConfig, {
+        tenantId: probeWorkspace.getStore() ?? null,
+        // Act as "the signed-in person": whether the tester matches a Firebase user (never fails the test).
+        actor: actorUserId ? async () => {
+          const { verifiedEmailOf } = await import('@/lib/identity/verified-email')
+          const found = await verifiedEmailOf(actorUserId)
+          return { userId: actorUserId, email: found?.email ?? null, emailVerified: found?.verified === true }
+        } : null,
+      })
+      return { ok: result.ok, message: result.message, ...(result.statusCode ? { statusCode: result.statusCode } : {}) }
+    }
     case 'github':
       return (await import('./github/probe')).probeGitHub(integrationConfig, config, { tenantId: probeWorkspace.getStore() ?? null })
     case 'gcp': {
       const { probeGcp } = await import('@/lib/connectors/gcp/probe')
       return probeGcp(integrationConfig, { tenantId: probeWorkspace.getStore() ?? null })
     }
+    case 'google_maps':
+    case 'azure_maps':
+      return probeAddress(connectorKey, integrationConfig, config)
     case 'google_gemini':
       return probeGemini(integrationConfig, config, credentials)
     case 'azure': {

@@ -1,6 +1,7 @@
 'use client'
 
 import { Check, FileText, Minus } from 'lucide-react'
+import { resolveStorageUrl } from '@/lib/storage/refs'
 import { FormattedCellView } from '@/components/forms/data-table-cell'
 import { formatCellValue, type CellFormat } from '@/lib/formatting/cell-format'
 import { richTextPlainText } from '@/lib/forms/rich-text'
@@ -53,7 +54,9 @@ export function GridCellDisplay({ col, value, row, locale }: { col: GridColumnDe
       const sig = normalizeGridSignature(value)
       if (!sig) return empty
       const who = sig.user_name || sig.typed_name
-      const src = sig.file.id && !sig.file.url.startsWith('http') ? `${sig.file.url}${sig.file.url.includes('?') ? '&' : '?'}inline=1` : sig.file.url
+      // A stored table file resolves to its authorised route (confidential files, lib/storage/refs.ts).
+      const fileUrl = resolveStorageUrl(sig.file.url)
+      const src = sig.file.id && !fileUrl.startsWith('http') ? `${fileUrl}${fileUrl.includes('?') ? '&' : '?'}inline=1` : fileUrl
       return (
         <span className="inline-flex items-center gap-1" title={`Signed${who ? ` by ${who}` : ''}${sig.signed_at ? ` on ${new Date(sig.signed_at).toLocaleString(fmt.locale)}` : ''}`} data-grid-signature="signed">
           {/* eslint-disable-next-line @next/next/no-img-element -- authorised same-origin / storage signature image */}
@@ -65,7 +68,7 @@ export function GridCellDisplay({ col, value, row, locale }: { col: GridColumnDe
       const file = normalizeFileValue(value)
       if (!file) return empty
       return (
-        <a href={file.url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="inline-flex max-w-full items-center gap-1 text-primary-text hover:underline">
+        <a href={resolveStorageUrl(file.url)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="inline-flex max-w-full items-center gap-1 text-primary-text hover:underline">
           <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{file.name}</span>
         </a>
       )

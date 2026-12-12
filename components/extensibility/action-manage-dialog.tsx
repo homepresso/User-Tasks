@@ -74,8 +74,7 @@ function ActionManageDialogInner({ activityId, canEdit, onClose }: { activityId:
   return (
     <Dialog open={Boolean(activityId)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        size="xl"
-        className="max-h-[90vh]"
+        size="wide"
         title={action?.name ?? 'Workflow action'}
         description={action ? <><code className="font-mono text-xs">{action.key}</code> · v{action.version} · {action.runtime === 'module' ? 'Packaged action' : 'Script activity'}{action.signature?.verified ? ' · Signed' : ''}</> : 'Loading…'}
       >

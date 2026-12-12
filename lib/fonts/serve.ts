@@ -27,13 +27,16 @@
  * checked), and a font file is served only when the stylesheet it belongs to
  * names it. Upstream fetches (cache misses) are rate limited.
  *
- * Remote fetching can be turned off (FONTS_REMOTE=off, or the instance
- * setting instance.fonts_remote = false): air-gapped installs then serve only
- * what is already stored (seed it with `usertasks-admin fonts seed` / `fonts import`), and pages fall
- * back to each family's category stack for the rest.
+ * Remote fetching is on by default only in cloud mode: self-hosted installs
+ * make no outbound calls unless FONTS_REMOTE=on (or the instance setting
+ * instance.fonts_remote = true). With it off, only what is already stored is
+ * served (seed it with `usertasks-admin fonts seed` / `fonts import`); a
+ * family that isn't stored gets an empty stylesheet (200, short cache — no
+ * broken request) and pages fall back to each family's category stack.
  */
 
 import { createHash } from 'node:crypto'
+import { getBootstrapConfig } from '@/lib/config/bootstrap'
 import type { StorageProvider } from '@/lib/providers/storage/types'
 import {
   GOOGLE_FONT_ROUTE, findGoogleFont, findGoogleFontBySlug, googleFontHref, googleFontVariant, isGoogleFontVariant, type GoogleFont,
@@ -84,13 +87,17 @@ export interface FontServeDeps {
 const OFF = /^(0|false|off|no|disabled|none)$/i
 const ON = /^(1|true|on|yes|enabled)$/i
 
-/** FONTS_REMOTE (env, wins) → instance.fonts_remote → on. */
-export function resolveFontsRemote(env: string | undefined, setting: unknown): boolean {
+/**
+ * FONTS_REMOTE (env, wins) → instance.fonts_remote → the deployment default:
+ * on in cloud mode, off when self-hosted (no outbound calls by default).
+ */
+export function resolveFontsRemote(env: string | undefined, setting: unknown, mode: 'cloud' | 'self_hosted'): boolean {
   const e = env?.trim()
   if (e && OFF.test(e)) return false
   if (e && ON.test(e)) return true
   if (setting === false || (typeof setting === 'string' && OFF.test(setting.trim()))) return false
-  return true
+  if (setting === true || (typeof setting === 'string' && ON.test(setting.trim()))) return true
+  return mode === 'cloud'
 }
 
 export async function fontsRemoteEnabled(): Promise<boolean> {
@@ -99,7 +106,7 @@ export async function fontsRemoteEnabled(): Promise<boolean> {
     const { getInstanceSetting } = await import('@/lib/config/instance-settings')
     setting = await getInstanceSetting(FONTS_REMOTE_SETTING)
   } catch { /* no settings store: env and the default decide */ }
-  return resolveFontsRemote(process.env[FONTS_REMOTE_ENV], setting)
+  return resolveFontsRemote(process.env[FONTS_REMOTE_ENV], setting, getBootstrapConfig().deploymentMode)
 }
 
 /* ── Keys and URLs ─────────────────────────────────────────────────── */
@@ -343,7 +350,10 @@ export async function serveFontCss(request: Request, slug: string, variantFile: 
   if (!font) return notFound()
   try {
     const css = await loadFontCss(font, deps)
-    if (css === null) return notFound()
+    // Not stored and remote fetching off: an empty stylesheet, so the page's
+    // link doesn't fail and text stays in the family's fallback stack. Short
+    // cache, so a later `fonts seed` / FONTS_REMOTE=on takes effect.
+    if (css === null) return new Response(request.method === 'HEAD' ? null : `/* ${font.family}: not stored on this instance and remote font fetching is off (FONTS_REMOTE); the fallback font stack is used */\n`, { status: 200, headers: { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' } })
     const etag = `"${createHash('sha256').update(css).digest('base64url').slice(0, 27)}"`
     const headers = { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': IMMUTABLE, ETag: etag, 'X-Content-Type-Options': 'nosniff' }
     if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })

@@ -46,11 +46,11 @@ export async function fileToBase64(file: File): Promise<string> {
 export function SignatureBadge({ verification }: { verification: { signed: boolean; signature_ok: boolean | null; fingerprint: string | null; trust: string; valid: boolean } }) {
   if (!verification.valid) return <Badge tone="danger"><ShieldAlert size={14} aria-hidden /> Modified or corrupt</Badge>
   if (!verification.signed) return <Badge tone="warning"><FileWarning size={14} aria-hidden /> Unsigned</Badge>
-  const label = verification.trust === 'instance' ? 'Signed by this instance' : verification.trust === 'trusted' ? 'Signed by a trusted key' : 'Signed by an unknown key'
+  const label = verification.trust === 'instance' ? 'Signed by this instance' : verification.trust === 'instance_other_workspace' ? 'Signed by another workspace on this instance' : verification.trust === 'trusted' ? 'Signed by a trusted key' : 'Signed by an unknown key'
   return (
     <Tooltip content={verification.fingerprint ? <span className="font-mono">{verification.fingerprint}</span> : null}>
       <span className="inline-flex items-center gap-2">
-        <Badge tone={verification.trust === 'untrusted' ? 'warning' : 'success'}><BadgeCheck size={14} aria-hidden /> {label}</Badge>
+        <Badge tone={verification.trust === 'untrusted' || verification.trust === 'instance_other_workspace' ? 'warning' : 'success'}><BadgeCheck size={14} aria-hidden /> {label}</Badge>
         {verification.fingerprint && <code className="font-mono text-2xs text-fg-muted">{verification.fingerprint.slice(0, 23)}</code>}
       </span>
     </Tooltip>

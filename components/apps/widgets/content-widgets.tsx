@@ -201,7 +201,7 @@ function Children({ ids, context }: { ids: string[]; context: WidgetContext }) {
   return (
     <div className="grid grid-cols-12 gap-3">
       {list.map((w) => (
-        <div key={w.id} className="col-span-12 min-h-0 rounded-lg border border-border bg-panel p-3 @[40rem]:col-[span_var(--w)]" style={{ "--w": `span ${w.w}`, gridColumn: `span ${Math.min(12, w.w)} / span ${Math.min(12, w.w)}`, minHeight: `${w.h * 40}px` } as React.CSSProperties} data-child-widget={w.id}>
+        <div key={w.id} className={cn("col-span-12 min-h-0 @[40rem]:col-[span_var(--w)]", list.length === 1 ? "pt-1" : "rounded-[calc(var(--app-radius,12px)-2px)] border border-[var(--app-card-border,var(--color-border))] bg-panel p-3")} style={{ "--w": `span ${w.w}`, gridColumn: `span ${Math.min(12, w.w)} / span ${Math.min(12, w.w)}`, minHeight: `${w.h * 40}px` } as React.CSSProperties} data-child-widget={w.id}>
           {context.renderChild?.(w)}
         </div>
       ))}
@@ -231,6 +231,8 @@ export function TilesWidget({ widget, context }: { widget: AppWidget; context: W
   return (
     <ul className="grid h-full gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.max(8, 36 / c.columns)}rem), 1fr))` }} data-widget-tiles>
       {c.tiles.map((t, i) => {
+        // A tile this viewer may not use keeps its place (rules name tiles by position) but is never drawn.
+        if ((t as { hidden_now?: boolean }).hidden_now) return null
         const Icon = appIcon(t.icon ?? (t.action.kind === "new_submission" ? "FileText" : t.action.kind === "start_workflow" ? "Rocket" : "LayoutGrid"))
         const go = () => void dispatch({ type: "button_click", widget: widget.id, index: i, label: t.label, action: t.action, mode: t.open_mode ?? null })
         return (
@@ -252,27 +254,39 @@ export function TilesWidget({ widget, context }: { widget: AppWidget; context: W
  * breadcrumb ("Apps › <app>") only shows where that header doesn't (embedded
  * pages, apps that hide their title).
  */
-export function PageHeaderWidget({ widget, context, app, pageTitle }: { widget: AppWidget; context: WidgetContext; app?: { name: string; icon: string | null; color: string | null; slug: string; home_page: string | null; pages?: ReadonlyArray<{ id: string; slug: string; icon: string | null }>; nav?: { show_title?: boolean } | null }; pageTitle?: string }) {
+export function PageHeaderWidget({ widget, context, app, pageTitle }: { widget: AppWidget; context: WidgetContext; app?: { name: string; icon: string | null; color: string | null; slug: string; home_page: string | null; pages?: ReadonlyArray<{ id: string; slug: string; icon: string | null; title?: string; hidden?: boolean }>; nav?: { show_title?: boolean } | null }; pageTitle?: string }) {
   const c = widget.config as WidgetConfig<"page_header">
   if (!app) return null
   const page = app.pages?.find((p) => p.id === context.page)
+  const home = app.pages?.find((p) => !p.hidden)
   const icon = page?.icon || (app.pages?.[0]?.id === context.page ? "House" : "FileText")
-  const breadcrumb = c.show_breadcrumb && (context.embed || app.nav?.show_title === false)
+  // Breadcrumbs: where the app's own header doesn't name the app (embeds, hidden titles), and on pages outside the menu —
+  // record / detail pages opened from a list — which lead back to the app's first page.
+  const detail = !!page?.hidden
+  const breadcrumb = c.show_breadcrumb && (context.embed || app.nav?.show_title === false || detail)
+  const base = `${context.base ?? "/apps"}/${app.slug}`
+  const title = pageTitle ?? app.name
   return (
-    <div className="flex h-full min-w-0 items-center gap-3" data-widget-page-header>
+    <div className="flex h-full min-w-0 items-center gap-3.5" data-widget-page-header>
       {c.show_icon && (
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--app-accent-wash,var(--theme-primary-light))] text-primary-text" aria-hidden>
-          <AppIconGlyph name={icon} className="size-[18px]" />
+        <span className="app-kpi-icon inline-flex size-10 shrink-0 items-center justify-center bg-[color-mix(in_oklab,var(--app-mark,var(--theme-primary))_12%,transparent)] text-[color:var(--app-accent-text,var(--theme-primary-text))]" aria-hidden>
+          <AppIconGlyph name={icon} className="size-5" />
         </span>
       )}
       <div className="min-w-0">
         {breadcrumb && (
-          <nav aria-label="Breadcrumb" className="truncate text-xs text-fg-muted">
-            <Link href={`${context.base ?? "/apps"}/${app.slug}`} className="hover:underline">{app.name}</Link><span aria-hidden> › </span><span aria-current="page">{pageTitle ?? app.name}</span>
+          <nav aria-label="Breadcrumb" className="mb-0.5" data-page-breadcrumb>
+            <ol className="flex min-w-0 items-center gap-1 text-xs text-fg-muted">
+              {(context.embed || app.nav?.show_title === false) && <li className="truncate"><Link href={base} className="hover:text-fg hover:underline">{app.name}</Link></li>}
+              {detail && home && home.id !== page?.id && (
+                <li className="flex min-w-0 items-center gap-1">{(context.embed || app.nav?.show_title === false) && <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden />}<Link href={`${base}/${home.slug}`} className="truncate hover:text-fg hover:underline">{home.title ?? app.name}</Link></li>
+              )}
+              <li className="flex min-w-0 items-center gap-1"><ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden /><span aria-current="page" className="truncate text-fg">{title}</span></li>
+            </ol>
           </nav>
         )}
-        <h2 className="truncate text-xl font-semibold leading-tight tracking-tight text-fg" title={pageTitle ?? app.name}>{pageTitle ?? app.name}</h2>
-        {c.subtitle && <p className="truncate text-ui text-fg-muted" title={c.subtitle}>{c.subtitle}</p>}
+        <h2 className="truncate text-[1.375rem] font-semibold leading-tight tracking-[-0.018em] text-fg" title={title}>{title}</h2>
+        {c.subtitle && <p className="mt-0.5 truncate text-ui text-fg-muted" title={c.subtitle}>{c.subtitle}</p>}
       </div>
     </div>
   )
@@ -317,6 +331,7 @@ export function AgentChatWidget({ widget, context }: { widget: AppWidget; contex
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
+  const me = useQuery({ queryKey: ["tasks", "myProfile"], enabled: needsUser(c.params), queryFn: () => serverQuery("tasks.myProfile"), staleTime: 300_000 })
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }) }, [turns, busy])
   if (!c.agent_id) return <Empty text="Choose an agent in the widget settings." icon={<Bot className="size-5 text-fg-subtle" aria-hidden />} />
   const send = async () => {
@@ -326,7 +341,9 @@ export function AgentChatWidget({ widget, context }: { widget: AppWidget; contex
     setInput(""); setError(null); setBusy(true)
     const history = turns.slice(-8)
     setTurns((t) => [...t, { role: "user", text: message }])
-    const r = await askAppAgent({ app: context.app, page: context.page, widget_id: widget.id, message, history, ...(context.previewArgs ?? {}) })
+    // The widget's parameter mapping (page filters, the viewer, URL values…) → the agent's parameters; the server keeps only mapped names.
+    const parameters = resolveParams(c.params, { filters: context.filters, app: context.appSlug, page: context.page, user: { name: me.data?.display_name ?? null }, query: typeof window === "undefined" ? {} : Object.fromEntries(new URLSearchParams(window.location.search)) })
+    const r = await askAppAgent({ app: context.app, page: context.page, widget_id: widget.id, message, history, ...(Object.keys(parameters).length ? { parameters } : {}), ...(context.previewArgs ?? {}) })
     if (!r.ok) { setBusy(false); setError(r.error); return }
     // Poll the queued run (up to ~2 minutes).
     for (let i = 0; i < 60; i++) {

@@ -56,7 +56,7 @@ export function InputsEditor({ inputs, onChange, settings }: {
               <input className={`${fieldCls} w-36 font-mono`} value={input.name} placeholder="name" aria-label="Input name"
                 onChange={(e) => update(index, { name: e.target.value.replace(/[^A-Za-z0-9_]/g, '') })} />
               <select className={fieldCls} value={input.type} aria-label="Input type" onChange={(e) => update(index, { type: e.target.value as CustomInput['type'] })}>
-                {CUSTOM_INPUT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                {CUSTOM_INPUT_TYPES.map((t) => <option key={t} value={t}>{t === 'json' ? 'json (any)' : t}</option>)}
               </select>
               <div className="inline-flex overflow-hidden rounded border text-xs border-border" role="radiogroup" aria-label="Input mode">
                 {(['ask', 'fixed'] as const).map((mode) => (

@@ -119,39 +119,44 @@
    workspace theme's values (lib/theme/to-css.ts) over these; the defaults are
    the platform default theme (Gallery) for every page outside it. */
 :root {
-  --theme-primary: #17150F;
-  --theme-primary-hover: #2E2A24;
-  --theme-on-primary: #FFFFFF;
+  --theme-primary: #E8B266;
+  --theme-primary-hover: #F2C988;
+  --theme-on-primary: #0B0E13;
   /* Brand colours as text (links, pills on their own wash) — derived per theme
      to reach AA on cards, the surface and the wash; fills keep the brand colour. */
-  --theme-primary-text: #17150F;
-  --theme-accent-text: #7F633B;
-  --theme-primary-light: rgba(23,21,15,0.08);
-  --theme-accent: #B08A54;
-  --theme-accent-light: rgba(176,138,84,0.14);
-  --theme-sidebar: #161411;
-  --theme-sidebar-text: #E9E4D8;
-  --theme-sidebar-active: rgba(176,138,84,0.22);
-  --theme-sidebar-border: rgba(243,239,231,0.10);
+  --theme-primary-text: #855614;
+  --theme-accent-text: #7A4E0F;
+  --theme-primary-light: rgba(232,178,102,0.16);
+  --theme-accent: #7A4E0F;
+  --theme-accent-light: rgba(122,78,15,0.10);
+  --theme-sidebar: #0B0E13;
+  --theme-sidebar-text: #D9DDE3;
+  --theme-sidebar-active: rgba(232,178,102,0.16);
+  --theme-sidebar-border: rgba(255,255,255,0.08);
   /* Text highlight on the sidebar (wordmark, active item); derived per theme —
      the ink-black primary would vanish on the ink sidebar. */
-  --theme-sidebar-accent: #B69260;
+  --theme-sidebar-accent: #E8B266;
   /* Secondary text on the sidebar (section headings); derived, AA on the sidebar. */
-  --theme-sidebar-muted: #AEAAA0;
-  --theme-topbar: #FFFFFF;
-  --theme-topbar-text: #1B1916;
-  --theme-topbar-muted: #5B5957;
-  --theme-surface: #FAF8F3;
-  --theme-surface-border: #E6E1D5;
+  --theme-sidebar-muted: #9FA3A9;
+  --theme-topbar: #0B0E13;
+  --theme-topbar-text: #ECEEF1;
+  --theme-topbar-muted: #ADAFB3;
+  /* Focus ring on the top bar's controls; derived, 3:1 on the bar. */
+  --theme-topbar-focus-ring: #E8B266;
+  /* Brand colours as text on the top bar / phone tab bar; derived, AA on the bar. */
+  --theme-topbar-primary-text: #E8B266;
+  --theme-topbar-accent-text: #BE7A17;
+  --theme-surface: #F6F7F9;
+  --theme-surface-border: #D9DDE3;
   --theme-card-bg: #FFFFFF;
-  --theme-card-text: #1B1916;
-  --theme-muted-text: #6B6457;
-  --theme-success: #466C51;
-  --theme-warning: #8A5F17;
+  --theme-card-text: #0B0E13;
+  --theme-muted-text: #575F6C;
+  --theme-success: #386D49;
+  --theme-warning: #8D5D12;
   --theme-danger: #B23A2E;
-  --theme-info: #7B613D;
+  --theme-info: #4857D3;
   /* Text on solid semantic fills (destructive buttons, solid chips, badges). */
-  --theme-on-accent: #0F172A;
+  --theme-on-accent: #FFFFFF;
   --theme-on-danger: #FFFFFF;
   --theme-on-success: #FFFFFF;
   --theme-on-warning: #FFFFFF;
@@ -167,65 +172,65 @@
   --status-blocked-bg: rgba(178,58,46,0.12);
   --status-done: #466C51;
   --status-done-bg: rgba(79,122,91,0.14);
-  --status-info: #7B613D;
-  --status-info-bg: rgba(138,109,69,0.14);
+  --status-info: #4857D3;
+  --status-info-bg: rgba(76,91,212,0.12);
   --status-warning-bg: rgba(178,138,30,0.14);
   --status-danger-bg: rgba(176,64,42,0.14);
   --status-success-bg: rgba(91,119,87,0.16);
   /* Aliases used for error / warning / success text. */
   --status-error: #B23A2E;
   --status-error-bg: rgba(176,64,42,0.14);
-  --status-warning: #8A5F17;
-  --status-success: #466C51;
+  --status-warning: #8D5D12;
+  --status-success: #386D49;
   /* Row highlight tone — zebra striping, emphasized rows, table headers. */
-  --theme-row-highlight: rgba(176,138,84,0.10);
-  --theme-row-highlight-strong: rgba(176,138,84,0.18);
-  --theme-focus-ring: #17150F;
+  --theme-row-highlight: rgba(232,178,102,0.10);
+  --theme-row-highlight-strong: rgba(232,178,102,0.18);
+  --theme-focus-ring: #B07A2C;
   --theme-input-bg: #FFFFFF;
-  --theme-input-border: #E6E1D5;
-  --theme-overlay: rgba(0,0,0,0.5);
+  --theme-input-border: #B5BBC4;
+  --theme-overlay: rgba(11,14,19,0.55);
   /* Chart series */
-  --theme-chart-1: #B08A54;
-  --theme-chart-2: #4F7A5B;
-  --theme-chart-3: #5B7285;
-  --theme-chart-4: #C25E4C;
-  --theme-chart-5: #A6721C;
-  --theme-chart-6: #7D5B7A;
-  --theme-chart-7: #8A9B6E;
-  --theme-chart-8: #9B6B4F;
-  --theme-chart-9: #6E8CA0;
-  --theme-chart-10: #8C857A;
+  --theme-chart-1: #7A4E0F;
+  --theme-chart-2: #6E5BD8;
+  --theme-chart-3: #D37C3F;
+  --theme-chart-4: #2F8F83;
+  --theme-chart-5: #4C5BD4;
+  --theme-chart-6: #B0476A;
+  --theme-chart-7: #8A919D;
+  --theme-chart-8: #C08A2E;
+  --theme-chart-9: #7A4E0F;
+  --theme-chart-10: #6E5BD8;
   /* Chart series as text (legend labels, chips): AA on cards. */
-  --theme-chart-1-text: #84673D;
-  --theme-chart-2-text: #4A7255;
-  --theme-chart-3-text: #576D7F;
-  --theme-chart-4-text: #AD4C3B;
-  --theme-chart-5-text: #8E6218;
-  --theme-chart-6-text: #7D5B7A;
-  --theme-chart-7-text: #64714E;
-  --theme-chart-8-text: #8C6147;
-  --theme-chart-9-text: #556F81;
-  --theme-chart-10-text: #716B62;
+  --theme-chart-1-text: #7A4E0F;
+  --theme-chart-2-text: #6955D7;
+  --theme-chart-3-text: #A35925;
+  --theme-chart-4-text: #27766C;
+  --theme-chart-5-text: #4C5BD4;
+  --theme-chart-6-text: #AC4668;
+  --theme-chart-7-text: #666D7A;
+  --theme-chart-8-text: #8D6522;
+  --theme-chart-9-text: #7A4E0F;
+  --theme-chart-10-text: #6955D7;
   /* Typography */
   --theme-font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
-  --theme-font-display: var(--font-display), ui-serif, Georgia, serif;
+  --theme-font-display: var(--font-sans), var(--font-display), ui-serif, Georgia, serif;
   --theme-font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
   --theme-font-weight-heading: 600;
   --theme-font-base-size: 16px;
   --theme-font-size-scale: 100%;
-  --theme-heading-letter-spacing: normal;
+  --theme-heading-letter-spacing: -0.015em;
   /* Elevation system */
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.04), 0 1px 1px rgba(0,0,0,0.02);
   --shadow-md: 0 2px 8px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.04);
   --shadow-lg: 0 8px 24px rgba(0,0,0,0.08), 0 2px 8px rgba(0,0,0,0.04);
   --shadow-xl: 0 16px 48px rgba(0,0,0,0.12), 0 4px 16px rgba(0,0,0,0.06);
   /* Shape, layout, density */
-  --theme-border-radius: 8px;
+  --theme-border-radius: 10px;
   --theme-card-shadow: none;
   --theme-button-radius: 6px;
   --theme-input-radius: 6px;
   --theme-badge-radius: 4px;
-  --theme-dialog-radius: 12px;
+  --theme-dialog-radius: 14px;
   --theme-sidebar-width: 240px;
   --theme-topbar-height: 48px;
   --theme-density-row-height: 40px;
@@ -233,15 +238,18 @@
   --theme-density-cell-x: 12px;
   --theme-density-gap: 12px;
   /* Chrome: sidebar glows / hover / wordmark, background layers */
-  --sidebar-glow-1: rgba(176,138,84,0.12);
-  --sidebar-glow-2: rgba(243,239,231,0.05);
-  --sidebar-hover-bg: rgba(255,255,255,0.08);
+  --sidebar-glow-1: rgba(232,178,102,0.16);
+  --sidebar-glow-2: rgba(139,124,246,0.10);
+  --sidebar-hover-bg: rgba(255,255,255,0.06);
   --sidebar-brand-color: #FFFFFF;
-  --theme-sidebar-image: none;
+  --theme-sidebar-image: linear-gradient(180deg, #0B0E13 0%, #12161D 100%);
   --theme-sidebar-image-size: auto;
   --theme-sidebar-decoration-color: #FFFFFF;
   --theme-topbar-image: none;
   --theme-topbar-image-size: auto;
+  /* The top bar's accent line along its bottom edge (chrome.topbar.edge). */
+  --theme-topbar-edge: linear-gradient(90deg, transparent, rgba(232,178,102,0.7) 30%, rgba(139,124,246,0.7) 70%, transparent);
+  --theme-topbar-edge-width: 1px;
   --theme-canvas-image: none;
   --theme-canvas-image-size: auto;
 }
@@ -257,7 +265,7 @@
    redefines the theme variables (form themes, theme previews: data-ds-scope),
    because a custom property's var() resolves where it is declared. Keep this
    list in step with DS_DERIVED_VARS in lib/theme/to-css.ts. */
-:root, [data-form-theme], [data-ds-scope] {
+:root, [data-form-theme], [data-ds-scope], .themed-topbar {
   /* Radii (§2.4) */
   --ds-radius-xs: var(--theme-badge-radius);
   --ds-radius-sm: var(--theme-button-radius);
@@ -656,9 +664,26 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+/* Dialog enter / exit animate only opacity and the individual `scale`
+   property, never `transform`. Dialogs centre themselves in different ways
+   ([transform:translate(-50%,-50%)], Tailwind's -translate-x-1/2, which sets
+   the separate `translate` property, or flex centring); a keyframe that wrote
+   `transform: translate(-50%, -50%)` stacked on top of a `translate` utility
+   and threw the box up and to the side for the whole animation, then snapped
+   it into place (the command palette's "jumps before it centres"). `scale`
+   composes with both, so the box stays where its classes put it from the
+   first frame. */
 @keyframes ds-dialog-in {
-  from { opacity: 0; transform: translate(-50%, -50%) scale(.97); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  from { opacity: 0; scale: .97; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes ds-dialog-out {
+  from { opacity: 1; scale: 1; }
+  to { opacity: 0; scale: .98; }
+}
+@keyframes ds-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 @keyframes ds-sheet-in {
   from { opacity: 0; transform: translateX(16px); }
@@ -674,9 +699,21 @@
 }
 .ds-overlay[data-state="open"] { animation: ds-fade-in var(--ds-dur-base) var(--ds-ease-out); }
 .ds-dialog[data-state="open"] { animation: ds-dialog-in var(--ds-dur-slow) var(--ds-ease-out); }
-/* Phones: dialogs are bottom sheets (components/ui/dialog.tsx), so they rise instead of scaling. */
+/* Phones: DialogContent (components/ui/dialog.tsx) is a bottom sheet with no
+   transform of its own (ds-dialog-sheet), so it rises instead of scaling.
+   Other ds-dialogs keep the scale, which is safe whatever centres them. */
 @media (max-width: 639px) {
-  .ds-dialog[data-state="open"] { animation-name: ds-toast-in; }
+  .ds-dialog.ds-dialog-sheet[data-state="open"] { animation-name: ds-toast-in; }
+}
+/* The command palette (components/layout/global-search.tsx): a quick fade and
+   slight scale in, a quicker fade out (its overlay too). Phones show it full
+   screen, where a fade alone reads best. */
+.ds-palette[data-state="open"] { animation: ds-dialog-in var(--ds-dur-base) var(--ds-ease-out); transform-origin: 50% 0; }
+.ds-palette[data-state="closed"] { animation: ds-dialog-out var(--ds-dur-fast) var(--ds-ease-standard); transform-origin: 50% 0; }
+.ds-palette-overlay[data-state="closed"] { animation: ds-fade-out var(--ds-dur-fast) var(--ds-ease-standard); }
+@media (max-width: 639px) {
+  .ds-palette[data-state="open"] { animation-name: ds-fade-in; }
+  .ds-palette[data-state="closed"] { animation-name: ds-fade-out; }
 }
 .ds-sheet[data-state="open"] { animation: ds-sheet-in var(--ds-dur-slow) var(--ds-ease-out); }
 .ds-sheet-bottom[data-state="open"] { animation: ds-toast-in var(--ds-dur-slow) var(--ds-ease-out); }
@@ -688,7 +725,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ds-skeleton, .ds-pop, .ds-overlay, .ds-dialog, .ds-sheet, .ds-sheet-bottom, .ds-toast { animation: none !important; }
+  .ds-skeleton, .ds-pop, .ds-overlay, .ds-dialog, .ds-palette, .ds-palette-overlay, .ds-sheet, .ds-sheet-bottom, .ds-toast { animation: none !important; }
 }
 
 /* Form pages (components/forms/form-loading.tsx): the loading state fades in
@@ -739,9 +776,12 @@ body {
   100% { background-position: 200% 0; }
 }
 
+/* opacity + `scale` only: the .dialog-content dialogs centre with
+   -translate-x/y-1/2 (the `translate` property), which a transform keyframe
+   would double up (see ds-dialog-in). */
 @keyframes dialog-enter {
-  from { opacity: 0; transform: translate(-50%, -48%) scale(0.96); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  from { opacity: 0; scale: .96; }
+  to { opacity: 1; scale: 1; }
 }
 
 @keyframes overlay-enter {
@@ -903,10 +943,15 @@ select,
   background-size: var(--theme-topbar-image-size, auto);
 }
 
-/* Main content area: optional dot texture from the theme. */
+/* Main content area: the theme's page background (chrome.canvas): a dot or
+   grid texture and, for a splash, glows and a fade drawn from the top of the
+   page. A splash sets --theme-canvas-attachment to `local`, so the static
+   background is painted with the scrolled content (it sits behind the page
+   header and scrolls away; nothing fixed is repainted while scrolling). */
 main {
   background-image: var(--theme-canvas-image, none);
   background-size: var(--theme-canvas-image-size, auto);
+  background-attachment: var(--theme-canvas-attachment, scroll);
 }
 
 /* Display headings (theme typography.headingFont = display). The attribute is
@@ -1023,6 +1068,44 @@ html[data-theme-decoration="nebula"] main > * {
   background-color: var(--theme-topbar);
   color: var(--theme-topbar-text);
   border-color: var(--theme-surface-border);
+  /* B4: what sits in the top bar (breadcrumbs, the search field, "+ New",
+     icon buttons, the hairline) reads the top bar's colours, not the card's.
+     The semantic utilities (text-fg, bg-input, border-border…) are inlined to
+     these --theme-* tokens (@theme inline), so the tokens are re-pointed here
+     and the derived --ds-* tokens re-derived (selector list above). Menus and
+     panels opened from the bar render in portals and keep card colours. */
+  --theme-card-text: var(--theme-topbar-text);
+  --theme-muted-text: var(--theme-topbar-muted);
+  --theme-card-bg: var(--theme-topbar);
+  --theme-surface-border: color-mix(in srgb, var(--theme-topbar-text) 18%, var(--theme-topbar));
+  --theme-input-bg: color-mix(in srgb, var(--theme-topbar-text) 8%, var(--theme-topbar));
+  --theme-input-border: color-mix(in srgb, var(--theme-topbar-text) 24%, var(--theme-topbar));
+  /* Focus rings on the bar: the theme's ring held to 3:1 on the bar (a dark ring on a dark bar would vanish). */
+  --theme-focus-ring: var(--theme-topbar-focus-ring, var(--theme-primary));
+  /* Brand colours as text (the phone tab bar's active tab, unread dots): AA on the bar. */
+  --theme-primary-text: var(--theme-topbar-primary-text, var(--theme-primary));
+  --theme-accent-text: var(--theme-topbar-accent-text, var(--theme-accent));
+  font-family: var(--theme-topbar-font, inherit);
+}
+/* The accent line along the bar's bottom edge (theme chrome.topbar.edge), drawn
+   over the hairline border; `none` (no line) unless the theme sets one. */
+.themed-topbar-edge {
+  position: relative;
+}
+.themed-topbar-edge::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: var(--theme-topbar-edge-width, 1px);
+  background-image: var(--theme-topbar-edge, none);
+  pointer-events: none;
+}
+/* Top bar text size / weight (theme chrome.topbar.text): breadcrumbs and the search field. */
+.themed-topbar [data-topbar-breadcrumbs] ol,
+.themed-topbar [data-command-trigger] {
+  font-size: var(--theme-topbar-font-size, 0.8125rem); /* = text-ui */
+  font-weight: var(--theme-topbar-font-weight, inherit);
 }
 
 .themed-btn-primary {

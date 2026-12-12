@@ -31,7 +31,7 @@ export default function ApiKeysPage() {
   const odataBaseUrl = `${appUrl}/api/odata`
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="space-y-6">
       <h1 className="text-2xl font-semibold">API Keys</h1>
       <Card>
         <ApiKeysManager

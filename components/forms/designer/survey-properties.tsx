@@ -9,11 +9,12 @@
  * options with an icon or image each; Yes / No / Maybe answers.
  */
 
+import { useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 import type { DesignerField } from '@/lib/forms/designer-state'
 import type { TaskFieldDef } from '@/lib/task-field-schema'
 import {
-  LIKERT_PRESETS, LIKERT_PRESET_LABELS, RATING_ICONS, SURVEY_OPTION_ICONS, matrixRowKey, surveyOptions, type LikertPreset, type MatrixRow, type SurveyFieldConfig,
+  LIKERT_PRESETS, LIKERT_PRESET_LABELS, RATING_COLOR_RE, RATING_ICONS, SURVEY_OPTION_ICONS, matrixRowKey, surveyOptions, type LikertPreset, type MatrixRow, type SurveyFieldConfig,
 } from '@/lib/forms/survey/controls'
 import { designerInputClass as inputClass } from './designer-controls'
 import { cn } from '@/lib/utils'
@@ -129,6 +130,30 @@ function EndLabels({ field, onPatch, survey }: { field: DesignerField; onPatch: 
   )
 }
 
+/** A rating's own colour (survey.color): empty follows the form theme's accent (or the symbol's classic colour). */
+function RatingColorInput({ id, value, onChange }: { id: string; value: string | undefined; onChange: (color: string | undefined, tag?: string) => void }) {
+  const [draft, setDraft] = useState(value ?? '')
+  const [prev, setPrev] = useState(value)
+  if (prev !== value) { setPrev(value); setDraft(value ?? '') }
+  return (
+    <div data-rating-color>
+      <Label htmlFor={id}>Colour</Label>
+      <div className="flex items-center gap-1">
+        <input type="color" aria-label="Rating colour picker" value={value ?? '#0f6e6e'} onChange={(e) => onChange(e.target.value.toLowerCase(), `${id}-pick`)} className="h-8 w-8 shrink-0 cursor-pointer rounded border p-0.5 border-border" />
+        <input id={id} className={cn(inputClass, 'font-mono')} placeholder="Theme accent" value={draft}
+          onChange={(e) => {
+            const next = e.target.value.trim()
+            setDraft(e.target.value)
+            if (!next) onChange(undefined)
+            else if (RATING_COLOR_RE.test(next)) onChange(next.toLowerCase(), `${id}-text`)
+          }} />
+        {value && <button type="button" className="shrink-0 text-2xs font-medium text-primary-text" onClick={() => onChange(undefined)}>Reset</button>}
+      </div>
+      <p className="mt-0.5 text-2xs text-fg-muted">Empty: the form theme&apos;s accent (or amber stars without one).</p>
+    </div>
+  )
+}
+
 export function SurveyProperties({ field, onPatch }: { field: DesignerField; onPatch: Patch }) {
   const survey: SurveyFieldConfig = field.survey ?? {}
   const setSurvey = (patch: Partial<SurveyFieldConfig>, tag?: string) => onPatch({ survey: { ...survey, ...patch } }, tag)
@@ -152,6 +177,7 @@ export function SurveyProperties({ field, onPatch }: { field: DesignerField; onP
             </div>
           </div>
           <Check checked={survey.half === true} onChange={(v) => setSurvey({ half: v || undefined })}>Allow half steps (3.5)</Check>
+          <RatingColorInput id={`${id}-color`} value={survey.color} onChange={(color, tag) => setSurvey({ color }, tag)} />
           <EndLabels field={field} onPatch={onPatch} survey={survey} />
         </Section>
       )

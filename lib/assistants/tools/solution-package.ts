@@ -280,6 +280,7 @@ export function packageSolutionTool(deps: SolutionPackageDeps): AssistantToolDef
     .map((i: any) => ({ kind: String(i.kind), id: String(i.id), ...(i.name ? { name: String(i.name).slice(0, 200) } : {}) }))
   return {
     name: 'package_solution',
+    requires: { anyOf: ['packages.manage'] },
     description: 'Package items you built (tables, forms, decision tables, workflows, reports) as ONE package: one-click uninstall of the whole solution, versioning (1.0.0) and sharing. Or add them to an existing package (add_to), or replace an existing package with a new one (replace — only after the person chose "Replace package <name>"). For a build_plan use its `package` option instead. The person confirms.',
     parameters: {
       type: 'object',
@@ -341,6 +342,7 @@ export function shareToGalleryTool(deps: SolutionPackageDeps): AssistantToolDef 
   }
   return {
     name: 'package_share_to_gallery',
+    requires: { anyOf: ['packages.manage'] },
     description: 'Share a package (built in this workspace) to the UserTasks community gallery: the latest version is validated now and queued for a moderator — nothing is public until it is approved. The person confirms the listing.',
     parameters: {
       type: 'object',
@@ -417,6 +419,7 @@ export function packageItemsTool(deps: { call: (name: string, args: Record<strin
   const names = (list: any[]) => list.slice(0, 8).map((i) => `${String(i.label ?? i.type).toLowerCase()} “${i.name || i.id}”`).join(', ') + (list.length > 8 ? ` and ${list.length - 8} more` : '')
   return {
     name: 'package_items',
+    requires: { anyOf: ['packages.manage'] },
     description: 'Add items to or remove items from an existing package (by id, slug or name), e.g. "add the expense workflow to the Purchase requests package". Adds bring what the items use (with_dependencies, default true); removing an item another item uses is shown on the card and confirmed by the person. Then builds the next version (minor for adds, patch for removals) and updates the install here so uninstall covers the change (build: false skips that). The person confirms.',
     parameters: {
       type: 'object',

@@ -4,7 +4,7 @@
  * through the ReDoS guard (lib/safe-regex) and run line by line.
  */
 
-import { compileUserRegex, MAX_REGEX_INPUT_LENGTH } from '@/lib/safe-regex'
+import { compileUserRegex, MAX_REGEX_INPUT_LENGTH, UnsafeRegexError } from '@/lib/safe-regex'
 
 export interface PatternSpec {
   name: string
@@ -188,7 +188,8 @@ export function searchText(text: string, query: string, options: { regex?: boole
   const flags = `g${options.caseSensitive ? '' : 'i'}u`
   let source = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   if (options.wholeWord) source = `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`
-  const re = options.regex ? compileUserRegex(source, flags) : new RegExp(source, flags)
+  const scanLimit = MAX_REGEX_INPUT_LENGTH * 20
+  const re = options.regex ? compileUserRegex(source, flags, { maxInputLength: scanLimit }) : new RegExp(source, flags)
   const ctx = Math.max(0, Math.min(500, options.context ?? 60))
   const limit = options.limit ?? 500
   const matches: SearchMatch[] = []
@@ -201,9 +202,14 @@ export function searchText(text: string, query: string, options: { regex?: boole
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= idx) lo = mid; else hi = mid - 1 }
     return lo + 1
   }
-  const scan = options.regex ? text.slice(0, Math.max(MAX_REGEX_INPUT_LENGTH * 20, 0)) : text
+  const scan = options.regex ? text.slice(0, scanLimit) : text
   let m: RegExpExecArray | null
-  while ((m = re.exec(scan))) {
+  let stopped = false
+  const next = (): RegExpExecArray | null => {
+    // An author pattern that used its time budget (lib/safe-regex.ts) ends the scan: report what was found.
+    try { return re.exec(scan) } catch (err) { if (err instanceof UnsafeRegexError) { stopped = true; return null } throw err }
+  }
+  while ((m = next())) {
     if (m[0] === '') { re.lastIndex++; continue }
     count++
     if (matches.length < limit) {
@@ -214,5 +220,5 @@ export function searchText(text: string, query: string, options: { regex?: boole
     }
     if (count > 100_000) break
   }
-  return { matches, count, truncated: count > matches.length }
+  return { matches, count, truncated: stopped || count > matches.length }
 }

@@ -4,6 +4,7 @@ import type { McpContext } from '../server'
 import { mcpOk, mcpErr } from '../server'
 import { fromMcpContext } from '@/lib/services/context'
 import * as roles from '@/lib/services/roles'
+import { ASSET_SCOPES } from '@/lib/asset-scope'
 import * as teams from '@/lib/services/teams'
 import * as invitations from '@/lib/services/invitations'
 import * as managers from '@/lib/services/manager-tasks'
@@ -40,7 +41,7 @@ export function registerGovernanceTools(server: McpToolServer, ctx: McpContext) 
     return { permissions, count: permissions.length }
   }))
 
-  server.tool('object_permissions_set', `Add or change one grantee's grant on an object (team.change_roles; audited as grant on the object). Give exactly one of role_id, team_id, user_id. ${GRANT_HELP}`, {
+  server.tool('object_permissions_set', `Add or change one grantee's grant on an object (team.change_roles, or the object's creator when their Personal builder role may share — to a person or team only; audited as grant on the object). Give exactly one of role_id, team_id, user_id. ${GRANT_HELP}`, {
     object_type: z.enum(OBJECT_PERMISSION_TYPES).describe('Object type'),
     object_id: z.string().describe('Object ID'),
     role_id: z.string().optional().describe('Grant to a role'),
@@ -104,24 +105,26 @@ export function registerGovernanceTools(server: McpToolServer, ctx: McpContext) 
     return { members, count: members.length }
   }))
 
-  server.tool('roles_manage', 'Create, update, or delete roles, and assign or remove roles from users. Use this for MCP-driven governance administration without relying on the UI. System roles keep their name and cannot be deleted.', {
+  server.tool('roles_manage', "Create, update, or delete roles, and assign or remove roles from users. Use this for MCP-driven governance administration without relying on the UI. System roles keep their name and cannot be deleted. A custom role's asset_scope 'own_and_shared' makes it a Personal builder role: its holders see and build only their own workflows, forms, agents, data tables, reports and integrations and the ones shared with them.", {
     action: z.enum(['create_role', 'update_role', 'delete_role', 'assign_role', 'remove_role']).describe('Action to perform'),
     role_name: z.string().optional().describe('Role name (for create/update)'),
     role_id: z.string().optional().describe('Role ID (for update/delete/assign/remove)'),
     user_id: z.string().optional().describe('User ID (for assign/remove)'),
     description: z.string().optional(),
     permissions: z.array(z.string()).optional().describe('Permission keys (for create/update)'),
+    asset_scope: z.enum(ASSET_SCOPES).optional().describe("Custom roles (create/update): 'all' (default) or 'own_and_shared' (Personal builder: only their own and shared assets; owners and admins are never scoped)"),
+    can_share: z.boolean().optional().describe('Personal builder roles (create/update): holders may share the assets they own with people and teams'),
   }, async (args) => run(async () => {
     const ctxSvc = svc()
     switch (args.action) {
       case 'create_role': {
         if (!args.role_name) throw new Error('role_name required')
-        const role = await roles.createRole(ctxSvc, { name: args.role_name, description: args.description, permissions: args.permissions ?? [] })
+        const role = await roles.createRole(ctxSvc, { name: args.role_name, description: args.description, permissions: args.permissions ?? [], asset_scope: args.asset_scope, can_share: args.can_share })
         return { created: true, role }
       }
       case 'update_role': {
         if (!args.role_id) throw new Error('role_id required')
-        const role = await roles.updateRole(ctxSvc, args.role_id, { name: args.role_name, description: args.description, permissions: args.permissions })
+        const role = await roles.updateRole(ctxSvc, args.role_id, { name: args.role_name, description: args.description, permissions: args.permissions, asset_scope: args.asset_scope, can_share: args.can_share })
         return { updated: true, role_id: args.role_id, role }
       }
       case 'delete_role': {

@@ -22,6 +22,7 @@ import {
   isResponseSchema,
   normalizeResponseSchema,
   schemaAtPath,
+  outputPathFor,
   schemaFromColumns,
   schemaFromOutputs,
   splitPath,
@@ -259,6 +260,27 @@ export const TASK_ATTACHMENT_SCHEMA: SchemaNode = {
 }
 
 /** A Signature field's value (lib/forms/media-fields.ts SignatureValue). */
+/** A picked address (lib/forms/address-field.ts): `<key>_address`, or the value of a structured address field. */
+const ADDRESS_SCHEMA: SchemaNode = {
+  type: 'object',
+  nullable: true,
+  description: 'The picked address (null when typed by hand)',
+  fields: [
+    { name: 'formatted', type: 'string', description: 'The full address', example: '1600 Amphitheatre Pkwy, Mountain View, CA 94043, USA' },
+    { name: 'line1', type: 'string', description: 'Street address', example: '1600 Amphitheatre Pkwy' },
+    { name: 'line2', type: 'string', description: 'Unit, suite, floor' },
+    { name: 'city', type: 'string', example: 'Mountain View' },
+    { name: 'region', type: 'string', description: 'State / region', example: 'CA' },
+    { name: 'postcode', type: 'string', description: 'Postcode / ZIP', example: '94043' },
+    { name: 'country', type: 'string', example: 'United States' },
+    { name: 'country_code', type: 'string', description: 'ISO 3166 two-letter code', example: 'US' },
+    { name: 'lat', type: 'number', nullable: true, description: 'Latitude' },
+    { name: 'lng', type: 'number', nullable: true, description: 'Longitude' },
+    { name: 'place_id', type: 'string', description: "The provider's place id" },
+    { name: 'provider', type: 'string', description: 'google or azure' },
+  ],
+}
+
 const SIGNATURE_SCHEMA: SchemaNode = {
   type: 'object',
   description: 'An electronic signature (not a cryptographic digital signature)',
@@ -299,6 +321,7 @@ export function fieldSchema(field: TaskFieldDef): SchemaNode {
   if (field.type === 'attachments') return { type: 'array', items: ATTACHMENT_FILE_SCHEMA, description: 'Uploaded files (loop over them, or attach them all)' }
   if (field.type === 'image') return { ...ATTACHMENT_FILE_SCHEMA, description: 'The picture (one file object; attach it or pass it to a file step)' }
   if (field.type === 'signature') return SIGNATURE_SCHEMA
+  if (field.type === 'address') return field.address?.output === 'structured' ? { ...ADDRESS_SCHEMA, description: 'The picked address (text when typed by hand)' } : { type: 'string', nullable: true, description: `The formatted address; its parts are {{form.${field.key}_address.city}} …` }
   if (field.type === 'rich_text') return { type: 'string', nullable: true, description: `Formatted text (sanitised HTML); the plain text is {{form.${field.key}_text}}` }
   if (field.type === 'text_list') return { type: 'array', items: { type: 'string' }, description: 'Text items, in order (loop over them, or join them)' }
   if (isPeopleList(field)) return { type: 'array', items: PERSON_REF_SCHEMA, description: field.user_config?.allow_teams ? 'People and teams (loop over them; kind says which)' : 'People (loop over them)' }
@@ -491,6 +514,7 @@ function formFieldEntries(fields: TaskFieldDef[]): FormFieldEntry[] {
           : { type: 'string', nullable: true, description: 'What the person saw for the selected value (the field itself is the stored value)' },
       })
     }
+    if (field.type === 'address') out.push({ key: `${field.key}_address`, label: `${field.label || field.key} (picked address)`, schema: ADDRESS_SCHEMA, typeLabel: 'Address' })
     if (field.type === 'rich_text') out.push({ key: richTextTextKey(field.key), label: `${field.label || field.key} (plain text)`, schema: { type: 'string', nullable: true, description: 'The formatted text without markup' }, typeLabel: 'Text' })
     if (field.type === 'attachments') out.push({ key: attachmentsCountKey(field.key), label: `${field.label || field.key} (number of files)`, schema: { type: 'integer', description: 'Number of files' }, typeLabel: 'Number' })
     if (field.type === 'list') {
@@ -653,7 +677,9 @@ export function rootsForNode(node: PickerNodeLike, known: DataRoot[] = [], linke
         if (!mapping?.enabled || !mapping.variableName) continue
         const declared = refOutputs.find((out) => out.name === name)
         if (declared?.path?.startsWith('[].')) continue
-        const fromModel = response && declared?.path ? schemaAtPath(response, declared.path) : response && declared && !declared.path ? response : null
+        // As the engine reads it: the path, else the name when several outputs have none (outputPathFor).
+        const declaredPath = declared ? outputPathFor(refOutputs, declared) : ''
+        const fromModel = response && declaredPath ? (schemaAtPath(response, declaredPath) ?? (declared?.path ? null : response)) : response && declared ? response : null
         roots.push({ path: mapping.variableName, label: mapping.variableName, schema: fromModel ?? str(typeFromDeclared(declared?.type)), description: `Output "${name}"` })
       }
       for (const out of (Array.isArray(c.custom_outputs) ? c.custom_outputs : []) as { name?: string; path?: string }[]) {

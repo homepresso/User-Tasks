@@ -58,6 +58,7 @@ import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, isAnonymous, rateSubject, requirePerm, ServiceError, type ServiceContext } from './context'
 import { audit, serviceRoleClient } from './_shared'
 import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, taskVouchers } from './object-access-forms'
+import { fixedInputNames } from '@/lib/integrations/identity-trust'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and forms rows are free-form JSON */
 
@@ -392,6 +393,10 @@ async function runCallReference(ctx: ServiceContext, t: Target, rule: RuleLike, 
     return ruleActionDeps.executeReference({
       supabase: t.db as any, referenceId: action.reference_id!, inputValues: inputs, timeout: action.timeout_ms ?? REFERENCE_TIMEOUT_MS, expectedTenantId: ctx.tenantId,
       caller: { traceId: newTraceId(), callerType: 'form_submit', callerId: t.taskId ?? t.form.id },
+      // The signed-in person filling the form (none on a public link). Template inputs carry what
+      // the person typed, so only inputs the designer fixed may choose an identity (Firebase as_uid …).
+      actor: ctx.actorId ? { userId: ctx.actorId } : null,
+      inputTrust: { fixed: fixedInputNames(action.inputs) },
     })
   }
   // Fire and forget: queued after the response; nothing is written back.
@@ -685,12 +690,15 @@ export async function testRuleAction(ctx: ServiceContext, input: { action: unkno
     if (!ref) throw ServiceError.notFound('API reference not found')
     // Designer test: the designer's own grant on the reference's integration.
     await requireOwnSourceAccess(ctx, db as any, { source: 'reference', reference_id: action.reference_id })
-    const { isWriteReference } = await import('@/lib/custom-references/types')
-    if (isWriteReference(ref)) throw ServiceError.validation('This reference writes data: test it from Integrations (a test here would run it for real)')
+    const { referenceChangesData } = await import('@/lib/integrations/reference-changes')
+    if (referenceChangesData(ref)) throw ServiceError.validation('This reference changes data: test it from Integrations (a test here would run it for real)')
     const inputs: Record<string, string> = {}
     for (const [name, template] of Object.entries(action.inputs ?? {})) { const v = resolveActionTemplate(template, scope, readPath); inputs[name] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v) }
     const { newTraceId } = await import('@/lib/trace')
-    const response = await ruleActionDeps.executeReference({ supabase: db as any, referenceId: action.reference_id, inputValues: inputs, timeout: action.timeout_ms ?? REFERENCE_TIMEOUT_MS, expectedTenantId: ctx.tenantId, caller: { traceId: newTraceId(), callerType: 'form_submit', callerId: 'designer-test' } })
+    // A designer test is silent: read-only (the executor refuses a write by method / operation / statement).
+    const { ReadOnlyReferenceError } = await import('@/lib/integrations/read-only-reference')
+    const response = await ruleActionDeps.executeReference({ supabase: db as any, referenceId: action.reference_id, inputValues: inputs, timeout: action.timeout_ms ?? REFERENCE_TIMEOUT_MS, expectedTenantId: ctx.tenantId, caller: { traceId: newTraceId(), callerType: 'form_submit', callerId: 'designer-test' }, readOnly: true, actor: ctx.actorId ? { userId: ctx.actorId } : null, inputTrust: { fixed: fixedInputNames(action.inputs) } })
+      .catch((e: unknown) => { if (e instanceof ReadOnlyReferenceError) throw ServiceError.validation(`${e.message} — test it from Integrations (a test here would run it for real)`); throw e })
     if ((response.status ?? 200) >= 400) throw new ServiceError('internal', `The service answered ${response.status}`, { status: 502 })
     result = unwrapExecutorResult(response.data)
     if (action.filter || action.sort || action.limit !== undefined) {

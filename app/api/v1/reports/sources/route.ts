@@ -1,4 +1,5 @@
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { sessionTenantId } from '@/lib/acting-tenant'
 import { NextRequest, NextResponse } from 'next/server'
 import { validateApiKey, requireApiPermission } from '@/lib/api-auth'
 import { listTenantReportSources, resolveTenantReportSource } from '@/lib/report-source-registry'
@@ -28,9 +29,7 @@ export async function GET(request: NextRequest) {
 
     let tenantId = tenantIdOverride
     if (!tenantId) {
-      const user = await getCachedUser()
-      const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user?.id).single()
-      tenantId = profile?.current_tenant_id ?? profile?.tenant_id
+      tenantId = (await sessionTenantId(supabase)) ?? undefined
     }
     if (!tenantId) return NextResponse.json({ sources: [] })
 

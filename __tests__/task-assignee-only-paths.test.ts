@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/github-sync/enqueue', () => ({ recordAssetChange: vi.fn(async () => {}) }))
-vi.mock('@/lib/email', () => ({ sendEmail: vi.fn(async () => ({ success: true })) }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: vi.fn(async () => ({ success: true })) }))
 vi.mock('@/lib/process-queue', () => ({ kickQueueProcessor: vi.fn() }))
 vi.mock('@/lib/workflow-resume-queue', () => ({ enqueueResume: vi.fn(async () => ({ run_id: 'run-1', workflow_id: 'wf-1', job_id: 'job-1', resumed: 'queued' })) }))
 vi.mock('@/lib/workflow-engine', () => ({ executeWorkflow: vi.fn(), resumeWorkflow: vi.fn(async () => ({ status: 'completed' })) }))
@@ -97,7 +97,9 @@ function sessionAs(userId: string) {
       if (prop === 'rpc') {
         return async (name: string) => name === 'get_user_tenant_ids'
           ? { data: ['ta'], error: null }
-          : { data: [...state.perms], error: null }
+          : name === 'get_current_tenant_id'
+            ? { data: 'ta', error: null }
+            : { data: [...state.perms], error: null }
       }
       if (prop === 'from') return (table: string) => {
         const q = target.from(table)

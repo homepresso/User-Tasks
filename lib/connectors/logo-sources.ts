@@ -120,6 +120,16 @@ export const CONNECTOR_LOGO_SOURCES: Record<string, ConnectorLogoSource> = {
     sourceUrl: "https://www.google.com/drive/",
     sourceLabel: "Google Drive official product icon",
   },
+  google_maps: {
+    src: "https://www.google.com/s2/favicons?domain=maps.google.com&sz=64",
+    sourceUrl: "https://mapsplatform.google.com/",
+    sourceLabel: "Google Maps official site icon",
+  },
+  azure_maps: {
+    src: "https://azure.microsoft.com/favicon.ico",
+    sourceUrl: "https://azure.microsoft.com/products/azure-maps",
+    sourceLabel: "Microsoft Azure official site icon",
+  },
   google_gemini: {
     src: "https://www.gstatic.com/lamda/images/gemini_favicon_f069958c85030456e93de685481c559f160ea06b.png",
     sourceUrl: "https://gemini.google.com/",

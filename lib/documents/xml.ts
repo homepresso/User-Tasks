@@ -73,7 +73,7 @@ function parseAttributes(text: string, attrs: Record<string, string>): void {
     ATTR_VALUE_RE.lastIndex = ATTR_NAME_RE.lastIndex
     const value = ATTR_VALUE_RE.exec(text)
     if (value) {
-      attrs[name[0]] = decodeXmlEntities(value[1] ?? value[2] ?? '')
+      Object.defineProperty(attrs, name[0], { value: decodeXmlEntities(value[1] ?? value[2] ?? ''), writable: true, enumerable: true, configurable: true })
       pos = ATTR_VALUE_RE.lastIndex
     } else {
       pos = ATTR_NAME_RE.lastIndex
@@ -215,7 +215,7 @@ export function descendants(node: XmlElement, local: string): XmlElement[] {
 /** Attribute by qualified or local name (`w:val` or `val`). */
 export function attr(node: XmlElement | undefined, name: string): string | undefined {
   if (!node) return undefined
-  if (name in node.attrs) return node.attrs[name]
+  if (Object.prototype.hasOwnProperty.call(node.attrs, name)) return node.attrs[name]
   for (const [key, value] of Object.entries(node.attrs)) if (localName(key) === name) return value
   return undefined
 }
@@ -242,16 +242,19 @@ export function xmlToJson(node: XmlElement): unknown {
   const text = node.children.filter((c): c is string => typeof c === 'string').join('').trim()
   const attrKeys = Object.keys(node.attrs)
   if (kids.length === 0 && attrKeys.length === 0) return text
+  // Element names are file data: own properties only, defined (never assigned),
+  // so <__proto__> or <constructor> become ordinary keys (pen test 2026-12-09 IMP-8).
   const out: Record<string, unknown> = {}
-  for (const key of attrKeys) out[`@${key}`] = node.attrs[key]
+  const put = (key: string, value: unknown) => Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true })
+  for (const key of attrKeys) put(`@${key}`, node.attrs[key])
   for (const kid of kids) {
     const value = xmlToJson(kid)
-    if (kid.name in out) {
+    if (Object.prototype.hasOwnProperty.call(out, kid.name)) {
       const existing = out[kid.name]
-      out[kid.name] = Array.isArray(existing) ? [...existing, value] : [existing, value]
-    } else out[kid.name] = value
+      put(kid.name, Array.isArray(existing) ? [...existing, value] : [existing, value])
+    } else put(kid.name, value)
   }
-  if (text) out['#text'] = text
+  if (text) put('#text', text)
   return out
 }
 

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
-import { ChartNoAxesColumn, Download, ExternalLink, Loader2, Maximize2, MoreHorizontal, RefreshCw } from "lucide-react"
+import { ChartNoAxesColumn, Database, Download, ExternalLink, Loader2, Maximize2, MoreHorizontal, RefreshCw, Zap } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -11,29 +11,43 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatCompact, formatCount, formatCurrencyHeadline, formatPercent } from "@/lib/format/number"
 import { formatAbsolute, formatRelative } from "@/lib/format/date"
 import { StatusPill } from "@/components/ui/badge"
+import { isWidgetType } from "@/lib/apps/schema"
 import { autoHeightCap, catalogEntry, isBleed, isDataWidget, metricUnitLabel, widgetTitle } from "@/lib/apps/widgets"
 import { widgetCsvRows } from "@/lib/apps/widget-csv"
 import type { AppWidget, WidgetConfig } from "@/lib/apps/schema"
-import type { WidgetData } from "@/lib/services/app-widgets"
+import type { WidgetData, WidgetSourceInfo } from "@/lib/services/app-widgets"
 import { cn } from "@/lib/utils"
+import { EMPTY_ACTION_BUTTON } from "@/lib/apps/button-rules"
+import { WidgetEmpty, filtersActive } from "./empty-state"
+import { alertAccent, renderCaption, type CaptionInputs } from "@/lib/apps/metric-caption"
+
+import { CaptionLine } from "./kit"
 import { ActionButtons } from "./action-buttons"
+import { InputWidget } from "./input-widget"
+import { ComposerWidget } from "./composer-widget"
+import { CustomComponentWidget } from "./custom-component-widget"
 import { ReportWidget } from "./report-widget"
+import { AppReportWidget } from "@/components/home/report-widget-card"
 import {
-  ContentBudgetContext, Empty, HeaderSlotContext, KpiTile, TaskRows, ViewAll, WidgetError, WidgetMetaContext, WidgetSkeleton, contentBudgetForRows, isActive, onListKeys, rowsToShow,
+  ContentBudgetContext, Empty, HeaderSlotContext, KpiTile, TaskRows, ViewAll, WidgetError, WidgetMetaContext, WidgetSkeleton, clickKeys, contentBudgetForRows, isActive, onListKeys, rowsToShow, taskRecord,
   toCsv, useClickThrough, useContentBudget, useWidgetData, type WidgetContext, type WidgetMeta,
 } from "./kit"
 import { ACCENT_VAR } from "@/lib/apps/colors"
 import { bindingKeys, bindingValues, isTemplate, templateHtml, templateText, type AppScope } from "@/lib/apps/variables"
+import { conditionsMet } from "@/lib/apps/rules"
 import { useAppRuntime } from "../runtime"
 import { ValueColorsProvider, useAppStyle, widgetStyleCss } from "../widget-style"
 import { AppIconGlyph } from "../app-icon"
 import { KanbanWidget, MyWorkloadWidget, OverdueWidget, TaskCalendarWidget, TeamWorkloadWidget } from "./task-widgets"
+import { TaskListWidget } from "./task-list-widget"
 import {
   BottleneckWidget, CycleTimeWidget, FieldAnalyticsWidget, GaugeWidget, GoalWidget, HeatmapWidget, KpiWidget, MySubmissionsWidget, PivotWidget,
   RecentFailuresWidget, RunStatusWidget, RunTimelineWidget, SlaBreakdownWidget, SlaTrendWidget, StartWorkflowWidget, SubmissionTrendWidget, ThroughputWidget,
 } from "./insight-widgets"
 import { CardViewWidget, DataGridWidget, FilteredListWidget, RecordCardWidget } from "./data-widgets"
+import { ConversationWidget, RecordDetailsWidget } from "./reference-widgets"
 import { ActivityFeedWidget, OrgChartWidget, PeopleDirectoryWidget, TeamMembersWidget } from "./people-widgets"
+import { AgentBreakdownWidget, AgentKpisWidget, AgentLeaderboardWidget, AgentRecentRunsWidget, AgentTrendWidget } from "./agent-insight-widgets"
 import {
   AgentChatWidget, AnnouncementWidget, DividerWidget, EmbedWidget, FormEmbedWidget, PageHeaderWidget, QuickSearchWidget, SectionWidget, TabsWidget, TilesWidget, VideoWidget,
   sanitizeWidgetHtml,
@@ -54,7 +68,7 @@ const ChartView = dynamic(() => import("./chart-view").then((m) => m.ChartView),
 
 /** Widgets with their own component (they read their own data, if any). */
 const OWN: Partial<Record<string, (p: { widget: AppWidget; context: WidgetContext }) => ReactNode>> = {
-  kanban: KanbanWidget, task_calendar: TaskCalendarWidget, my_workload: MyWorkloadWidget, overdue_list: OverdueWidget, team_workload: TeamWorkloadWidget,
+  task_list: TaskListWidget, kanban: KanbanWidget, task_calendar: TaskCalendarWidget, my_workload: MyWorkloadWidget, overdue_list: OverdueWidget, team_workload: TeamWorkloadWidget,
   sla_trend: SlaTrendWidget, sla_breakdown: SlaBreakdownWidget, cycle_time: CycleTimeWidget, bottleneck: BottleneckWidget, throughput: ThroughputWidget,
   run_status: RunStatusWidget, recent_failures: RecentFailuresWidget, run_timeline: RunTimelineWidget, start_workflow: StartWorkflowWidget,
   submission_trend: SubmissionTrendWidget, my_submissions: MySubmissionsWidget, field_analytics: FieldAnalyticsWidget, form_embed: FormEmbedWidget,
@@ -63,10 +77,13 @@ const OWN: Partial<Record<string, (p: { widget: AppWidget; context: WidgetContex
   team_members: TeamMembersWidget, org_chart: OrgChartWidget, people_directory: PeopleDirectoryWidget, activity_feed: ActivityFeedWidget,
   announcement: AnnouncementWidget, embed: EmbedWidget, video: ({ widget }) => <VideoWidget widget={widget} />, divider: ({ widget }) => <DividerWidget widget={widget} />,
   spacer: () => <div aria-hidden className="h-full" />, tabs: TabsWidget, section: SectionWidget, tiles: TilesWidget, quick_search: QuickSearchWidget, agent_chat: AgentChatWidget,
+  input: InputWidget, composer: ComposerWidget, record_details: RecordDetailsWidget, conversation: ConversationWidget,
+  custom_component: CustomComponentWidget,
+  agent_kpis: AgentKpisWidget, agent_trend: AgentTrendWidget, agent_breakdown: AgentBreakdownWidget, agent_leaderboard: AgentLeaderboardWidget, agent_recent_runs: AgentRecentRunsWidget,
 }
 
 /** Widgets that draw their own label (KPI-style tiles) or have no header. */
-const NO_HEADER = new Set(["heading", "announcement", "divider", "spacer", "page_header", "section", "nav_bar", "metric", "kpi", "goal", "gauge"])
+const NO_HEADER = new Set(["heading", "announcement", "divider", "spacer", "page_header", "section", "nav_bar", "metric", "kpi", "goal", "gauge", "input"])
 
 /**
  * The page grid's sizing service (RuntimeGrid): auto-height widgets report
@@ -77,6 +94,9 @@ export interface AppLayout {
   /** Columns the grid has now (1 on phones: cards take their content's height). */
   cols: number
   report: (id: string, px: number) => void
+  /** The grid's gap and a card's padding + border, in px (the app's density — lib/apps/brand.ts); default 12 / 26. */
+  gap?: number
+  chrome?: number
 }
 export const AppLayoutContext = createContext<AppLayout | null>(null)
 
@@ -88,17 +108,45 @@ const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
  * {{= expression}} in titles, headings, text, announcements, page header
  * subtitles) and buttons a rule disabled. Values placed in HTML are escaped.
  */
+/**
+ * Buttons as the page's values have them: `show_if` not met → kept in place
+ * (indexes stay the rule ids) but marked hidden; `disable_if` met, or a rule
+ * disabled it → disabled with its reason. Pure; tested.
+ */
+export function buttonsInScope(buttons: Array<Record<string, unknown>>, scope: AppScope, disabled?: ReadonlySet<number> | "all"): Array<Record<string, unknown>> {
+  return buttons.map((b, i) => {
+    const has = (g: unknown) => !!g && Array.isArray((g as { conditions?: unknown[] }).conditions) && (g as { conditions: unknown[] }).conditions.length > 0
+    if (has(b.show_if) && !conditionsMet(b.show_if as never, scope)) return { ...b, hidden_now: true }
+    if (has(b.disable_if) && conditionsMet(b.disable_if as never, scope)) return { ...b, disabled_reason: (b.disable_if_reason as string | null) || (b.disabled_reason as string | null) || "Not available right now" }
+    if (disabled && (disabled === "all" || disabled.has(i))) return { ...b, disabled_reason: (b.disabled_reason as string | null) || "Not available right now" }
+    return b
+  })
+}
+
 export function withScope(widget: AppWidget, scope: AppScope, disabled?: ReadonlySet<number> | "all"): AppWidget {
   const fill = (t: unknown) => (isTemplate(t) ? templateText(t, scope) : t)
   const fillHtml = (t: unknown) => (isTemplate(t) ? templateHtml(t, scope, esc) : t)
   const c = widget.config as Record<string, unknown>
   let config: Record<string, unknown> | null = null
-  if (widget.type === "heading") config = { ...c, text: fill(c.text), subtitle: fill(c.subtitle) }
+  // "Set a control's value" on a Heading / Rich text widget (R1): its text, until the page reloads.
+  const set = (scope.widget?.[widget.id] as { text?: unknown } | undefined)?.text
+  const override = typeof set === "string" ? set : null
+  if (widget.type === "heading") config = { ...c, text: override ?? fill(c.text), subtitle: fill(c.subtitle) }
+  else if (widget.type === "text" && override !== null) config = { ...c, html: override.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("") }
   else if (widget.type === "text" || widget.type === "announcement") config = { ...c, html: fillHtml(c.html) }
   else if (widget.type === "page_header") config = { ...c, subtitle: fill(c.subtitle) }
-  else if (widget.type === "actions" && disabled) {
-    const buttons = (c.buttons as Array<Record<string, unknown>>).map((b, i) => (disabled === "all" || disabled.has(i) ? { ...b, disabled_reason: (b.disabled_reason as string | null) || "Not available right now" } : b))
-    config = { ...c, buttons }
+  else if (widget.type === "actions" && (disabled || (c.buttons as Array<Record<string, unknown>>).some((b) => b.show_if || b.disable_if))) {
+    config = { ...c, buttons: buttonsInScope(c.buttons as Array<Record<string, unknown>>, scope, disabled) }
+  }
+  // A data widget's empty state: its texts from the scope; its button's show_if / disable_if, or a rule that disabled it.
+  const empty = c.empty as { title?: unknown; text?: unknown; filtered_text?: unknown; action?: Record<string, unknown> | null } | null | undefined
+  if (empty && widget.type !== "actions") {
+    const a = empty.action
+    const off = disabled === "all" ? "all" as const : disabled?.has(EMPTY_ACTION_BUTTON) ? new Set([0]) : undefined
+    const texts = [empty.title, empty.text, empty.filtered_text].some(isTemplate)
+    if (texts || (a && (a.show_if || a.disable_if || off))) {
+      config = { ...(config ?? c), empty: { ...empty, title: fill(empty.title), text: fill(empty.text), filtered_text: fill(empty.filtered_text), ...(a ? { action: buttonsInScope([a], scope, off)[0] } : {}) } }
+    }
   }
   const title = fill(widget.title) as string | null | undefined
   if (!config && title === widget.title) return widget
@@ -125,7 +173,7 @@ export function WidgetView({ widget: raw, context: rawContext, app, pageTitle, i
   )
 }
 
-/** Card padding and border (12px each side + 1px border) and the title bar (24px + 8px gap), in px. */
+/** Card padding and border by default (12px each side + 1px border) and the title bar (24px + 8px gap), in px; the app's density can set a roomier card (AppLayout.chrome). */
 const CARD_CHROME_PX = 26
 const TITLE_BAR_PX = 32
 
@@ -143,39 +191,46 @@ function WidgetBody({ widget, context, app, pageTitle, inline = false, chromeles
   const cap = layout && !inline && layout.cols > 1 ? autoHeightCap(widget) : null
   // Phones: cards take their content's height, so long lists stop at about eight rows (+ "View all").
   const budget = !layout || inline ? Number.POSITIVE_INFINITY
-    : layout.cols <= 1 ? contentBudgetForRows(Math.min(Math.max(widget.max_h ?? widget.h, 5), 9), titled)
+    : layout.cols <= 1 ? contentBudgetForRows(Math.min(Math.max(widget.max_h ?? widget.h, 5), 9), titled, layout.gap, layout.chrome)
     : widget.height === "auto" ? Number.POSITIVE_INFINITY
-    : contentBudgetForRows(cap ?? widget.h, titled)
+    : contentBudgetForRows(cap ?? widget.h, titled, layout.gap, layout.chrome)
   const natural = useRef<HTMLDivElement>(null)
   const ready = !data || !!meta?.data
   const report = layout?.report
+  const chrome = layout?.chrome ?? CARD_CHROME_PX
   useLayoutEffect(() => {
     const el = natural.current
     if (cap === null || !el || !report || !ready) return
-    const send = () => report(widget.id, Math.ceil(el.getBoundingClientRect().height) + CARD_CHROME_PX + (titled ? TITLE_BAR_PX : 0))
+    const send = () => report(widget.id, Math.ceil(el.getBoundingClientRect().height) + chrome + (titled ? TITLE_BAR_PX : 0))
     send()
     const ro = new ResizeObserver(send)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [cap, report, ready, titled, widget.id])
+  }, [cap, report, ready, titled, widget.id, chrome])
 
   let body: ReactNode
-  if (widget.type === "page_header") body = <PageHeaderWidget widget={widget} context={context} app={app} pageTitle={pageTitle} />
+  // A widget of a type this version doesn't know (saved by a newer version): kept as it is, drawn as a placeholder.
+  if (!isWidgetType(widget.type)) body = <Empty text="This widget needs a newer version of UserTasks." />
+  else if (widget.type === "page_header") body = <PageHeaderWidget widget={widget} context={context} app={app} pageTitle={pageTitle} />
   // As an element (not a call): its hooks then run inside the providers below (meta, budget, header slot).
   else if (own) { const Own = own; body = <Own widget={widget} context={context} /> }
+  // A table of API reference rows is drawn as the (read-only) data grid.
+  else if (widget.type === "table_view" && (widget.config as { kind?: string }).kind === "reference") body = <DataGridWidget widget={widget} context={context} />
   else if (data) body = <DataWidget widget={widget} context={context} />
   else body = <StaticWidget widget={widget} context={context} />
   return (
-    <section className={cn("flex h-full min-h-0 flex-col", !bleed && "gap-2")} aria-label={heading || catalogEntry(widget.type).title} data-app-widget={widget.type} data-bleed={bleed || undefined} data-auto-height={cap !== null || undefined}>
+    <section className={cn("relative flex h-full min-h-0 flex-col", !bleed && "gap-2")} aria-label={heading || catalogEntry(widget.type).title} data-app-widget={widget.type} data-bleed={bleed || undefined} data-auto-height={cap !== null || undefined}>
       {titled && (
         <header className="flex h-6 shrink-0 items-center gap-1.5" data-widget-header>
           <h2 className="min-w-0 truncate text-sm font-semibold text-fg" title={heading ?? undefined}>{heading}</h2>
           {meta?.fetching && meta.data && <Loader2 className="size-3.5 shrink-0 text-fg-subtle motion-safe:animate-spin" aria-label="Refreshing" />}
           <span className="flex-1" />
+          {meta?.data?.data_source && <SourceBadge source={meta.data.data_source} builder={!!context.preview} />}
           <div ref={setSlot} className="flex shrink-0 items-center gap-0.5" />
           {data && !context.preview && <WidgetMenu widget={widget} context={context} title={heading ?? catalogEntry(widget.type).title} meta={meta} app={app} pageTitle={pageTitle} />}
         </header>
       )}
+      {!titled && meta?.data?.data_source && <div className="pointer-events-none absolute right-1 top-1 z-10 [&>*]:pointer-events-auto"><SourceBadge source={meta.data.data_source} builder={!!context.preview} /></div>}
       <WidgetMetaContext.Provider value={metaApi}>
         <HeaderSlotContext.Provider value={slot}>
           <ContentBudgetContext.Provider value={budget}>
@@ -184,6 +239,37 @@ function WidgetBody({ widget, context, app, pageTitle, inline = false, chromeles
         </HeaderSlotContext.Provider>
       </WidgetMetaContext.Provider>
     </section>
+  )
+}
+
+const MODE_TEXT: Record<string, string> = { auto: "Automatic", rollup: "Flat table", live: "Real time" }
+const LEVEL_TEXT: Record<string, string> = { widget: "this widget", app: "this app", service: "App widgets (Settings → Query)", workspace: "Settings → Query", instance: "the instance admin", fixed: "fixed" }
+
+/** The tooltip text of a widget's data source (F7). */
+export function sourceText(source: WidgetSourceInfo): string {
+  const setting = `${MODE_TEXT[source.mode] ?? source.mode}, set by ${LEVEL_TEXT[source.level] ?? source.level}`
+  return source.used === "rollup"
+    ? `From the flat table (daily totals — exact and up to date). Data source: ${setting}.`
+    : `Read in real time${source.reason ? `: ${source.reason}` : ""}. Data source: ${setting}.`
+}
+
+/**
+ * F7: which source a rollup widget's numbers came from — a chip in the
+ * builder ("Flat table" / "Real time"), an info mark for viewers; the
+ * tooltip says why it fell back to real time.
+ */
+function SourceBadge({ source, builder }: { source: WidgetSourceInfo; builder: boolean }) {
+  const flat = source.used === "rollup"
+  const fellBack = !flat && source.mode !== "live"
+  return (
+    <Tooltip content={sourceText(source)}>
+      <span tabIndex={0} aria-label={sourceText(source)} data-widget-source={source.used} data-widget-source-fallback={fellBack || undefined}
+        className={cn("inline-flex shrink-0 items-center gap-1 rounded-full text-2xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]",
+          builder ? cn("px-1.5 py-0.5", flat ? "bg-success-wash text-success" : fellBack ? "bg-warning-wash text-warning" : "bg-subtle text-fg-muted") : "size-5 justify-center text-fg-subtle opacity-60 hover:opacity-100")}>
+        {flat ? <Database className="size-3" aria-hidden /> : <Zap className="size-3" aria-hidden />}
+        {builder && (flat ? "Flat table" : "Real time")}
+      </span>
+    </Tooltip>
   )
 }
 
@@ -224,7 +310,7 @@ function WidgetMenu({ widget, context, title, meta, app, pageTitle }: { widget: 
       </DropdownMenu>
       {full && (
         <Dialog open={full} onOpenChange={setFull}>
-          <DialogContent size="xl" title={title} className="h-[min(85dvh,900px)]">
+          <DialogContent size="wide" title={title} className="h-[min(85dvh,900px)]">
             <div className="min-h-0 flex-1 overflow-auto px-6 pb-6 max-sm:px-4" data-widget-fullscreen-view>
               <div className="h-full min-h-80"><WidgetView widget={widget} context={context} app={app} pageTitle={pageTitle} inline chromeless /></div>
             </div>
@@ -238,21 +324,31 @@ function WidgetMenu({ widget, context, title, meta, app, pageTitle }: { widget: 
 function DataWidget({ widget, context }: { widget: AppWidget; context: WidgetContext }) {
   const query = useWidgetData(widget, context)
   const chartClick = useClickThrough(context, widget.type === "chart" || widget.type === "metric" ? (widget.config as { click?: WidgetConfig<"chart">["click"] }).click : null, "segment_click", widget.id)
+  // F6: rows of a data table, recent items and tasks raise "row clicked" for rules that name the widget (otherwise they open as before).
+  const listClick = useClickThrough(context, null, "row_click", widget.type === "table_view" || widget.type === "recent" || widget.type === "task_list" ? widget.id : "", { named: true })
+  const slaClick = useClickThrough(context, null, "segment_click", widget.type === "sla" ? widget.id : "", { named: true })
   if (query.isPending) return <WidgetSkeleton type={widget.type} />
   if (query.error) return <WidgetError error={query.error} retry={() => void query.refetch()} />
   const data = query.data
   switch (data.type) {
-    case "task_list": return <TaskRows tasks={data.tasks} total={data.total} context={context} openIn={(widget.config as WidgetConfig<"task_list">).open_in ?? "drawer"} note={data.note} scope={(widget.config as WidgetConfig<"task_list">).scope} title={widgetTitle(widget) ?? undefined} />
-    case "sla": return <SlaBody data={data} />
-    case "metric": return <MetricBody data={data} config={widget.config as WidgetConfig<"metric">} title={widget.title ?? null} onClick={chartClick ? () => chartClick((widget.config as WidgetConfig<"metric">).click_value ?? null) : null} />
+    case "task_list": return <TaskRows tasks={data.tasks} total={data.total} context={context} openIn={(widget.config as WidgetConfig<"task_list">).open_in ?? "drawer"} note={data.note} scope={(widget.config as WidgetConfig<"task_list">).scope} title={widgetTitle(widget) ?? undefined}
+      onRow={listClick ? (t) => listClick(t.id, taskRecord(t), { label: t.title }) : null} />
+    case "sla": return <SlaBody data={data} onSelect={slaClick ? (status, label, count) => slaClick(status, undefined, { label, count }) : null} />
+    case "metric": return <MetricBody data={data} config={widget.config as WidgetConfig<"metric">} title={widget.title ?? null} onClick={chartClick ? () => chartClick((widget.config as WidgetConfig<"metric">).click_value ?? null, undefined, { label: widgetTitle(widget) ?? "", count: data.value }) : null} />
     case "chart": {
       const c = widget.config as WidgetConfig<"chart">
       const active = c.click?.filter ? (typeof context.filters[c.click.filter] === "string" ? context.filters[c.click.filter] as string : null) : null
       const hasData = data.points.some((p) => p.value || Object.values(p.values ?? {}).some(Boolean)) || !!data.scatter?.length
-      return hasData ? <ChartView data={data} config={c} onSelect={chartClick} active={active} /> : <Empty text="Nothing to chart for these filters yet." icon={<ChartNoAxesColumn />} />
+      if (!hasData) return <Empty text="Nothing to chart for these filters yet." icon={<ChartNoAxesColumn />} />
+      {
+        const view = <ChartView data={data} config={c} onSelect={chartClick ? (v, extra) => chartClick(v, undefined, extra) : null} active={active} />
+        const summary = c.summary ? renderCaption({ caption: c.summary }, (data as { summary_inputs?: CaptionInputs }).summary_inputs, null) : null
+        return summary ? <div className="flex h-full min-h-0 flex-col gap-1"><p className="truncate text-xs text-fg-muted" title={summary.text} data-chart-summary>{summary.text}</p><div className="min-h-0 flex-1">{view}</div></div> : view
+      }
     }
-    case "table_view": return data.kind === "report" ? <ReportWidget reportId={data.report_id} /> : <TableBody data={data} />
-    case "recent": return <RecentBody data={data} />
+    case "table_view": return data.kind === "report" ? <ReportWidget reportId={data.report_id} /> : <TableBody data={data} onRow={listClick} empty={<WidgetEmpty empty={(widget.config as WidgetConfig<"table_view">).empty} filtered={filtersActive(context.filters)} context={context} widgetId={widget.id} fallback={`No rows in ${data.table.name} yet.`} />} />
+    case "report_widget": return <AppReportWidget data={data.widget} />
+    case "recent": return <RecentBody data={data} onRow={listClick ? (item) => listClick(item.id, Object.fromEntries(Object.entries({ id: item.id, title: item.title, subtitle: item.subtitle, status: item.status, at: item.at }).filter(([, v]) => v)) as Record<string, string>, { label: item.title }) : null} />
     case "empty": return <Empty text={data.reason} />
     default: return <Empty text="No data." />
   }
@@ -262,16 +358,16 @@ void isActive
 
 /* ── SLA ─────────────────────────────────────────────────────────────── */
 
-function SlaBody({ data }: { data: Extract<WidgetData, { type: "sla" }> }) {
+function SlaBody({ data, onSelect }: { data: Extract<WidgetData, { type: "sla" }>; onSelect?: ((status: string, label: string, count: number) => void) | null }) {
   const open = data.on_track + data.at_risk + data.breached
   if (!data.total) return <Empty text={data.source === "runs" ? "No running workflows." : "No open tasks."} />
   const pct = (n: number) => (open ? (n / open) * 100 : 0)
   return (
     <div className="flex flex-col gap-3" data-widget-sla>
       <div className="grid grid-cols-3 gap-2">
-        <SlaCount label="On track" value={data.on_track} tone="success" />
-        <SlaCount label="At risk" value={data.at_risk} tone="warning" />
-        <SlaCount label="Breached" value={data.breached} tone="danger" />
+        <SlaCount label="On track" value={data.on_track} tone="success" onClick={onSelect ? () => onSelect("on_track", "On track", data.on_track) : undefined} />
+        <SlaCount label="At risk" value={data.at_risk} tone="warning" onClick={onSelect ? () => onSelect("at_risk", "At risk", data.at_risk) : undefined} />
+        <SlaCount label="Breached" value={data.breached} tone="danger" onClick={onSelect ? () => onSelect("breached", "Breached", data.breached) : undefined} />
       </div>
       {open > 0 && (
         <div className="flex h-2 overflow-hidden rounded-full bg-subtle" role="img" aria-label={`${data.on_track} on track, ${data.at_risk} at risk, ${data.breached} breached`}>
@@ -302,13 +398,15 @@ function SlaBody({ data }: { data: Extract<WidgetData, { type: "sla" }> }) {
   )
 }
 
-function SlaCount({ label, value, tone }: { label: string; value: number; tone: "success" | "warning" | "danger" }) {
-  return (
-    <div className={cn("rounded-md px-2 py-1.5", tone === "success" ? "bg-success-wash" : tone === "warning" ? "bg-warning-wash" : "bg-danger-wash")}>
+function SlaCount({ label, value, tone, onClick }: { label: string; value: number; tone: "success" | "warning" | "danger"; onClick?: () => void }) {
+  const cls = cn("rounded-md px-2 py-1.5 text-left", tone === "success" ? "bg-success-wash" : tone === "warning" ? "bg-warning-wash" : "bg-danger-wash", onClick && "hover:brightness-95")
+  const body = (
+    <>
       <div className={cn("num text-xl font-semibold", tone === "success" ? "text-success" : tone === "warning" ? "text-warning" : "text-danger")}>{formatCompact(value)}</div>
       <div className="text-xs text-fg-muted">{label}</div>
-    </div>
+    </>
   )
+  return onClick ? <button type="button" className={cls} onClick={onClick} data-click-value={label}>{body}</button> : <div className={cls}>{body}</div>
 }
 
 /* ── Metric ──────────────────────────────────────────────────────────── */
@@ -323,11 +421,13 @@ export function formatMetric(value: number | null, config: Pick<WidgetConfig<"me
 function MetricBody({ data, config, title, onClick }: { data: Extract<WidgetData, { type: "metric" }>; config: WidgetConfig<"metric">; title: string | null; onClick?: (() => void) | null }) {
   const unit = metricUnitLabel(config, data.unit)
   const label = title || (unit && unit !== "%" ? unit[0].toUpperCase() + unit.slice(1) : "Value")
-  const accent = config.accent ? ACCENT_VAR[config.accent] : null
+  const alert = alertAccent(config.alert, data.value)
+  const accent = alert ? ACCENT_VAR[alert as keyof typeof ACCENT_VAR] : config.accent ? ACCENT_VAR[config.accent] : null
+  const caption = renderCaption(config, data.caption_inputs, data.value, { currency: config.currency, format: config.format })
   return (
-    <div className="h-full" data-widget-metric>
+    <div className="h-full" data-widget-metric data-alert={alert ?? undefined}>
       <KpiTile label={label} icon={config.icon ? <AppIconGlyph name={config.icon} className="size-3.5" /> : null} accent={accent} value={formatMetric(data.value, config)} change={data.change_pct}
-        sub={data.change_pct === null && data.previous !== null ? `Previous period: ${formatMetric(data.previous, config)}` : config.compare_previous && data.change_pct !== null ? "vs previous period" : title && unit ? unit : null}
+        sub={caption ? <CaptionLine caption={caption} /> : data.truncated && data.truncated_note ? <span title={data.truncated_note} data-row-limit-note>{data.truncated_note}</span> : data.change_pct === null && data.previous !== null ? `Previous period: ${formatMetric(data.previous, config)}` : config.compare_previous && data.change_pct !== null ? "vs previous period" : title && unit ? unit : null}
         onClick={onClick} />
     </div>
   )
@@ -346,8 +446,14 @@ function cellText(value: unknown): string {
   return String(value)
 }
 
-function TableBody({ data }: { data: Extract<WidgetData, { type: "table_view"; kind: "data_table" }> }) {
-  if (!data.rows.length) return <Empty text={`No rows in ${data.table.name} yet.`} />
+function TableBody({ data, onRow, empty }: { data: Extract<WidgetData, { type: "table_view"; kind: "data_table" }>; onRow?: ((value: string, row: Record<string, string>, extra: Record<string, string | null>) => void) | null; empty?: React.ReactNode }) {
+  if (!data.rows.length) return empty ?? <Empty text={`No rows in ${data.table.name} yet.`} />
+  // F6: the row (its columns as text), the clicked column and cell.
+  const raise = (row: (typeof data.rows)[number], column: string | null) => {
+    if (!onRow) return
+    const rec: Record<string, string> = { id: row.id, ...Object.fromEntries(data.columns.map((c) => [c.key, cellText(row.data[c.key])])) }
+    onRow(row.id, rec, { label: rec[data.columns[0]?.key ?? "id"] ?? row.id, column, cell: column ? rec[column] ?? null : null })
+  }
   return (
     <div className="flex h-full min-h-0 flex-col gap-1" data-widget-table>
       <div className="min-h-0 flex-1 overflow-auto scrollbar-thin">
@@ -358,8 +464,9 @@ function TableBody({ data }: { data: Extract<WidgetData, { type: "table_view"; k
           </thead>
           <tbody>
             {data.rows.map((row) => (
-              <tr key={row.id} className="border-b border-border-subtle">
-                {data.columns.map((c) => <td key={c.key} className={cn("max-w-64 truncate px-2 py-1.5 text-fg", (c.type === "number" || c.type === "currency") && "num text-right")}>{cellText(row.data[c.key])}</td>)}
+              <tr key={row.id} className={cn("border-b border-border-subtle", onRow && "cursor-pointer hover:bg-subtle focus-visible:outline-2 focus-visible:outline-[var(--theme-primary)]")} data-table-row={row.id}
+                {...(onRow ? { ...clickKeys(() => raise(row, null)), onClick: (e: React.MouseEvent) => raise(row, (e.target as HTMLElement).closest("td")?.getAttribute("data-col") ?? null) } : {})}>
+                {data.columns.map((c) => <td key={c.key} data-col={c.key} className={cn("max-w-64 truncate px-2 py-1.5 text-fg", (c.type === "number" || c.type === "currency") && "num text-right")}>{cellText(row.data[c.key])}</td>)}
               </tr>
             ))}
           </tbody>
@@ -375,7 +482,7 @@ function TableBody({ data }: { data: Extract<WidgetData, { type: "table_view"; k
 
 /* ── Recent ──────────────────────────────────────────────────────────── */
 
-function RecentBody({ data }: { data: Extract<WidgetData, { type: "recent" }> }) {
+function RecentBody({ data, onRow }: { data: Extract<WidgetData, { type: "recent" }>; onRow?: ((item: Extract<WidgetData, { type: "recent" }>["items"][number]) => void) | null }) {
   const budget = useContentBudget()
   const [all, setAll] = useState(false)
   if (!data.items.length) return <Empty text={data.source === "runs" ? "No workflow runs yet." : "No submissions yet."} />
@@ -386,7 +493,9 @@ function RecentBody({ data }: { data: Extract<WidgetData, { type: "recent" }> })
         {data.items.slice(0, shown).map((item) => (
           <li key={item.id} className="relative -mx-1.5 flex h-13 items-center gap-2.5 rounded-md px-1.5 hover:bg-subtle focus-within:bg-subtle">
             <div className="min-w-0 flex-1">
-              {item.href
+              {onRow
+                ? <button type="button" title={item.title} onClick={() => onRow(item)} className="block w-full truncate text-left text-ui font-medium text-fg outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-[var(--theme-primary)]" data-click-value={item.id} data-row-main>{item.title}</button>
+                : item.href
                 ? <Link href={item.href} title={item.title} className="block truncate text-ui font-medium text-fg outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-[var(--theme-primary)]" data-row-main>{item.title}</Link>
                 : <span className="block truncate text-ui font-medium text-fg" title={item.title}>{item.title}</span>}
               {item.subtitle && <span className="block truncate text-xs text-fg-muted">{item.subtitle}</span>}

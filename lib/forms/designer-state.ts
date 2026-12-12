@@ -25,6 +25,7 @@ import { storedButtons, type FormDefinition } from './definition'
 import { normalizeFormButtons, type FormButton } from './buttons'
 import { defaultFormHeader, normalizeFormHeader, type FormHeader } from './header'
 import { lookupConfigProblem, lookupItemKey } from './lookup'
+import { addressConfigProblem, addressObjectKey } from './address-field'
 import { ATTACHMENT_DEFAULTS, attachmentsConfigProblem, attachmentsCountKey } from './attachments'
 import { ITEM_SCOPE_NAMES, REPEATING_EXCLUDED_TYPES, repeatingConfigProblem, repeatingListConfig } from './repeating-section'
 import { DEFAULT_LIST_CONFIG, childListPaths, listConfigProblem, listDerivedKeys, listEntryKit, normalizeListConfig } from './list-field'
@@ -235,6 +236,7 @@ export function definitionFrom(state: DesignerState): FormDefinition {
 
 const DEFAULT_LABELS: Partial<Record<TaskFieldType, string>> = {
   heading: 'Section',
+  address: 'Address',
   divider: 'Divider',
   button: 'Show more',
   data_table: 'Table',
@@ -261,6 +263,7 @@ export function newField(type: TaskFieldType, taken: string[]): DesignerField {
   if (isSurveyType(type)) Object.assign(field, structuredClone(surveyFieldDefaults(type)))
   if (type === 'currency') field.currency = 'USD'
   if (type === 'lookup') field.lookup = { source: 'table' }
+  if (type === 'address') field.address = {}
   if (type === 'attachments' || custom?.value_type === 'files') field.attachments = { max_files: ATTACHMENT_DEFAULTS.max_files, max_file_mb: ATTACHMENT_DEFAULTS.max_file_mb, types: ['any'] }
   if (custom) field.custom = custom
   if (type === 'button') field.button = defaultFieldButton()
@@ -649,6 +652,12 @@ export function designerProblems(state: DesignerState): Record<string, string> {
     }
     if (field.type === 'text_list') {
       const problem = textListConfigProblem(field.text_list)
+      if (problem) out[field._id] = problem
+    }
+    if (field.type === 'address') {
+      const others = state.fields.filter((f) => f._id !== field._id && !DISPLAY_FIELD_TYPES.has(f.type)).map((f) => f.key)
+      const problem = addressConfigProblem(field.address, field.key, others)
+        ?? (others.includes(addressObjectKey(field.key)) ? `Another field uses the key "${addressObjectKey(field.key)}" (this field stores the picked address there)` : null)
       if (problem) out[field._id] = problem
     }
     if (field.type === 'url') {

@@ -7,8 +7,9 @@
  * usual data picker / expressions (auto-mapped to a same-named form field,
  * task value or workflow variable when there is one); built-in ones show as
  * "filled automatically"; run paths (`{{form.x}}`) as read from the run.
- * Unmapped = the old behaviour (a same-named run value). A preview renders
- * the email with the mapped sample values.
+ * Unmapped = the old behaviour (a same-named run value). Preview renders the
+ * email on the server exactly as the step sends it (send-email-preview.tsx),
+ * with sample values or a recent run's.
  *
  * The step keeps a snapshot of the template's variables (`_template_variables`
  * / `_notification_template_variables`) so validation and wiring checks work
@@ -21,14 +22,10 @@ import { AlertTriangle, Eye, Wand2 } from "lucide-react"
 import { serverRead } from "@/lib/server-read"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Tooltip } from "@/components/ui/tooltip"
 import { VariableInput } from "./variable-input"
-import { EmailPreviewFrame } from "@/components/email-templates/email-preview-frame"
-import { autoMapVariables, mappingFilled, sampleValues, templateVariableSnapshot, type EmailTemplateVariable, type TemplateVariableSnapshot } from "@/lib/email-editor/variables"
-import { renderEmailTemplate } from "@/lib/email-editor/render"
-import { extractPreheader } from "@/lib/email-editor/preview"
-import { getPublicConfig } from "@/lib/config/public"
+import { SendEmailPreviewDialog } from "./send-email-preview"
+import { autoMapVariables, mappingFilled, templateVariableSnapshot, type EmailTemplateVariable, type TemplateVariableSnapshot } from "@/lib/email-editor/variables"
 
 export interface EmailTemplateMappingProps {
   templateId: string
@@ -41,6 +38,13 @@ export interface EmailTemplateMappingProps {
   candidates: string[]
   extraVariables?: { name: string; group: string }[]
   noun?: string
+  /** The workflow (Preview offers its recent runs' values). */
+  workflowId?: string | null
+  /** Sample values for the preview (the workflow variables' defaults). */
+  sampleVariables?: Record<string, unknown>
+  /** The step's recipients / sender, shown in the preview header. */
+  previewTo?: string | null
+  previewFrom?: string | null
 }
 
 const sameSnapshot = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -53,7 +57,7 @@ export function previewValueFor(variable: { name: string; label: string; sample?
   return m ? `[${m.replace(/^\{\{|\}\}$/g, '')}]` : `[${variable.label}]`
 }
 
-export function EmailTemplateMapping({ templateId, snapshot, mappings, onChange, candidates, extraVariables, noun = 'Template' }: EmailTemplateMappingProps) {
+export function EmailTemplateMapping({ templateId, snapshot, mappings, onChange, candidates, extraVariables, noun = 'Template', workflowId, sampleVariables, previewTo, previewFrom }: EmailTemplateMappingProps) {
   const [previewOpen, setPreviewOpen] = useState(false)
   const { data, isLoading, error } = useQuery({
     queryKey: ['workflow-email-template-variables', templateId],
@@ -92,14 +96,6 @@ export function EmailTemplateMapping({ templateId, snapshot, mappings, onChange,
     else delete next[name]
     onChange({ mappings: next })
   }
-
-  const preview = useMemo(() => {
-    if (!data || !previewOpen) return null
-    const appUrl = (getPublicConfig().appUrl || '').trim().replace(/\/+$/, '') || 'https://app.example.com'
-    const values = sampleValues(data.variables, {}, appUrl)
-    for (const v of templateVariableSnapshot(data.variables)) if (v.source === 'custom') values[v.name] = previewValueFor(v, map[v.name])
-    return renderEmailTemplate(data, { variables: values })
-  }, [data, map, previewOpen])
 
   if (error) return <p className="text-xs text-danger">Could not load the template&apos;s variables: {(error as Error).message}</p>
 
@@ -151,12 +147,15 @@ export function EmailTemplateMapping({ templateId, snapshot, mappings, onChange,
           {run.map((v) => <Tooltip key={v.name} content={`Read from the run: {{${v.name}}}`}><span><Badge tone="info">{v.name}</Badge></span></Tooltip>)}
         </div>
       )}
-      {previewOpen && preview && (
-        <Dialog open onOpenChange={setPreviewOpen}>
-          <DialogContent size="xl" title={`Preview: ${data?.name ?? 'email'}`} description="Mapped values are shown as their samples; literal text as written." className="h-[85vh]">
-            <EmailPreviewFrame className="mt-3 min-h-0 flex-1 border-t border-border-subtle" html={preview.html} subject={preview.subject} preheader={extractPreheader(preview.html)} />
-          </DialogContent>
-        </Dialog>
+      {previewOpen && (
+        <SendEmailPreviewDialog
+          open
+          onOpenChange={setPreviewOpen}
+          title={`Preview: ${data?.name ?? 'email'}`}
+          config={{ email_template_id: templateId, template_variables: map, to: previewTo ?? null, from: previewFrom ?? null }}
+          workflowId={workflowId}
+          sampleVariables={sampleVariables}
+        />
       )}
     </div>
   )

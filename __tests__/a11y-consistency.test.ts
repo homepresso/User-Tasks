@@ -85,9 +85,9 @@ describe('avatar initials meet 4.5:1 on their wash (default theme, light)', () =
 
 describe('sign-up hints are tied to their fields', () => {
   it('each hinted input has aria-describedby pointing at its hint', () => {
-    const src = read('components/marketing/beta-signup-form.tsx')
-    for (const id of ['beta-company', 'beta-email', 'beta-password', 'beta-usecase']) {
-      expect(src).toContain(`<input id="${id}" aria-describedby="${id}-hint"`)
+    const src = read('components/site/try-signup-form.tsx')
+    for (const id of ['try-company', 'try-email', 'try-password', 'try-usecase']) {
+      expect(src).toMatch(new RegExp(`<input id="${id}"[^>]*aria-describedby="${id}-hint"`))
       expect(src).toContain(`<p id="${id}-hint"`)
     }
   })

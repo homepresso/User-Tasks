@@ -180,6 +180,10 @@ their first request is slower.
 
 #### Running memory (sizing)
 
+The installers pick a small, standard or large profile from Docker's memory;
+[self-hosting/scaling.md](self-hosting/scaling.md) has the tiers, replicas,
+connection budgets, backups and monitoring.
+
 `docker-compose.yml` caps each container's memory (`mem_limit`) and each
 Node process's V8 heap (`NODE_OPTIONS=--max-old-space-size`, below the cap),
 and starts PostgreSQL with sized settings instead of the stock ones. Without

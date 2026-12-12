@@ -52,6 +52,7 @@ export const SCREENSHOT_NAMES = [
   'documents-compare',
   'documents-compare-report',
   'forms-designer',
+  'forms-preview',
   'forms-label',
   'forms-lookup',
   'forms-buttons',
@@ -138,6 +139,8 @@ export const SCREENSHOT_NAMES = [
   'team-reporting-lines',
   'integrations-object-test',
   'forms-lookup-free-text',
+  'apps-revenue-crm',
+  'reports-dashboard',
 ] as const
 
 export type ScreenshotName = (typeof SCREENSHOT_NAMES)[number]

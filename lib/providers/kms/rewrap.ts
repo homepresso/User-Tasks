@@ -49,6 +49,7 @@ export const SECRET_COLUMNS: SecretColumn[] = [
   { table: 'public.log_destinations', key: 'id', keyType: 'uuid', column: 'credentials', kind: 'jsonb' },
   { table: 'public.oauth_connect_states', key: 'id', keyType: 'uuid', column: 'payload', kind: 'jsonb' },
   { table: 'public.package_signing_keys', key: 'id', keyType: 'uuid', column: 'private_key_encrypted', kind: 'text' },
+  { table: 'public.workflow_run_secrets', key: 'id', keyType: 'uuid', column: 'ciphertext', kind: 'text' },
 ]
 
 export const columnName = (c: SecretColumn) => `${c.table.replace(/^public\./, '')}.${c.column}`

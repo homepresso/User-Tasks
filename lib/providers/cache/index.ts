@@ -11,7 +11,9 @@ import type { CacheStore as BaseCacheStore } from './types'
  * CacheStore provider: where rate-limit windows, cache-invalidation
  * generations and short-lived claims live.
  *
- *  - memory (default)  this process only — the per-instance Maps of before
+ *  - memory            this process only: the default for `next dev` and the
+ *                      tests only (deployments default to postgres or redis,
+ *                      defaultProviderId in lib/config)
  *  - postgres          the app database (UNLOGGED app_cache.entries)
  *  - redis             Redis / Valkey / KeyDB / Dragonfly, Azure Cache for
  *                      Redis, Memorystore, ElastiCache (TLS, ACL users,

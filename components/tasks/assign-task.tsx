@@ -12,6 +12,7 @@ import { TeamOriginBadge } from '@/components/teams/team-origin-badge'
 import { plural } from '@/lib/format/plural'
 import { Textarea } from '@/components/ui/textarea'
 import { InlineNotice } from '@/components/ui/inline-notice'
+import { AwayNotice } from '@/components/out-of-office/away-notice'
 import { serverQuery } from '@/lib/server-read'
 import { assignTaskTo, bulkAssignTasks, takeTaskOwnership } from '@/app/actions/task-ownership'
 
@@ -20,6 +21,9 @@ import { assignTaskTo, bulkAssignTasks, takeTaskOwnership } from '@/app/actions/
  * page's Unassigned banner and "Reassign…" for managers and admins, the
  * process view's Unassigned chip and the queue page's Active tasks tab.
  * The server re-checks every action (lib/task-authz.ts decideTaskAssignment).
+ * The single-task dialog lists who may be picked for that task
+ * (tasks.reassignSearch: without "View members" only the person, their
+ * teams, the people on the task and their reports — enforced again on submit).
  */
 
 export function useAssignTargets(enabled = true) {
@@ -130,6 +134,7 @@ export function AssignTaskDialog({ taskIds, open, onOpenChange, title, descripti
           <Field label={bulk ? 'Person' : 'Person or team'}>
             <AssigneeSearch
               kinds={bulk ? ['person'] : ['person', 'team']}
+              taskId={bulk ? undefined : taskIds[0]}
               onPick={(pick) => { setTarget((prev) => (prev && prev.kind === pick.kind && prev.id === pick.id ? null : pick)); setError(null) }}
               selectedKeys={target ? [assigneeKey(target.kind, target.id)] : []}
               label={bulk ? 'Search people' : 'Search people and teams'}
@@ -145,6 +150,7 @@ export function AssignTaskDialog({ taskIds, open, onOpenChange, title, descripti
           <Field label="Reason" optional>
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={2000} placeholder="Why are you reassigning this?" data-assign-reason="" />
           </Field>
+          {target?.kind === 'person' && <AwayNotice userId={target.id} name={target.name} />}
           {error && <InlineNotice tone="danger">{error}</InlineNotice>}
         </DialogBody>
         <DialogFooter>

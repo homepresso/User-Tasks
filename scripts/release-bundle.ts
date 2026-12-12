@@ -4,7 +4,7 @@
  *
  *   npm run release:bundle -- create [--version <x.y.z>] [--image ghcr.io/homepresso/usertasks:<v>]
  *                                    [--image-digest sha256:…] [--out dist/release]
- *                                    [--signing-key key.pem] [--previous <x.y.z>] [--migrations-dir <dir>] [--local]
+ *                                    [--signing-key key.pem | --unsigned] [--previous <x.y.z>] [--migrations-dir <dir>] [--local]
  *   npm run release:bundle -- verify <dir> [--public-key key.pub.pem]
  *   npm run release:bundle -- set-key <key.pub.pem | private key.pem>
  *   npm run release:bundle -- keygen --out <key.pem>
@@ -22,6 +22,15 @@
  * workflow passes the digest it pushed), so the signed bundle names exactly
  * one image. --local allows installers without a committed release key (the
  * signing key is embedded in the copies written here): test releases only.
+ * A release signed with a real key (not --local) must pin the image digest
+ * and the dependency images (deploy/images.lock.json); create refuses otherwise.
+ *
+ * --unsigned writes everything but SHA256SUMS.sig, with the committed release
+ * key (deploy/install/release-key.pub.pem) embedded: the release workflow
+ * builds the release this way in a job without secrets, and a separate job
+ * with no checkout and no npm dependencies signs SHA256SUMS with OpenSSL
+ * (.github/workflows/release-server.yml). The signature is the same bytes
+ * either way: ed25519 over SHA256SUMS, raw 64 bytes.
  *
  * set-key writes deploy/install/release-key.pub.pem and embeds the key in
  * install.sh and install.ps1 (a private key is accepted: only its public half
@@ -34,8 +43,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { sha256File } from './bundle'
+import { dependencyImageLines } from './image-pins'
 import {
-  BUNDLE_FILES, INSTALLER_FILES, assertVersion, buildManifest, bundleName, embeddedKey, fingerprintOf, manifestJson,
+  BUNDLE_FILES, INSTALLER_FILES, assertSignable, assertVersion, buildManifest, bundleName, embeddedKey, fingerprintOf, manifestJson,
   newMigrations, parseSums, publicKeyPem, releaseJson, releaseNotesValues, renderTemplate, signSums, sumsText, verifySums,
   withEmbeddedKey,
 } from './release-bundle-helpers'
@@ -78,9 +88,16 @@ async function create(values: Record<string, string | boolean | undefined>) {
     imageDigest: values['image-digest'] ? String(values['image-digest']) : undefined,
     gitCommit: gitOut(['rev-parse', 'HEAD']),
     migrations,
+    dependencyImages: dependencyImageLines(readFileSync(path.join(ROOT, 'docker-compose.yml'), 'utf8')),
   })
 
-  const { key, throwaway } = loadSigningKey(values['signing-key'] ? String(values['signing-key']) : undefined, outRoot)
+  const unsigned = Boolean(values.unsigned)
+  if (unsigned && values['signing-key']) throw new Error('--unsigned and --signing-key exclude each other')
+  if (unsigned && !existsSync(KEY_FILE)) throw new Error('--unsigned needs the committed release key (deploy/install/release-key.pub.pem)')
+  const { key, throwaway } = unsigned
+    ? { key: createPublicKey(readFileSync(KEY_FILE, 'utf8')), throwaway: false }
+    : loadSigningKey(values['signing-key'] ? String(values['signing-key']) : undefined, outRoot)
+  if (!unsigned && !throwaway && !values.local) assertSignable(manifest)
   const pubPem = publicKeyPem(key)
 
   // The bundle: usertasks-<v>/… as a gzipped tar.
@@ -116,7 +133,7 @@ async function create(values: Record<string, string | boolean | undefined>) {
   for (const name of [bundleName(version), ...INSTALLER_FILES, 'release.json']) entries[name] = await sha256File(path.join(out, name))
   const sums = sumsText(entries)
   writeFileSync(path.join(out, 'SHA256SUMS'), sums)
-  writeFileSync(path.join(out, 'SHA256SUMS.sig'), signSums(sums, key))
+  if (!unsigned) writeFileSync(path.join(out, 'SHA256SUMS.sig'), signSums(sums, key))
   writeFileSync(path.join(out, 'release-key.pub.pem'), pubPem)
 
   // Release notes.
@@ -133,7 +150,7 @@ async function create(values: Record<string, string | boolean | undefined>) {
   console.log(`Release ${version}: ${path.relative(process.cwd(), out)}`)
   for (const name of Object.keys(entries).sort()) console.log(`  ${entries[name]}  ${name}`)
   console.log(`  image: ${manifest.imageDigest ? `${manifest.image}@${manifest.imageDigest}` : `${manifest.image} (not pinned: pass --image-digest)`}`)
-  console.log(`  signer fingerprint: ${fingerprintOf(key)}${throwaway ? ' (THROWAWAY key)' : ''}`)
+  console.log(`  signer fingerprint: ${fingerprintOf(key)}${throwaway ? ' (THROWAWAY key)' : ''}${unsigned ? ' (NOT SIGNED yet: SHA256SUMS.sig is made by the signing job)' : ''}`)
 }
 
 async function verifyDir(dir: string, publicKeyFile?: string) {
@@ -175,7 +192,7 @@ async function main() {
     options: {
       version: { type: 'string' }, image: { type: 'string' }, 'image-digest': { type: 'string' }, out: { type: 'string' },
       'signing-key': { type: 'string' }, previous: { type: 'string' }, 'migrations-dir': { type: 'string' },
-      'public-key': { type: 'string' }, local: { type: 'boolean' },
+      'public-key': { type: 'string' }, local: { type: 'boolean' }, unsigned: { type: 'boolean' },
     },
   })
   const [command, target] = positionals

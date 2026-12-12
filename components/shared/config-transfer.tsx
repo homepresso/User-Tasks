@@ -283,7 +283,7 @@ export function useImportConfig({ onImported, allowRows = false }: { onImported?
       <input ref={inputRef} type="file" accept=".json,application/json" className="hidden" data-testid="import-config-file" onChange={(event) => void onFile(event.target.files?.[0])} />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          size="lg"
+          size="wide"
           title="Import configuration"
           description={<span className="inline-flex items-center gap-1.5"><FileUp className="size-3.5" aria-hidden="true" /> {fileName || 'No file'}: nothing is deleted, and assets imported before are updated in place.</span>}
         >

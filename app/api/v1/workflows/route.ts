@@ -4,6 +4,8 @@ import { hasWorkflowScope } from '@/lib/api-key-permissions'
 import { apiRoute } from '@/lib/api/route'
 import { createWorkflowEndpoint } from '@/lib/api-schemas/workflows'
 import { createWorkflow } from '@/lib/services/workflows'
+import { fromApiAuth } from '@/lib/services/context'
+import { applyIdFilter, deniedObjectIds } from '@/lib/services/object-access'
 
 export async function GET(request: NextRequest) {
   const auth = await validateApiKey(request)
@@ -23,6 +25,8 @@ export async function GET(request: NextRequest) {
     .order('updated_at', { ascending: false })
 
   if (hasWorkflowScope(auth)) query = query.in('id', auth.scopes.workflow_ids)
+  // Personal builder: only their own workflows and the ones shared with them (lib/asset-scope.ts).
+  query = applyIdFilter(query, await deniedObjectIds(fromApiAuth(auth), 'workflow'))
   if (activeOnly) query = query.eq('is_active', true)
   if (offset > 0) query = query.range(offset, offset + (limit ?? 1000) - 1)
   else if (limit) query = query.limit(limit)

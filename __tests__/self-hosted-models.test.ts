@@ -225,7 +225,7 @@ describe('egress refusal messages', () => {
     process.env.DEPLOYMENT_MODE = 'cloud'
     process.env.EGRESS_PRIVATE_ALLOW = 'models.corp.example' // ignored by the cloud edition
     const found = await discoverModels({ type: 'openai_compatible', config: { base_url: 'http://models.corp.example:8000/v1', auth_type: 'none', auth_config: {} } })
-    expect(found.message).toMatch(/^This server is on a private network \(models\.corp\.example:8000\)\. Private, loopback and internal addresses aren't reachable from the cloud edition: expose the model server over HTTPS/)
+    expect(found.message).toMatch(/^This server is on a private network \(models\.corp\.example:8000\)\. Private, loopback and internal addresses aren't reachable from the hosted sandbox: expose the model server over HTTPS/)
     expect(found.message).not.toMatch(/EGRESS_PRIVATE_ALLOW/)
   })
 
@@ -253,7 +253,7 @@ describe('egress refusal messages', () => {
     expect(out.message).toContain('This server is on a private network')
     process.env.DEPLOYMENT_MODE = 'cloud'
     const cloud = await testConnection({ provider: 'other', model: 'm', url: `${base()}/chat/completions`, headers: {}, baseUrl: base() })
-    expect(cloud.message).toContain("aren't reachable from the cloud edition")
+    expect(cloud.message).toContain("aren't reachable from the hosted sandbox")
   })
 
   it('the person-facing view hides the internal address from people who cannot change the settings', () => {

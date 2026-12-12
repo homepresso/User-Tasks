@@ -12,6 +12,8 @@ import { recordAgentRun } from '@/lib/agent-run-service'
 import { checkExpectations, normalizeExpectations, parseRubricVerdict, rubricPrompt, type EvalCaseResult, type EvalCheck } from './evals'
 import { loadAgentForRun } from './prepare'
 import { runAgent } from './run'
+import { personContext, prepareAgentParameters } from './parameter-resolve'
+import { parametersForStorage, summarizeParameters } from './parameters'
 import { chatBodyParams, resolveAgentEndpoint } from './provider'
 import { addUsage, type ModelCallMeter } from '@/lib/agent-executor'
 
@@ -90,14 +92,19 @@ export async function runEvalSuite(params: EvalRunnerParams): Promise<void> {
       const started = Date.now()
       let caseResult: EvalCaseResult
       try {
+        // The case's parameter values, resolved as the person running the suite (references, files).
+        const parameters = await prepareAgentParameters(db, loaded.agent, c.parameters ?? undefined, {
+          ctx: await personContext(db, tenantId, params.actingUserId), source: 'external', storeInlineFiles: false,
+        })
         const outcome = await runAgent({
           db, tenantId, loaded, message: c.input_message, actingUserId: params.actingUserId,
-          callerType: 'eval', callerId: evalRunId, mode: 'eval', skipBudget: false, record: false,
+          callerType: 'eval', callerId: evalRunId, mode: 'eval', skipBudget: false, record: false, parameters,
         })
         const result = outcome.result
         const runId = await recordAgentRun({
           supabase: db, tenantId, agentId, result, model: outcome.model, inputMessage: c.input_message,
           actorId: params.actingUserId, callerType: 'eval', callerId: evalRunId, audit: false,
+          ...(parameters ? { context: { parameters: { summary: summarizeParameters(parameters.specs, parameters.values), values: parametersForStorage(parameters.values) } } } : {}),
           provider: outcome.provider, agentVersion: Number(loaded.agent.version) || null,
         })
         if (runId) {

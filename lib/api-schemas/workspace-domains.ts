@@ -35,7 +35,7 @@ export const listWorkspaceDomainsEndpoint = defineEndpoint({
 export const addWorkspaceDomainEndpoint = defineEndpoint({
   method: 'POST', path: '/workspace/domains', operationId: 'addWorkspaceDomain', tags,
   summary: 'Claim an email domain (verification pending until its TXT record is published)',
-  description: 'Returns the TXT record to publish at _usertasks-verification.<domain>. Public mail domains (gmail.com, outlook.com, …) can\'t be claimed in the cloud edition. Audited.',
+  description: 'Returns the TXT record to publish at _usertasks-verification.<domain>. Public mail domains (gmail.com, outlook.com, …) can\'t be claimed in the hosted sandbox. Audited.',
   permission: 'settings.edit', successStatus: 201,
   body: z.object({ domain: z.string().min(3).max(253).describe('e.g. acme.com') }),
   response: z.object({ domain }),

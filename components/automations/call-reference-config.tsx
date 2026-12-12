@@ -6,7 +6,8 @@ import { useState, useEffect } from "react"
 import { serverRead } from "@/lib/server-read"
 import { connectorBrandForTags } from "@/lib/connectors/connector-brand"
 import { VariableInput } from "./variable-input"
-import { Globe, Database, Zap, Network, ArrowRight, ArrowDown, ChevronDown, X, Plus, Trash2, Code, FormInput, Search } from "lucide-react"
+import { Box, Globe, Database, Zap, Network, ArrowRight, ArrowDown, ChevronDown, X, Plus, Trash2, Code, FormInput, Search } from "lucide-react"
+import { displayReferenceName, isObjectReference, isObjectsIntegration } from "@/lib/objects/model"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input, controlClass, CONTROL_HEIGHT } from "@/components/ui/input"
@@ -18,7 +19,7 @@ import { Badge, Tag } from "@/components/ui/badge"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { cn } from "@/lib/utils"
 import { ReferenceStaticValueInput } from "@/components/shared/reference-static-value-input"
-import { referenceResponseSchema, stripSample, normalizeResponseSchema } from "@/lib/response-schema"
+import { referenceResponseSchema, stripSample, normalizeResponseSchema, outputPathFor } from "@/lib/response-schema"
 import { ResponseModelTree, describeModel, outputNameFor } from "./response-model-editor"
 import { LoadSampleButton } from "@/components/integrations/response-collection-picker"
 import type { ResponseSchema } from "@/lib/response-schema"
@@ -362,6 +363,14 @@ export function CallReferenceConfig({ config, nodeId, outputPrefix, onUpdate, on
               suffix={suffix}
             />
           )}
+          <label className="mt-2 block space-y-0.5" data-redact-paths>
+            <span className="text-xs font-medium text-fg-muted">Keep out of run history (response paths)</span>
+            <Input size="sm" className="font-mono text-xs" placeholder="e.g. key, data.secret"
+              value={Array.isArray(config.redact_paths) ? (config.redact_paths as string[]).join(", ") : ""}
+              onChange={(e) => { const list = e.target.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20); onUpdate("redact_paths", list.length ? list : undefined) }}
+              onPointerDown={(e) => e.stopPropagation()} />
+            <span className="block text-2xs text-fg-muted">These parts of the response are replaced with [sensitive] in the step&apos;s stored output and response variables (an output read from one of them is sensitive).</span>
+          </label>
         </div>
 
         {/* ─── Response model ─── */}
@@ -428,7 +437,7 @@ export function CallReferenceConfig({ config, nodeId, outputPrefix, onUpdate, on
         >
           <option value="">All</option>
           {integrations.map((integ) => (
-            <option key={integ.id} value={integ.id}>{integ.name}</option>
+            <option key={integ.id} value={integ.id}>{isObjectsIntegration(integ) ? "Objects" : integ.name}</option>
           ))}
         </Select>
       </div>
@@ -442,7 +451,8 @@ export function CallReferenceConfig({ config, nodeId, outputPrefix, onUpdate, on
         <div className="max-h-60 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border">
           {filteredRefs.map((ref) => {
             const integ = integrations.find((i) => i.id === ref.integration_id)
-            const Icon = typeIcons[integ?.type ?? "rest_api"] ?? Globe
+            const isObject = isObjectReference(ref)
+            const Icon = isObject ? Box : typeIcons[integ?.type ?? "rest_api"] ?? Globe
             const reqConfig = ref.request_config as any
             const method = reqConfig?.method ?? "GET"
 
@@ -454,7 +464,8 @@ export function CallReferenceConfig({ config, nodeId, outputPrefix, onUpdate, on
                 className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-fg transition-colors duration-[var(--ds-dur-fast)] hover:bg-subtle"
               >
                 <Icon size={14} className="shrink-0 text-fg-muted" />
-                <span className="font-medium truncate flex-1">{ref.name}</span>
+                <span className="font-medium truncate flex-1">{displayReferenceName(ref)}</span>
+                {isObject && <Badge tone="info" className="text-2xs" data-testid="object-tag">Object</Badge>}
                 {isCustomReference(ref) && (
                   <Badge tone="brand" className="text-2xs" data-testid="custom-tag">
                     Custom
@@ -486,6 +497,8 @@ export function CallReferenceConfig({ config, nodeId, outputPrefix, onUpdate, on
 interface OutputMapping {
   enabled: boolean
   variableName: string
+  /** A one-time secret (lib/workflow-secrets.ts): kept in memory only, removed from the step's stored response, revealable once by the run's starter. */
+  sensitive?: boolean
 }
 
 function OutputVariableMapper({
@@ -514,6 +527,13 @@ function OutputVariableMapper({
   function updateVariableName(outputName: string, variableName: string) {
     const updated = { ...outputMappings }
     updated[outputName] = { ...updated[outputName], enabled: true, variableName }
+    onUpdate(updated)
+  }
+
+  function toggleSensitive(outputName: string, sensitive: boolean) {
+    const current = outputMappings[outputName]
+    const updated = { ...outputMappings }
+    updated[outputName] = { enabled: true, variableName: current?.variableName || defaultVarName(outputName), ...(sensitive ? { sensitive: true } : {}) }
     onUpdate(updated)
   }
 
@@ -595,9 +615,9 @@ function OutputVariableMapper({
                       <span className="text-2xs text-fg-muted">({out.type})</span>
                     )}
                   </div>
-                  {out.path && (
+                  {outputPathFor(outputs, out) && (
                     <code className="font-mono text-2xs text-fg-muted">
-                      ← {out.path}
+                      ← {outputPathFor(outputs, out)}
                     </code>
                   )}
                 </div>
@@ -616,6 +636,18 @@ function OutputVariableMapper({
                     onPointerDown={(e) => e.stopPropagation()}
                   />
                   <span className="font-mono text-xs text-fg-muted">{`}}`}</span>
+                </div>
+              )}
+              {isEnabled && !isList && (
+                <div className="mt-1 ml-5">
+                  <Checkbox
+                    checked={Boolean(mapping?.sensitive)}
+                    onChange={(e) => toggleSensitive(out.name, e.target.checked)}
+                    label="Sensitive (a one-time secret)"
+                    className="text-xs"
+                    data-output-sensitive={out.name}
+                  />
+                  {mapping?.sensitive && <p className="text-2xs text-fg-muted">Kept in memory only: run history, logs and exports show it as sensitive, and the step&apos;s stored response drops it. The person who started the run can reveal it once (an app button&apos;s reveal).</p>}
                 </div>
               )}
 

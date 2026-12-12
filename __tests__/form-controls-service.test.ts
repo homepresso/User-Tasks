@@ -184,3 +184,36 @@ describe('frame route', () => {
     expect(res.headers.get('content-type')).toContain('javascript')
   })
 })
+
+describe('plugins in apps: placement by manifest targets (absent = forms and apps)', () => {
+  const frameReq = (path: string) => new Request(`https://app.test${path}`)
+  const uploadFormOnly = async () => {
+    const res = await createControl(req('/form-controls', { method: 'POST', body: { module: MODULE.replaceAll('ut-star-rating', 'acme-form-only'), manifest: { ...MANIFEST, tag: 'acme-form-only', name: 'Form only', targets: ['form'] } } }))
+    expect(res.status).toBe(201)
+  }
+
+  it('a control without targets is listed for apps, readable for apps and served in both placements', async () => {
+    const { listAppComponents, getAppComponentManifest } = await import('@/lib/services/form-controls')
+    const ctx = sessionCtx(db, 'tenant-a')
+    const list = await listAppComponents(ctx)
+    expect(list.map((c) => c.tag)).toEqual(['ut-star-rating'])
+    expect(list[0]).toMatchObject({ name: MANIFEST.name, latest_version: '1.0.0', versions: ['1.0.0'] })
+    expect((await getAppComponentManifest(ctx, 'ut-star-rating', '1.0.0')).manifest.tag).toBe('ut-star-rating')
+    session.ctx = ctx
+    expect((await serveControlFrame(frameReq('/form-controls/frame/ut-star-rating/1.0.0?for=app'), 'ut-star-rating', '1.0.0')).status).toBe(200)
+    expect((await serveControlFrame(frameReq('/form-controls/frame/ut-star-rating/1.0.0?for=form'), 'ut-star-rating', '1.0.0')).status).toBe(200)
+  })
+
+  it('explicit targets: ["form"] stays off apps (list, app read, frame route) and still loads on forms', async () => {
+    await uploadFormOnly()
+    const { listAppComponents, getAppComponentManifest } = await import('@/lib/services/form-controls')
+    const ctx = sessionCtx(db, 'tenant-a')
+    expect((await listAppComponents(ctx)).map((c) => c.tag)).toEqual(['ut-star-rating'])
+    await expect(getAppComponentManifest(ctx, 'acme-form-only', '1.0.0')).rejects.toThrow(/form control only/)
+    session.ctx = ctx
+    const app = await serveControlFrame(frameReq('/form-controls/frame/acme-form-only/1.0.0?for=app'), 'acme-form-only', '1.0.0')
+    expect(app.status).toBe(403)
+    expect(await app.text()).toContain('not available in apps')
+    expect((await serveControlFrame(frameReq('/form-controls/frame/acme-form-only/1.0.0?for=form'), 'acme-form-only', '1.0.0')).status).toBe(200)
+  })
+})

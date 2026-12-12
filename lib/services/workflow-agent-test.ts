@@ -240,8 +240,13 @@ export async function agentTestRun(ctx: ServiceContext, workflowId: string, inpu
   }
 }
 
-/** A dry run of a form submission against the SAVED form: the values checked as a real submit would; nothing stored. */
+/**
+ * A dry run of a form submission against the SAVED form: the values checked as a real submit would; nothing stored.
+ * Only for someone who may design THAT form (forms.edit, or an Edit grant on it — lib/services/design-access.ts,
+ * as the form designer's own test submission): it reads the form's fields and rules.
+ */
 export async function dryRunFormSubmission(ctx: ServiceContext, formId: string, values: Record<string, unknown> | null): Promise<{ valid: boolean; field_errors?: Record<string, string>; message?: string; values_used: Record<string, unknown>; logs: string[] }> {
+  await requireDesignAccess(ctx, 'form', formId)
   let used = values
   if (!used) {
     const { data: form } = await (ctx.supabase as any).from('forms').select('fields').eq('id', formId).eq('tenant_id', ctx.tenantId).maybeSingle()

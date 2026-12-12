@@ -1,8 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ceilingFromJson } from '@/lib/agents/ceiling'
 import { createServiceClient } from '@/lib/cron-auth'
 import { AGENT_CAPS, AgentRunError, loadAgentForRun } from '@/lib/agents/prepare'
 import { reportAgentNotConfigured, resumeLinkedWorkflow, runAgent, type RunAgentOutcome } from '@/lib/agents/run'
 import { readWorkflowDataSummary, type WorkflowDataSummary } from '@/lib/agents/workflow-data'
+import { preparedFromJson } from '@/lib/agents/parameter-resolve'
 import type { AgentPausedContext, AgentWorkflowLink } from '@/lib/agents/approval'
 import { limitValue } from '@/lib/limits/state'
 
@@ -13,6 +15,8 @@ import { limitValue } from '@/lib/limits/state'
 // still running it — the agent, and its tools, ran twice.
 export const STALE_PROCESSING_MS = AGENT_CAPS.maxDurationMs + 5 * 60 * 1000
 const MAX_ATTEMPTS = 3
+/** Queued runs that say where they came from (lib/services/agents.ts QUEUED_RUN_VIA): recorded as their caller_type. */
+const QUEUED_CALLERS: ReadonlySet<string> = new Set(['api', 'mcp', 'app_widget'])
 
 /** Queued agent runs one worker batch runs at the same time (AGENT_QUEUE_CONCURRENCY, 1–10, default 3). */
 export function agentQueueConcurrency(): number {
@@ -155,13 +159,17 @@ async function processJob(supabase: SupabaseClient, job: any): Promise<Record<st
     outcome = await runAgent({
       db: supabase, tenantId: job.tenant_id, loaded, message: job.input_message,
       actingUserId: opts.acting_user_id !== undefined ? (opts.acting_user_id ?? null) : (job.created_by ?? null),
-      callerType: link ? 'workflow_node' : 'queued', callerId: link?.run_id ?? null, traceId: opts.trace_id ?? null,
+      callerType: link ? 'workflow_node' : QUEUED_CALLERS.has(opts.caller_type) ? opts.caller_type : 'queued', callerId: link?.run_id ?? null, traceId: opts.trace_id ?? null,
       workflow: link, includeSharedContext: Boolean(job.shared_context) || Boolean(link?.share_context),
       sharedContext: job.shared_context ?? (link?.share_context ? link.agent_context ?? { messages: [], facts: {} } : undefined),
       overrides: { maxIterations: opts.max_iterations, maxDurationMs: opts.timeout_ms },
+      // Queued by an API key / OAuth token (REST async, MCP agents_execute): its ceiling (pen test SURF-AG-1).
+      ceiling: ceilingFromJson(opts.ceiling),
       attachments, queueJobId: job.id,
       initiatedBy: opts.initiated_by ?? job.created_by ?? null,
       workflowData: queuedWorkflowData(opts.workflow_data),
+      // Typed parameters, resolved as the caller when the job was queued (files by reference).
+      parameters: preparedFromJson(opts.parameters, loaded.agent),
     })
   }
 

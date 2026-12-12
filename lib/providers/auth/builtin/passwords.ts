@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs'
-import { AuthError } from '../types'
+import { assertPasswordPolicy } from '../password-policy'
 
 /**
  * Password hashing for built-in auth: bcrypt, cost 10 — the same format and
@@ -34,11 +34,7 @@ export async function verifyPassword(password: string, hash: string | null | und
   return bcrypt.compare(password, normalized).catch(() => false)
 }
 
+/** The shared password policy (lib/providers/auth/password-policy.ts), with the instance's minimum when higher. */
 export function checkPasswordPolicy(password: string, minLength: number): void {
-  if (typeof password !== 'string' || password.length < minLength) {
-    throw new AuthError('weak_password', `Password should be at least ${minLength} characters.`)
-  }
-  if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
-    throw new AuthError('weak_password', `Password must be at most ${MAX_PASSWORD_BYTES} bytes.`)
-  }
+  assertPasswordPolicy(password, minLength)
 }

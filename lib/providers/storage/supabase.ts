@@ -1,4 +1,4 @@
-import { getServiceDb } from '@/lib/providers/db'
+import { getServiceDb, LONG_DB_TIMEOUT_MS } from '@/lib/providers/db'
 import { assertBucketName, assertSafeKey } from '@/lib/storage/buckets'
 import {
   StorageObjectExistsError, cacheControlSeconds, pageByKey, streamFromBytes, toBytes,
@@ -181,4 +181,5 @@ export function createSupabaseStorageProvider(client: () => SupabaseStorageClien
   return provider
 }
 
-export const supabaseStorageProvider: StorageProvider = createSupabaseStorageProvider(() => getServiceDb())
+// Transfers of large files take longer than the default request timeout (lib/providers/db/timeout-fetch).
+export const supabaseStorageProvider: StorageProvider = createSupabaseStorageProvider(() => getServiceDb({ timeoutMs: LONG_DB_TIMEOUT_MS }))

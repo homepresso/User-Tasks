@@ -75,7 +75,7 @@ export function ListSkeleton({ rows = 6 }: { rows?: number }) {
 /** Grid of cards */
 export function GridSkeleton({ count = 6 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+    <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
       {Array.from({ length: count }, (_, i) => (
         <CardSkeleton key={i}>
           <div className="space-y-3">

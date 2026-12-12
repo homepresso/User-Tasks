@@ -38,7 +38,7 @@ describe('getWorkspaceTheme', () => {
 
   it('falls back to the platform default without a row', async () => {
     const result = await getWorkspaceTheme(ctx(seed([]), []))
-    expect(result.theme.meta.basePreset).toBe('basecamp')
+    expect(result.theme.meta.basePreset).toBe('usertasks-site')
     expect(result.version).toBe(0)
   })
 })

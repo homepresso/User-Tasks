@@ -14,6 +14,7 @@ import { usePermissions } from "@/lib/permissions-context"
 import { appsPageSections, searchApps } from "@/lib/apps/access"
 import type { AppSummary } from "@/lib/apps/schema"
 import { AppIconTile, appAccentStyle } from "./app-icon"
+import { FavoriteAppStar } from "./favorite-apps"
 import { NewAppDialog } from "./app-settings"
 import { AppPackageDialog } from "./package-dialog"
 import { AppDraftBadge } from "./app-draft-controls"
@@ -56,7 +57,7 @@ export function AppsLanding() {
   const list = searchApps(tab === "design" ? sections.design : sections.use, query).filter(tagFilter.matches)
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4" data-apps-landing>
+    <div className="w-full space-y-4" data-apps-landing>
       <PageHeader title="Apps" description={sections.designer ? "Open the apps shared with you, or build and manage your own." : "The apps shared with you."}
         actions={canManage ? (
           <div className="flex gap-2">
@@ -78,9 +79,9 @@ export function AppsLanding() {
       </div>
 
       {loading ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-36 rounded-lg" />)}</div>
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-36 rounded-lg" />)}</div>
       ) : list.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={tab === "design" ? "Apps I design" : "My apps"}>
+        <ul className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]" aria-label={tab === "design" ? "Apps I design" : "My apps"}>
           {list.map((app) => <li key={app.id}><AppCard app={app} mode={tab} onOpen={() => remember(app.id)} onPackage={tab === "design" && can("packages.manage" as never) ? () => setPackaging(app) : undefined}
             onTags={app.access === "edit" ? () => setTagsTarget(app) : undefined} onTagClick={tagFilter.toggle} /></li>)}
           {tab === "design" && canManage && !query && !tagFilter.active && (
@@ -121,6 +122,8 @@ function AppCard({ app, mode, onOpen, onPackage, onTags, onTagClick }: { app: Ap
           </h3>
           {app.subtitle && <p className="truncate text-sm text-fg-muted">{app.subtitle}</p>}
         </div>
+        {/* Above the card's full-size link (z-10): star / unstar for the side menu Favourites. */}
+        <FavoriteAppStar app={app} size={16} className="relative z-10 -mr-1 -mt-1" />
       </div>
       {app.description && <p className="line-clamp-3 text-sm text-fg-muted">{app.description}</p>}
       {(app.tags?.length ?? 0) > 0 && (

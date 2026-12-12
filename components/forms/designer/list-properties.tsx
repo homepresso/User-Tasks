@@ -6,6 +6,7 @@ import type { DesignerField } from '@/lib/forms/designer-state'
 import {
   LIST_COLUMN_TYPES, LIST_COLUMN_TYPE_LABELS, LIST_MAX_DEPTH, LIST_DISPLAYS, LIST_DISPLAY_LABELS, LIST_ENTRY_MODES, LIST_ENTRY_MODE_LABELS, LIST_LIMITS,
   LIST_PENDING_MODES, LIST_PENDING_MODE_LABELS, LIST_ROW_EDITINGS, LIST_ROW_EDITING_LABELS, LIST_TOTAL_FNS, LIST_TOTAL_FN_LABELS, isNumericColumn, listConfigProblem, listCountKey, listTotalKey,
+  LIST_COLUMN_WIDTH_LIMITS, normalizeListColumnWidth, parseListColumnWidth,
   type ListColumn, type ListColumnType, type ListFieldConfig, type ListRowFormConfig, type ListRowFormItem, type ListRowValidation, type ListTotal, type ListValidation,
 } from '@/lib/forms/list-field'
 import { GroupEditor } from './data-table-properties'
@@ -295,6 +296,39 @@ function RowFormEditor({ config, idBase, tagBase, onPatch }: { config: ListField
  * A List level's columns and totals (the field's List, or a nested List —
  * `depth` 2 / 3 — inside a column of type list).
  */
+/**
+ * A column's width in the table (column.width): Auto, a fixed width in px
+ * or a share (fr) of the width the fixed columns leave.
+ */
+function ColumnWidthEditor({ id, value, onChange }: { id: string; value: string | undefined; onChange: (width: string | undefined, tag?: boolean) => void }) {
+  const parsed = parseListColumnWidth(value) ?? { kind: 'auto' as const }
+  const L = LIST_COLUMN_WIDTH_LIMITS
+  const amount = parsed.kind === 'px' ? parsed.px : parsed.kind === 'fr' ? parsed.fr : ''
+  return (
+    <div data-list-column-width>
+      <Label htmlFor={id}>Width</Label>
+      <div className="flex items-center gap-1">
+        <select id={id} className={cn(inputClass, 'w-28 flex-none')} value={parsed.kind}
+          onChange={(e) => onChange(e.target.value === 'px' ? '160px' : e.target.value === 'fr' ? '2fr' : undefined)}>
+          <option value="auto">Auto</option>
+          <option value="px">Fixed (px)</option>
+          <option value="fr">Share (fr)</option>
+        </select>
+        {parsed.kind !== 'auto' && (
+          <input type="number" aria-label={parsed.kind === 'px' ? 'Width in pixels' : 'Share of the free width'} className={cn(inputClass, 'w-20 flex-none')}
+            min={parsed.kind === 'px' ? L.minPx : L.minFr} max={parsed.kind === 'px' ? L.maxPx : L.maxFr} step={parsed.kind === 'px' ? 10 : 0.25} value={amount}
+            onChange={(e) => { if (e.target.value) onChange(normalizeListColumnWidth(`${e.target.value}${parsed.kind}`), true) }} />
+        )}
+      </div>
+      <p className="mt-0.5 text-2xs text-fg-muted">
+        {parsed.kind === 'px' ? `Always this wide (${L.minPx}–${L.maxPx} px).`
+          : parsed.kind === 'fr' ? 'A share of the space the fixed columns leave: 2 fr is twice an Auto (1 fr) column.'
+            : 'Sized by its content; an equal share (1 fr) once another column has a width.'} On phones the table scrolls sideways instead of squeezing columns.
+      </p>
+    </div>
+  )
+}
+
 function ListColumnsEditor({ config, onPatch, idBase, tagBase, depth, renderLookup, formFields = [], parentColumns }: {
   formFields?: FormFieldRef[]
   /** A nested List: the parent level's columns (`parent.<column>` in validations). */
@@ -382,6 +416,7 @@ function ListColumnsEditor({ config, onPatch, idBase, tagBase, depth, renderLook
                       onChange={(e) => setColumn(i, { key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 64) }, `lck-${tagBase}-${i}`)} />
                     <p className="mt-0.5 text-2xs text-fg-muted">In a loop: <code className="text-primary-text">{`{{item.${column.key}}}`}</code>{column.type === 'list' && <> — a list of rows: loop over it inside the outer loop</>}</p>
                   </div>
+                  {!column.hidden && <ColumnWidthEditor id={cid('width')} value={column.width} onChange={(width, tag) => setColumn(i, { width }, tag ? `lcw-${tagBase}-${i}` : undefined)} />}
                   <label className="flex items-center gap-1.5 text-2xs">
                     <input className="accent-primary" type="checkbox" checked={column.hidden === true} onChange={(e) => setColumn(i, { hidden: e.target.checked || undefined })} />
                     Hidden (a link key a rule sets — e.g. the id of another List&apos;s row)

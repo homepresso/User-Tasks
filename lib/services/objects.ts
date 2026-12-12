@@ -14,9 +14,15 @@ import { EgressBlockedError } from '@/lib/egress-guard'
 import {
   isObjectQueryReference,
   isObjectReference,
+  OBJECT_CONFIG_VERSION,
+  normalizeObjectConfig,
+  objectConfigIssues,
   objectSourceIssues,
   objectSourceRows,
   orderObjectSources,
+  type ObjectColumn,
+  type ObjectConfig,
+  type ObjectShape,
   type ObjectSource,
 } from '@/lib/objects/model'
 import { runObject } from '@/lib/objects/run'
@@ -86,9 +92,43 @@ async function assertSourcesOwned(ctx: ServiceContext, sources: ObjectSource[]) 
   }
 }
 
-/** Inputs / outputs / request_config of the object's own reference, for these sources. */
-function referenceShape(ctx: ServiceContext, objectId: string, sources: ObjectSource[]) {
-  return loadObjectReferenceShape(ctx.supabase, ctx.tenantId, objectId, sources)
+/** Inputs / outputs / request_config of the object's own reference, for these sources and config. */
+function referenceShape(ctx: ServiceContext, objectId: string, sources: ObjectSource[], config: ObjectConfig) {
+  return loadObjectReferenceShape(ctx.supabase, ctx.tenantId, objectId, sources, config)
+}
+
+/** Shape / columns / levels as callers send them (all optional; additive to config). */
+export interface ObjectShapeInput {
+  shape?: ObjectShape | null
+  /** `name` defaults to the field. */
+  columns?: Array<Omit<ObjectColumn, 'name'> & { name?: string }> | null
+  levels?: Record<string, string> | null
+}
+
+/**
+ * The config to store: the existing one with the caller's shape / columns /
+ * levels applied (omitted = kept; null = cleared). Switching to nested drops
+ * the columns. Validated against the sources.
+ */
+function mergeObjectConfig(existing: unknown, input: ObjectShapeInput, sources: ObjectSource[], options: { stamp?: boolean } = {}): ObjectConfig {
+  const base = normalizeObjectConfig(existing)
+  const next: Record<string, unknown> = { ...base }
+  // Created, or saved with shape / columns / levels, by this release: reads declared levels (usesDeclaredLevels).
+  if (options.stamp) next.version = OBJECT_CONFIG_VERSION
+  if (input.shape !== undefined) { if (input.shape === null) delete next.shape; else next.shape = input.shape }
+  if (input.columns !== undefined) { if (input.columns === null || !input.columns.length) delete next.columns; else next.columns = input.columns }
+  if (input.levels !== undefined) { if (input.levels === null || !Object.keys(input.levels).length) delete next.levels; else next.levels = input.levels }
+  if (next.shape !== 'flat') delete next.columns
+  const issues = objectConfigIssues(next, sources)
+  if (issues.length) throw ServiceError.validation(issues[0].message, { issues })
+  // Levels of sources that are gone are dropped.
+  const config = normalizeObjectConfig(next)
+  if (config.levels) {
+    const aliases = new Set(sources.filter((s) => s.sourceType === 'reference').map((s) => s.alias))
+    config.levels = Object.fromEntries(Object.entries(config.levels).filter(([a]) => aliases.has(a)))
+    if (!Object.keys(config.levels).length) delete config.levels
+  }
+  return config
 }
 
 async function getObjectsIntegrationId(ctx: ServiceContext): Promise<string> {
@@ -189,8 +229,8 @@ async function findQueryReference(ctx: ServiceContext, objectId: string) {
 }
 
 /** Create or refresh the object's own reference (keeping its id, so workflows that call it keep working). */
-async function writeQueryReference(ctx: ServiceContext, objectId: string, name: string, description: string | null, sources: ObjectSource[]) {
-  const shape = await referenceShape(ctx, objectId, sources)
+async function writeQueryReference(ctx: ServiceContext, objectId: string, name: string, description: string | null, sources: ObjectSource[], config: ObjectConfig) {
+  const shape = await referenceShape(ctx, objectId, sources, config)
   const fields = { name: `Object: ${name}`, description: description ?? `Composite object ${name}`, ...shape }
   const { query } = await findQueryReference(ctx, objectId)
   if (query) {
@@ -206,19 +246,25 @@ async function writeQueryReference(ctx: ServiceContext, objectId: string, name: 
   return data as { id: string; name: string }
 }
 
-export async function createObject(ctx: ServiceContext, input: { name: string; description?: string | null; sources: unknown }) {
+/**
+ * Create an object. Without `shape` it returns rows nested by source alias
+ * (as before); `shape: 'flat'` returns one key per column (`columns`, or
+ * every field with the join keys once).
+ */
+export async function createObject(ctx: ServiceContext, input: { name: string; description?: string | null; sources: unknown } & ObjectShapeInput) {
   requirePerm(ctx, 'integrations.edit')
   const name = String(input.name ?? '').trim()
   if (!name) throw ServiceError.validation('Give the object a name')
   const description = typeof input.description === 'string' && input.description.trim() ? input.description.trim() : null
   const sources = validateSources(input.sources)
+  const config = mergeObjectConfig({}, input, sources, { stamp: true })
   await assertSourcesOwned(ctx, sources)
 
   const { data: objectRow, error: objectError } = await ctx.supabase.from('integration_objects').insert({
     tenant_id: ctx.tenantId,
     name,
     description,
-    config: {},
+    config,
   }).select('id, name').single()
   if (objectError || !objectRow?.id) throw dbError(objectError, 'Failed to create object')
 
@@ -226,11 +272,11 @@ export async function createObject(ctx: ServiceContext, input: { name: string; d
     const rows = objectSourceRows(objectRow.id, sources)
     const { error: sourceError } = await ctx.supabase.from('integration_object_sources').insert(rows)
     if (sourceError) throw dbError(sourceError)
-    const reference = await writeQueryReference(ctx, objectRow.id, name, description, sources)
+    const reference = await writeQueryReference(ctx, objectRow.id, name, description, sources, config)
 
     await audit(ctx, {
       objectType: 'integration', objectId: objectRow.id, action: 'create',
-      summary: `Created object "${name}"`, metadata: { kind: 'object', source_count: sources.length },
+      summary: `Created object "${name}"`, metadata: { kind: 'object', source_count: sources.length, shape: config.shape ?? 'nested' },
     })
     void syncChange(ctx, 'object', objectRow)
     if (reference?.id) void syncChange(ctx, 'reference', reference)
@@ -250,7 +296,7 @@ export async function createObject(ctx: ServiceContext, input: { name: string; d
  * "Generate references" made are renamed with the object. Sending
  * getObject's output back unedited changes nothing.
  */
-export async function updateObject(ctx: ServiceContext, objectId: string, input: { name?: string; description?: string | null; sources?: unknown }) {
+export async function updateObject(ctx: ServiceContext, objectId: string, input: { name?: string; description?: string | null; sources?: unknown } & ObjectShapeInput) {
   requirePerm(ctx, 'integrations.edit')
   const existing = await loadOwned(ctx, objectId)
   const objectUpdate: Record<string, unknown> = {}
@@ -276,6 +322,11 @@ export async function updateObject(ctx: ServiceContext, objectId: string, input:
       sources = incoming
     }
   }
+  // Shape / columns / levels (switching nested ↔ flat changes the paths callers read: a deliberate choice).
+  const currentConfig = normalizeObjectConfig(existing.config)
+  const config = mergeObjectConfig(existing.config, input, sources ?? current, { stamp: input.shape !== undefined || input.columns !== undefined || input.levels !== undefined })
+  const configChanged = JSON.stringify(config) !== JSON.stringify(currentConfig)
+  if (configChanged) objectUpdate.config = config
   const { all: references } = await findQueryReference(ctx, objectId)
   if (!Object.keys(objectUpdate).length && !sources) return { ...(await getObject(ctx, objectId)), changed: false }
 
@@ -296,7 +347,7 @@ export async function updateObject(ctx: ServiceContext, objectId: string, input:
 
   const name = String(objectUpdate.name ?? existing.name)
   const description = (objectUpdate.description !== undefined ? objectUpdate.description : existing.description ?? null) as string | null
-  const reference = await writeQueryReference(ctx, objectId, name, description, sources ?? current)
+  const reference = await writeQueryReference(ctx, objectId, name, description, sources ?? current, config)
   // "<old name>: List All" → "<new name>: List All".
   if (objectUpdate.name !== undefined) {
     const prefix = `${existing.name}: `
@@ -318,6 +369,12 @@ export async function updateObject(ctx: ServiceContext, objectId: string, input:
   void syncChange(ctx, 'object', { id: objectId, name })
   void syncChange(ctx, 'reference', reference)
   return { ...(await getObject(ctx, objectId)), changed: true }
+}
+
+async function savedSourceRows(ctx: ServiceContext, objectId: string): Promise<unknown[]> {
+  const { data, error } = await ctx.supabase.from('integration_object_sources').select('*').eq('object_id', objectId).order('sort_order')
+  if (error) throw dbError(error)
+  return (data ?? []) as unknown[]
 }
 
 /** Delete an object, its sources and its generated references. */
@@ -483,11 +540,11 @@ export async function generateObjectReferences(ctx: ServiceContext, objectId: st
 export async function testObject(
   ctx: ServiceContext,
   objectId: string | null,
-  input: { sources?: unknown; inputs?: Record<string, unknown> } = {},
+  input: { sources?: unknown; inputs?: Record<string, unknown> } & ObjectShapeInput = {},
 ) {
   requireAny(ctx, ['integrations.test', 'integrations.edit'])
   let sources: ObjectSource[] | undefined
-  if (objectId) await loadOwned(ctx, objectId)
+  const existing = objectId ? await loadOwned(ctx, objectId) : null
   if (input.sources !== undefined) {
     sources = validateSources(input.sources)
     await assertSourcesOwned(ctx, sources)
@@ -499,6 +556,10 @@ export async function testObject(
       db: ctx.supabase,
       tenantId: ctx.tenantId,
       ...(sources ? { sources } : { objectId: objectId! }),
+      // A draft's shape / columns / levels (over the saved config when testing a saved object).
+      ...(input.shape !== undefined || input.columns !== undefined || input.levels !== undefined || sources
+        ? { config: mergeObjectConfig(existing?.config ?? {}, input, sources ?? orderObjectSources(await savedSourceRows(ctx, objectId!)), { stamp: !existing || input.shape !== undefined || input.columns !== undefined || input.levels !== undefined }) }
+        : {}),
       inputs: input.inputs ?? {},
       runReference: (referenceId, values) => runReference({
         supabase: ctx.supabase,

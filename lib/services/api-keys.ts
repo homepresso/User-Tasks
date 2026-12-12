@@ -17,7 +17,8 @@
  *     change, and their keys must expire within 90 days;
  *   - creation is rate-limited per caller and per tenant, and audited.
  * The plaintext key is returned once by create and is never stored (only a
- * bcrypt hash and an 8-character lookup prefix).
+ * SHA-256 lookup hash, a bcrypt hash kept for rollbacks, and a 12-character
+ * display prefix: lib/api-key-secret).
  *
  * Writes run with the service role (serviceRoleClient) after these checks:
  * end users hold no INSERT / UPDATE / DELETE on api_keys (migration
@@ -30,15 +31,14 @@
  * (Manage roles). Keys without grants are unchanged.
  */
 
-import bcrypt from 'bcryptjs'
-import { randomBytes } from 'crypto'
+import { generateApiKey, isMissingSha256Column, legacyKeyPrefix } from '@/lib/api-key-secret'
 import { invalidateCredentialCache } from '@/lib/api-auth-cache'
 import { normalizeApiKeyScopes } from '@/lib/api-key-permissions'
-import { PERMISSION_KEYS, isStorablePermission } from '@/lib/permissions'
+import { PERMISSION_KEYS, capabilitiesOf, isStorablePermission } from '@/lib/permissions'
 import { rateLimit } from '@/lib/rate-limit'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
-import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability, applyIdFilter } from './object-access'
 import { userRolePermissions } from './roles'
 import { memberPermissions, permissionsBeyond } from './members'
 
@@ -163,7 +163,7 @@ export async function listApiKeys(ctx: ServiceContext, filters: { include_revoke
   if (filters.include_revoked === false) query = query.eq('is_revoked', false)
   // Security trimming: keys with grants the caller isn't named in are not listed (nor counted).
   const denied = await deniedObjectIds(ctx, 'api_key', 'view')
-  if (denied.size) query = query.not('id', 'in', `(${[...denied].join(',')})`)
+  query = applyIdFilter(query, denied)
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
   const rows = (data ?? []) as ApiKeyRow[]
@@ -195,12 +195,21 @@ export async function createApiKey(ctx: ServiceContext, input: ApiKeyCreateInput
   const callerIsFullAdmin = PERMISSION_KEYS.every((p) => held.includes(p))
   let permissions: string[] | null
   if (Array.isArray(input.permissions)) {
-    const requested = Array.from(new Set(input.permissions.map((p) => String(p ?? '').trim()).filter(Boolean)))
+    const all = Array.from(new Set(input.permissions.map((p) => String(p ?? '').trim()).filter(Boolean)))
+    // Credential capabilities (instance.admin) are not permissions: only an instance admin grants one (pen test F-6).
+    const caps = capabilitiesOf(all)
+    const requested = all.filter((p) => !(caps as string[]).includes(p))
     const unknown = requested.filter((p) => !VALID_PERMISSIONS.has(p) && !isStorablePermission(p))
     if (unknown.length) throw ServiceError.validation(`Unknown permissions: ${unknown.join(', ')}`)
     const excess = requested.filter((p) => !held.includes(p))
     if (excess.length) throw ServiceError.forbidden(`Forbidden: a new key cannot hold permissions the caller lacks: ${excess.join(', ')}`)
-    permissions = requested
+    if (caps.length) {
+      const { isInstanceAdmin } = await import('./instance-admin/access')
+      if (!(await isInstanceAdmin(ctx))) throw ServiceError.forbidden('Forbidden: only a UserTasks instance admin can give a key instance admin access')
+      if (userId && userId !== ctx.actorId) throw ServiceError.forbidden('Forbidden: an instance admin key acts for its own instance admin only')
+      if (!userId && !ctx.actorId) throw ServiceError.forbidden('Forbidden: instance admin access needs a key bound to a person')
+    }
+    permissions = all
   } else {
     permissions = callerIsFullAdmin ? null : held
   }
@@ -221,7 +230,7 @@ export async function createApiKey(ctx: ServiceContext, input: ApiKeyCreateInput
     if (permissions !== null) {
       const userPerms = await userRolePermissions(ctx, userId)
       if (Array.isArray(input.permissions)) {
-        const beyondUser = permissions.filter((p) => !userPerms.has(p))
+        const beyondUser = permissions.filter((p) => !userPerms.has(p) && !(capabilitiesOf([p]).length))
         if (beyondUser.length) throw ServiceError.forbidden(`Forbidden: the user does not hold: ${beyondUser.join(', ')}`)
       } else {
         permissions = permissions.filter((p) => userPerms.has(p))
@@ -237,13 +246,15 @@ export async function createApiKey(ctx: ServiceContext, input: ApiKeyCreateInput
 
   await enforceRateLimit(ctx)
 
-  const key = `ut_${randomBytes(32).toString('hex')}`
+  // SHA-256 lookup value + 12-character display prefix (lib/api-key-secret, pen test SC-F1).
+  const { key, key_prefix, key_sha256, key_hash } = await generateApiKey()
   const db = await serviceRoleClient(ctx)
-  const { data, error } = await (db as any).from('api_keys').insert({
+  const row = {
     tenant_id: ctx.tenantId,
     name,
-    key_prefix: key.slice(0, 8),
-    key_hash: await bcrypt.hash(key, 10),
+    key_prefix,
+    key_sha256,
+    key_hash,
     key_type: keyType,
     user_id: userId,
     permissions,
@@ -251,7 +262,15 @@ export async function createApiKey(ctx: ServiceContext, input: ApiKeyCreateInput
     workflow_source_id: input.workflow_source_id || null,
     expires_at: expiresAt,
     created_by: ctx.actorId ?? ctx.credentialOwnerId ?? null,
-  }).select(COLUMNS).single()
+  }
+  let { data, error } = await (db as any).from('api_keys').insert(row).select(COLUMNS).single()
+  if (error && isMissingSha256Column(error)) {
+    // Migration 20270218100000 not applied yet: a legacy key (8-character
+    // lookup prefix, bcrypt-verified and upgraded once the column exists).
+    const { key_sha256: _sha256, ...legacyRow } = row
+    void _sha256
+    ;({ data, error } = await (db as any).from('api_keys').insert({ ...legacyRow, key_prefix: legacyKeyPrefix(key) }).select(COLUMNS).single())
+  }
   if (error || !data) throw dbError(error, 'Failed to create API key')
 
   await audit(ctx, {

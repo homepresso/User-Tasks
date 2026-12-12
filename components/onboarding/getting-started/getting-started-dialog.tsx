@@ -8,7 +8,6 @@ import {
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { openAgentForProcess, openAgentWithPrompt, setAgentOpen } from '@/components/assistants/agent-store'
@@ -39,7 +38,7 @@ export function GettingStartedDialog({ view, onViewChange, onClose }: {
   const isMobile = useIsMobile()
   const router = useRouter()
   if (!state) return null
-  const copy = welcomeCopy(state.beta, state.audience)
+  const copy = welcomeCopy(state.sandbox, state.audience)
 
   const runItem = (item: GuideItem, which: 'primary' | 'agent' = 'primary') => {
     if (item.action.run === 'tour' && which === 'primary') {
@@ -90,7 +89,7 @@ export function GettingStartedDialog({ view, onViewChange, onClose }: {
           <WelcomeScreen
             heading={copy.heading}
             body={copy.body}
-            beta={copy.beta}
+            deploy={copy.deploy}
             quickStarts={state.audience === 'admin'
               ? WELCOME_QUICK_STARTS.flatMap((id) => items.filter((i) => i.id === id))
               : items.slice(0, 2)}
@@ -106,7 +105,6 @@ export function GettingStartedDialog({ view, onViewChange, onClose }: {
             total={progress.total}
             percent={progress.percent}
             agentAvailable={state.agent_available}
-            beta={copy.beta}
             onRun={runItem}
             onWelcome={() => onViewChange('welcome')}
             onFeedback={state.feedback_available ? () => { onClose('dismiss'); openFeedback() } : null}
@@ -133,10 +131,10 @@ export function GettingStartedDialog({ view, onViewChange, onClose }: {
 
 /* ── Welcome ── */
 
-function WelcomeScreen({ heading, body, beta, quickStarts, onQuickStart, onContinue, onFeedback }: {
+function WelcomeScreen({ heading, body, deploy, quickStarts, onQuickStart, onContinue, onFeedback }: {
   heading: string
   body: string | null
-  beta: boolean
+  deploy: { label: string; href: string } | null
   quickStarts: GuideItem[]
   onQuickStart: (item: GuideItem) => void
   onContinue: () => void
@@ -150,10 +148,14 @@ function WelcomeScreen({ heading, body, beta, quickStarts, onQuickStart, onConti
           <span className="inline-flex size-10 items-center justify-center rounded-xl bg-primary text-primary-fg shadow-elev-2" aria-hidden>
             <Sparkles className="size-5" />
           </span>
-          {beta && <Badge tone="brand" data-guide-beta>Beta</Badge>}
         </div>
         <DialogTitle className="relative mt-4 text-xl font-semibold tracking-tight text-fg max-sm:text-lg">{heading}</DialogTitle>
         {body && <DialogDescription className="relative mt-1.5 max-w-prose text-sm text-fg-muted">{body}</DialogDescription>}
+        {deploy && (
+          <a href={deploy.href} target="_blank" rel="noopener noreferrer" className="relative mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary-text underline-offset-2 hover:underline" data-guide-deploy>
+            {deploy.label} <ArrowRight className="size-3.5" aria-hidden />
+          </a>
+        )}
       </div>
 
       {quickStarts.length > 0 && (
@@ -196,13 +198,12 @@ function WelcomeScreen({ heading, body, beta, quickStarts, onQuickStart, onConti
 
 /* ── Checklist ── */
 
-function ChecklistScreen({ items, done, total, percent, agentAvailable, beta, onRun, onWelcome, onFeedback, onAskAgent }: {
+function ChecklistScreen({ items, done, total, percent, agentAvailable, onRun, onWelcome, onFeedback, onAskAgent }: {
   items: GuideItem[]
   done: number
   total: number
   percent: number
   agentAvailable: boolean
-  beta: boolean
   onRun: (item: GuideItem, which?: 'primary' | 'agent') => void
   onWelcome: () => void
   onFeedback: (() => void) | null
@@ -222,7 +223,7 @@ function ChecklistScreen({ items, done, total, percent, agentAvailable, beta, on
           <DialogDescription className="mt-0.5 text-ui text-fg-muted">
             <span data-guide-progress>{status}</span>
             <span aria-hidden> · </span>
-            <button type="button" onClick={onWelcome} className="text-primary-text underline-offset-2 hover:underline">{beta ? 'Welcome & beta notes' : 'Welcome'}</button>
+            <button type="button" onClick={onWelcome} className="text-primary-text underline-offset-2 hover:underline">Welcome</button>
           </DialogDescription>
         </div>
       </div>

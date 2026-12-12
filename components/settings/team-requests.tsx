@@ -158,7 +158,7 @@ export function TeamRequestsView({ filters, initial, initialId, error }: TeamReq
     <div className="space-y-4" data-testid="team-requests">
       <PageHeader
         title="Requests"
-        description="Everything people send the team: the contact form, in-app feedback, docs feedback, beta signups and trials. Each one is kept here and sent to ChirpMe."
+        description="Everything people send the team: the contact form, in-app feedback, docs feedback, sandbox sign-ups and trials. Each one is kept here and sent to ChirpMe."
         actions={<Button variant="secondary" size="sm" onClick={onRefresh} disabled={paging}><RefreshCw className="size-4" aria-hidden /> Refresh</Button>}
       />
 

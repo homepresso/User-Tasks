@@ -10,6 +10,7 @@
  * tasks assigned to (or shared with) their user.
  */
 
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
 import { canAccessTaskAsUser } from '@/lib/api-key-permissions'
 import { mergeTaskFieldValuesChecked } from '@/lib/forms/task-values'
 import { normalizeTaskFieldValue, UPDATABLE_TASK_FIELDS, validateTaskFieldValue } from '@/lib/task-fields'
@@ -373,7 +374,7 @@ export async function addTaskComment(ctx: ServiceContext, taskId: string, messag
   await (await import('./task-viewers')).requireTaskComment(ctx, taskId)
   // Inserted directly (not writeLifecycleEvent, which swallows errors): the
   // UI keeps the draft when the comment isn't saved.
-  const { error } = await (ctx.supabase as any).from('lifecycle_events').insert({
+  const { error } = await (privilegedDb(ctx.supabase) as any).from('lifecycle_events').insert({
     tenant_id: task.tenant_id,
     task_id: taskId,
     event_type: 'comment_added',

@@ -5,6 +5,7 @@ import { getCurrentTenantId, getOwnedReference } from '@/lib/integrations/auth'
 import { createServiceClient, isAuthorizedServiceCall } from '@/lib/cron-auth'
 import { getUserPermissions } from '@/lib/permissions-server'
 import { userMayAccess } from '@/lib/services/object-access'
+import { identityInputTrust, UNTRUSTED_INPUTS } from '@/lib/integrations/identity-trust'
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}))
@@ -35,6 +36,10 @@ export async function POST(request: NextRequest) {
         timeout: 30000,
         caller: { traceId: '', callerType: 'api', callerId: actingUserId },
         expectedTenantId: tenantId,
+        // The agent executor: the person it acts for (Firebase "Act as: signed-in person");
+        // its inputs were written by a model, so they never choose the identity (as_uid …).
+        actor: actingUserId ? { userId: actingUserId } : null,
+        inputTrust: UNTRUSTED_INPUTS,
       })
       return NextResponse.json(result)
     } catch (e: any) {
@@ -58,7 +63,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const tenantId = await getCurrentTenantId(supabase, user.id)
-    await getOwnedReference(supabase, tenantId, referenceId, undefined, { userId: user.id, permissions: perms, capability: 'execute' })
+    const owned = await getOwnedReference(supabase, tenantId, referenceId, undefined, { userId: user.id, permissions: perms, capability: 'execute' }) as { integration_id?: string | null }
     // Browser sessions only read here: write references run from workflows,
     // form rule actions / table changes (server, saved targets), agents and the API.
     const result = await executeReference({
@@ -69,6 +74,9 @@ export async function POST(request: NextRequest) {
       caller: { traceId: '', callerType: 'api', callerId: user.id },
       expectedTenantId: tenantId,
       readOnly: true,
+      actor: { userId: user.id },
+      // as_uid / as_user only from people who can edit the reference or its connector.
+      inputTrust: await identityInputTrust(supabase as any, tenantId, user.id, perms, owned?.integration_id ?? null),
     })
     return NextResponse.json(result)
   } catch (e: any) {

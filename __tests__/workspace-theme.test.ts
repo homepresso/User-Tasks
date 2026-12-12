@@ -8,7 +8,7 @@ import { CURATED_FONTS, googleFontsHrefs } from '@/lib/theme/fonts'
 import { THEME_TEMPLATES, defaultWorkspaceTheme, presetToWorkspaceTheme } from '@/lib/theme/presets'
 import { canvasMode, parseStoredTheme, resolvePaletteMode, themeAttributes } from '@/lib/theme/resolve'
 import { WorkspaceThemeSchema, isOwnStorageUrl, isValidShadow, type WorkspaceTheme } from '@/lib/theme/schema'
-import { themeFontHrefs, themeStylesheet, themeVars } from '@/lib/theme/to-css'
+import { cacheableVars, themeFontHrefs, themeStylesheet, themeVars } from '@/lib/theme/to-css'
 
 const SUPABASE = 'https://proj.supabase.co'
 
@@ -108,9 +108,9 @@ describe('WorkspaceTheme schema', () => {
 })
 
 describe('built-in presets', () => {
-  it('cover all 37 legacy themes plus the marketplace presets', () => {
+  it('cover the UserTasks presets, all 37 legacy themes plus the marketplace presets', () => {
     expect(THEMES).toHaveLength(37)
-    expect(THEME_TEMPLATES).toHaveLength(37 + 6)
+    expect(THEME_TEMPLATES).toHaveLength(2 + 37 + 6)
     expect(new Set(THEME_TEMPLATES.map((t) => t.id)).size).toBe(THEME_TEMPLATES.length)
   })
 
@@ -148,11 +148,12 @@ describe('built-in presets', () => {
     expect(gallery.shape).toEqual({ cardRadius: 8, buttonRadius: 6, inputRadius: 6, badgeRadius: 4, dialogRadius: 12 })
     expect(themeVars(gallery, 'light')['--theme-sidebar-image']).toBe('none')
     expect(themeVars(gallery, 'light')['--theme-canvas-image']).toBe('none')
-    // No built-in look carries a dot texture any more.
+    // No built-in look carries a dot texture any more (the UserTasks preset's faded grid is its website splash).
     for (const t of THEME_TEMPLATES) {
       const wt = presetToWorkspaceTheme(t.id)!
       expect(wt.chrome.sidebar.texture, t.id).toBeUndefined()
-      expect(wt.chrome.canvas.texture, t.id).toBeUndefined()
+      if (t.id === 'usertasks-site' || t.id === 'usertasks-grid') expect(wt.chrome.canvas.texture?.pattern).toBe('grid')
+      else expect(wt.chrome.canvas.texture, t.id).toBeUndefined()
     }
     expect(presetToWorkspaceTheme('night-drive')!.colors.light.status.todo).toBe('#A29A89')
     expect(presetToWorkspaceTheme('aurora')!.chrome.sidebar).toMatchObject({ decorations: 'light', decorationColor: '#0D9488' })
@@ -180,11 +181,16 @@ describe('CSS generation', () => {
     const vars = themeVars(defaultWorkspaceTheme(), 'light')
     expect(declared.filter((v) => !(v in vars))).toEqual([])
     // The globals defaults are the default theme's values.
+    // Pages outside the dashboard keep flat cards and their own page background (the default's
+    // canvas splash belongs to the app's pages, which render the full theme stylesheet — cacheableVars).
+    const outsideDashboard = new Set(['--theme-card-shadow', '--theme-canvas-image', '--theme-canvas-image-size'])
     for (const v of declared) {
-      if (v === '--theme-card-shadow') continue
+      if (outsideDashboard.has(v)) continue
       expect(vars[v], v).toBe(root.match(new RegExp(`${v}: ([^;]+);`))![1])
     }
-    expect(vars['--theme-card-shadow']).toBe('0 1px 2px rgba(0,0,0,0.05)')
+    expect(vars['--theme-card-shadow']).toBe('0 1px 2px rgba(11,14,19,0.06)')
+    expect(root).toContain('--theme-canvas-image: none;')
+    expect(cacheableVars(defaultWorkspaceTheme(), 'light')).not.toHaveProperty('--theme-canvas-image')
     // Tailwind weight tokens are driven too.
     expect(vars['--font-weight-semibold']).toBe('600')
   })
@@ -257,7 +263,8 @@ describe('contrast checks', () => {
   })
 
   it('blocks near-invisible core text (below 3:1), warns below the AA target', () => {
-    const t = defaultWorkspaceTheme()
+    // Gallery: an ink primary, so near-black text on it is near-invisible.
+    const t = presetToWorkspaceTheme('basecamp')!
     t.meta.mode = 'auto'
     t.colors.light.onPrimary = '#1A1A1A'
     t.colors.dark.sidebarText = t.colors.dark.sidebar
@@ -279,7 +286,8 @@ describe('contrast checks', () => {
   })
 
   it('checks text against every gradient stop of the sidebar and topbar, in each mode', () => {
-    const t = defaultWorkspaceTheme()
+    // Gallery: a white top bar with dark text in light mode.
+    const t = presetToWorkspaceTheme('basecamp')!
     t.meta.mode = 'auto'
     t.chrome.topbar = { style: 'gradient', gradient: { angle: 90, stops: [{ color: '#FFFFFF', at: 0 }, { color: '#EDE9FE', at: 100 }] } }
     t.colors.dark.topbarText = '#F3F4F6'
@@ -304,9 +312,11 @@ describe('contrast checks', () => {
 describe('provider resolution', () => {
   it('expands stored stubs and falls back to the default', () => {
     expect(parseStoredTheme({ base_preset: 'night-drive' }).meta.name).toBe('Noir')
-    expect(parseStoredTheme({ base_preset: 'retired-theme' }).meta.basePreset).toBe('basecamp')
-    expect(parseStoredTheme(null).meta.basePreset).toBe('basecamp')
-    expect(parseStoredTheme({ meta: { name: 'broken' } }).meta.basePreset).toBe('basecamp')
+    expect(parseStoredTheme({ base_preset: 'retired-theme' }).meta.basePreset).toBe('usertasks-site')
+    expect(parseStoredTheme(null).meta.basePreset).toBe('usertasks-site')
+    expect(parseStoredTheme({ meta: { name: 'broken' } }).meta.basePreset).toBe('usertasks-site')
+    // A stored Gallery stub still expands to Gallery.
+    expect(parseStoredTheme({ base_preset: 'basecamp' }).meta.basePreset).toBe('basecamp')
     const custom = withPatch((t) => { t.meta.name = 'Acme'; delete t.meta.basePreset })
     expect(parseStoredTheme(custom).meta.name).toBe('Acme')
   })

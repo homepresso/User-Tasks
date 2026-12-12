@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const createClientMock = vi.hoisted(() => vi.fn())
 vi.mock('@supabase/supabase-js', () => ({ createClient: createClientMock }))
 const sendEmailMock = vi.hoisted(() => vi.fn(async () => ({ success: true, id: 'mail-1' })))
-vi.mock('@/lib/email', () => ({ sendEmail: sendEmailMock }))
+vi.mock('@/lib/email', () => ({ outboundEmailBudget: async () => ({ ok: true, retryAfterMs: 0 }), allowedWorkspaceFrom: async (_t: string, f?: string | null) => ({ ok: true, from: f || undefined }), sendEmail: sendEmailMock }))
 
 import { executeWorkflow, recoverRunFromCheckpoint } from '@/lib/workflow-engine'
 import { checkpointMode, isIdempotentStep, isSideEffectingNode, variablesDelta, snapshotVariables } from '@/lib/workflow-checkpoints'

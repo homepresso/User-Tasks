@@ -250,10 +250,13 @@ async function notifyInvited(db: AnySupabaseClient, tenantId: string, task: { id
     if (rows.length) await (db as any).from('notifications').insert(rows)
     if (!people.direct.length) return
     const { data: users } = await (db as any).from('users').select('id, email').in('id', people.direct)
-    const [{ sendEmail }, { appUrlOrLocalhost }] = await Promise.all([import('@/lib/email'), import('@/lib/config/bootstrap')])
+    const [{ sendEmail, outboundEmailBudget }, { appUrlOrLocalhost }] = await Promise.all([import('@/lib/email'), import('@/lib/config/bootstrap')])
     const link = `${appUrlOrLocalhost().replace(/\/$/, '')}/tasks/${task.id}`
     for (const u of (users ?? []) as any[]) {
       if (!u.email) continue
+      // The workspace's outbound email budget (pen test SURF-FM-1): the bell notification above always goes.
+      const budget = await outboundEmailBudget(tenantId, 'share')
+      if (!budget.ok) { console.warn('[task-viewers] sharing emails over budget:', budget.reason); break }
       await sendEmail({
         to: String(u.email),
         subject: title.slice(0, 200),

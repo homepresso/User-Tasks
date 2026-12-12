@@ -22,6 +22,11 @@ import type { AssigneeKind, AssigneePerson, AssigneeSearchResult, AssigneeTeam }
  * `search` replaces the workspace search (e.g. a package installed into
  * another workspace searches that one); the origin chips and the team member
  * preview read the current workspace, so they are off with it.
+ *
+ * `taskId` is the task Reassign dialog's search (tasks.reassignSearch,
+ * lib/services/task-reassign-targets.ts): without "View members" only the
+ * person, their teams, the people on the task and their reports are listed
+ * (with a note; no origin chips). Other pickers keep tasks.assigneeSearch.
  */
 
 export type AssigneePick =
@@ -91,6 +96,7 @@ export function AssigneeSearch({
   listClassName,
   search,
   scope,
+  taskId,
   onDismiss,
   onEnterText,
 }: {
@@ -108,6 +114,8 @@ export function AssigneeSearch({
   search?: (input: { q: string; kinds: AssigneeKind[]; limit: number }) => Promise<AssigneeSearchResult>
   /** Cache key of that search (e.g. the workspace id). */
   scope?: string
+  /** The task being reassigned: who may be picked for it (tasks.reassignSearch). */
+  taskId?: string
   /** Esc with nothing typed. */
   onDismiss?: () => void
   /** Enter with nothing to pick (e.g. an email that matches nobody): the text typed. */
@@ -126,12 +134,14 @@ export function AssigneeSearch({
   const { data: origins = [] } = useTeamOrigins(wantTeams && teamExtras)
 
   const { data, isFetching, error } = useQuery({
-    queryKey: ['assignee-search', debouncedQ, kinds.join(','), origin, limit, ...(search ? ['scoped', scope ?? null] : [])],
+    queryKey: ['assignee-search', debouncedQ, kinds.join(','), origin, limit, ...(search ? ['scoped', scope ?? null] : []), ...(taskId && !search ? ['reassign', taskId] : [])],
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     queryFn: async () => {
       if (search) return search({ q: debouncedQ, kinds, limit })
-      const result = await serverRead('tasks.assigneeSearch', { q: debouncedQ, kinds, origin, limit })
+      const result = taskId
+        ? await serverRead('tasks.reassignSearch', { taskId, q: debouncedQ, kinds, origin, limit })
+        : await serverRead('tasks.assigneeSearch', { q: debouncedQ, kinds, origin, limit })
       if (result.error) throw new Error(result.error.message)
       return result.data
     },
@@ -177,7 +187,8 @@ export function AssigneeSearch({
     else if (e.key === 'Escape' && onDismiss) { e.preventDefault(); e.stopPropagation(); onDismiss() }
   }
 
-  const showChips = teamExtras && wantTeams && origins.length > 1
+  const narrowed = data?.all_members === false
+  const showChips = teamExtras && wantTeams && origins.length > 1 && !narrowed
   const groupHeading = 'px-2 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wide text-fg-muted'
 
   const renderOption = (option: Option, index: number) => {
@@ -262,6 +273,12 @@ export function AssigneeSearch({
           data-assignee-input=""
         />
       </div>
+
+      {narrowed && (
+        <p className="text-2xs text-fg-muted" data-assignee-narrowed="">
+          Only you, your teams, the people on this task and your reports are listed: you don&apos;t have the &ldquo;View members&rdquo; permission.
+        </p>
+      )}
 
       {showChips && (
         <div role="group" aria-label="Filter teams by source" className="flex flex-wrap gap-1.5" data-origin-filters="">

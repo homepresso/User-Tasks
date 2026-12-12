@@ -22,7 +22,7 @@
 
 import { FORM_NODE_TYPES } from '@/lib/forms/definition'
 import { customControlRefs, workflowCustomControlRefs } from '@/lib/forms/custom-controls/field'
-import { compareSemver, isSemver, isValidTag, latestVersion, normalizeHosts, parseFormControlManifest } from '@/lib/forms/custom-controls/manifest'
+import { compareSemver, isSemver, isValidTag, latestVersion, normalizeHosts, parseFormControlManifest, supportsTarget, compatibleVersion } from '@/lib/forms/custom-controls/manifest'
 import { PACKAGE_LIMITS, type FormControlManifest } from '@/lib/forms/custom-controls/contract'
 import { PackageError, parseControlUpload, parseZipPackage, parseModulePackage, sha256Hex, type ControlSignature, type ParsedControlPackage } from '@/lib/forms/custom-controls/package'
 import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
@@ -198,9 +198,26 @@ export async function getFormControlVersion(ctx: ServiceContext, idOrTag: string
 
 /** The newest stored version with the same major as `pinned` and not older than it (null when none). */
 export function pickCompatibleVersion(pinned: string, available: readonly string[]): string | null {
-  const major = pinned.split('.')[0]
-  const candidates = available.filter((v) => isSemver(v) && v.split('.')[0] === major && compareSemver(v, pinned) >= 0)
-  return candidates.sort((a, b) => compareSemver(b, a))[0] ?? null
+  return compatibleVersion(pinned, available)
+}
+
+/** Save-time guard data: the library's controls with these tags and every version's manifest (lib/forms/custom-controls/manifest.ts formTargetErrors). */
+export async function controlLibraryForTags(db: AnySupabaseClient, tenantId: string, tags: readonly string[]): Promise<Map<string, { name: string; versions: Record<string, unknown> }>> {
+  const out = new Map<string, { name: string; versions: Record<string, unknown> }>()
+  const wanted = [...new Set(tags.filter((t) => isValidTag(t)))]
+  if (!wanted.length) return out
+  const { data: rows, error } = await (db as any).from('form_controls').select('id, tag, name').eq('tenant_id', tenantId).in('tag', wanted)
+  if (error) throw dbError(error)
+  const byId = new Map(((rows ?? []) as Array<{ id: string; tag: string; name: string }>).map((r) => [String(r.id), r]))
+  if (!byId.size) return out
+  const { data: versions, error: vError } = await (db as any).from('form_control_versions').select('control_id, version, manifest').eq('tenant_id', tenantId).in('control_id', [...byId.keys()])
+  if (vError) throw dbError(vError)
+  for (const row of byId.values()) out.set(String(row.tag), { name: String(row.name), versions: {} })
+  for (const v of (versions ?? []) as Array<{ control_id: string; version: string; manifest: unknown }>) {
+    const row = byId.get(String(v.control_id))
+    if (row) out.get(String(row.tag))!.versions[String(v.version)] = v.manifest
+  }
+  return out
 }
 
 async function compatibleControlVersion(db: AnySupabaseClient, tenantId: string, controlId: string, pinned: string) {
@@ -243,6 +260,72 @@ export async function loadControlForFrame(ctx: ServiceContext, tag: string, vers
     sha256: String(data.sha256),
     approvedHosts: (row.approved_hosts ?? []).filter((h) => (data.manifest?.network?.allowed_hosts ?? []).includes(h)),
   }
+}
+
+// ── app widgets (the Custom component widget — lib/apps/custom-component.ts) ──
+
+/** What the app builder and runtime see of a component: the manifest, never the module. */
+export interface AppComponentInfo {
+  tag: string
+  name: string
+  description: string | null
+  icon: string | null
+  latest_version: string
+  versions: string[]
+  manifest: FormControlManifest
+}
+
+/**
+ * The library's components that can be placed as app widgets: enabled, with
+ * a latest manifest usable in apps (no `targets`, or targets including
+ * "app" — not form-only). For app builders (the
+ * caller checks they can edit an app); read with the service role and an
+ * explicit tenant filter, as the frame route does — no module source.
+ */
+export async function listAppComponents(ctx: ServiceContext): Promise<AppComponentInfo[]> {
+  const db = await serviceRoleClient(ctx)
+  const { data, error } = await (db as any).from('form_controls').select('id, tag, name, description, icon, latest_version, enabled')
+    .eq('tenant_id', ctx.tenantId).eq('enabled', true).order('name', { ascending: true }).limit(500)
+  if (error) throw dbError(error)
+  const rows = (data ?? []) as Array<Pick<FormControlRow, 'id' | 'tag' | 'name' | 'description' | 'icon' | 'latest_version'>>
+  const versions = await loadVersions(db, ctx.tenantId, rows.map((r) => r.id))
+  const out: AppComponentInfo[] = []
+  for (const row of rows) {
+    const mine = versions.filter((v) => v.control_id === row.id)
+    const latest = mine.find((v) => v.version === row.latest_version) ?? null
+    let manifest: FormControlManifest
+    try { manifest = parseFormControlManifest(latest?.manifest) } catch { continue }
+    if (!supportsTarget(manifest, 'app')) continue
+    out.push({
+      tag: row.tag, name: row.name, description: row.description ?? null, icon: row.icon ?? null, latest_version: row.latest_version,
+      versions: mine.filter((v) => { try { return supportsTarget(parseFormControlManifest(v.manifest), 'app') } catch { return false } }).map((v) => v.version).sort((a, b) => compareSemver(b, a)),
+      manifest,
+    })
+  }
+  return out
+}
+
+/**
+ * One component version's manifest for an app page (the widget's props,
+ * context, events and size): any member who can open apps — the frame route
+ * serves the module itself to any member, so the manifest is no secret.
+ * Enabled controls usable in apps only (not `targets: ["form"]`); a missing exact version falls
+ * back to the newest compatible one (same major, not older), as the frame does.
+ */
+export async function getAppComponentManifest(ctx: ServiceContext, tag: string, version: string): Promise<{ tag: string; name: string; version: string; manifest: FormControlManifest }> {
+  if (!isValidTag(tag) || !isSemver(version)) throw ServiceError.notFound('Component not found')
+  const db = await serviceRoleClient(ctx)
+  const row = await loadControl(db, ctx.tenantId, tag)
+  if (!row.enabled) throw ServiceError.forbidden(`The component "${row.name}" is disabled in this workspace`)
+  const { data: rows, error } = await (db as any).from('form_control_versions').select('version, manifest')
+    .eq('tenant_id', ctx.tenantId).eq('control_id', row.id)
+  if (error) throw dbError(error)
+  const all = (rows ?? []) as Array<{ version: string; manifest: unknown }>
+  const chosen = all.find((r) => r.version === version) ?? all.find((r) => r.version === pickCompatibleVersion(version, all.map((x) => String(x.version))))
+  if (!chosen) throw ServiceError.notFound(`Version ${version} of ${tag} is not in this workspace's library`)
+  const manifest = parseFormControlManifest(chosen.manifest)
+  if (!supportsTarget(manifest, 'app')) throw ServiceError.validation(`${row.name} ${chosen.version} is a form control only (its manifest says targets: ["form"])`)
+  return { tag: row.tag, name: row.name, version: String(chosen.version), manifest }
 }
 
 // ── usages ──────────────────────────────────────────────────────────────────

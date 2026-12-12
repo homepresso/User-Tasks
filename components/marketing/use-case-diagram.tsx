@@ -3,9 +3,10 @@ import type { DiagramItem, UseCaseDiagram } from "@/lib/use-cases"
 
 /**
  * Inline SVG architecture sketch for a use case: inputs → UserTasks → outputs.
- * Colours come from the --theme-* variables (light marketing defaults as
- * fallbacks), so the same diagram reads correctly on a dark docs theme. The
- * SVG carries its own <title>/<desc> for screen readers.
+ * Colours come from the site tokens (components/site/tokens.css), the same
+ * palette as the boundary diagram on /security: white boxes on hairlines, the
+ * engine in an amber-washed box, arrows in the accent ink (3:1 or better on
+ * white). The SVG carries its own <title>/<desc> for screen readers.
  */
 
 const WIDTH = 960
@@ -22,12 +23,13 @@ const CHIP_GAP = 10
 const CENTER_HEAD = 44
 
 const C = {
-  card: "var(--theme-card-bg, #FFFFFF)",
-  text: "var(--theme-card-text, #1B1916)",
-  muted: "var(--theme-muted-text, #6E6759)",
-  border: "var(--theme-surface-border, #E6E1D5)",
-  surface: "var(--theme-surface, #F5F2EA)",
-  accent: "var(--mkt-gold-deep)",
+  card: "var(--site-bg)",
+  text: "var(--site-fg)",
+  muted: "var(--site-fg-muted)",
+  border: "var(--site-line-strong)",
+  surface: "color-mix(in srgb, var(--site-accent) 8%, var(--site-bg))",
+  frame: "var(--site-accent)",
+  accent: "var(--site-accent-ink)",
 }
 
 const fill = (color: string): CSSProperties => ({ fill: color })
@@ -46,7 +48,7 @@ function SideColumn({ x, label, items, bodyTop, bodyHeight }: { x: number; label
         const y = start + index * (SIDE_H + SIDE_GAP)
         return (
           <g key={item.label}>
-            <rect x={x} y={y} width={SIDE_W} height={SIDE_H} rx={12} strokeWidth={1.5} style={{ ...fill(C.card), ...stroke(C.border) }} />
+            <rect x={x} y={y} width={SIDE_W} height={SIDE_H} rx={10} strokeWidth={1} style={{ ...fill(C.card), ...stroke(C.border) }} />
             <text x={x + 16} y={y + (item.note ? 27 : 37)} fontSize={14} fontWeight={600} style={fill(C.text)}>{item.label}</text>
             {item.note && <text x={x + 16} y={y + 47} fontSize={12} style={fill(C.muted)}>{item.note}</text>}
           </g>
@@ -93,13 +95,13 @@ export function UseCaseDiagramSvg({ id, diagram }: { id: string; diagram: UseCas
       <SideColumn x={RIGHT_X} label={diagram.right.label} items={diagram.right.items} bodyTop={TOP} bodyHeight={bodyHeight} />
 
       <g>
-        <rect x={CENTER_X} y={TOP} width={CENTER_W} height={bodyHeight} rx={18} strokeWidth={2} style={{ ...fill(C.surface), ...stroke(C.accent) }} />
+        <rect x={CENTER_X} y={TOP} width={CENTER_W} height={bodyHeight} rx={14} strokeWidth={2} style={{ ...fill(C.surface), ...stroke(C.frame) }} />
         <text x={CENTER_X + 20} y={chipsTop - 16} fontSize={15} fontWeight={700} style={fill(C.text)}>{diagram.center.label}</text>
         {diagram.center.items.map((item, index) => {
           const y = chipsTop + index * (CHIP_H + CHIP_GAP)
           return (
             <g key={item}>
-              <rect x={CENTER_X + 16} y={y} width={CENTER_W - 32} height={CHIP_H} rx={9} strokeWidth={1} style={{ ...fill(C.card), ...stroke(C.border) }} />
+              <rect x={CENTER_X + 16} y={y} width={CENTER_W - 32} height={CHIP_H} rx={6} strokeWidth={1} style={{ ...fill(C.card), ...stroke(C.border) }} />
               <circle cx={CENTER_X + 32} cy={y + CHIP_H / 2} r={4} style={fill(C.accent)} />
               <text x={CENTER_X + 46} y={y + 25} fontSize={13} fontWeight={500} style={fill(C.text)}>{item}</text>
             </g>

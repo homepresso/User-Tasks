@@ -6,6 +6,7 @@ import { normalizeTaskSummary, summarizeTasks, type TaskSummary } from '@/lib/re
 import { canRunReportConfig } from '@/lib/mcp/tools/reports'
 import { filterReportsForContext } from '@/lib/report-object-access'
 import { canAccessObject, deniedObjectIds } from '../object-access'
+import { listFavoriteReports } from '../report-favorites'
 
 const isMissingFunction = (error: any) => ['PGRST202', '42883'].includes(String(error?.code ?? '')) || /could not find the function|does not exist/i.test(String(error?.message ?? ''))
 import { check, defineRead, id, NO_ARGS, type UiRead } from './define'
@@ -165,6 +166,13 @@ export const reads = {
       // Object grants: restricted reports, and reports over restricted tables / integrations, are left out.
       return filterReportsForContext(ctx, ((data ?? []) as any[]).filter((report) => canRunReportConfig(report.config ?? {}, ctx.permissions)))
     },
+  }),
+
+  /** My favourite reports I can still see, in my order (side menu Favourites, stars). */
+  'reports.favorites': defineRead({
+    args: z.object({}).optional(),
+    perm: PERM,
+    run: async (ctx) => listFavoriteReports(ctx),
   }),
 
   'reports.get': defineRead({

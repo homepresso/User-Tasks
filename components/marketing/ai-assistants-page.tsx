@@ -2,10 +2,8 @@ import type { CSSProperties } from "react"
 import Image, { type StaticImageData } from "next/image"
 import Link from "next/link"
 import {
-  ArrowRight,
   Ban,
   Bot,
-  Check,
   CircleCheck,
   FileInput,
   FileLock2,
@@ -23,7 +21,7 @@ import {
   Users,
 } from "lucide-react"
 import { ProductHero } from "@/components/marketing/product-hero"
-import { DocLinks, FaqList, FeatureCard, MarketingFooter, MarketingHeader, Pill, SectionHeading } from "@/components/marketing/marketing-ui"
+import { CheckList, DocLinks, FaqList, FeatureCard, MarketingFooter, MarketingHeader, SectionHeading } from "@/components/marketing/marketing-ui"
 import { ScreenshotFrame } from "@/components/marketing/screenshot-frame"
 import { ASSISTANT_PROVIDERS, PROVIDER_PRESETS } from "@/lib/assistants/types"
 import { AI_ASSISTANTS_PAGE } from "@/lib/marketing-pages"
@@ -33,6 +31,8 @@ import assistantTask from "@/public/screenshots/assistant-task.webp"
 import assistantDesigner from "@/public/screenshots/assistant-designer.webp"
 import assistantPlan from "@/public/screenshots/assistant-plan.webp"
 import assistantBuildReport from "@/public/screenshots/assistant-build-report.webp"
+import { GradientText, Heading, InlineList, Section, Split } from "@/components/site/primitives"
+import { CtaBand } from "@/components/site/cta-band"
 
 /**
  * /ai-assistants — Agent, the one in-app AI panel (lib/assistants,
@@ -80,27 +80,21 @@ const FAQS = [
 
 function AppShot({ src, alt, sizes, priority = false }: { src: StaticImageData; alt: string; sizes: string; priority?: boolean }) {
   return (
-    <ScreenshotFrame>
-      <Image src={src} alt={alt} sizes={sizes} priority={priority} placeholder="blur" className="h-auto w-full" />
-    </ScreenshotFrame>
-  )
-}
-
-function Points({ items }: { items: string[] }) {
-  return (
-    <ul className="mt-6 space-y-2 text-sm leading-6 text-(color:--mkt-text)">
-      {items.map((item) => (
-        <li key={item} className="flex gap-2"><Check size={16} className="mt-1 shrink-0 text-(color:--mkt-green)" aria-hidden="true" /><span>{item}</span></li>
-      ))}
-    </ul>
+    <div className="s-glow">
+      <ScreenshotFrame>
+        <Image src={src} alt={alt} sizes={sizes} priority={priority} placeholder="blur" className="h-auto w-full" />
+      </ScreenshotFrame>
+    </div>
   )
 }
 
 function Never({ children }: { children: string }) {
   return (
-    <p className="mt-5 inline-flex items-start gap-2 rounded-xl border border-(color:--mkt-ink)/10 bg-(color:--mkt-sand) px-4 py-2.5 text-sm font-semibold text-(color:--mkt-ink-soft)">
-      <Ban size={16} className="mt-0.5 shrink-0 text-(color:--mkt-bronze)" aria-hidden="true" />{children}
-    </p>
+    <div className="mt-5">
+      <p className="s-note flex items-start gap-2 font-semibold">
+        <Ban size={16} className="mt-0.5 shrink-0 text-(color:--site-accent-ink)" aria-hidden="true" />{children}
+      </p>
+    </div>
   )
 }
 
@@ -116,62 +110,58 @@ export function AiAssistantsPage() {
   }
 
   return (
-    <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)" style={THEME}>
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-(color:--mkt-paper)" aria-hidden="true" />
+    <div className="site" style={THEME}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <MarketingHeader tone="night" />
 
-      <main>
+      <main id="main">
         {/* Hero */}
         <ProductHero
           crumb="Agent"
           eyebrow="The UserTasks Agent"
           icon={Sparkles}
-          title={<>An Agent that <span className="mkt-gradient-text">asks before it acts.</span></>}
-          intro={<>One floating Agent button on every screen. It knows where you are and helps you <strong className="text-white">fill a form</strong>, <strong className="text-white">work a task</strong> or <strong className="text-white">build</strong> a workflow, form, table or plugin, using the AI provider you choose and your own key. It proposes. Applying a value, choosing an outcome and saving a change stay with you.</>}
+          title={<>An Agent that <GradientText>asks before it acts.</GradientText></>}
+          intro={<>One floating Agent button on every screen. It knows where you are and helps you <strong className="text-(color:--site-dark-fg)">fill a form</strong>, <strong className="text-(color:--site-dark-fg)">work a task</strong> or <strong className="text-(color:--site-dark-fg)">build</strong> a workflow, form, table or plugin, using the AI provider you choose and your own key. It proposes. Applying a value, choosing an outcome and saving a change stay with you.</>}
           primary={{ href: SETUP, label: "Set up Agent" }}
           secondary={{ href: USING, label: "What Agent can do" }}
           scenes={["agent", "build", "form"]}
         />
-        <section className="relative">
-          <div className="mx-auto max-w-6xl px-4 pb-6 pt-14 sm:px-6">
-            <dl className="mt-10 grid max-w-3xl grid-cols-2 gap-4 sm:grid-cols-4">
+        <Section label="Agent at a glance">
+            <dl className="grid max-w-3xl grid-cols-2 gap-4 sm:grid-cols-4">
               {[
                 ["1", "panel on every screen"],
                 [String(ASSISTANT_PROVIDERS.length), "provider choices, self-hosted too"],
                 ["Your key", "stored encrypted"],
                 ["Off", "until an admin turns it on"],
               ].map(([value, label]) => (
-                <div key={label} className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 px-4 py-3">
+                <div key={label} className="rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg) px-4 py-3">
                   <dt className="sr-only">{label}</dt>
-                  <dd className="font-display text-2xl font-bold">{value}</dd>
-                  <dd className="text-xs text-(color:--mkt-muted)">{label}</dd>
+                  <dd className="s-font-heading text-2xl font-bold text-(color:--site-fg)">{value}</dd>
+                  <dd className="text-xs text-(color:--site-fg-muted)">{label}</dd>
                 </div>
               ))}
             </dl>
             <figure className="mt-12">
               <AppShot src={assistantForm} alt="An Expense claim form with the Agent panel open beside it, looking at the form: seven suggested values (name, work email, date, category, amount in USD, description and cost centre), each with an Apply button, plus Dismiss and Apply all" sizes="(min-width: 1152px) 1104px, 100vw" priority />
-              <figcaption className="mt-2 text-sm text-(color:--mkt-muted)">Agent on an expense claim. Nothing changes until the person applies a value.</figcaption>
+              <figcaption className="s-caption">Agent on an expense claim. Nothing changes until the person applies a value.</figcaption>
             </figure>
-          </div>
-        </section>
+        </Section>
 
         {/* One Agent, abilities by screen */}
-        <section id="abilities" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="abilities" tone="muted">
             <SectionHeading eyebrow="One Agent" title="Its abilities follow the screen and your permissions.">
               Forms, tasks, the form designer (including inside it), the workflow builder, data tables, decision tables, reports and agents: Agent knows which screen you are on and offers only what fits it and what you are allowed to do.
             </SectionHeading>
-            <div className="mt-10 grid gap-5 md:grid-cols-3">
+            <div className="grid gap-5 md:grid-cols-3">
               {ABILITIES.map(({ icon: Icon, title, where, body, never, href }) => (
-                <Link key={title} href={href} className="group flex flex-col rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-6 transition hover:border-(color:--mkt-bronze)/40 hover:shadow-md">
+                <Link key={title} href={href} className="s-card s-card-link">
                   <span className="flex items-center justify-between gap-2">
-                    <Icon size={20} className="text-(color:--mkt-bronze)" aria-hidden="true" />
-                    <span className="text-2xs font-semibold uppercase tracking-wider text-(color:--mkt-subtle)">{where}</span>
+                    <span className="s-card-icon"><Icon size={19} aria-hidden="true" /></span>
+                    <span className="text-xs font-semibold text-(color:--site-fg-muted)">{where}</span>
                   </span>
-                  <h3 className="mt-3 text-lg font-semibold">{title}</h3>
-                  <p className="mt-1 flex-1 text-sm leading-6 text-(color:--mkt-text)">{body}</p>
-                  <p className="mt-4 flex items-start gap-2 text-sm font-semibold text-(color:--mkt-ink-soft)"><Ban size={15} className="mt-0.5 shrink-0 text-(color:--mkt-bronze)" aria-hidden="true" />{never}</p>
+                  <h3 className="s-heading" data-size="h4">{title}</h3>
+                  <p className="s-small">{body}</p>
+                  <p className="mt-2 flex items-start gap-2 text-sm font-semibold text-(color:--site-fg)"><Ban size={15} className="mt-0.5 shrink-0 text-(color:--site-accent-ink)" aria-hidden="true" />{never}</p>
                 </Link>
               ))}
             </div>
@@ -180,17 +170,16 @@ export function AiAssistantsPage() {
               <FeatureCard icon={Route} title="Goes where you go">The panel stays open and keeps the conversation as you move, say from the form designer to the workflow builder.</FeatureCard>
               <FeatureCard icon={History} title="Survives a reload">The history is still there after a reload, in the same browser. New conversation starts again.</FeatureCard>
             </div>
-          </div>
-        </section>
+        </Section>
 
         {/* Forms */}
-        <section id="forms" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[3fr_2fr]">
+        <Section id="forms">
+          <Split ratio="wide-left">
             <div>
               <SectionHeading eyebrow="On forms" title="Describe it once. Review the values. Apply.">
                 &ldquo;I took a taxi from the airport to a client meeting on 5 November, $245.50.&rdquo; Agent reads the form as the person sees it and proposes values for the fields it can fill.
               </SectionHeading>
-              <Points items={[
+              <CheckList items={[
                 "Answers questions about the form and explains why it can't be submitted yet",
                 "A preview card lists each field with its current and proposed value: Apply one, Apply all or Dismiss",
                 "Values go in through the form itself, so rules, dynamic fields and validation run as if typed",
@@ -200,46 +189,45 @@ export function AiAssistantsPage() {
               <Never>It never submits the form or presses its buttons.</Never>
               <DocLinks links={[{ href: USING, label: "Agent on forms" }, { href: "/forms", label: "Forms" }]} />
             </div>
-            <figure className="mx-auto w-full max-w-[300px]">
-              <div className="overflow-hidden rounded-[2rem] border-[6px] border-(color:--mkt-ink) bg-(color:--mkt-white) shadow-elev-3">
+            <figure className="s-glow mx-auto w-full max-w-[300px]">
+              <div className="overflow-hidden rounded-[2rem] border-[6px] border-(color:--site-fg) bg-(color:--site-bg) shadow-(--site-shadow-frame)">
                 <Image src={assistantFormPhone} alt="Agent on a phone: a full-height sheet with the suggested values for the expense claim and Apply all" sizes="300px" placeholder="blur" className="h-auto w-full" />
               </div>
-              <figcaption className="mt-3 text-center text-sm text-(color:--mkt-muted)">On a phone it opens as a full-height sheet.</figcaption>
+              <figcaption className="s-caption text-center">On a phone it opens as a full-height sheet.</figcaption>
             </figure>
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* Tasks */}
-        <section id="tasks" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[2fr_3fr]">
+        <Section id="tasks" tone="muted">
+          <Split ratio="wide-right">
             <div>
               <SectionHeading eyebrow="On tasks" title="Catch up on a task in one question.">
                 On a task page it summarises the request and its comments, explains what each outcome means and helps the person respond.
               </SectionHeading>
-              <Points items={[
+              <CheckList items={[
                 "Suggests an outcome with its reasoning; the person chooses with the task's own buttons",
                 "Drafts a comment or an outcome note to copy or post",
                 "Fills the task's form fields with the same preview-and-apply card",
-                "Approves, declines or completes a task when asked — required fields first, then a confirmation card",
+                "Approves, declines or completes a task when asked: required fields first, then a confirmation card",
                 "On a task the person can only read, it summarises and explains",
               ]} />
               <Never>It never actions a task without the person's confirmation, or one they couldn't action themselves.</Never>
               <DocLinks links={[{ href: USING, label: "Agent on tasks" }, { href: "/docs/tasks", label: "Tasks" }]} />
             </div>
             <AppShot src={assistantTask} alt="An invoice approval task with the Agent panel open: a summary of the invoice, a suggested outcome of Approved with its reason, and a draft outcome note with a Copy button" sizes="(min-width: 1024px) 650px, 100vw" />
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* Builders */}
-        <section id="build" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="build">
             <SectionHeading eyebrow="In the builders" title="Ask for the tedious parts. Confirm every change.">
               In the workflow builder, the form designer, data tables, decision tables, reports and agents, Agent knows what you have open. &ldquo;Add an approval step after the manager review&rdquo; works in a workflow; &ldquo;add a phone field with validation&rdquo; in a form.
             </SectionHeading>
-            <div className="mt-10 grid grid-cols-1 items-center gap-10 lg:grid-cols-[3fr_2fr]">
+            <Split ratio="wide-left">
               <AppShot src={assistantDesigner} alt="The form designer with the Agent panel open beside the grid, looking at the Expense claim form: it read the form and shows a confirmation card to add a Work phone field, saved to the form's draft, with Cancel and Confirm buttons" sizes="(min-width: 1024px) 650px, 100vw" />
               <div>
-                <Points items={[
+                <CheckList items={[
                   "Reads freely: lists, definitions, the node catalog and preflight checks",
                   "Each write shows a card of what will be created or changed, with warnings, and waits for Confirm",
                   "Workflows are saved as drafts and new agents start inactive, never published automatically; runs keep the published version",
@@ -248,38 +236,36 @@ export function AiAssistantsPage() {
                 <Never>It never publishes, runs, deletes workflows, forms or tables, handles secrets or changes settings.</Never>
                 <DocLinks links={[{ href: USING, label: "Agent in the builders" }, { href: "/workflows", label: "Workflows" }]} />
               </div>
-            </div>
-            <div className="mt-16 grid grid-cols-1 items-center gap-10 lg:grid-cols-[3fr_2fr]">
+            </Split>
+            <div className="mt-16"><Split ratio="wide-left">
               <AppShot src={assistantPlan} alt="Home with the Agent panel open: a build plan card for a leave request process listing a data table, two forms and a workflow, with Cancel and Build all buttons" sizes="(min-width: 1024px) 650px, 100vw" />
               <div>
-                <h3 className="font-display text-2xl font-bold tracking-tight">From a written process to a working draft.</h3>
-                <p className="mt-3 leading-7 text-(color:--mkt-text)">Paste or attach a procedure, a flowchart or a whiteboard photo and ask Agent to build it. It answers with one build plan: the tables, forms, decision tables, workflow and report, and how they link.</p>
-                <Points items={[
+                <Heading level={3}>From a written process to a working draft.</Heading>
+                <p className="mt-3 leading-7 text-(color:--site-fg-body)">Paste or attach a procedure, a flowchart or a whiteboard photo and ask Agent to build it. It answers with one build plan: the tables, forms, decision tables, workflow and report, and how they link.</p>
+                <CheckList items={[
                   "Change the plan in chat before anything is made",
                   "Build all creates every item in order and wires them together",
                   "Everything is a draft: you test and publish the workflow",
                 ]} />
                 <DocLinks links={[{ href: `${USING}#build-a-complete-process-from-a-document`, label: "Build from a process" }, { href: "/docs/tutorials/agent-build-from-process", label: "Tutorial" }]} />
               </div>
-            </div>
-            <div className="mt-16 grid grid-cols-1 items-center gap-10 lg:grid-cols-[2fr_3fr]">
+            </Split></div>
+            <div className="mt-16"><Split ratio="wide-right">
               <div>
-                <h3 className="font-display text-2xl font-bold tracking-tight">Then a report of what it built.</h3>
-                <p className="mt-3 leading-7 text-(color:--mkt-text)">After Build all, Agent links every item it created, lists anything that needs your attention, shows the checks and sandbox test runs it did, and says what is not live yet.</p>
+                <Heading level={3}>Then a report of what it built.</Heading>
+                <p className="mt-3 leading-7 text-(color:--site-fg-body)">After Build all, Agent links every item it created, lists anything that needs your attention, shows the checks and sandbox test runs it did, and says what is not live yet.</p>
                 <DocLinks links={[{ href: `${USING}#build-a-complete-process-from-a-document`, label: "Build from a process" }]} />
               </div>
               <AppShot src={assistantBuildReport} alt="Home with the Agent panel open after Build all: links to the Leave records table, the Leave request and Leave approval forms and the Leave request workflow, a build report with nothing needing attention, three passed tests and the workflow listed as not live yet" sizes="(min-width: 1024px) 650px, 100vw" />
-            </div>
-          </div>
-        </section>
+            </Split></div>
+        </Section>
 
         {/* Privacy and control */}
-        <section id="privacy" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="privacy" tone="muted">
             <SectionHeading eyebrow="Privacy and control" title="Your model, your key, your rules.">
               Nothing appears to anyone until a provider key is set, Agent is turned on and the person is allowed to use it.
             </SectionHeading>
-            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <FeatureCard icon={KeyRound} title="Bring your own key">Stored encrypted, never sent back to the browser and never logged. The settings page shows only the last four characters.</FeatureCard>
               <FeatureCard icon={Server} title="Self-hosted models">Point it at Ollama or any OpenAI-compatible server on your own network, or at a gateway or proxy with a base URL.</FeatureCard>
               <FeatureCard icon={ShieldCheck} title="The person's permissions">Agent acts only as the signed-in person. It cannot see what they could not see or do what they could not do.</FeatureCard>
@@ -290,73 +276,65 @@ export function AiAssistantsPage() {
               <FeatureCard icon={CircleCheck} title="Confirm before change">Field values wait for Apply, outcomes for the task&rsquo;s buttons and designer changes for Confirm.</FeatureCard>
             </div>
             <DocLinks links={[{ href: SETUP, label: "Setup, limits and privacy" }]} />
-          </div>
-        </section>
+        </Section>
 
         {/* Providers and setup */}
-        <section id="providers" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-2">
+        <Section id="providers">
+          <Split>
             <div>
               <SectionHeading eyebrow="Providers" title="Pick the model you already trust." />
-              <ul className="mt-8 flex flex-wrap gap-2" aria-label="Agent providers">
-                {PROVIDER_LABELS.map((label) => (
-                  <li key={label} className="inline-flex items-center gap-1.5 rounded-full border border-(color:--mkt-ink)/10 bg-(color:--mkt-white) px-3.5 py-1.5 text-sm font-semibold text-(color:--mkt-ink-soft)"><KeyRound size={13} className="text-(color:--mkt-bronze)" aria-hidden="true" />{label}</li>
-                ))}
-              </ul>
-              <p className="mt-6 text-sm leading-6 text-(color:--mkt-text)">Any model id your key can use, as long as it supports tool calling. On Azure the model is your deployment name; Ollama, vLLM, LiteLLM and other OpenAI-compatible servers only need their address. Or reuse an AI connection your workflow agents already have.</p>
+              <InlineList label="Agent providers" items={PROVIDER_LABELS.map((label) => <strong key={label} className="font-semibold text-(color:--site-fg)">{label}</strong>)} />
+              <p className="mt-6 text-sm leading-6 text-(color:--site-fg-body)">Any model id your key can use, as long as it supports tool calling. On Azure the model is your deployment name; Ollama, vLLM, LiteLLM and other OpenAI-compatible servers only need their address. Or reuse an AI connection your workflow agents already have.</p>
             </div>
             <div>
               <SectionHeading eyebrow="Setup" title="Four steps in Settings." />
-              <ol className="mt-8 space-y-3">
+              <ol className="space-y-3">
                 {[
                   ["Choose a provider", "From the list, or any OpenAI-compatible server."],
                   ["Add your key", "Enter an API key, or use an Integrations connection. Set a base URL for Azure, a gateway or your own server."],
                   ["Test the connection", "A one-line request with the saved settings that reports what the provider answered."],
                   ["Turn Agent on", "One switch, for everyone or for chosen roles and teams, with a daily limit and a monthly cap."],
                 ].map(([title, body], index) => (
-                  <li key={title} className="flex gap-4 rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-4">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-(color:--mkt-primary) font-display text-sm font-bold text-(color:--mkt-paper)">{index + 1}</span>
+                  <li key={title} className="flex gap-4 rounded-(--site-radius-lg) border border-(color:--site-line) bg-(color:--site-bg) p-4">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-(color:--site-fg) text-sm font-bold text-(color:--site-bg)">{index + 1}</span>
                     <span>
-                      <span className="block font-semibold">{title}</span>
-                      <span className="mt-0.5 block text-sm leading-6 text-(color:--mkt-text)">{body}</span>
+                      <span className="block font-semibold text-(color:--site-fg)">{title}</span>
+                      <span className="mt-0.5 block text-sm leading-6 text-(color:--site-fg-body)">{body}</span>
                     </span>
                   </li>
                 ))}
               </ol>
-              <p className="mt-4 text-sm text-(color:--mkt-muted)">Needs the Manage the Agent permission, which Owner and Admin have.</p>
+              <p className="mt-4 text-sm text-(color:--site-fg-muted)">Needs the Manage the Agent permission, which Owner and Admin have.</p>
               <DocLinks links={[{ href: SETUP, label: "Set up Agent" }]} />
             </div>
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* Agent and Agents */}
-        <section id="agents" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="agents" tone="muted">
             <SectionHeading eyebrow="Agent and Agents" title="A co-worker on screen. Steps in your workflows.">
               Agent sits beside a person on the screen they are using. Agents run inside workflows. Use either, both or neither.
             </SectionHeading>
-            <div className="mt-10 grid gap-6 md:grid-cols-2">
-              <article className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-6">
-                <Sparkles size={20} className="text-(color:--mkt-bronze)" aria-hidden="true" />
-                <h3 className="mt-3 text-lg font-semibold">Agent, your AI co-worker in every screen</h3>
-                <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">One chat panel across forms, tasks and the builders. It works with what the person has open, proposes, and waits for them to apply, decide or confirm.</p>
+            <div className="grid gap-6 md:grid-cols-2">
+              <article className="s-card">
+                <span className="s-card-icon"><Sparkles size={19} aria-hidden="true" /></span>
+                <Heading level={3} size="h4">Agent, your AI co-worker in every screen</Heading>
+                <p className="text-sm leading-6 text-(color:--site-fg-body)">One chat panel across forms, tasks and the builders. It works with what the person has open, proposes, and waits for them to apply, decide or confirm.</p>
                 <DocLinks links={[{ href: SETUP, label: "Agent guide" }]} />
               </article>
-              <article className="rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-paper) p-6">
-                <Bot size={20} className="text-(color:--mkt-bronze)" aria-hidden="true" />
-                <h3 className="mt-3 text-lg font-semibold">Agents in workflows</h3>
-                <p className="mt-2 text-sm leading-6 text-(color:--mkt-text)">An AI step in a workflow with instructions, the tools you grant it and a typed output. It runs on its own, is traced, and stops for a person when a decision needs one.</p>
+              <article className="s-card">
+                <span className="s-card-icon"><Bot size={19} aria-hidden="true" /></span>
+                <Heading level={3} size="h4">Agents in workflows</Heading>
+                <p className="text-sm leading-6 text-(color:--site-fg-body)">An AI step in a workflow with instructions, the tools you grant it and a typed output. It runs on its own, is traced, and stops for a person when a decision needs one.</p>
                 <DocLinks links={[{ href: "/connectors#ai", label: "AI agents and models" }, { href: "/docs/agents", label: "Agents guide" }]} />
               </article>
             </div>
-          </div>
-        </section>
+        </Section>
 
         {/* Learn */}
-        <section id="learn" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="learn">
             <SectionHeading eyebrow="Learn" title="Guides and tutorials." />
-            <ul className="mt-10 grid gap-4 sm:grid-cols-2">
+            <ul className="grid gap-4 sm:grid-cols-2">
               {[
                 { href: SETUP, title: "Setting up Agent", body: "Provider, key, who can use it, limits, costs and privacy." },
                 { href: USING, title: "Using Agent", body: "What it can do on each screen, and what it never does." },
@@ -364,34 +342,26 @@ export function AiAssistantsPage() {
                 { href: "/docs/tutorials", title: "Tutorials", body: "Step-by-step walkthroughs, start to finish." },
               ].map((guide) => (
                 <li key={guide.href}>
-                  <Link href={guide.href} className="group flex h-full items-center justify-between gap-4 rounded-2xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-5 transition hover:border-(color:--mkt-bronze)/40 hover:shadow-md">
-                    <span>
-                      <span className="block font-semibold">{guide.title}</span>
-                      <span className="mt-1 block text-sm text-(color:--mkt-muted)">{guide.body}</span>
-                    </span>
-                    <ArrowRight size={16} className="shrink-0 text-(color:--mkt-bronze)" aria-hidden="true" />
+                  <Link href={guide.href} className="s-card s-card-link h-full">
+                    <span className="s-heading" data-size="h4">{guide.title}</span>
+                    <span className="s-small">{guide.body}</span>
                   </Link>
                 </li>
               ))}
             </ul>
-          </div>
-        </section>
+        </Section>
 
         <FaqList faqs={FAQS} />
 
-        {/* CTA */}
-        <section className="mx-auto max-w-6xl px-4 pb-24 sm:px-6">
-          <div className="rounded-3xl border border-(color:--mkt-ink)/10 bg-gradient-to-br from-(color:--mkt-primary)/[0.06] via-transparent to-(color:--mkt-gold)/[0.12] p-8 text-center sm:p-14">
-            <Sparkles size={28} className="mx-auto text-(color:--mkt-bronze)" aria-hidden="true" />
-            <h2 className="mt-4 font-display text-3xl font-bold tracking-tight sm:text-4xl">Turn on Agent in a few minutes.</h2>
-            <p className="mx-auto mt-4 max-w-2xl text-(color:--mkt-text)">Choose a provider, add your key, test the connection and turn Agent on for the people you choose.</p>
-            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-              <Link href={SETUP} className="inline-flex items-center justify-center gap-2 rounded-lg bg-(color:--mkt-primary) px-6 py-3 font-semibold text-(color:--mkt-paper) hover:bg-(color:--mkt-primary-hover)">Set up Agent <ArrowRight size={16} aria-hidden="true" /></Link>
-              <Link href="/forms" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Forms</Link>
-              <Link href="/workflows" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Workflows</Link>
-            </div>
-          </div>
-        </section>
+        <CtaBand
+          heading="Turn on Agent in a few minutes."
+          intro="Choose a provider, add your key, test the connection and turn Agent on for the people you choose."
+          actions={[
+            { href: SETUP, label: "Set up Agent" },
+            { href: "/forms", label: "Forms" },
+            { href: "/workflows", label: "Workflows" },
+          ]}
+        />
       </main>
 
       <MarketingFooter />

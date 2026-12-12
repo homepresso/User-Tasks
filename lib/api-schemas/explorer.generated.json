@@ -52,7 +52,7 @@
     "method": "GET",
     "path": "/api/v1/home/tasks",
     "label": "My open tasks with their process and stage",
-    "description": "Open tasks assigned to me that I have accepted or that were added straight to my list (not those still Queued, waiting for my acceptance — see /home/queue). Each has process { workflow_id, name }, stage (the step's name), due_date, overdue, sla_status, priority and assigned_at. Personal: needs a credential bound to a user (tenant-wide keys get 403). Requires tasks.view_own.",
+    "description": "Open tasks assigned to me that I have accepted or that were added straight to my list. By default not those still waiting for my acceptance (see /home/queue) — unchanged for existing callers. With include_pending=true also those (assigned to me, or a pending collaboration), as the app's My tasks shows them: each with action \"accept\" and awaiting_acceptance true (accept / decline: POST /tasks/{id}/action); my teams' unclaimed tasks stay in /home/queue. Each has process { workflow_id, name }, stage (the step's name), due_date, overdue, sla_status, priority and assigned_at. Personal: needs a credential bound to a user (tenant-wide keys get 403). Requires tasks.view_own.",
     "params": [
      {
       "name": "limit",
@@ -80,6 +80,16 @@
        "due",
        "priority",
        "newest"
+      ]
+     },
+     {
+      "name": "include_pending",
+      "type": "query",
+      "placeholder": "true",
+      "description": "true: also tasks waiting for my acceptance (awaiting_acceptance true, action accept), as the app's My tasks lists them. Default false.",
+      "options": [
+       "true",
+       "false"
       ]
      }
     ],
@@ -272,6 +282,144 @@
    },
    {
     "method": "GET",
+    "path": "/api/v1/home/favorite-apps",
+    "label": "My favourite apps (side menu Favourites), in my order",
+    "description": "Per workspace. Each app: id, slug, name, subtitle, icon, color, home_page, position, expanded (its navigation is shown open in the side menu), favorited_at. max is the most favourites you can have (20). A favourite is listed only while you can open the app (its audience, an editor, or apps.manage); one you lost access to is hidden and comes back with access. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [],
+    "permission": null
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/home/favorite-apps/order",
+    "label": "Reorder my favourite apps",
+    "description": "ids: app ids in the order you want them; favourites not listed keep their order after them, ids that are not favourites are ignored. Returns the list as shown. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "ids",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]",
+      "description": "App ids, first to last"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/home/favorite-apps/{id}",
+    "label": "Add an app to my favourites",
+    "description": "id: the app's id or slug. Only apps you can open (404 otherwise); a new favourite goes last; at most 20. Idempotent. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/v1/home/favorite-apps/{id}",
+    "label": "Show a favourite app's navigation open or closed in the side menu",
+    "description": "id: the app's id or slug; 404 when it is not one of your favourites. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "expanded",
+      "type": "body",
+      "required": true,
+      "placeholder": "false",
+      "description": "true: the app's pages are listed under it in the side menu"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/home/favorite-apps/{id}",
+    "label": "Remove an app from my favourites",
+    "description": "id: the app's id or slug. Works after you lost access to the app. Idempotent. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/favorite-reports",
+    "label": "My favourite reports (side menu Favourites), in my order",
+    "description": "Per workspace. Each report: id, name, visualization (its chart type: the menu icon), position, favorited_at. position shares one order with /home/favorite-apps (the side menu lists both, merged by position: see /home/favorites). max is the most favourite reports you can have (20). A favourite is listed only while you can see the report (your own or a shared one, reports.view, object grants, and sources you may read); one you lost access to is hidden — its name is never returned — and comes back with access. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [],
+    "permission": null
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/home/favorite-reports/{id}",
+    "label": "Add a report to my favourites",
+    "description": "id: the saved report's id. Only reports you can see (404 otherwise); a new favourite goes last in the side menu; at most 20. Idempotent. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/home/favorite-reports/{id}",
+    "label": "Remove a report from my favourites",
+    "description": "id: the saved report's id. Works after you lost access to the report. Idempotent. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/favorites",
+    "label": "My side menu Favourites: favourite apps and reports in one order",
+    "description": "Per workspace. items: each with kind (app or report), id, name, position, favorited_at, and the fields of /home/favorite-apps (kind app) or /home/favorite-reports (kind report). Only apps you can open and reports you can see. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [],
+    "permission": null
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/home/favorites/order",
+    "label": "Reorder my side menu Favourites (apps and reports together)",
+    "description": "items: favourites as \"app:<id>\" or \"report:<id>\", in the order you want them; favourites not listed keep their order after them, entries that are not favourites are ignored. Returns the list as shown. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "items",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]",
+      "description": "app:<id> / report:<id>, first to last"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
     "path": "/api/v1/home/preferences",
     "label": "My Home preferences (auto-follow)",
     "description": "Personal: needs a credential bound to a user (tenant-wide keys get 403).",
@@ -296,7 +444,7 @@
     "method": "GET",
     "path": "/api/v1/home/layout",
     "label": "My Home layout in this workspace: widget order, sizes and hidden widgets",
-    "description": "layout { items [{ id, w, h }] (visible widgets in reading order; w = columns of the 12-column desktop grid, h = rows of 40px), hidden [ids] }, customised (false = the default layout), updated_at, grid { columns, row_px, gap_px } and widgets [{ id, title, group, available, default, min, max }]. Widget ids: metric.tasks, chart.decisions, metric.submissions, metric.following, tasks, chart.completed, chart.duration, chart.top_processes, drafts. Stored per person and per workspace; tablets derive their widths from these and phones stack the same order. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "description": "layout { items [{ id, w, h }] (visible widgets in reading order; w = columns of the 12-column desktop grid, h = rows of 40px), hidden [ids] }, customised (false = the default layout), updated_at, grid { columns, row_px, gap_px } and widgets [{ id, title, group, available, default, min, max }]. Widget ids: metric.tasks, chart.decisions, metric.submissions, metric.following, tasks, chart.completed, chart.duration, chart.top_processes, drafts, plus report widgets: report:<key> (mine, from /home/report-widgets) and ws:<key> (the workspace library's), and agent insight widgets: agent:<key> (mine, from /home/agent-widgets; agent:starter is the starter Agent KPIs tile, on the default layout of people who ran agents in the last 30 days or may read the workspace's agent insights). report_widgets [{ id, source, key, title, kind, available, w, h, report_id, report_name, widget_id, default_on, locked }] and agent_widgets [{ id, key, type, title, title_override, config, w, h, starter, default_on }] describe them. Stored per person and per workspace; tablets derive their widths from these and phones stack the same order. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
     "params": [],
     "permission": null
    },
@@ -329,6 +477,370 @@
     "description": "Other workspaces keep their layouts. Idempotent. Returns the default layout (as GET). Personal: needs a credential bound to a user (tenant-wide keys get 403).",
     "params": [],
     "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/report-widgets",
+    "label": "My report widgets on Home, and the workspace widgets I can add",
+    "description": "personal: the widgets I added (available false = its report or widget was deleted or I can no longer open it: no name or data is shown). workspace: the workspace library's widgets whose report I can open (default_on: on everyone's Home unless hidden; locked: can't be hidden). A Home report widget references one widget of a saved report — a summary chart or number card (its chart id) or @main (the report's main chart or table) — and re-runs it live with the caller's own access (reports.view, the report shared or theirs, its object grants and its sources' permissions). The report's query, filters and formatting stay the report's. filters: mode all (the report's saved filters) or filtered — conditions on the report's fields whose values are static, the logged-in user (id / email / name / my teams), a date or a date range (relative ones in the viewer's time zone); they are ANDed onto the report's filters, so they only narrow it. viewer_override lets viewers change them on the widget. Personal: needs a credential bound to a user (tenant-wide keys get 403). Requires reports.view.",
+    "params": [],
+    "permission": "reports.view"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/home/report-widgets",
+    "label": "Add a report widget to my Home",
+    "description": "Goes last on my Home. 404 when I can't open the report or it has no such widget. Adding the same widget with the same filters returns the existing one (created false). At most 24. A Home report widget references one widget of a saved report — a summary chart or number card (its chart id) or @main (the report's main chart or table) — and re-runs it live with the caller's own access (reports.view, the report shared or theirs, its object grants and its sources' permissions). The report's query, filters and formatting stay the report's. filters: mode all (the report's saved filters) or filtered — conditions on the report's fields whose values are static, the logged-in user (id / email / name / my teams), a date or a date range (relative ones in the viewer's time zone); they are ANDed onto the report's filters, so they only narrow it. viewer_override lets viewers change them on the widget. Personal: needs a credential bound to a user (tenant-wide keys get 403). Requires reports.view.",
+    "params": [
+     {
+      "name": "report_id",
+      "type": "body",
+      "required": true
+     },
+     {
+      "name": "widget_id",
+      "type": "body",
+      "required": true,
+      "description": "The report widget: a summary chart's id (config.charts[].id) or @main (the report's main chart or table)"
+     },
+     {
+      "name": "title",
+      "type": "body",
+      "description": "Title shown on the card (empty: the widget's own title)"
+     },
+     {
+      "name": "filters",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "Filters: mode all (the report's saved filters, the default) or filtered (conditions on the report's fields — static, logged-in user, date, date range, or in apps a page filter / value — that only narrow the report); viewer_override lets viewers change them on the widget"
+     },
+     {
+      "name": "w",
+      "type": "body",
+      "placeholder": "2"
+     },
+     {
+      "name": "h",
+      "type": "body",
+      "placeholder": "3"
+     }
+    ],
+    "permission": "reports.view"
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/v1/home/report-widgets/{id}",
+    "label": "Rename one of my Home report widgets or change its filters",
+    "description": "title null or empty: the widget's own title. Personal: needs a credential bound to a user (tenant-wide keys get 403). Requires reports.view.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Widget key (or report:<key> / ws:<key>)"
+     },
+     {
+      "name": "title",
+      "type": "body",
+      "description": "Title shown on the card (empty: the widget's own title)"
+     },
+     {
+      "name": "filters",
+      "type": "body",
+      "placeholder": "{}"
+     }
+    ],
+    "permission": "reports.view"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/home/report-widgets/{id}",
+    "label": "Remove one of my Home report widgets",
+    "description": "Works after the report was deleted or access revoked. Idempotent. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Widget key (or report:<key> / ws:<key>)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/report-widgets/{id}/data",
+    "label": "Run one Home report widget (mine or a workspace one) with my access",
+    "description": "id: report:<key>, ws:<key> or a bare personal key. status ok: title, report { id, name, href }, widget { id, kind, spec | visualization, chart_style }, and chart (number / chart widgets: the report chart result) or rows + columns + total (the main view, at most 500 rows); error when the report can't run for me. status unavailable: the widget, report or chart is gone or I can't open it — nothing else is returned. Personal: needs a credential bound to a user (tenant-wide keys get 403). Requires reports.view.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Widget key (or report:<key> / ws:<key>)"
+     },
+     {
+      "name": "timezone",
+      "type": "query",
+      "description": "IANA time zone for chart time buckets (default UTC)"
+     }
+    ],
+    "permission": "reports.view"
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/agent-widgets",
+    "label": "My agent insight widgets on Home",
+    "description": "My own widgets, then the starter tile (starter true; default_on: on my default layout). A Home agent insight widget (agent_kpis, agent_trend, agent_breakdown, agent_leaderboard, agent_recent_runs) is the app page widget of the same type on my Home, with the app widget's settings minus page bindings. Its data is read with my own scope, enforced on the server: scope auto (default: the widest I may see), me (anyone), reports (me and my reporting line), my_teams / team (teams I lead; any team with workspace access), workspace (agents.view, observability.view or assistants.manage; figures per person need observability.view or assistants.manage). A scope I may not use — or no longer may — returns data { type: empty, reason }, never data. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [],
+    "permission": null
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/home/agent-widgets",
+    "label": "Add an agent insight widget to my Home",
+    "description": "Goes last on my Home. 400 when the settings don't validate (page bindings are not allowed). At most 12. A Home agent insight widget (agent_kpis, agent_trend, agent_breakdown, agent_leaderboard, agent_recent_runs) is the app page widget of the same type on my Home, with the app widget's settings minus page bindings. Its data is read with my own scope, enforced on the server: scope auto (default: the widest I may see), me (anyone), reports (me and my reporting line), my_teams / team (teams I lead; any team with workspace access), workspace (agents.view, observability.view or assistants.manage; figures per person need observability.view or assistants.manage). A scope I may not use — or no longer may — returns data { type: empty, reason }, never data. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "type",
+      "type": "body",
+      "required": true,
+      "placeholder": "agent_kpis",
+      "description": "agent_kpis | agent_trend | agent_breakdown | agent_leaderboard | agent_recent_runs",
+      "options": [
+       "agent_kpis",
+       "agent_trend",
+       "agent_breakdown",
+       "agent_leaderboard",
+       "agent_recent_runs"
+      ]
+     },
+     {
+      "name": "title",
+      "type": "body",
+      "description": "Title shown on the card (empty: the widget type's title)"
+     },
+     {
+      "name": "config",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "The app widget's settings without page bindings: scope (auto default | me | reports | my_teams | team | workspace), team (a team id or my_teams; with scope team), agent_id, include (all | agents | assistant), date_range ({ preset: \"7d\" | \"30d\" | \"90d\" | \"this_month\" | … } or { from, to }; default the last 30 days); agent_kpis: metrics [runs, users, success_rate, avg_duration, tokens, cost], compare; agent_trend: measure, interval, stack_by; agent_breakdown: by, measure, chart (horizontal_bar | bar | donut | pie | table), limit; agent_leaderboard: by (person | team), measure, limit; agent_recent_runs: limit"
+     },
+     {
+      "name": "w",
+      "type": "body",
+      "placeholder": "3"
+     },
+     {
+      "name": "h",
+      "type": "body",
+      "placeholder": "3"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/v1/home/agent-widgets/{id}",
+    "label": "Rename, resize or change the settings of one of my Home agent widgets",
+    "description": "title null or empty: the type's title. config replaces the settings. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Widget key (or agent:<key>; starter = the starter tile)"
+     },
+     {
+      "name": "title",
+      "type": "body",
+      "description": "Title shown on the card (empty: the widget type's title)"
+     },
+     {
+      "name": "config",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "Replaces the settings (validated as on add)"
+     },
+     {
+      "name": "w",
+      "type": "body",
+      "placeholder": "3"
+     },
+     {
+      "name": "h",
+      "type": "body",
+      "placeholder": "3"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/home/agent-widgets/{id}",
+    "label": "Remove one of my Home agent widgets",
+    "description": "Also leaves my saved layout. Removing the starter tile stops it being offered on my default layout. Idempotent. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Widget key (or agent:<key>; starter = the starter tile)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/agent-widgets/{id}/data",
+    "label": "Read one of my Home agent widgets with my own scope",
+    "description": "id, type, title and data: the app widget's data for its type (KPI tiles, trend points, breakdown / leaderboard rows, recent runs, each with scope_label, period and notes), or { type: empty, reason }. A Home agent insight widget (agent_kpis, agent_trend, agent_breakdown, agent_leaderboard, agent_recent_runs) is the app page widget of the same type on my Home, with the app widget's settings minus page bindings. Its data is read with my own scope, enforced on the server: scope auto (default: the widest I may see), me (anyone), reports (me and my reporting line), my_teams / team (teams I lead; any team with workspace access), workspace (agents.view, observability.view or assistants.manage; figures per person need observability.view or assistants.manage). A scope I may not use — or no longer may — returns data { type: empty, reason }, never data. Personal: needs a credential bound to a user (tenant-wide keys get 403).",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Widget key (or agent:<key>; starter = the starter tile)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/home/workspace-widgets",
+    "label": "The workspace widget library (admins)",
+    "description": "In the order Home's gallery shows them. The workspace widget library: report widgets everyone can add from Home's Add widget; each person sees one only if they can open its report, with the data their own access allows. Managed by people with settings.edit; share and unshare are recorded in the report's audit history. Requires settings.edit.",
+    "params": [],
+    "permission": "settings.edit"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/home/workspace-widgets",
+    "label": "Share a report widget to workspace dashboards",
+    "description": "The report must be shared with the workspace and openable by the caller. default_on: added to everyone's Home (new and existing people); locked (with default_on): people can't hide it. 409 when the same widget (and filters) is already shared. At most 40. The workspace widget library: report widgets everyone can add from Home's Add widget; each person sees one only if they can open its report, with the data their own access allows. Managed by people with settings.edit; share and unshare are recorded in the report's audit history. Requires settings.edit.",
+    "params": [
+     {
+      "name": "report_id",
+      "type": "body",
+      "required": true
+     },
+     {
+      "name": "widget_id",
+      "type": "body",
+      "required": true,
+      "description": "The report widget: a summary chart's id (config.charts[].id) or @main (the report's main chart or table)"
+     },
+     {
+      "name": "title",
+      "type": "body",
+      "description": "Title shown on the card (empty: the widget's own title)"
+     },
+     {
+      "name": "filters",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "Filters: mode all (the report's saved filters, the default) or filtered (conditions on the report's fields — static, logged-in user, date, date range, or in apps a page filter / value — that only narrow the report); viewer_override lets viewers change them on the widget"
+     },
+     {
+      "name": "w",
+      "type": "body",
+      "placeholder": "2"
+     },
+     {
+      "name": "h",
+      "type": "body",
+      "placeholder": "3"
+     },
+     {
+      "name": "default_on",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Added to everyone's Home by default (new and existing people)"
+     },
+     {
+      "name": "locked",
+      "type": "body",
+      "placeholder": "false",
+      "description": "With default_on: people can't hide it"
+     }
+    ],
+    "permission": "settings.edit"
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/home/workspace-widgets/order",
+    "label": "Re-order the workspace widget library",
+    "description": "keys first in this order; the rest keep their order after them. The workspace widget library: report widgets everyone can add from Home's Add widget; each person sees one only if they can open its report, with the data their own access allows. Managed by people with settings.edit; share and unshare are recorded in the report's audit history. Requires settings.edit.",
+    "params": [
+     {
+      "name": "keys",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]",
+      "description": "Widget keys, first to last"
+     }
+    ],
+    "permission": "settings.edit"
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/v1/home/workspace-widgets/{id}",
+    "label": "Rename, resize, or change default-on / lock of a workspace widget",
+    "description": "The workspace widget library: report widgets everyone can add from Home's Add widget; each person sees one only if they can open its report, with the data their own access allows. Managed by people with settings.edit; share and unshare are recorded in the report's audit history. Requires settings.edit.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "title",
+      "type": "body",
+      "description": "Title shown on the card (empty: the widget's own title)"
+     },
+     {
+      "name": "filters",
+      "type": "body",
+      "placeholder": "{}"
+     },
+     {
+      "name": "default_on",
+      "type": "body",
+      "placeholder": "false"
+     },
+     {
+      "name": "locked",
+      "type": "body",
+      "placeholder": "false"
+     },
+     {
+      "name": "w",
+      "type": "body",
+      "placeholder": "2"
+     },
+     {
+      "name": "h",
+      "type": "body",
+      "placeholder": "3"
+     }
+    ],
+    "permission": "settings.edit"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/home/workspace-widgets/{id}",
+    "label": "Remove a widget from workspace dashboards (it leaves everyone's Home)",
+    "description": "Idempotent. The workspace widget library: report widgets everyone can add from Home's Add widget; each person sees one only if they can open its report, with the data their own access allows. Managed by people with settings.edit; share and unshare are recorded in the report's audit history. Requires settings.edit.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": "settings.edit"
    }
   ]
  },
@@ -1395,7 +1907,7 @@
     "method": "POST",
     "path": "/api/v1/workflows",
     "label": "Create a workflow from nodes and edges",
-    "description": "workflows.create is also accepted. A definition fetched from GET /workflows/{id}/definition creates a copy. `warnings` lists wiring problems (references that will be blank, ignored config keys) with suggestions; they never block the save. Requires workflows.edit.",
+    "description": "workflows.create is also accepted. A definition fetched from GET /workflows/{id}/definition creates a copy. `warnings` lists wiring problems (references that will be blank, ignored config keys) with suggestions; they never block the save. Nodes without positions are laid out (see layout); `readability` lists what would make the workflow hard to follow in the designer. Requires workflows.edit.",
     "params": [
      {
       "name": "name",
@@ -1462,6 +1974,16 @@
      {
       "name": "publish_notes",
       "type": "body"
+     },
+     {
+      "name": "layout",
+      "type": "body",
+      "placeholder": "auto",
+      "description": "Canvas layout of the nodes sent. Omitted: a workflow without positions (or with overlapping ones) is laid out with the designer's Tidy, new steps without a position are placed below the step before them, deliberate positions are kept. auto: always Tidy. keep: positions saved as sent.",
+      "options": [
+       "auto",
+       "keep"
+      ]
      }
     ],
     "permission": "workflows.edit"
@@ -1558,6 +2080,97 @@
      {
       "name": "publish_notes",
       "type": "body"
+     },
+     {
+      "name": "layout",
+      "type": "body",
+      "placeholder": "auto",
+      "description": "Canvas layout of the nodes sent. Omitted: a workflow without positions (or with overlapping ones) is laid out with the designer's Tidy, new steps without a position are placed below the step before them, deliberate positions are kept. auto: always Tidy. keep: positions saved as sent.",
+      "options": [
+       "auto",
+       "keep"
+      ]
+     }
+    ],
+    "permission": "workflows.edit"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/workflows/{id}/layout",
+    "label": "Change where the steps sit on the canvas (Tidy, move steps, sections, swimlanes) without sending the definition",
+    "description": "Saves to the draft. Only positions, section boxes / membership and swimlanes change; every other part of the draft stays exactly as it was. mode auto is the designer's Tidy (same engine). Returns a summary (moved, sections, swimlanes, bounds, updated_at), not the definition. 409 when expected_updated_at no longer matches (nothing saved). Requires workflows.edit.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "mode",
+      "type": "body",
+      "placeholder": "auto",
+      "description": "auto: the designer's Tidy — every step laid out as a top-down flowchart (branches side by side, joins below, loops to the right), sections and swimlanes re-fitted. keep (default): only what positions / sections / swimlanes name",
+      "options": [
+       "auto",
+       "keep"
+      ]
+     },
+     {
+      "name": "positions",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Move these nodes (top-left corner, applied after mode auto). Moving a section moves its steps; a step moved into a section joins it"
+     },
+     {
+      "name": "sections",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Add / update / remove sections (titled, coloured boxes grouping steps; a section_group node, its steps carry sectionId). The box fits its steps"
+     },
+     {
+      "name": "swimlanes",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Add / update / remove swimlanes (horizontal titled bands; a step belongs to the band its card sits in)"
+     },
+     {
+      "name": "expected_updated_at",
+      "type": "body",
+      "description": "The draft updated_at you last read (returned by these calls as updated_at): 409 and nothing saved when the draft was saved since. Omitted: applied to the current draft."
+     }
+    ],
+    "permission": "workflows.edit"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/workflows/{id}/patch",
+    "label": "Edit steps and connections by id (labels, settings, add / insert / remove steps and edges, rename) without sending the definition",
+    "description": "Saves to the draft. The ops apply in order; the resulting graph is validated as a full save is (unique ids, edges on known steps, middleware rules, restricted objects) — any failure saves nothing (400). Returns what changed, new node ids, step_problems and wiring warnings of the touched steps, and updated_at. 409 when expected_updated_at no longer matches. Requires workflows.edit.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "ops",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]",
+      "description": "Changes, applied in order (later ops see earlier ones): update_node, add_node, insert_node, remove_node, add_edge, update_edge, remove_edge, rename, set_description"
+     },
+     {
+      "name": "tidy",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Re-lay the canvas afterwards (the designer's Tidy)"
+     },
+     {
+      "name": "expected_updated_at",
+      "type": "body",
+      "description": "The draft updated_at you last read (returned by these calls as updated_at): 409 and nothing saved when the draft was saved since. Omitted: applied to the current draft."
      }
     ],
     "permission": "workflows.edit"
@@ -2000,6 +2613,355 @@
   ]
  },
  {
+  "label": "Out of office",
+  "endpoints": [
+   {
+    "method": "GET",
+    "path": "/api/v1/out-of-office",
+    "label": "Get a person's out of office, delegate and routing rules",
+    "description": "Yourself by default; a manager may name someone below them in the reporting lines, and tasks.manage_delegations anyone in the workspace. Also lists delegations that send someone else's tasks to them.",
+    "params": [
+     {
+      "name": "user_id",
+      "type": "query",
+      "description": "The person (default: you)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "PUT",
+    "path": "/api/v1/out-of-office",
+    "label": "Turn out of office on or off and configure it",
+    "description": "Yourself by default; a manager may name someone below them in the reporting lines, and tasks.manage_delegations anyone in the workspace. Dates are optional (no starts_at: from now; no ends_at: until turned off). delegate_id sets the main delegate (every task while out of office; null removes it; absent leaves it). Turning it on moves open tasks to the delegate right away (up to 200; the rest within 5 minutes); turning it off gives back the untouched ones. Audited; someone else's change notifies them.",
+    "params": [
+     {
+      "name": "user_id",
+      "type": "body",
+      "description": "The person (default: you)"
+     },
+     {
+      "name": "enabled",
+      "type": "body",
+      "required": true,
+      "placeholder": "false"
+     },
+     {
+      "name": "starts_at",
+      "type": "body",
+      "description": "ISO 8601 date-time (UTC)"
+     },
+     {
+      "name": "ends_at",
+      "type": "body",
+      "description": "ISO 8601 date-time (UTC)"
+     },
+     {
+      "name": "message",
+      "type": "body",
+      "description": "Shown to others (assignee pickers, their task list)"
+     },
+     {
+      "name": "delegate_id",
+      "type": "body",
+      "description": "Main delegate; null removes it"
+     },
+     {
+      "name": "include_existing",
+      "type": "body",
+      "placeholder": "false",
+      "description": "With delegate_id: move open tasks too (default true)"
+     },
+     {
+      "name": "return_on_end",
+      "type": "body",
+      "placeholder": "false",
+      "description": "With delegate_id: give back untouched tasks when it ends (default true)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/out-of-office",
+    "label": "Turn out of office off",
+    "description": "Yourself by default; a manager may name someone below them in the reporting lines, and tasks.manage_delegations anyone in the workspace. Keeps the message and delegates for next time; untouched moved tasks go back.",
+    "params": [
+     {
+      "name": "user_id",
+      "type": "query",
+      "description": "The person (default: you)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/out-of-office/away",
+    "label": "Which of some people are out of office now (and who gets their tasks)",
+    "description": "Any member. For assignee pickers: \"away until 12 Dec; tasks go to …\". People not away are absent from the result.",
+    "params": [
+     {
+      "name": "user_ids",
+      "type": "query",
+      "required": true,
+      "description": "Comma-separated user ids (at most 200)"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/delegations",
+    "label": "List delegations and routing rules",
+    "description": "Yours (as delegator or delegate); a manager also sees their reports' and tasks.manage_delegations everyone's. In the order they are tried per person.",
+    "params": [
+     {
+      "name": "delegator_id",
+      "type": "query",
+      "description": "Only this person's (you, a report, or anyone with tasks.manage_delegations)"
+     },
+     {
+      "name": "delegate_id",
+      "type": "query",
+      "description": "Only those sending tasks to this person"
+     },
+     {
+      "name": "active",
+      "type": "query",
+      "placeholder": "true",
+      "description": "Only those applying now (true) / not (false)",
+      "options": [
+       "true",
+       "false"
+      ]
+     },
+     {
+      "name": "limit",
+      "type": "query",
+      "placeholder": "1"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/delegations",
+    "label": "Create a delegation or routing rule",
+    "description": "Yourself by default; a manager may name someone below them in the reporting lines, and tasks.manage_delegations anyone in the workspace (delegator_id). At most 50 per person. When it applies now, matching open tasks move right away (include_existing). Audited; the delegate (and the delegator, when someone else creates it) is notified.",
+    "params": [
+     {
+      "name": "delegator_id",
+      "type": "body",
+      "description": "Whose tasks (default: you)"
+     },
+     {
+      "name": "delegate_id",
+      "type": "body",
+      "required": true,
+      "description": "Who gets the tasks (an active member who can complete tasks, not the delegator)"
+     },
+     {
+      "name": "applies",
+      "type": "body",
+      "placeholder": "out_of_office",
+      "description": "out_of_office (default): while the delegator is out of office; window: between starts_at and ends_at (no ends_at = permanent)",
+      "options": [
+       "out_of_office",
+       "window"
+      ]
+     },
+     {
+      "name": "starts_at",
+      "type": "body",
+      "description": "ISO 8601 date-time (UTC)"
+     },
+     {
+      "name": "ends_at",
+      "type": "body",
+      "description": "ISO 8601 date-time (UTC)"
+     },
+     {
+      "name": "match",
+      "type": "body",
+      "placeholder": "all",
+      "description": "All conditions (default) or any one",
+      "options": [
+       "all",
+       "any"
+      ]
+     },
+     {
+      "name": "conditions",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "[] or absent: every task (the fallback); else a routing rule, e.g. [{\"field\":\"workflow\",\"op\":\"is\",\"value\":[\"<workflow id>\"]}]"
+     },
+     {
+      "name": "position",
+      "type": "body",
+      "placeholder": "0",
+      "description": "Order among this person's rules (lower first); rules with conditions always come before \"every task\" rules"
+     },
+     {
+      "name": "include_existing",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Move the delegator's matching open tasks too when it starts (default true)"
+     },
+     {
+      "name": "return_on_end",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Give back the moved tasks the delegate has not touched when it ends (default true)"
+     },
+     {
+      "name": "note",
+      "type": "body"
+     },
+     {
+      "name": "enabled",
+      "type": "body",
+      "placeholder": "false"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/delegations/reorder",
+    "label": "Reorder a person's routing rules",
+    "description": "Yourself by default; a manager may name someone below them in the reporting lines, and tasks.manage_delegations anyone in the workspace. ids in the order they are tried (rules with conditions still go before \"every task\" rules).",
+    "params": [
+     {
+      "name": "user_id",
+      "type": "body"
+     },
+     {
+      "name": "ids",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/delegations/{id}",
+    "label": "Get a delegation",
+    "description": "Its delegator, delegate, a manager of the delegator, or tasks.manage_delegations.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/v1/delegations/{id}",
+    "label": "Change a delegation (send only what changes)",
+    "description": "The delegator, a manager of theirs, or tasks.manage_delegations. A change to who, when or which tasks while it applies gives back the untouched moved tasks and starts again with the new settings. Audited.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "delegate_id",
+      "type": "body",
+      "description": "Who gets the tasks (an active member who can complete tasks, not the delegator)"
+     },
+     {
+      "name": "applies",
+      "type": "body",
+      "placeholder": "out_of_office",
+      "description": "out_of_office (default): while the delegator is out of office; window: between starts_at and ends_at (no ends_at = permanent)",
+      "options": [
+       "out_of_office",
+       "window"
+      ]
+     },
+     {
+      "name": "starts_at",
+      "type": "body",
+      "description": "ISO 8601 date-time (UTC)"
+     },
+     {
+      "name": "ends_at",
+      "type": "body",
+      "description": "ISO 8601 date-time (UTC)"
+     },
+     {
+      "name": "match",
+      "type": "body",
+      "placeholder": "all",
+      "description": "All conditions (default) or any one",
+      "options": [
+       "all",
+       "any"
+      ]
+     },
+     {
+      "name": "conditions",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "[] or absent: every task (the fallback); else a routing rule, e.g. [{\"field\":\"workflow\",\"op\":\"is\",\"value\":[\"<workflow id>\"]}]"
+     },
+     {
+      "name": "position",
+      "type": "body",
+      "placeholder": "0",
+      "description": "Order among this person's rules (lower first); rules with conditions always come before \"every task\" rules"
+     },
+     {
+      "name": "include_existing",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Move the delegator's matching open tasks too when it starts (default true)"
+     },
+     {
+      "name": "return_on_end",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Give back the moved tasks the delegate has not touched when it ends (default true)"
+     },
+     {
+      "name": "note",
+      "type": "body"
+     },
+     {
+      "name": "enabled",
+      "type": "body",
+      "placeholder": "false"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/v1/delegations/{id}",
+    "label": "Delete a delegation",
+    "description": "The delegator, a manager of theirs, or tasks.manage_delegations. Untouched moved tasks go back when return_on_end. Audited.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     }
+    ],
+    "permission": null
+   }
+  ]
+ },
+ {
   "label": "Timeline",
   "endpoints": [
    {
@@ -2113,7 +3075,7 @@
       "name": "output_config",
       "type": "body",
       "placeholder": "{}",
-      "description": "variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
+      "description": "parameters (typed inputs callers pass: name, label, description, type string | text | number | boolean | date | datetime | choice | object | collection | file | files | record, required, default, options, fields, max_items, table_id), variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
      },
      {
       "name": "integration_id",
@@ -2211,7 +3173,7 @@
       "name": "output_config",
       "type": "body",
       "placeholder": "{}",
-      "description": "variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
+      "description": "parameters (typed inputs callers pass: name, label, description, type string | text | number | boolean | date | datetime | choice | object | collection | file | files | record, required, default, options, fields, max_items, table_id), variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
      },
      {
       "name": "integration_id",
@@ -2289,7 +3251,7 @@
       "name": "output_config",
       "type": "body",
       "placeholder": "{}",
-      "description": "variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
+      "description": "parameters (typed inputs callers pass: name, label, description, type string | text | number | boolean | date | datetime | choice | object | collection | file | files | record, required, default, options, fields, max_items, table_id), variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
      },
      {
       "name": "integration_id",
@@ -2376,6 +3338,12 @@
       "name": "max_iterations",
       "type": "body",
       "placeholder": "0"
+     },
+     {
+      "name": "parameters",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "The agent's typed parameters ({ name: value }), checked against its declarations (output_config.parameters): unknown names and wrong types are refused (400). collection: a list, or data-table rows by reference { table_id, view_id?, filters?: [{ field, operator, value }], search?, limit? }; record: a row id or { table_id, row_id } — references are read with the caller's access. file / files: an uploaded file id (POST /files/uploads), a https URL or { name, mime_type, content_base64 } (10 MB together)."
      }
     ],
     "permission": "agents.test"
@@ -2454,7 +3422,7 @@
      {
       "name": "caller_type",
       "type": "query",
-      "description": "manual | api | queued | workflow_node | eval"
+      "description": "manual | api | mcp | app_widget | queued | workflow_node | eval"
      }
     ],
     "permission": "agents.view"
@@ -2575,6 +3543,140 @@
     "permission": "agents.view"
    },
    {
+    "method": "GET",
+    "path": "/api/v1/agents/insights",
+    "label": "Agent insights: runs, people, success rate, duration, tokens and estimated cost (USD) with breakdowns, a leaderboard and recent runs, for the caller's scope",
+    "description": "How agents are used, as the app's Agent insights widgets show it. Scope (default auto = the widest the caller may see): me (the caller's own runs and in-product Agent requests), reports (the caller and everyone below them in the reporting lines), my_teams / team (members of teams the caller leads — team role lead, manager or owner; callers who may read the workspace may pick any team), workspace (agents.view, observability.view or assistants.manage). A scope the caller may not use is 403. Figures per person at workspace scope (leaderboard_by=person) need observability.view or assistants.manage. Agents the caller may not see (object grants) count as \"Restricted agent\". Cost is USD: stored cost where priced in USD, else estimated at today's price; other currencies are counted, not converted. Use case = the agent's first tag (else the agent itself), or the in-product Agent's capability.",
+    "params": [
+     {
+      "name": "scope",
+      "type": "query",
+      "placeholder": "auto",
+      "description": "auto (default) | me | reports | my_teams | team | workspace",
+      "options": [
+       "auto",
+       "me",
+       "reports",
+       "my_teams",
+       "team",
+       "workspace"
+      ]
+     },
+     {
+      "name": "team_id",
+      "type": "query",
+      "description": "scope=team: the team id"
+     },
+     {
+      "name": "period",
+      "type": "query",
+      "placeholder": "7d",
+      "description": "Period preset (default 30d); from / to win",
+      "options": [
+       "7d",
+       "30d",
+       "90d",
+       "this_month",
+       "last_month"
+      ]
+     },
+     {
+      "name": "from",
+      "type": "query",
+      "description": "First day (UTC, YYYY-MM-DD, inclusive)"
+     },
+     {
+      "name": "to",
+      "type": "query",
+      "description": "Last day (UTC, inclusive; at most 366 days)"
+     },
+     {
+      "name": "agent_id",
+      "type": "query",
+      "description": "Only this agent's runs"
+     },
+     {
+      "name": "include",
+      "type": "query",
+      "placeholder": "all",
+      "description": "all (default) | agents (agent runs only) | assistant (in-product Agent requests only)",
+      "options": [
+       "all",
+       "agents",
+       "assistant"
+      ]
+     },
+     {
+      "name": "sections",
+      "type": "query",
+      "description": "Comma-separated: totals, previous, trend, breakdowns, leaderboard, recent (default all)"
+     },
+     {
+      "name": "interval",
+      "type": "query",
+      "placeholder": "day",
+      "description": "Trend buckets (default day; week past 120 days)",
+      "options": [
+       "day",
+       "week",
+       "month"
+      ]
+     },
+     {
+      "name": "measure",
+      "type": "query",
+      "placeholder": "runs",
+      "description": "runs (default) | tokens | cost — what trend, breakdowns and leaderboard rank by",
+      "options": [
+       "runs",
+       "tokens",
+       "cost"
+      ]
+     },
+     {
+      "name": "stack_by",
+      "type": "query",
+      "placeholder": "none",
+      "description": "Trend series (default outcome)",
+      "options": [
+       "none",
+       "outcome",
+       "agent",
+       "entry",
+       "model"
+      ]
+     },
+     {
+      "name": "breakdowns",
+      "type": "query",
+      "description": "Comma-separated: agent, use_case, entry, model, provider, outcome (default all)"
+     },
+     {
+      "name": "leaderboard_by",
+      "type": "query",
+      "placeholder": "person",
+      "description": "person (default when the scope shows people) | team",
+      "options": [
+       "person",
+       "team"
+      ]
+     },
+     {
+      "name": "limit",
+      "type": "query",
+      "placeholder": "1",
+      "description": "Rows per breakdown / leaderboard (default 10; the rest as Other)"
+     },
+     {
+      "name": "recent_limit",
+      "type": "query",
+      "placeholder": "1",
+      "description": "Recent runs (default 10)"
+     }
+    ],
+    "permission": null
+   },
+   {
     "method": "PUT",
     "path": "/api/v1/agents/cost-settings",
     "label": "Set the workspace's model price overrides and agent budgets",
@@ -2674,6 +3776,12 @@
       "placeholder": "{}"
      },
      {
+      "name": "parameters",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "The agent's parameter values this case passes (checked against its declarations)"
+     },
+     {
       "name": "is_active",
       "type": "body",
       "placeholder": "false"
@@ -2713,6 +3821,12 @@
       "name": "expected",
       "type": "body",
       "placeholder": "{}"
+     },
+     {
+      "name": "parameters",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "The agent's parameter values this case passes (checked against its declarations)"
      },
      {
       "name": "is_active",
@@ -4079,7 +5193,7 @@
       "name": "request_config",
       "type": "body",
       "placeholder": "{}",
-      "description": "Full request config; overrides the shorthand fields. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path?, columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size?, max_rows?, paging_inputs?, include_total?, api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
+      "description": "Full request config; overrides the shorthand fields. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path? (the JSON level the reference returns), columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size? (default 100; without follow_pages one read returns one page), max_rows? (Row limit: most rows a read returns; default 1000, up to the workspace ceiling references.max_rows_ceiling, default 50000), paging_inputs?, include_total?, paging_meta?: [{ name, path }] (up to 20 fields kept next to the rows → { rows, … }: paging fields, or a summary object / list up to 16 KB of JSON), follow_pages?: { next_path, cursor_param?, max_pages? (≤ 100) } (read pages until max_rows: the next-page link at next_path, or with cursor_param the connector's cursor sent back as that operation parameter, e.g. Firestore next_cursor → start_after), api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
      },
      {
       "name": "inputs",
@@ -4149,7 +5263,7 @@
       "name": "request_config",
       "type": "body",
       "placeholder": "{}",
-      "description": "Replaces the request config. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path?, columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size?, max_rows?, paging_inputs?, include_total?, api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
+      "description": "Replaces the request config. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path? (the JSON level the reference returns), columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size? (default 100; without follow_pages one read returns one page), max_rows? (Row limit: most rows a read returns; default 1000, up to the workspace ceiling references.max_rows_ceiling, default 50000), paging_inputs?, include_total?, paging_meta?: [{ name, path }] (up to 20 fields kept next to the rows → { rows, … }: paging fields, or a summary object / list up to 16 KB of JSON), follow_pages?: { next_path, cursor_param?, max_pages? (≤ 100) } (read pages until max_rows: the next-page link at next_path, or with cursor_param the connector's cursor sent back as that operation parameter, e.g. Firestore next_cursor → start_after), api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
      },
      {
       "name": "inputs",
@@ -4228,6 +5342,12 @@
       "type": "body",
       "placeholder": "false",
       "description": "Fold a successful response into the reference's response model (inferred from the sample, merged with earlier samples) and return it as response_schema"
+     },
+     {
+      "name": "read_only",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Refuse (403, nothing sent) unless the call can only read: a connector reference declared read, or a hand-built one that only reads (GET / HEAD / OPTIONS, one SELECT, ...). Not with capture_schema"
      }
     ],
     "permission": "integrations.test"
@@ -4278,6 +5398,28 @@
       "type": "body",
       "required": true,
       "placeholder": "[]"
+     },
+     {
+      "name": "shape",
+      "type": "body",
+      "placeholder": "nested",
+      "description": "Row shape. \"flat\": one key per column ({ customer_name, order_total }); \"nested\" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read",
+      "options": [
+       "nested",
+       "flat"
+      ]
+     },
+     {
+      "name": "columns",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Flat objects: the columns in output order (omit for every field, the join keys once)"
+     },
+     {
+      "name": "levels",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "Per reference source alias, the JSON level its rows come from (e.g. { \"invoices\": \"data.items\" }) instead of guessing the list in the response"
      }
     ],
     "permission": "integrations.edit"
@@ -4322,6 +5464,28 @@
       "type": "body",
       "placeholder": "[]",
       "description": "Full replacement source list (rebuilds the generated reference outputs)"
+     },
+     {
+      "name": "shape",
+      "type": "body",
+      "placeholder": "nested",
+      "description": "Row shape. \"flat\": one key per column ({ customer_name, order_total }); \"nested\" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read",
+      "options": [
+       "nested",
+       "flat"
+      ]
+     },
+     {
+      "name": "columns",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Flat objects: the columns in output order (omit for every field, the join keys once)"
+     },
+     {
+      "name": "levels",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "Per reference source alias, the JSON level its rows come from (e.g. { \"invoices\": \"data.items\" }) instead of guessing the list in the response"
      }
     ],
     "permission": "integrations.edit"
@@ -4364,6 +5528,28 @@
       "type": "body",
       "placeholder": "[]",
       "description": "Test these sources instead of the stored ones (nothing is saved)"
+     },
+     {
+      "name": "shape",
+      "type": "body",
+      "placeholder": "nested",
+      "description": "Row shape. \"flat\": one key per column ({ customer_name, order_total }); \"nested\" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read",
+      "options": [
+       "nested",
+       "flat"
+      ]
+     },
+     {
+      "name": "columns",
+      "type": "body",
+      "placeholder": "[]",
+      "description": "Flat objects: the columns in output order (omit for every field, the join keys once)"
+     },
+     {
+      "name": "levels",
+      "type": "body",
+      "placeholder": "{}",
+      "description": "Per reference source alias, the JSON level its rows come from (e.g. { \"invoices\": \"data.items\" }) instead of guessing the list in the response"
      }
     ],
     "permission": "integrations.test"
@@ -4897,7 +6083,7 @@
       "name": "buttons",
       "type": "body",
       "placeholder": "[]",
-      "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" } }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
+      "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | task_action | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" }, task_action? (act on an open workflow task after the submission, as the submitter: { operation: complete | claim | reassign, target: { by: record, workflow_id, step?, variable, value: \"{{ticket_id}}\" } | { by: task_id, task_id }, outcome?, comment?, values? { <task field>: \"{{field}}\" }, assign_to?, if_none? message | ignore | fail }) }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
      },
      {
       "name": "header",
@@ -4996,7 +6182,7 @@
       "name": "buttons",
       "type": "body",
       "placeholder": "[]",
-      "description": "New buttons (a content change). The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" } }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
+      "description": "New buttons (a content change). The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | task_action | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" }, task_action? (act on an open workflow task after the submission, as the submitter: { operation: complete | claim | reassign, target: { by: record, workflow_id, step?, variable, value: \"{{ticket_id}}\" } | { by: task_id, task_id }, outcome?, comment?, values? { <task field>: \"{{field}}\" }, assign_to?, if_none? message | ignore | fail }) }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
      },
      {
       "name": "header",
@@ -5019,6 +6205,49 @@
       "name": "system_name",
       "type": "body",
       "description": "Friendly link name: /form/<system_name> on the workspace address (https://<subdomain>.<base domain>/form/<system_name>). Lowercase a-z, 0-9 and hyphens, 3-60 characters, no leading, trailing or double hyphen; unique in the workspace (409 when taken). A setting: no new version. Renaming keeps the old name as a redirect."
+     }
+    ],
+    "permission": "forms.edit"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/forms/{id}/patch",
+    "label": "Change a form's layout and design in small steps (move fields, columns, sections, labels, theme keys) without resending it",
+    "description": "Applies the ops to the form (or its draft, save_to draft) and saves only the parts that changed, with the same validation, checks and accessibility gate as PATCH /forms/{id} / PUT /forms/{id}/draft. Any failing op saves nothing (400). Returns applied (what changed), changed_parts and the new version or draft_updated_at — not the form. A change to fields, layout or theme bumps version and stores an immutable snapshot (published workflow versions pin the version they were published with; drafts follow the latest). Name, description and tag edits do not. PATCH publishes directly (as before); to stage changes first, save them to the draft (PUT /forms/{id}/draft) and publish it (POST /forms/{id}/publish). Requires forms.edit.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Resource id"
+     },
+     {
+      "name": "ops",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]",
+      "description": "Changes, applied in order: move_field, set_columns, set_span, update_field, add_section, update_section, remove_section, update_page, theme, header, update_button"
+     },
+     {
+      "name": "save_to",
+      "type": "body",
+      "placeholder": "published",
+      "description": "published (default): a new version at once. draft: the working draft (publish it with forms_publish / POST /forms/{id}/publish)",
+      "options": [
+       "published",
+       "draft"
+      ]
+     },
+     {
+      "name": "expected_version",
+      "type": "body",
+      "placeholder": "0",
+      "description": "published: the version you read; 409 and nothing saved when the form is on another one"
+     },
+     {
+      "name": "expected_updated_at",
+      "type": "body",
+      "description": "draft: the draft updated_at you read; 409 and nothing saved when it was saved since"
      }
     ],
     "permission": "forms.edit"
@@ -5212,7 +6441,7 @@
       "name": "buttons",
       "type": "body",
       "placeholder": "[]",
-      "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" } }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
+      "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | task_action | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" }, task_action? (act on an open workflow task after the submission, as the submitter: { operation: complete | claim | reassign, target: { by: record, workflow_id, step?, variable, value: \"{{ticket_id}}\" } | { by: task_id, task_id }, outcome?, comment?, values? { <task field>: \"{{field}}\" }, assign_to?, if_none? message | ignore | fail }) }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
      },
      {
       "name": "header",
@@ -7351,7 +8580,7 @@
       "name": "nav",
       "type": "body",
       "placeholder": "{}",
-      "description": "Navigation style and header options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_style, density, shell, … }"
+      "description": "Navigation, header and brand options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_title?: a different title in the header than the app name, show_refresh?: false hides the header’s Refresh button, header_style: plain | tinted | band | colored | gradient | banner | pattern | outline, header_background?: { color, gradient_from, gradient_to, gradient_direction, image_fit, image_position, overlay_color, overlay_opacity, text, pattern, border_width, border_radius }, header_height?: compact | normal | tall, banner_url?, colors?: { <role>: #rrggbb | accent | secondary | neutral | { light, dark? } | auto (text roles), chart: [colours] } (see app.brand.colors), density: comfortable | compact, secondary_color: #rrggbb (second brand colour), radius: sm | md | lg, shell, … }"
      },
      {
       "name": "params",
@@ -7493,7 +8722,7 @@
       "name": "nav",
       "type": "body",
       "placeholder": "{}",
-      "description": "Navigation style and header options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_style, density, shell, … }"
+      "description": "Navigation, header and brand options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_title?: a different title in the header than the app name, show_refresh?: false hides the header’s Refresh button, header_style: plain | tinted | band | colored | gradient | banner | pattern | outline, header_background?: { color, gradient_from, gradient_to, gradient_direction, image_fit, image_position, overlay_color, overlay_opacity, text, pattern, border_width, border_radius }, header_height?: compact | normal | tall, banner_url?, colors?: { <role>: #rrggbb | accent | secondary | neutral | { light, dark? } | auto (text roles), chart: [colours] } (see app.brand.colors), density: comfortable | compact, secondary_color: #rrggbb (second brand colour), radius: sm | md | lg, shell, … }"
      },
      {
       "name": "params",
@@ -7890,7 +9119,7 @@
     "method": "POST",
     "path": "/api/v1/apps/{id}/actions",
     "label": "Run an app rule's server action (call an API reference, look up / create / update data table rows, start a workflow) as the caller",
-    "description": "The action is read from the SAVED app by rule id and path; only the values of its declared template slots are taken from the request. Governance is re-checked per action (app role, object permissions, data table RLS, API reference gate), rate limited and audited. A repeated idempotency_key replays the result. Requires apps.view.",
+    "description": "The action is read from the SAVED app by rule id and path; only the values of its declared template slots are taken from the request. Governance is re-checked per action (app role, object permissions, data table RLS, API reference gate; a task_action runs as the caller through the task completion service and its authorisation — assignee / team, manager on behalf), rate limited and audited. A repeated idempotency_key replays the result. A start_workflow action with run \"background\" answers at once with { background: true, run_id, job_id, ticket }: its outcome comes from POST /apps/runs/status. Requires apps.view.",
     "params": [
      {
       "name": "id",
@@ -7926,6 +9155,28 @@
       "type": "body",
       "required": true,
       "description": "A key per run (a retry replays the result)"
+     }
+    ],
+    "permission": "apps.view"
+   },
+   {
+    "method": "POST",
+    "path": "/api/v1/apps/runs/status",
+    "label": "The outcome of background runs started by app actions (start_workflow run \"background\"), by run ticket; waits up to wait_ms for one to end",
+    "description": "A start_workflow action with run \"background\" answers at once with { background: true, run_id, job_id, ticket }. Pass the tickets here: each run's status, error and only the result variables the saved rule reads back. Tickets are signed for the person who started the run (24 h). With wait_ms (≤ 25,000) the call returns as soon as any run ended (long poll). Requires apps.view.",
+    "params": [
+     {
+      "name": "tickets",
+      "type": "body",
+      "required": true,
+      "placeholder": "[]",
+      "description": "Run tickets from background starts"
+     },
+     {
+      "name": "wait_ms",
+      "type": "body",
+      "placeholder": "0",
+      "description": "Wait up to this long for a run to end (long poll)"
      }
     ],
     "permission": "apps.view"
@@ -8040,7 +9291,7 @@
       "name": "app",
       "type": "body",
       "placeholder": "{}",
-      "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name), color? (#rrggbb, only when asked), nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
+      "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name, or an uploaded icon token svg:<uuid> from apps_media_upload), color? (#rrggbb, only when asked), brand? { accent, secondary, header, header_background, header_height, banner_url, colors, density, radius }, nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, header_title? (a different title in the header than the name), show_refresh? (false hides the header’s Refresh button), density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
      },
      {
       "name": "pages",
@@ -8101,7 +9352,7 @@
       "name": "app",
       "type": "body",
       "placeholder": "{}",
-      "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name), color? (#rrggbb, only when asked), nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
+      "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name, or an uploaded icon token svg:<uuid> from apps_media_upload), color? (#rrggbb, only when asked), brand? { accent, secondary, header, header_background, header_height, banner_url, colors, density, radius }, nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, header_title? (a different title in the header than the name), show_refresh? (false hides the header’s Refresh button), density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
      },
      {
       "name": "pages",
@@ -8827,6 +10078,22 @@
       "type": "body",
       "placeholder": "[]",
       "description": "Permission keys, e.g. [\"tasks.view_all\", \"workflows.view\"]"
+     },
+     {
+      "name": "asset_scope",
+      "type": "body",
+      "placeholder": "all",
+      "description": "Asset scope: 'all' (default) — the permissions reach every asset of the workspace; 'own_and_shared' (Personal builder) — people holding the role see and work on only the workflows, forms, agents, data tables, reports and integrations they created or that are shared with them (a grant naming them or a team they are in). Owners and admins are never scoped. A Personal builder role cannot include team.change_roles, apps.manage, workflows.view_runs, workflows.manage_runs, settings.manage_api_keys, observability.view, sync.* or packages.manage / packages.install.",
+      "options": [
+       "all",
+       "own_and_shared"
+      ]
+     },
+     {
+      "name": "can_share",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Personal builder roles only: holders may share the assets they own (View / Edit / Run grants to people and teams). Default false"
      }
     ],
     "permission": "team.change_roles"
@@ -8872,6 +10139,22 @@
       "type": "body",
       "placeholder": "[]",
       "description": "Replaces the role permission list"
+     },
+     {
+      "name": "asset_scope",
+      "type": "body",
+      "placeholder": "all",
+      "description": "Asset scope: 'all' (default) — the permissions reach every asset of the workspace; 'own_and_shared' (Personal builder) — people holding the role see and work on only the workflows, forms, agents, data tables, reports and integrations they created or that are shared with them (a grant naming them or a team they are in). Owners and admins are never scoped. A Personal builder role cannot include team.change_roles, apps.manage, workflows.view_runs, workflows.manage_runs, settings.manage_api_keys, observability.view, sync.* or packages.manage / packages.install. Custom roles only.",
+      "options": [
+       "all",
+       "own_and_shared"
+      ]
+     },
+     {
+      "name": "can_share",
+      "type": "body",
+      "placeholder": "false",
+      "description": "Personal builder roles only: holders may share the assets they own"
      }
     ],
     "permission": "team.change_roles"
@@ -10499,7 +11782,7 @@
       "type": "body",
       "required": true,
       "placeholder": "{}",
-      "description": "Sidebar, top bar and canvas backgrounds: solid, gradient or a dot texture."
+      "description": "Sidebar, top bar and page (canvas) backgrounds: solid, gradient or a dot / grid texture; the page can also carry soft glows and a grid that fades out below the page header."
      },
      {
       "name": "branding",
@@ -10805,7 +12088,7 @@
     "method": "POST",
     "path": "/api/v1/workspace/domains",
     "label": "Claim an email domain (verification pending until its TXT record is published)",
-    "description": "Returns the TXT record to publish at _usertasks-verification.<domain>. Public mail domains (gmail.com, outlook.com, …) can't be claimed in the cloud edition. Audited. Requires settings.edit.",
+    "description": "Returns the TXT record to publish at _usertasks-verification.<domain>. Public mail domains (gmail.com, outlook.com, …) can't be claimed in the hosted sandbox. Audited. Requires settings.edit.",
     "params": [
      {
       "name": "domain",
@@ -13859,6 +15142,7 @@
        "jobs",
        "integrations",
        "packages",
+       "email",
        "realtime",
        "platform"
       ]
@@ -14151,6 +15435,64 @@
       "name": "status",
       "type": "query",
       "description": "Status filter (dataset-specific, e.g. Locked, pending, Failing, expiring)"
+     },
+     {
+      "name": "limit",
+      "type": "query",
+      "placeholder": "1",
+      "description": "Page size (1-200, default 25)"
+     },
+     {
+      "name": "offset",
+      "type": "query",
+      "placeholder": "0",
+      "description": "Rows to skip"
+     }
+    ],
+    "permission": null
+   },
+   {
+    "method": "GET",
+    "path": "/api/v1/instance/workspaces/{id}/assets/{kind}",
+    "label": "A workspace's assets by name: workflows, forms, data-tables, apps, reports, agents, integrations, packages or email-templates (instance admin)",
+    "description": "Instance admins only (a user API key or OAuth token of a person whose verified email is on INSTANCE_ADMIN_EMAILS / instance.admin_emails); everyone else gets 404. Tenant-wide API keys are refused. Operational data only. Names and operational metadata only (status, versions, counts, last run / submission / test, who created it and when): never definitions, configs, credentials, submissions, rows or file names. Each view is recorded in the instance admin audit trail (inventory.view; not in the workspace's own audit log). Search by name (q), sort by any column, page with limit / offset; status filters on the Status column.",
+    "params": [
+     {
+      "name": "id",
+      "type": "path",
+      "required": true,
+      "description": "Workspace id"
+     },
+     {
+      "name": "kind",
+      "type": "path",
+      "required": true,
+      "description": "workflows | forms | data-tables | apps | reports | agents | integrations | packages | email-templates"
+     },
+     {
+      "name": "q",
+      "type": "query",
+      "description": "Search (names, emails, slugs)"
+     },
+     {
+      "name": "status",
+      "type": "query",
+      "description": "Status filter (dataset-specific, e.g. Locked, pending, Failing, expiring)"
+     },
+     {
+      "name": "sort",
+      "type": "query",
+      "description": "Column key to sort by"
+     },
+     {
+      "name": "dir",
+      "type": "query",
+      "placeholder": "asc",
+      "description": "Sort direction",
+      "options": [
+       "asc",
+       "desc"
+      ]
      },
      {
       "name": "limit",

@@ -1,4 +1,5 @@
 import { parseSubscriptionKey, topicDef, type ParsedSubscription } from './topics'
+import { sessionTenantId } from '@/lib/acting-tenant'
 import type { Audience } from './events'
 
 /**
@@ -85,16 +86,20 @@ export async function authorizeSubscriptions(input: AuthorizeInput, keys: readon
 
 /** The caller's audience (see events.ts), read through RLS-evaluating functions. */
 export async function loadAudience(db: SessionDb, userId: string): Promise<Audience> {
-  const [visible, member, profile] = await Promise.all([
+  const [visible, member, profile, current] = await Promise.all([
     db.rpc('rls_visible_tenant_ids'),
     db.rpc('get_user_tenant_ids'),
-    db.from('users').select('tenant_id, current_tenant_id').eq('id', userId).maybeSingle(),
+    db.from('users').select('tenant_id').eq('id', userId).maybeSingle(),
+    // The acting workspace (lib/acting-tenant.ts): null while that membership
+    // is inactive or the workspace is suspended.
+    sessionTenantId(db),
   ])
   for (const res of [visible, member, profile]) if (res.error) throw new Error(res.error.message)
   if (!profile.data) throw new Error('No profile')
+  const memberIds = new Set(uuidList(member.data))
+  // Home is only a candidate: it counts while it is an active membership.
   const home = profile.data.tenant_id ? String(profile.data.tenant_id) : null
-  const current = profile.data.current_tenant_id ? String(profile.data.current_tenant_id) : home
-  const agentTenants = [...new Set([home, current].filter((t): t is string => Boolean(t)))]
+  const agentTenants = [...new Set([home, current].filter((t): t is string => Boolean(t) && memberIds.has(t as string)))]
   // agent_runs SELECT policy: every run with agents.view, else own runs only.
   const viewAll = await Promise.all(agentTenants.map(async (t) => {
     const res = await db.rpc('user_has_tenant_permission', { p_tenant: t, p_permission: 'agents.view' })
@@ -103,7 +108,7 @@ export async function loadAudience(db: SessionDb, userId: string): Promise<Audie
   return {
     userId,
     visible: new Set(uuidList(visible.data)),
-    member: new Set(uuidList(member.data)),
+    member: memberIds,
     current,
     agent: new Set(agentTenants.filter((_, i) => viewAll[i])),
     agentMember: new Set(agentTenants),

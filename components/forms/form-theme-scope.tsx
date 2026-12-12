@@ -103,8 +103,8 @@ export function FormThemeScope({ overrides, mode, className, children, card = tr
             <img src={logo} alt="" className="h-8 w-auto max-w-[120px] object-contain" />
           )}
           <div className="min-w-0">
-            {header.title && <p className="text-base font-semibold leading-tight" data-form-heading>{header.title}</p>}
-            {header.subtitle && <p className="text-xs opacity-90 mt-0.5">{header.subtitle}</p>}
+            {header.title && <p className="text-base font-semibold leading-tight" style={banner ? { color: banner.text } : undefined} data-form-heading>{header.title}</p>}
+            {header.subtitle && <p className="text-xs mt-0.5" style={banner ? { color: banner.text } : undefined}>{header.subtitle}</p>}
           </div>
         </div>
       )}
@@ -114,16 +114,18 @@ export function FormThemeScope({ overrides, mode, className, children, card = tr
   if (!page) return <FormMotionProvider value={motion}>{inner}</FormMotionProvider>
   // One card (elevation 1) straight on the canvas — never a tinted frame around it (UI polish §5.9).
   // A theme's own page colour / gradient paints the canvas where the form owns it: the whole
-  // viewport of a public link (/p/); in the app the canvas is the app's (the designer previews it
-  // behind the card with useFormPageCanvas).
+  // page of a form link (/f/, /p/, /form/); in the app the canvas is the app's (the designer previews it
+  // behind the card with useFormPageCanvas). The canvas fills the page host (FORM_PAGE_HOST_CLASS on
+  // the page's <main>, which grows with the form), so a long form's gradient runs to the bottom of the
+  // page — not just the first screen, as a viewport-fixed layer did.
   const canvas = page === 'viewport' && ownPage
-    ? <div aria-hidden className="pointer-events-none fixed inset-0" style={{ backgroundColor: vars['--form-page-bg'], backgroundImage: vars['--form-page-image'] }} data-form-canvas />
+    ? <div aria-hidden className="pointer-events-none absolute inset-0 -z-10" style={{ backgroundColor: vars['--form-page-bg'], backgroundImage: vars['--form-page-image'] }} data-form-canvas />
     : null
   return (
     <FormMotionProvider value={motion}>
-      <div className={cn(canvas && 'relative', narrow)} data-form-page={canvas ? 'canvas' : 'plain'}>
+      <div className={narrow ?? undefined} data-form-page={canvas ? 'canvas' : 'plain'}>
         {canvas}
-        {canvas ? <div className="relative">{inner}</div> : inner}
+        {inner}
       </div>
     </FormMotionProvider>
   )

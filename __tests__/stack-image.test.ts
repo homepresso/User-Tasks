@@ -90,10 +90,12 @@ describe('.github/workflows/image.yml', () => {
   const workflow = parse(readFileSync(path.join(ROOT, '.github/workflows/image.yml'), 'utf8')) as any
   const text = readFileSync(path.join(ROOT, '.github/workflows/image.yml'), 'utf8')
 
-  it('runs for version tags (called by release-server.yml, which pins its digest) and by hand (latest optional)', () => {
+  it('runs for version tags (called by release-server.yml, which pins its digest) and by hand (sha tags only)', () => {
     expect(workflow.on.workflow_call.inputs.latest).toMatchObject({ type: 'boolean', default: false })
     expect(workflow.on.workflow_call.outputs.digest.value).toBe('${{ jobs.merge.outputs.digest }}')
-    expect(workflow.on.workflow_dispatch.inputs.latest).toMatchObject({ type: 'boolean', default: false })
+    // A manual run has no way to ask for latest (pen test INST-8).
+    expect('workflow_dispatch' in workflow.on).toBe(true)
+    expect(workflow.on.workflow_dispatch?.inputs).toBeUndefined()
     const release = parse(readFileSync(path.join(ROOT, '.github/workflows/release-server.yml'), 'utf8'))
     expect(release.on.push.tags).toEqual(['v*'])
     expect(release.jobs.image.uses).toBe('./.github/workflows/image.yml')
@@ -125,11 +127,17 @@ describe('.github/workflows/image.yml', () => {
     expect(text).toContain('org.opencontainers.image.source=https://github.com/${{ github.repository }}')
   })
 
-  it('tags the version the stack pulls (package.json) and latest only on tags or when asked', () => {
+  it('tags versions and latest only from a tagged release; a manual run pushes sha-<commit> only (INST-8)', () => {
     const meta = workflow.jobs.merge.steps.find((s: any) => s.id === 'meta')
-    expect(meta.with.tags).toContain("type=raw,value=${{ steps.version.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}")
-    expect(meta.with.tags).toContain('type=semver,pattern={{version}}')
-    expect(meta.with.tags).toContain("type=raw,value=latest,enable=${{ github.ref_type == 'tag' || inputs.latest == true }}")
+    const tags = String(meta.with.tags).trim().split('\n').map((l) => l.trim())
+    const manualOff = "enable=${{ github.event_name != 'workflow_dispatch' }}"
+    expect(tags).toContain(`type=semver,pattern={{version}},${manualOff}`)
+    expect(tags).toContain(`type=semver,pattern={{major}}.{{minor}},${manualOff}`)
+    expect(tags).toContain("type=sha,prefix=sha-,enable=${{ github.event_name == 'workflow_dispatch' }}")
+    expect(tags).toContain("type=raw,value=latest,enable=${{ github.event_name != 'workflow_dispatch' && (github.ref_type == 'tag' || inputs.latest == true) }}")
+    // Every tag line is either sha-only on dispatch or off on dispatch.
+    for (const t of tags) expect(t.includes("github.event_name == 'workflow_dispatch'") || t.includes("github.event_name != 'workflow_dispatch'"), t).toBe(true)
+    expect(text).not.toContain('steps.version.outputs.version }},enable')
   })
 })
 

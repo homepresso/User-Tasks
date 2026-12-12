@@ -48,6 +48,7 @@ export function taskSubtaskTools({ ctx, taskId = null }: { ctx: ServiceContext; 
   }
   return [{
     name: 'task_add_subtasks',
+    requires: { anyOf: ['tasks.complete'] },
     description: `Add subtasks under a task (the task on screen by default) — e.g. "break this into steps". Each: title, and optionally subtitle (short summary), description, estimated_effort_minutes, due_date (ISO), priority (default: the task's) and tags. Up to ${MAX_PER_CALL} at a time. Anyone who can work on the open task may add them, workflow tasks included (subtasks never complete or move the workflow). Shown as a confirmation card first.`,
     parameters: {
       type: 'object',

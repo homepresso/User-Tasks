@@ -24,7 +24,7 @@
 
 export const LIMIT_CATEGORIES = [
   'uploads', 'imports', 'data_tables', 'reports', 'workflows', 'agents', 'api',
-  'documents', 'media', 'jobs', 'integrations', 'packages', 'realtime', 'platform',
+  'documents', 'media', 'jobs', 'integrations', 'packages', 'email', 'realtime', 'platform',
 ] as const
 export type LimitCategory = (typeof LIMIT_CATEGORIES)[number]
 
@@ -41,11 +41,12 @@ export const LIMIT_CATEGORY_LABELS: Record<LimitCategory, string> = {
   jobs: 'Background jobs',
   integrations: 'Integrations and custom actions',
   packages: 'Packages',
+  email: 'Outbound email',
   realtime: 'Live updates',
   platform: 'Platform (fixed)',
 }
 
-export type LimitUnit = 'bytes' | 'mb' | 'count' | 'rows' | 'cells' | 'ms' | 'seconds' | 'minutes' | 'hours' | 'days' | 'per_minute'
+export type LimitUnit = 'bytes' | 'mb' | 'count' | 'rows' | 'cells' | 'ms' | 'seconds' | 'minutes' | 'hours' | 'days' | 'per_minute' | 'per_hour' | 'per_day'
 
 export interface LimitDef {
   /** `<category>.<name>`; stored as the instance setting `limits.<key>`. */
@@ -386,6 +387,13 @@ export const LIMITS: readonly LimitDef[] = [
     appliesTo: 'Workflow queue processor', ceiling: 'The queue claim function returns at most 100 jobs; each job uses memory and a database connection.', risk: 'Memory and database pool exhaustion.',
   },
   {
+    key: 'workflows.max_jobs_per_workspace', label: 'Jobs in progress per workspace', category: 'workflows', unit: 'count', default: 0, min: 0, max: 1000,
+    workspace: true,
+    description: 'Workflow jobs one workspace may have in progress at once across every processor; more wait until one finishes, and other workspaces get the free slots. 0 = automatic: no cap while the instance has one workspace, otherwise half of WORKFLOW_CONCURRENCY (at least 2).',
+    appliesTo: 'Workflow queue (claim)', ceiling: 'Counted when a processor claims jobs.',
+    risk: 'Too high: one workspace\'s long jobs hold every slot and other workspaces wait. Too low: a busy workspace\'s jobs queue longer.',
+  },
+  {
     key: 'workflows.lease_seconds', label: 'Job lease', category: 'workflows', unit: 'seconds', default: 120, min: 15, max: 3600,
     env: 'WORKFLOW_LEASE_SECONDS',
     description: 'Lease a processor holds on a running job; a crashed processor\'s jobs are recovered when it runs out.',
@@ -494,6 +502,129 @@ export const LIMITS: readonly LimitDef[] = [
     key: 'api.mcp_upload_max_bytes', label: 'MCP file upload', category: 'api', unit: 'bytes', default: 5 * MB, min: 1024, max: 50 * MB,
     description: 'Largest file an MCP tool call uploads (base64 in the message; it must also fit the API request body).',
     appliesTo: 'MCP file and task attachment tools', ceiling: 'Carried base64 in a JSON message.', risk: 'Memory.',
+  },
+  {
+    key: 'api.requests_per_key_per_minute', label: 'Requests per API key', category: 'api', unit: 'per_minute', default: 1200, min: 1, max: 1_000_000,
+    workspace: true,
+    description: 'Sustained requests one API key or OAuth token may make per minute (a token bucket that holds 10 seconds of requests, at least 20, for bursts). Over it: 429 with Retry-After.',
+    appliesTo: 'REST API, MCP, event streams', ceiling: 'Counted in the cache store (shared across servers with the postgres or redis store).',
+    risk: 'One integration can use a server\'s whole capacity and slow every workspace.',
+  },
+  {
+    key: 'api.requests_per_workspace_per_minute', label: 'API requests per workspace', category: 'api', unit: 'per_minute', default: 3000, min: 1, max: 10_000_000,
+    workspace: true,
+    description: 'Sustained requests all API keys and OAuth tokens of one workspace may make per minute together (a token bucket that holds 10 seconds of requests). Over it: 429 with Retry-After.',
+    appliesTo: 'REST API, MCP, event streams', ceiling: 'Counted in the cache store (shared across servers with the postgres or redis store).',
+    risk: 'One workspace can use a server\'s whole capacity and slow every other workspace.',
+  },
+  {
+    key: 'api.event_streams_per_key', label: 'Event streams per API key', category: 'api', unit: 'count', default: 5, min: 1, max: 1000,
+    workspace: true,
+    description: 'Open /api/v1/events/stream connections one API key or OAuth token may hold at once. A crashed server\'s streams free up within a minute.',
+    appliesTo: 'Event stream (Server-Sent Events)', ceiling: 'Each stream holds a server connection and polls the database every second.',
+    risk: 'Connection and database poll exhaustion.',
+  },
+  {
+    key: 'api.event_streams_per_workspace', label: 'Event streams per workspace', category: 'api', unit: 'count', default: 20, min: 1, max: 10_000,
+    workspace: true,
+    description: 'Open /api/v1/events/stream connections all keys of one workspace may hold at once.',
+    appliesTo: 'Event stream (Server-Sent Events)', ceiling: 'Each stream holds a server connection and polls the database every second.',
+    risk: 'Connection and database poll exhaustion.',
+  },
+  {
+    key: 'api.auth_failures_per_ip_per_minute', label: 'Failed API sign-ins per IP', category: 'api', unit: 'per_minute', default: 60, min: 5, max: 100_000,
+    description: 'Rejected API keys and tokens one client IP may present per minute. Past it the IP is answered 429 for the rest of the minute, before any lookup.',
+    appliesTo: 'REST API, MCP', ceiling: 'Counted in the cache store.', risk: 'Key guessing and lookup floods.',
+  },
+  {
+    key: 'api.legacy_key_checks_per_prefix_per_minute', label: 'Legacy key checks per prefix', category: 'api', unit: 'per_minute', default: 10, min: 1, max: 10_000,
+    description: 'bcrypt checks per minute for one key prefix. Only keys created before SHA-256 lookups need one, once, before they are upgraded.',
+    appliesTo: 'REST API, MCP', ceiling: 'Each check is about 90 ms of CPU that blocks the server.', risk: 'A flood of wrong secrets on a known prefix stalls a server.',
+  },
+  {
+    key: 'api.legacy_key_checks_concurrent', label: 'Legacy key checks at once', category: 'api', unit: 'count', default: 2, min: 1, max: 32,
+    description: 'bcrypt checks of not-yet-upgraded API keys one server runs at once; more are answered 503 with Retry-After.',
+    appliesTo: 'REST API, MCP', ceiling: 'bcrypt blocks the server\'s event loop.', risk: 'Every request on the server waits behind the checks.',
+  },
+  {
+    key: 'api.trusted_proxy_hops', label: 'Reverse proxies in front', category: 'api', unit: 'count', default: 0, min: 0, max: 10,
+    env: 'TRUSTED_PROXY_HOPS',
+    description: 'Reverse proxies or load balancers in front of the app that append X-Forwarded-For: the client address for per-IP rate limits, lockouts and audit is that many entries from the right. 0 = the app is reached directly: the socket address, and forwarding headers are ignored.',
+    appliesTo: 'Per-IP rate limits, sign-in lockouts, audit', ceiling: 'Set by the installer and the setup wizard.',
+    risk: 'Too high: clients can choose their own address and dodge per-IP limits. Too low behind a proxy: every visitor shares the proxy\'s address and trips the limits together.',
+  },
+
+  /* ── Outbound email (lib/email.ts outboundEmailBudget; pen test SURF-FM-1 / SC-F6) ── */
+  {
+    key: 'email.invitations_per_workspace_per_hour', label: 'Invitation emails per workspace (hour)', category: 'email', unit: 'per_hour', default: 100, min: 1, max: 10_000,
+    workspace: true,
+    description: 'Invitation emails (new invitations and resends, including invitations sent when a task goes to someone outside the workspace) one workspace may send per hour.',
+    appliesTo: 'Invitations (UI, API, CLI, MCP), task assignment to new people', ceiling: 'Email provider sending reputation.', risk: 'The workspace used to spam arbitrary addresses from the platform sender.',
+  },
+  {
+    key: 'email.invitations_per_workspace_per_day', label: 'Invitation emails per workspace (day)', category: 'email', unit: 'per_day', default: 500, min: 1, max: 100_000,
+    workspace: true,
+    description: 'Invitation emails one workspace may send per day.',
+    appliesTo: 'Invitations (UI, API, CLI, MCP), task assignment to new people', ceiling: 'Email provider sending reputation.', risk: 'Spam from the platform sender.',
+  },
+  {
+    key: 'email.new_workspace_invitations_per_hour', label: 'Invitation emails per new workspace (hour)', category: 'email', unit: 'per_hour', default: 20, min: 1, max: 10_000,
+    workspace: true,
+    description: 'The hourly invitation allowance of a workspace younger than the new-workspace period (sign-ups are self-service).',
+    appliesTo: 'Invitations of new workspaces', ceiling: 'Email provider sending reputation.', risk: 'Throwaway sign-ups used to spam.',
+  },
+  {
+    key: 'email.new_workspace_invitations_per_day', label: 'Invitation emails per new workspace (day)', category: 'email', unit: 'per_day', default: 50, min: 1, max: 100_000,
+    workspace: true,
+    description: 'The daily invitation allowance of a workspace younger than the new-workspace period.',
+    appliesTo: 'Invitations of new workspaces', ceiling: 'Email provider sending reputation.', risk: 'Throwaway sign-ups used to spam.',
+  },
+  {
+    key: 'email.new_workspace_days', label: 'New-workspace period', category: 'email', unit: 'days', default: 7, min: 0, max: 365,
+    description: 'How long a workspace counts as new (lower invitation allowances). 0 turns the new-workspace allowances off.',
+    appliesTo: 'Invitations', ceiling: 'One year.', risk: 'None (a longer period only keeps the lower allowance longer).',
+  },
+  {
+    key: 'email.invitation_resend_cooldown_minutes', label: 'Invitation resend cooldown', category: 'email', unit: 'minutes', default: 5, min: 0, max: 1440,
+    workspace: true,
+    description: 'Minimum time between two resends of the same invitation.',
+    appliesTo: 'Resend invitation (UI, API, CLI, MCP)', ceiling: 'One day.', risk: 'One address bombarded with invitations.',
+  },
+  {
+    key: 'email.invitation_resends_max', label: 'Resends per invitation', category: 'email', unit: 'count', default: 5, min: 1, max: 100,
+    workspace: true,
+    description: 'How many times one invitation can be resent (in 30 days).',
+    appliesTo: 'Resend invitation (UI, API, CLI, MCP)', ceiling: 'A hundred resends.', risk: 'Spam to one address.',
+  },
+  {
+    key: 'email.shares_per_workspace_per_hour', label: 'Sharing emails per workspace (hour)', category: 'email', unit: 'per_hour', default: 300, min: 1, max: 100_000,
+    workspace: true,
+    description: 'Emails telling people a task or a form draft was shared with them, or that a task was actioned on their behalf, per workspace per hour (the in-app notification is always sent).',
+    appliesTo: 'Task sharing, form draft sharing, actions on behalf', ceiling: 'Email provider sending reputation.', risk: 'Email floods.',
+  },
+  {
+    key: 'email.shares_per_workspace_per_day', label: 'Sharing emails per workspace (day)', category: 'email', unit: 'per_day', default: 2000, min: 1, max: 1_000_000,
+    workspace: true,
+    description: 'Sharing emails per workspace per day.',
+    appliesTo: 'Task sharing, form draft sharing, actions on behalf', ceiling: 'Email provider sending reputation.', risk: 'Email floods.',
+  },
+  {
+    key: 'email.workflow_per_workspace_per_hour', label: 'Workflow emails per workspace (hour)', category: 'email', unit: 'per_hour', default: 500, min: 1, max: 1_000_000,
+    workspace: true,
+    description: 'Messages the workflow Send Email step may send per workspace per hour.',
+    appliesTo: 'Workflow Send Email step', ceiling: 'Email provider sending reputation and quota.', risk: 'A looping or abused workflow used to spam.',
+  },
+  {
+    key: 'email.workflow_per_workspace_per_day', label: 'Workflow emails per workspace (day)', category: 'email', unit: 'per_day', default: 2000, min: 1, max: 10_000_000,
+    workspace: true,
+    description: 'Messages the workflow Send Email step may send per workspace per day.',
+    appliesTo: 'Workflow Send Email step', ceiling: 'Email provider sending reputation and quota.', risk: 'A looping or abused workflow used to spam.',
+  },
+  {
+    key: 'email.workflow_max_recipients', label: 'Recipients per workflow email', category: 'email', unit: 'count', default: 50, min: 1, max: 1000,
+    workspace: true,
+    description: 'Most addresses one Send Email step message may go to.',
+    appliesTo: 'Workflow Send Email step', ceiling: 'Providers cap recipients per message (Resend 50, SES 50).', risk: 'Bulk mail through one step.',
   },
 
   /* ── Documents ───────────────────────────────────────────────────────── */
@@ -656,6 +787,22 @@ export const LIMITS: readonly LimitDef[] = [
     description: 'Largest structured (JSON / XML) response an integration reference reads.',
     appliesTo: 'Integration references (REST, SOAP, OData, GraphQL)', ceiling: 'Responses are parsed in memory.', risk: 'Memory.',
   },
+  {
+    key: 'references.max_rows_ceiling', label: 'Reference row limit ceiling', category: 'integrations', unit: 'rows', default: 50_000, min: 1000, max: 200_000,
+    workspace: true,
+    description: 'The highest row limit a custom reference (its Row limit, max_rows), an app widget or a report reading one may ask for. References keep 1,000 rows unless their designer raises the limit; a limit above this ceiling reads this many rows.',
+    appliesTo: 'Custom references (every caller: app widgets, reports, workflows, forms, agents, MCP, the API)',
+    ceiling: 'Every row of a read is held in memory while it is filtered, sorted and shaped, and a widget holds them again to search and aggregate them; 200,000 rows is the most one server process holds comfortably.',
+    risk: 'Large reads take longer (paging through the source), use more server memory and count against the source API\'s own rate limits.',
+  },
+  {
+    key: 'references.max_read_bytes', label: 'Reference read size', category: 'integrations', unit: 'bytes', default: 64 * MB, min: 1 * MB, max: 512 * MB,
+    workspace: true,
+    description: 'Largest total size of the rows one reference read keeps in memory across every page it follows. A read that reaches it stops paging and is marked truncated (a single source response is also capped by Integration response size).',
+    appliesTo: 'Custom references that follow pages, app widgets and reports reading them',
+    ceiling: 'The rows are held in memory (and parsed objects take several times their JSON size).',
+    risk: 'Server memory exhaustion when several large reads run at once.',
+  },
 
   /* ── Packages ────────────────────────────────────────────────────────── */
   {
@@ -690,7 +837,7 @@ export const LIMITS: readonly LimitDef[] = [
   {
     key: 'platform.proxy_body_mb', label: 'App request body (build time)', category: 'platform', unit: 'mb', default: 50, min: 1, max: 1024,
     env: 'FORM_UPLOAD_MAX_BODY_MB',
-    description: 'Largest request body the app proxy accepts (next.config proxyClientMaxBodySize); also caps streamed uploads.',
+    description: 'Largest request body the app proxy accepts (next.config proxyClientMaxBodySize); also caps streamed uploads. Only upload routes, /api/v1, /api/mcp, webhooks and signed-in server actions may use it: every other address is capped at REQUEST_MAX_BODY_MB (default 5).',
     appliesTo: 'Every request', ceiling: 'Bodies are buffered in memory.', risk: 'Memory.',
     fixed: 'Read when the app is built: set FORM_UPLOAD_MAX_BODY_MB (and the reverse proxy\'s body limit) and rebuild.',
     platform: { vercel: 4, note: VERCEL_BODY },
@@ -795,7 +942,7 @@ export function limitKeyFromSetting(settingKey: string): string | null {
 export const LIMITS_PINNED_ENV = 'LIMITS_PINNED'
 
 const UNIT_LABELS: Record<LimitUnit, string> = {
-  bytes: 'bytes', mb: 'MB', count: '', rows: 'rows', cells: 'cells', ms: 'ms', seconds: 's', minutes: 'min', hours: 'h', days: 'days', per_minute: 'per minute',
+  bytes: 'bytes', mb: 'MB', count: '', rows: 'rows', cells: 'cells', ms: 'ms', seconds: 's', minutes: 'min', hours: 'h', days: 'days', per_minute: 'per minute', per_hour: 'per hour', per_day: 'per day',
 }
 
 export function unitLabel(unit: LimitUnit): string {

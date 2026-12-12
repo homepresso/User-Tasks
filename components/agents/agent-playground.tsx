@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useSubmitGuard } from '@/hooks/use-submit-guard'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -14,6 +14,9 @@ import { formatCost } from '@/lib/agents/pricing'
 import { describeSimpleFailure, type AgentFailureView } from '@/lib/agents/errors'
 import type { AgentActivity } from '@/lib/assistants/activity'
 import { FailureNotice, WorkingBubble } from '@/components/assistants/agent-status'
+import type { AgentParameterSpec } from '@/lib/agents/parameters'
+import { AgentParameterForm, formValuesFromParameters, parameterFormErrors, toParameterValues, type ParameterFormValues } from './agent-parameters'
+import type { WorkflowInputError } from '@/lib/workflow-inputs'
 
 interface Message {
   role: 'user' | 'assistant' | 'tool_call' | 'error' | 'info'
@@ -33,7 +36,12 @@ interface AgentPlaygroundProps {
   agentName: string
   /** The designer has unsaved changes (the console runs the saved agent). */
   dirty?: boolean
+  /** The saved agent's declared parameters: a form whose values go with every message. */
+  parameters?: readonly AgentParameterSpec[]
 }
+
+/** The message sent when only the parameters are filled in. */
+export const PARAMETERS_ONLY_MESSAGE = 'Run with these parameters.'
 
 /**
  * Test console: a multi-turn conversation with the SAVED agent (earlier
@@ -43,7 +51,12 @@ interface AgentPlaygroundProps {
  * working); the finished run's line says how many retries it needed and
  * the trace has each attempt.
  */
-export function AgentPlayground({ agentId, agentName, dirty = false }: AgentPlaygroundProps) {
+export function AgentPlayground({ agentId, agentName, dirty = false, parameters = [] }: AgentPlaygroundProps) {
+  const [paramValues, setParamValues] = useState<ParameterFormValues>(() => formValuesFromParameters(parameters))
+  const [paramErrors, setParamErrors] = useState<WorkflowInputError[]>([])
+  const specKey = useMemo(() => JSON.stringify(parameters), [parameters])
+  // Saving new declarations resets the form to their defaults.
+  useEffect(() => { setParamValues(formValuesFromParameters(parameters)); setParamErrors([]) }, [specKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [running, setRunning] = useState(false)
@@ -64,8 +77,11 @@ export function AgentPlayground({ agentId, agentName, dirty = false }: AgentPlay
   async function handleSend(retryText?: string) {
     await sendGuard.run(async () => {
       const phase = (a: Omit<AgentActivity, 'since'> | null) => setActivity(a ? { ...a, since: Date.now() } : null)
-      const msg = (retryText ?? input).trim()
+      const msg = (retryText ?? input).trim() || (parameters.length ? PARAMETERS_ONLY_MESSAGE : '')
       if (!msg || running) return
+      const formErrors = parameters.length ? parameterFormErrors(parameters, paramValues) : []
+      setParamErrors(formErrors)
+      if (formErrors.length) return
       if (retryText === undefined) setInput('')
       // Retry: the failed exchange (the message and its error) is replaced by the new attempt.
       const prior = retryText !== undefined ? withoutFailedTail(messages, msg) : messages
@@ -94,12 +110,14 @@ export function AgentPlayground({ agentId, agentName, dirty = false }: AgentPlay
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
           body: JSON.stringify({
             agent_id: agentId, message: msg,
+            ...(parameters.length ? { parameters: toParameterValues(parameters, paramValues) } : {}),
             history: prior.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => ({ role: m.role, content: m.content })),
           }),
         })
 
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({ error: 'Request failed' }))
+          if (Array.isArray(err.parameter_errors)) setParamErrors(err.parameter_errors.map((e: { parameter: string; message: string }) => ({ field: e.parameter, message: e.message })))
           setMessages(prev => [...prev, { role: 'error', content: err.error ?? 'Failed to run agent', timestamp: new Date().toISOString(), failure: err.failure ?? null, ...(resp.status === 429 || resp.status >= 500 ? { retryText: msg } : {}) }])
           setRunning(false)
           setActivity(null)
@@ -286,6 +304,15 @@ export function AgentPlayground({ agentId, agentName, dirty = false }: AgentPlay
         )}
       </div>
 
+      {parameters.length > 0 && (
+        <details open className="border-t border-border-subtle px-4 py-2" data-testid="playground-parameters">
+          <summary className="cursor-pointer text-xs font-semibold text-fg">Parameters <span className="font-normal text-fg-muted">— sent with every message</span></summary>
+          <div className="mt-2 max-h-72 overflow-y-auto pb-1">
+            <AgentParameterForm specs={parameters} values={paramValues} errors={paramErrors} idPrefix="playground-param"
+              onChange={(name, value) => { setParamValues((v) => ({ ...v, [name]: value })); setParamErrors((e) => e.filter((x) => x.field !== name)) }} />
+          </div>
+        </details>
+      )}
       {/* Input */}
       <div className="flex gap-2 border-t border-border-subtle p-3">
         <Input
@@ -294,11 +321,11 @@ export function AgentPlayground({ agentId, agentName, dirty = false }: AgentPlay
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() } }}
-          placeholder="Type a message…"
+          placeholder={parameters.length ? 'Type a message, or send just the parameters…' : 'Type a message…'}
           disabled={running}
           className="flex-1"
         />
-        <IconButton variant="primary" label="Send" onClick={() => handleSend()} disabled={!input.trim() || running} loading={running} icon={<Send />} />
+        <IconButton variant="primary" label="Send" onClick={() => handleSend()} disabled={(!input.trim() && !parameters.length) || running} loading={running} icon={<Send />} />
       </div>
     </Card>
   )

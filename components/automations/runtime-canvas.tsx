@@ -10,6 +10,7 @@ import { unionBounds } from "@/lib/canvas-zoom"
 import { FOCUS_STEP_LABEL, formatRunDuration, joinWaitingLabel, pickFocusStep, RUN_STATUS_LABEL, RUN_STATUS_TOKENS, sameNodeRunOverlay, stableRecord, type EdgeRunTone, type NodeRunOverlay, type RunNodeResult, type RunOverlay } from "@/lib/workflow-run-overlay"
 import { heatColor, heatSummary, type HeatOverlay } from "@/lib/workflow-heat-overlay"
 import { EdgeRenderer } from "./edge-renderer"
+import { StepValues } from "./step-values"
 import { WorkflowNodeCard } from "./workflow-node-card"
 import { CanvasBandsLayer, SectionFrame } from "./canvas-sections"
 import { CanvasZoomControls } from "./canvas-zoom-controls"
@@ -430,7 +431,7 @@ function StepDetails({ node, result, overlay, heat, onClose, extra }: { node: Wo
       data-step-details=""
       role="dialog"
       aria-label={`Step details: ${node.label}`}
-      className="absolute top-14 right-3 z-30 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-128px)] overflow-y-auto rounded-lg border border-border bg-elevated text-fg shadow-elev-2"
+      className="absolute top-14 right-3 z-30 w-96 max-w-[calc(100%-24px)] max-h-[calc(100%-128px)] overflow-y-auto rounded-lg border border-border bg-elevated text-fg shadow-elev-2"
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose() } }}
@@ -462,16 +463,10 @@ function StepDetails({ node, result, overlay, heat, onClose, extra }: { node: Wo
         </div>
       )}
       {extra}
-      <div className="px-3 pb-3">
-        <p className="text-xs font-medium text-fg-muted mb-1">Output</p>
-        {output && Object.keys(output).length > 0 ? (
-          <pre className="text-2xs font-mono whitespace-pre-wrap break-all rounded-md p-2 max-h-64 overflow-auto bg-subtle text-fg">
-            {JSON.stringify(output, null, 2)}
-          </pre>
-        ) : (
-          <p className="text-xs text-fg-muted">{result ? "No output" : "This step did not run."}</p>
-        )}
-      </div>
+      {result?.inputs && Object.keys(result.inputs).length > 0 && (
+        <StepValues title="Inputs" value={result.inputs} empty="No inputs recorded" />
+      )}
+      <StepValues title="Output" value={output} empty={result ? "No output" : "This step did not run."} />
     </div>
   )
 }

@@ -12,6 +12,7 @@
  * client (jobs, API) as well as on the session client.
  */
 
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
 import { kickDeletionProcessor, type DeletionTargetType } from '@/lib/deletion-queue'
 import { recordAssetChange, type SyncAssetType } from '@/lib/github-sync/enqueue'
 import { GITHUB_CONNECTOR_KEY } from '@/lib/github-sync/connection'
@@ -95,7 +96,9 @@ async function githubSyncEnabled(db: any, tenantId: string): Promise<boolean> {
   }
 }
 
-async function retentionPoliciesInUse(db: any, tenantId: string, ids: string[]): Promise<Set<string>> {
+async function retentionPoliciesInUse(callerDb: any, tenantId: string, ids: string[]): Promise<Set<string>> {
+  // Counts every use, not just the rows the caller may read (data tables need data.view).
+  const db = privilegedDb(callerDb)
   const [tables, rows, roles, forms] = await Promise.all([
     db.from('custom_tables').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', ids),
     db.from('custom_table_rows').select('retention_policy_id').eq('tenant_id', tenantId).in('retention_policy_id', ids),

@@ -205,10 +205,10 @@ describe.skipIf(!DB_URL)('home dashboard (local stack)', () => {
 
   /* ── metrics ───────────────────────────────────────────────────────── */
 
-  it('counts my tasks: open (not pending acceptance), overdue, completed in 30 days, queue', async () => {
-    expect(await home.getTaskMetrics(ctx(A, SUB))).toMatchObject({ open: 2, overdue: 1, completed_30d: 1, queue: 1 })
-    expect(await home.getTaskMetrics(ctx(A, TEAMER))).toMatchObject({ open: 0, queue: 1 })
-    expect(await home.getTaskMetrics(ctx(A, OTHER))).toMatchObject({ open: 0, overdue: 0, completed_30d: 0, queue: 0 })
+  it('counts my tasks: open (awaiting my acceptance included, also in awaiting), overdue, completed in 30 days, queue (team tasks)', async () => {
+    expect(await home.getTaskMetrics(ctx(A, SUB))).toMatchObject({ open: 3, awaiting: 1, overdue: 1, completed_30d: 1, queue: 0 })
+    expect(await home.getTaskMetrics(ctx(A, TEAMER))).toMatchObject({ open: 0, awaiting: 0, queue: 1 })
+    expect(await home.getTaskMetrics(ctx(A, OTHER))).toMatchObject({ open: 0, awaiting: 0, overdue: 0, completed_30d: 0, queue: 0 })
   })
 
   it('counts my submissions in progress / completed and the runs I follow', async () => {

@@ -54,13 +54,13 @@ services:
 
   fake-gcs:
     profiles: [gcp]
-    image: fsouza/fake-gcs-server:latest
+    image: ${FAKE_GCS_IMAGE:-fsouza/fake-gcs-server:latest@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef}
     command: ["-scheme", "http", "-port", "4443", "-public-host", "fake-gcs:4443", "-external-url", "http://fake-gcs:4443"]
     restart: unless-stopped
 
   mocks:
     profiles: [gcp]
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
     command: ["node", "/mocks/cloud-mocks.mjs"]
     environment:
       MOCK_HTTP_PORT: "8080"
@@ -79,7 +79,7 @@ services:
   # Cloud Scheduler: POST /api/cron/tick every minute.
   tick:
     profiles: [gcp]
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
     env_file:
       - path: ${USERTASKS_ENV_FILE:-.env}
         required: false

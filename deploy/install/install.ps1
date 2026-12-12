@@ -105,6 +105,8 @@ function Invoke-UserTasksInstall {
   if (-not $releaseBase) { $releaseBase = 'https://github.com/homepresso/User-Tasks/releases' }
   $editionApi = $env:USERTASKS_EDITION_API
   if (-not $editionApi) { $editionApi = 'https://usertasks.com/api/public/extensions' }
+  Assert-UtSafeUrl $releaseBase 'USERTASKS_RELEASE_BASE'
+  Assert-UtSafeUrl $editionApi 'USERTASKS_EDITION_API'
   if ($Edition -and $Edition -notin @('core', 'enterprise', 'sharepoint')) { throw "unknown edition: $Edition (editions: enterprise, sharepoint, core)" }
   # A licence alone means UserTasks Enterprise (the release's installer falls back to the
   # public image when there is no Enterprise build); -Edition core keeps the public image.
@@ -122,6 +124,7 @@ function Invoke-UserTasksInstall {
     if (-not $Dir) { $Dir = Join-Path (Get-Location).Path 'usertasks-bundle-work' }
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'releases') | Out-Null
     $Dir = (Resolve-Path $Dir).Path
+    Protect-UtDir $Dir
     $key = Set-UtTrustKey $Dir
     if (-not $Out) { $Out = (Get-Location).Path }
     Save-UtParts $From $Out $key
@@ -141,6 +144,7 @@ function Invoke-UserTasksInstall {
   }
   New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'releases') | Out-Null
   $Dir = (Resolve-Path $Dir).Path
+  Protect-UtDir $Dir
   Test-UtDisk $Dir
   $key = Set-UtTrustKey $Dir
   $bundleDir = ''
@@ -190,7 +194,9 @@ function Invoke-UserTasksInstall {
   }
   if (-not $Version) {
     Write-UtStep 'Looking up the latest release'
-    try { $Version = (Invoke-RestMethod -UseBasicParsing "$releaseBase/latest/download/release.json").version }
+    # Kept as releases\.latest.json: Get-UtRelease checks it against the signed SHA256SUMS.
+    $lj = Join-Path $Dir 'releases\.latest.json'
+    try { Invoke-WebRequest -UseBasicParsing "$releaseBase/latest/download/release.json" -OutFile $lj; $Version = [string](Get-Content -Raw $lj | ConvertFrom-Json).version }
     catch { throw "could not reach $releaseBase (check the network or proxy settings): $($_.Exception.Message)" }
   }
   $Version = $Version.TrimStart('v')
@@ -269,6 +275,41 @@ function Compare-UtVersion([string]$a, [string]$b) {
   $ra = $a.Contains('-'); $rb = $b.Contains('-')
   if ($ra -and -not $rb) { return -1 }; if ($rb -and -not $ra) { return 1 }
   return [math]::Sign([string]::CompareOrdinal($a, $b))
+}
+
+# Assert-UtSafeUrl: downloads are HTTPS only. Plain http:// is refused, except to this machine
+# (127.0.0.1, localhost, [::1]: local test servers), and file:// (a local copy).
+function Assert-UtSafeUrl([string]$url, [string]$what) {
+  if ($url -match '^(https|file)://' -or $url -match '^http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)') { return }
+  throw "$what must be https:// (got: $url)"
+}
+
+# Protect-UtDir: the install folder holds secrets (.env, licences, backups): only the installing
+# user, SYSTEM and Administrators may open it (no inherited access for other users).
+function Protect-UtDir([string]$dir) {
+  if ($env:OS -ne 'Windows_NT') { return }
+  $me = $env:USERNAME
+  try { $me = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { }
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try { & icacls $dir /inheritance:r /grant:r "${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /remove:g '*S-1-1-0' '*S-1-5-11' '*S-1-5-32-545' *> $null } catch { }
+  finally { $ErrorActionPreference = $eap }
+  if ($LASTEXITCODE -ne 0) { Write-Warning "could not restrict access to $dir (icacls): only your user, SYSTEM and Administrators should be able to open it" }
+  else { Write-UtOk "access to ${dir}: you, SYSTEM and Administrators only" }
+}
+
+# Test-UtLatestJson: the latest/download/release.json the version came from must be the release.json
+# that the signed SHA256SUMS lists (it is not signed by itself).
+function Test-UtLatestJson([string]$dir, [string]$sums, [string]$version) {
+  $f = Join-Path $dir 'releases\.latest.json'
+  if (-not (Test-Path -LiteralPath $f)) { return }
+  try {
+    if ([string](Get-Content -Raw -LiteralPath $f | ConvertFrom-Json).version -ne $version) { return }
+    $want = $null
+    foreach ($l in Get-Content $sums) { if ($l -match '^([0-9a-f]{64}) [ *](.+)$' -and $Matches[2] -eq 'release.json') { $want = $Matches[1] } }
+    if ($want -and (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLowerInvariant() -ne $want) { throw "latest/download/release.json is not the signed release.json of ${version}: the download was changed. Nothing was installed." }
+    if ($want) { Write-UtOk 'latest release.json (signed in SHA256SUMS)' }
+  } finally { Remove-Item -Force -LiteralPath $f -ErrorAction SilentlyContinue }
 }
 
 function Get-UtTarExe {
@@ -398,7 +439,7 @@ function Test-UtSignature([string]$data, [string]$sig, [string]$key) {
 
 function Get-UtRelFile([string]$src, [string]$url, [string]$name, [string]$dest) {
   if ($src) { if (-not (Test-Path (Join-Path $src $name))) { throw "$name is not in $src" }; Copy-Item (Join-Path $src $name) $dest }
-  else { Invoke-WebRequest -UseBasicParsing "$url/$name" -OutFile $dest }
+  else { Assert-UtSafeUrl $url 'the download address'; Invoke-WebRequest -UseBasicParsing "$url/$name" -OutFile $dest }
 }
 
 # Get-UtRelease: download (or copy from -Source: an offline bundle's release\), verify, unpack.
@@ -418,6 +459,7 @@ function Get-UtRelease([string]$Base, [string]$Version, [string]$Dir, [string]$K
     throw "signature check FAILED: SHA256SUMS of $Version was not signed by the UserTasks release key. Nothing was installed."
   }
   Write-UtOk 'signature'
+  Test-UtLatestJson $Dir (Join-Path $dl 'SHA256SUMS') $Version
   $want = $null
   foreach ($l in Get-Content (Join-Path $dl 'SHA256SUMS')) { if ($l -match '^([0-9a-f]{64}) [ *](.+)$' -and $Matches[2] -eq $bundle) { $want = $Matches[1] } }
   if (-not $want) { throw "SHA256SUMS does not list $bundle" }
@@ -524,6 +566,7 @@ function Resolve-UtBundle([string]$path, [string]$key, [string]$work) {
 # Save-UtParts: download a prebuilt split bundle into $out (resumes; every part checked).
 function Save-UtParts([string]$url, [string]$out, [string]$key) {
   if ($url -notmatch '^(https?|file)://.+\.parts\.json$') { throw "-From needs the address of a bundle's .parts.json file" }
+  Assert-UtSafeUrl $url '-From'
   $base = $url.Substring(0, $url.LastIndexOf('/')); $leaf = $url.Substring($url.LastIndexOf('/') + 1)
   New-Item -ItemType Directory -Force -Path $out | Out-Null
   $out = (Resolve-Path $out).Path

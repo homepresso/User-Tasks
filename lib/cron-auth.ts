@@ -59,9 +59,10 @@ export function requireServiceAuth(request: Request): NextResponse | null {
  * Kept as the entry point its ~30 callers (and their test mocks) use; the
  * client itself comes from the DB seam (lib/providers/db).
  */
-export function createServiceClient(): SupabaseClient {
+export function createServiceClient(options: { timeoutMs?: number | null } = {}): SupabaseClient {
   return requireServiceDb(
     "createServiceClient: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set",
+    options,
   )
 }
 

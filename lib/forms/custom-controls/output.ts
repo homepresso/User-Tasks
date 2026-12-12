@@ -19,6 +19,7 @@
 
 import { htmlToPlainText, looksLikeHtml, sanitizeHtml, escapeHtml } from '@/lib/html-sanitize'
 import { isPlainObject } from '@/lib/utils/guards'
+import { isSafePathSegment, safePathGet } from '@/lib/safe-path'
 import {
   CONTROL_OUTPUT_TYPES, OUTPUT_LIMITS,
   type ControlOutputChoice, type ControlOutputSpec, type ControlOutputType, type ControlValueSchema, type ControlValueType,
@@ -227,10 +228,10 @@ function withSanitizedHtml(value: unknown, paths: string[]): unknown {
   const copy: Record<string, unknown> = structuredClone(value)
   for (const path of paths) {
     const parts = path.split('.')
-    let node: unknown = copy
-    for (const part of parts.slice(0, -1)) node = isPlainObject(node) ? node[part] : undefined
+    // Own properties only (lib/safe-path.ts): a control's path never walks into a prototype.
+    const node = safePathGet(copy, parts.slice(0, -1))
     const last = parts[parts.length - 1]
-    if (isPlainObject(node) && typeof node[last] === 'string') node[last] = sanitizeHtml(node[last])
+    if (isPlainObject(node) && isSafePathSegment(last) && Object.prototype.hasOwnProperty.call(node, last) && typeof node[last] === 'string') node[last] = sanitizeHtml(node[last])
   }
   return copy
 }

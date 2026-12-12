@@ -81,7 +81,7 @@ export function signatureText(e: { signed: boolean | null; signature_valid: bool
   if (e.signed === null || e.signed === undefined) return '—'
   if (!e.signed) return 'Unsigned'
   if (e.signature_valid === false) return 'Invalid signature'
-  return e.trust === 'instance' ? 'Signed · this instance' : e.trust === 'trusted' ? 'Signed · trusted key' : e.trust === 'untrusted' ? 'Signed · unknown key' : 'Signed'
+  return e.trust === 'instance' ? 'Signed · this instance' : e.trust === 'instance_other_workspace' ? 'Signed · another workspace on this instance' : e.trust === 'trusted' ? 'Signed · trusted key' : e.trust === 'untrusted' ? 'Signed · unknown key' : 'Signed'
 }
 
 

@@ -39,7 +39,7 @@ import { setUiSwitching } from '@/lib/admin/switch/ui-lock'
  * `run(argv, io)` returns the exit code (0 ok, 1 failed, 2 usage / refused).
  */
 
-export const VERSION = '0.1.0'
+export const VERSION = '1.0.0'
 
 export const USAGE = `usertasks-admin ${VERSION}
 

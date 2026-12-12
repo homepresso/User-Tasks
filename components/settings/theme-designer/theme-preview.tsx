@@ -57,7 +57,7 @@ export function ThemePreview({ theme, mode, appBaseSize, logoUrl }: {
           <PreviewSidebar logo={logo ?? null} wordmark={b.wordmark ?? null} />
           <div className="flex min-w-0 flex-1 flex-col">
             <PreviewTopbar />
-            <div className="flex-1 space-y-4 p-5" style={{ backgroundImage: "var(--theme-canvas-image, none)", backgroundSize: "var(--theme-canvas-image-size, auto)", backgroundColor: "var(--theme-surface)" }}>
+            <div className="flex-1 space-y-4 p-5" style={{ backgroundImage: "var(--theme-canvas-image, none)", backgroundSize: "var(--theme-canvas-image-size, auto)", backgroundAttachment: "var(--theme-canvas-attachment, scroll)", backgroundColor: "var(--theme-surface)" }}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="text-2xl font-semibold">Tasks</h1>
@@ -138,7 +138,7 @@ function PreviewSidebar({ logo, wordmark }: { logo: string | null; wordmark: str
 
 function PreviewTopbar() {
   return (
-    <div className="themed-topbar flex shrink-0 items-center gap-3 border-b px-4" style={{ height: "var(--theme-topbar-height)" }}>
+    <div className="themed-topbar themed-topbar-edge flex shrink-0 items-center gap-3 border-b px-4" style={{ height: "var(--theme-topbar-height)" }}>
       <div className="flex h-8 max-w-xs flex-1 items-center gap-2 rounded-lg border px-3 text-xs" style={{ borderColor: "var(--theme-input-border)", backgroundColor: "var(--theme-input-bg)", color: "var(--theme-muted-text)" }}>
         <Search size={14} /> Search tasks, workflows…
       </div>

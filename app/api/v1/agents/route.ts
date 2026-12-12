@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { validateApiKey, requireApiPermission, ok, err, parsePagination } from '@/lib/api-auth'
 import { fromApiAuth, isServiceError } from '@/lib/services/context'
 import { createAgent } from '@/lib/services/agents'
-import { deniedObjectIds } from '@/lib/services/object-access'
+import { deniedObjectIds, applyIdFilter } from '@/lib/services/object-access'
 
 export async function GET(request: NextRequest) {
   const auth = await validateApiKey(request)
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
   if (activeOnly === 'true') q = q.eq('is_active', true)
   // Security trimming: agents with grants the caller isn't named in (lib/services/object-access).
   const denied = await deniedObjectIds(fromApiAuth(auth), 'agent', 'view')
-  if (denied.size) q = q.not('id', 'in', `(${[...denied].join(',')})`)
+  q = applyIdFilter(q, denied)
   if (limit) q = q.limit(limit)
   if (offset) q = q.range(offset, offset + (limit ?? 50) - 1)
 

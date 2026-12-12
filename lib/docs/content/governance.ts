@@ -70,7 +70,7 @@ Pages check the same permissions as the data behind them: open a page your role 
 
 ## Grants on objects
 
-Roles decide what someone can do across the workspace. **Grants** give a role, a team or a person access to one object: a workflow, data table, **form**, agent, integration, report or API key. Manage them on the object (a workflow's Access panel, a data table's Access tab, a form's **Details → Access**) or for every object at once in **Settings → Governance → Object Permissions**, which lists workflows, data tables, forms, agents and integrations with a filter per type. Managing grants needs \`team.change_roles\`.
+Roles decide what someone can do across the workspace. **Grants** give a role, a team or a person access to one object: a workflow, data table, **form**, agent, integration, report or API key. Manage them on the object (a workflow's Access panel, a data table's Access tab, a form's **Details → Access**) or for every object at once in **Settings → Governance → Object Permissions**, which lists workflows, data tables, forms, agents and integrations with a filter per type. Managing grants needs \`team.change_roles\` (a [Personal builder](#personal-builder-roles) allowed to share manages the grants on what they built).
 
 | Object | Columns |
 |---|---|
@@ -107,6 +107,31 @@ usertasks object-permissions remove <grant-id>
 \`\`\`
 
 REST: \`GET\` / \`POST /api/v1/object-permissions\`, \`DELETE /api/v1/object-permissions/{id}\`. MCP: \`object_permissions_list\`, \`object_permissions_set\`, \`object_permissions_remove\`.
+
+## Personal builder roles
+
+A **Personal builder** role lets someone build without seeing everyone else's work. In **Settings → Governance → Roles** choose **New personal builder** (or switch an existing custom role's scope to **Personal builder**) and tick what they can build: **Workflows**, **Forms**, **Agents**, **Data tables**, **Reports** and **Connectors**. Each tick adds the permissions to build that kind of asset; **Show all permissions** lets you fine-tune the rest.
+
+People who hold a Personal builder role see only:
+
+- **what they built** — anything they create is theirs (the creator is recorded on every workflow, form, agent, data table, report and integration), and
+- **what was shared with them** — a grant on the object naming them, one of their teams or one of their roles (any of View, Edit, Delete, Execute / Submit; the columns still decide what they can do with it).
+
+Everything else is hidden everywhere: lists, counts and global search, the pickers in the designers and the app builder, references between assets (a hidden workflow that uses their form shows as *A workflow you can't see*), REST, MCP, the CLI and config export, the Agent, extension pages, run data — runs, queue items, logs and agent runs (they see the runs of the workflows and agents they can see, and runs they started or hold a task in) and form submissions (their own, plus those of the forms they can reach). Opening a hidden asset answers *not found*. The database enforces the same rule for signed-in reads.
+
+- **The scope is restrictive.** Holding a Personal builder role scopes the person even if another role they hold would show more — unless one of their roles has **Manage roles** (\`team.change_roles\`): owners and admins always see everything.
+- **Permissions that reach every asset can't be in a Personal builder role**: Manage roles, Manage apps, viewing or managing every workflow run, API keys, observability, source control sync and packages. The role editor lists any conflict and saves only once they are removed.
+- **Sharing.** Turn on **They can share what they build** to let builders open the Access panel on assets they created (while their role can still build that kind of asset) and give View, Edit or Execute to the people and teams they can see (not to roles, and never Delete). A builder's share lets people in but **never restricts** the asset for anyone else — restricting stays an owner or admin decision — and builders can change or remove only their own shares: grants an owner or admin set, and **Remove restriction**, stay theirs. Every grant is audited (a builder's grants are marked *shared by the creator*).
+- **What a grant lets them do.** Any grant shows the asset; changing it needs an Edit grant and deleting it a Delete grant (their own assets: everything). Reading other people's form submissions needs View on the form — Submit alone doesn't. Nobody but an owner or admin can change who created an asset.
+- **Running shared workflows** keeps the publisher's access rules: a builder can run a workflow shared with Execute, and its steps act as the workflow (see above) — the run doesn't reveal the tables or agents behind it.
+- System roles are never scoped.
+
+\`\`\`bash
+usertasks roles create --set name="Citizen developer" --set asset_scope=own_and_shared --set can_share:=true \\
+  --set permissions:='["workflows.view","workflows.create","workflows.edit","workflows.activate","forms.view","forms.edit"]'
+\`\`\`
+
+REST: \`asset_scope\` (\`all\` | \`own_and_shared\`) and \`can_share\` on \`POST /api/v1/roles\` and \`PATCH /api/v1/roles/{id}\`. MCP: \`roles_manage\` takes the same fields.
 
 ## Permission reference
 
@@ -172,6 +197,8 @@ Loops are refused everywhere: nobody can be managed by someone who reports to th
 **Organization** in the sidebar (\`/org\`, needs **View organization** or **View projects**) has four views. Each has a chart and an accessible **List** layout; on a phone the chart becomes an indented list.
 
 - **People** — the org chart from reporting lines: avatar, name, title, department and direct-report count on each card. Expand and collapse branches, pan and zoom, search to jump to a person, and **Show me** to centre on yourself. Click a person for a side panel with their manager chain, direct reports, teams, projects and org units. Large organisations open branch by branch.
+
+  **Acting for someone you manage.** If you are above a person in the reporting lines (their manager, or their manager's manager), their side panel also shows whether they are out of office and gives you **Set out of office** (dates, message and who gets their tasks), **Routing rules** and **View tasks**, which opens **My team** on that person with their open tasks and workload. Admins with **Manage others' delegations and out of office** get the out-of-office actions for anyone. The person is told when someone else changes their out of office, and the change is recorded in the audit log. Everyone else sees only whether the person is away. The server checks every one of these actions, so hiding a button is never the only protection.
 - **Org units** — the division / department tree with each unit's head and headcount (the unit's own members, and everyone including sub-units).
 - **Teams** — teams as cards nested under their parent team, with the lead, member avatars, the linked org unit and the team's projects.
 - **Projects** — project cards with status, owner, dates, members and attached teams. Open a project (\`/org/projects/<id>\`) to see its team: direct members with their roles and allocation, and each attached team with its members.
@@ -352,8 +379,21 @@ The UserTasks CLI is a first-party client: \`usertasks login\` requests every sc
 
 How people sign in depends on the instance's auth provider (see [Infrastructure: Auth](/docs/self-hosting/infrastructure#auth)):
 
-- **Supabase Auth** (the default): enable the Azure (Microsoft) provider or SAML in your Supabase project, then set \`NEXT_PUBLIC_SSO_MICROSOFT=1\` to show **Sign in with Microsoft** on the login page.
+- **Supabase Auth** (the default): enable the Azure (Microsoft) provider or SAML in your Supabase project, then set \`NEXT_PUBLIC_SSO_MICROSOFT=1\` to show **Sign in with Microsoft** on the login page. For Google, enable the Google provider and set \`SSO_GOOGLE=1\` to show **Sign in with Google** (hidden by default).
 - **Built-in auth**: email and password in UserTasks' own database plus any OIDC or SAML identity provider (Entra ID, Okta, Google, Keycloak, AD FS, …), and optionally [LDAP bind login](/docs/governance/ldap#bind-login) so people sign in with their directory password.
+
+## Sign-in links
+
+Next to the password, the login page offers **Email me a link**: people type their email (and organisation) and get a one-time link that signs them in. It is on when the instance can deliver email (built-in auth: a real [email provider](/docs/services/email); Supabase Auth sends it itself). \`AUTH_MAGIC_LINK=0\` hides it, \`AUTH_MAGIC_LINK=1\` forces it on.
+
+- Links go only to existing accounts: nobody is created, and sign-up and invitations are unchanged. An existing account with a pending invitation joins the workspace when it opens the link.
+- The page always answers the same, whether or not the address has an account (no account enumeration), and requests are rate limited per address and per IP address.
+- A workspace with **SSO only** turned on (or an instance with \`AUTH_SSO_ONLY\`) gets no links, and a link can't open it: single sign-on wins.
+- A link opens a page with a **Sign in** button, so mail scanners that open links ahead of the reader don't use it up. Built-in links work once and expire after 15 minutes.
+- Signing in with a link is not a password reset: changing the password afterwards still asks for the current one. Forgot your password? Use **Forgot password?**.
+- Directory (LDAP) user names sign in with a password; links need an email address.
+
+With Supabase Auth, set the Magic Link email template as described in [Move to Supabase cloud](/docs/self-hosting/local-to-supabase-cloud#6-sign-in-settings-in-supabase).
 
 > [!TIP]
 > On the Microsoft app registration used for sign-in, add the \`email\` and \`xms_edov\` optional claims so Microsoft reports verified emails. That is what links a sign-in to the account directory sync created, instead of creating a duplicate.
@@ -373,7 +413,7 @@ How people sign in depends on the instance's auth provider (see [Infrastructure:
 Every directory follows the same rules:
 
 - **Matching**: a directory user with an email links to the account with that email; otherwise, with **Automatically create accounts** on (the default), an account without a password is created — they sign in through SSO or LDAP. Users without an email are skipped.
-- **Accounts of other workspaces**: when the matching account belongs to another workspace, it is linked straight away only if your workspace has **verified the email's domain** (**Settings → SSO & Directory → Verified domains**: add the domain, publish the DNS TXT record \`_usertasks-verification.<domain>\` it shows, then **Check now**). Otherwise the person gets an invitation and joins once they accept it; until then your workspace has no membership for them (no notifications, no tasks, no name in your member list). The next sync or SCIM push after they accept links them. Accounts whose home workspace is yours, and accounts the directory creates, are unaffected. In the cloud edition public mail domains (gmail.com, outlook.com, …) can't be verified. REST \`/api/v1/workspace/domains\`, MCP \`workspace_domains_*\`, CLI \`usertasks workspace-domains\`.
+- **Accounts of other workspaces**: when the matching account belongs to another workspace, it is linked straight away only if your workspace has **verified the email's domain** (**Settings → SSO & Directory → Verified domains**: add the domain, publish the DNS TXT record \`_usertasks-verification.<domain>\` it shows, then **Check now**). Otherwise the person gets an invitation and joins once they accept it; until then your workspace has no membership for them (no notifications, no tasks, no name in your member list). The next sync or SCIM push after they accept links them. Accounts whose home workspace is yours, and accounts the directory creates, are unaffected. In the hosted sandbox public mail domains (gmail.com, outlook.com, …) can't be verified. REST \`/api/v1/workspace/domains\`, MCP \`workspace_domains_*\`, CLI \`usertasks workspace-domains\`.
 - **Access**: linked users get an active membership in this workspace and the Member role (when they hold no role here yet).
 - **Leaving**: a disabled or deleted directory user loses access on the next sync (SCIM: immediately) — the membership is deactivated and their roles here are removed, so their API keys and OAuth tokens stop working. The account itself is never deleted, and coming back restores access.
 - **Groups**: with **Sync groups as teams** on, each directory group becomes a team and its membership is kept in step. Only members added by the directory are ever removed; people you added to the team by hand stay.
@@ -577,7 +617,7 @@ The address is not the organisation name people type when they sign in. That sta
 ## How an address behaves
 
 - **Signed out:** you are sent to sign in, then straight back to the page you asked for. Sign-in happens on the main address, so SSO and single sign-on settings need no change.
-- **A member:** the app opens in that workspace, with your role there. If your current workspace was another one (or the **All organizations** view), it switches, and it stays switched after you leave the address. This is how someone in two workspaces moves between them: open the other workspace's address.
+- **A member:** the app opens in that workspace, with your role there. If your current workspace was another one, it switches, and it stays switched after you leave the address. This is how someone in two workspaces moves between them: open the other workspace's address.
 - **Signed in, not a member:** a "You don't have access to Acme" page, with **Go to my workspace** and **Use another account**.
 - **No workspace has the address:** a "No workspace at this address" page (404).
 
@@ -616,17 +656,20 @@ Workspace addresses are off until you set \`APP_BASE_DOMAIN\`. They also need a 
     title: 'Workspace theme',
     description: 'One brand theme for the whole workspace: the theme designer, fonts and logos, contrast checks, and the REST, MCP, CLI and config-as-code surfaces.',
     body: `
-Every workspace has **one theme that all of its members see**. It sets colours for light and dark mode, fonts and font weights, corner radii and shadows, density, the sidebar and top bar styles, logos, the favicon and a wordmark. New workspaces start from the default template in light mode. To let members follow their device's light or dark setting instead, set the theme's mode to follow each member's setting.
+Every workspace has **one theme that all of its members see**. It sets colours for light and dark mode, fonts and font weights, corner radii and shadows, density, the sidebar and top bar styles, logos, the favicon and a wordmark. New workspaces start on the **UserTasks** theme (the website look) in light mode; a workspace whose theme can't be read falls back to it too. Workspaces that already have a theme keep it. To let members follow their device's light or dark setting instead, set the theme's mode to follow each member's setting.
 
 ## Theme designer
 
 Open **Settings → Theme**. Every member can view it, and members with \`settings.edit\` can change it.
 
-- **Start from template:** pick one of the 43 built-in themes. Your logos and wordmark are kept.
+- **Start from template:** pick one of the 45 built-in themes. Your logos and wordmark are kept. **UserTasks**, the first one and the default, is the look of the UserTasks website: charcoal and white, amber primary buttons with dark text, Inter, a near-black sidebar and top bar with the website header's amber-to-violet line along its bottom edge, and the website's warm glow and fading grid behind page headers. **UserTasks Grid**, next to it, adds the website hero to the sidebar as well: the fading grid with a warm amber glow at the top and a faint violet one lower down.
+- **New theme… and Save as new theme…:** **New theme…** starts a new theme in the designer from the theme you are editing, the platform default, a template or a saved theme. **Save as new theme…** keeps the theme you are designing in the workspace's **Saved themes** without applying it; **Load** copies a saved theme back into the designer, and **Save for workspace** applies it. **+ New → Theme** opens the designer with New theme, and **+ New → Form theme** the form theme editor.
 - **Colours:** separate light and dark palettes covering brand, navigation, surfaces, feedback, status pills, table row highlights and chart series. The badge next to a colour field shows its WCAG contrast ratio. A theme cannot be saved if text on primary buttons or the sidebar is below **3:1**. Other text below AA (4.5:1) is shown as a warning.
 - **Typography:** a body font, a display (heading) font and a monospace font, each any Google font (search every family, filter by category; featured ones first), a system font stack or an uploaded \`.woff2\` file (at most 1 MB), with a live specimen. Google fonts are served from your UserTasks site — the server downloads each once and keeps it in your storage, so members' browsers never contact Google — and fall back to a similar system font if they can't load. Built-in themes keep their fonts until you change them. You can also set weights, the base size, the heading font, letter spacing and uppercase form labels.
 - **Pill buttons, display headings and soft shadows:** turn on **Fully rounded (pill)** under **Shape & elevation → Buttons**, pick a display font and set **Size & headings → Heading font** to **Display font** (Fraunces is served from the app; other curated fonts come from Google Fonts), and choose **Flat**, **Soft**, **Crisp** or **Deep** shadows in **Shape & elevation** (custom shadows are lengths plus one colour per layer — no other CSS). The dark palette is the **Dark** colour set; **Mode** decides whether members follow their device (auto) or everyone sees one mode. Individual forms can override some of this with a [form mini theme](/docs/tasks/forms#themes-the-workspace-theme-and-mini-themes).
-- **Shape & elevation**, **Density & layout**, **Sidebar & top bar** (solid, gradient or dot texture, plus glows, hover colour and decorations) and **Branding** (logos for light and dark sidebars, favicon and wordmark).
+- **Shape & elevation**, **Density & layout**, **Sidebar & top bar** (solid, gradient or a dot or grid texture, plus glows, hover colour and decorations; the top bar's colour, text and icon colour, font, text size and weight — breadcrumbs, the search field and the buttons in the top bar follow them, and focus rings on the bar are kept at 3:1 on it — and an optional **accent line** along the top bar's bottom edge: one or two colours, strength, thickness, and a fade toward both ends like the website header), **Page background** and **Branding** (logos for light and dark sidebars, favicon and wordmark).
+- **Sidebar pattern & glows** (under **Sidebar & top bar**): the page background's pattern on the sidebar — dots, a grid or diagonal lines with their colour, spacing and strength, optionally **fading out down the sidebar** — and up to two soft **glows** (colour, strength up to 40%, position across and down, size), drawn over the sidebar's colour or gradient. Sidebar text, muted text and the active item are checked on the glows and pattern lines in both modes, and raised when drawn if needed.
+- **Page background:** a dot, grid or diagonal-line texture with its colour, spacing and strength; **Fade out below the page header** limits it to an area at the top of each page that fades into the page colour; and up to three soft **glows** (colour, strength up to 40%, position, size) behind the page header. It is one still background that scrolls with the page. Text, muted text and links are checked on the glows and grid lines in both modes, and raised when drawn if a glow is too strong for them.
 - On the right, the **live preview** shows the app with your draft applied: the sidebar, top bar, a task list with highlighted and critical rows, buttons, inputs, status pills, a task detail with outcome buttons and a chart. Switch it between light and dark.
 - **Undo / redo** (Ctrl/⌘ Z, Shift Ctrl/⌘ Z), **Reset to template**, **Import** and **Export** of the theme JSON.
 - **Save for workspace** asks you to confirm, because the change applies to every member immediately. If someone else saved after you opened the designer, you can load their version or overwrite it.
@@ -750,7 +793,7 @@ Colours are stored as palette names (\`green\`), never as hex codes. Registry wr
 
 Object types for \`/tags/objects\` and \`/tags/apply\`: \`tasks\`, \`workflows\`, \`forms\`, \`integrations\`, \`references\`, \`agents\`, \`activities\`, \`data_tables\`, \`reports\`, \`business_rules\`, \`email_templates\`, \`form_controls\`, \`apps\`, \`packages\`. A list filter matches the tag as typed and its usual case variants (\`finance\`, \`Finance\`, \`FINANCE\`).
 
-An object's tags travel with it in config-as-code exports, packages and GitHub sync (workflows, data tables, reports, business rules, email templates, form controls, apps, forms, integrations, references and workflow activities). Only tagged objects carry the \`tags\` key, and importing a file without it leaves an object's tags as they are. Tag colours are workspace settings: they aren't part of config-as-code exports or packages. In the **All organizations** view, tags on another workspace's tasks show their automatic colour.
+An object's tags travel with it in config-as-code exports, packages and GitHub sync (workflows, data tables, reports, business rules, email templates, form controls, apps, forms, integrations, references and workflow activities). Only tagged objects carry the \`tags\` key, and importing a file without it leaves an object's tags as they are. Tag colours are workspace settings: they aren't part of config-as-code exports or packages.
 `,
   },
 ]

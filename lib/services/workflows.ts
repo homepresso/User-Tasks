@@ -11,6 +11,7 @@
  */
 
 import { requireDesignAccess } from './design-access'
+import { requireObjectAccess, type ObjectCapability } from './object-access'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { diffValues } from '@/lib/portability/plan'
 import { WORKFLOW_DEFINITION_FIELDS } from '@/lib/api-schemas/workflows'
@@ -26,7 +27,9 @@ import { validateWorkflow } from '@/lib/workflow-validation'
 import { entraGroupCapabilities } from '@/lib/directory-sync/entra-groups'
 import type { WorkflowNode } from '@/lib/workflow-schema'
 import { assertGovernancePublishable } from './workflow-governance'
+import { assertInstancePublish, assertInstanceSave } from './instance-admin/authoring'
 import { assertObjectsBindable } from './object-bindings'
+import { autoLayoutWorkflow, workflowReadabilityChecks } from '@/lib/workflow-readability'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- workflow rows are untyped here */
 
@@ -39,8 +42,18 @@ function requireWorkflowScope(ctx: ServiceContext, workflowId: string) {
   }
 }
 
-async function loadOwned(ctx: ServiceContext, workflowId: string) {
+/**
+ * The credential's workflow allowlist, then the asset scope (Personal
+ * builder, lib/asset-scope.ts): their own workflows and the ones granted to
+ * them for `capability` only (not found / forbidden like a restricted object).
+ */
+export async function requireWorkflowAccess(ctx: ServiceContext, workflowId: string, capability: ObjectCapability = 'view') {
   requireWorkflowScope(ctx, workflowId)
+  await requireObjectAccess(ctx, 'workflow', workflowId, capability)
+}
+
+async function loadOwned(ctx: ServiceContext, workflowId: string, capability: ObjectCapability = 'view') {
+  await requireWorkflowAccess(ctx, workflowId, capability)
   const { data, error } = await (ctx.supabase as any).from('workflows')
     .select('id, name, is_active').eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
@@ -51,7 +64,7 @@ async function loadOwned(ctx: ServiceContext, workflowId: string) {
 /** Queue the workflow for deletion (definition, versions, runs and the tasks it spawned). */
 export async function deleteWorkflow(ctx: ServiceContext, workflowId: string) {
   requirePerm(ctx, 'workflows.delete')
-  const workflow = await loadOwned(ctx, workflowId)
+  const workflow = await loadOwned(ctx, workflowId, 'delete')
   await queueDeletion(ctx, 'workflow', workflowId, { name: workflow.name ?? null })
   invalidateDataTableTriggerCache(ctx.tenantId)
   await audit(ctx, {
@@ -76,7 +89,7 @@ async function assertActivatable(ctx: ServiceContext, workflowId: string) {
 /** Activate or deactivate (active workflows respond to their triggers). */
 export async function setWorkflowActive(ctx: ServiceContext, workflowId: string, active: boolean) {
   requirePerm(ctx, 'workflows.activate')
-  const workflow = await loadOwned(ctx, workflowId)
+  const workflow = await loadOwned(ctx, workflowId, 'edit')
   if (active && !workflow.is_active) await assertActivatable(ctx, workflowId)
   const { error } = await (ctx.supabase as any).from('workflows')
     .update({ is_active: active }).eq('id', workflowId).eq('tenant_id', ctx.tenantId)
@@ -144,6 +157,35 @@ export interface WorkflowWriteInput extends Partial<WorkflowDefinition> {
   is_active?: boolean
   publish?: boolean
   publish_notes?: string | null
+  /**
+   * Canvas layout of the nodes sent (lib/workflow-readability autoLayoutWorkflow):
+   * "auto" always Tidies, "keep" saves positions as sent; omitted, the server
+   * Tidies only a missing / degenerate layout and places new steps that have
+   * no position.
+   */
+  layout?: 'auto' | 'keep' | null
+}
+
+export interface WorkflowLayoutOptions {
+  /** Ids of nodes the caller sent without a position (defaults were filled in before the save). */
+  unplacedNodeIds?: string[]
+}
+
+/** The layout step of a write that sends nodes, and its summary for the result. */
+function laidOut(nodes: unknown, edges: unknown, swimlanes: unknown, layout: WorkflowWriteInput['layout'], unplaced: string[] | undefined) {
+  if (!Array.isArray(nodes) || !Array.isArray(edges)) return null
+  const lanes = Array.isArray(swimlanes) ? swimlanes.filter((l) => isPlainObject(l) && typeof l.id === 'string' && Number.isFinite(l.y) && Number.isFinite(l.height)) as any[] : undefined
+  const res = autoLayoutWorkflow({ nodes: nodes as WorkflowNode[], edges: edges as any[], swimlanes: lanes, layout: layout ?? null, unplaced })
+  return { nodes: res.nodes, swimlanes: res.outcome === 'tidied' && lanes?.length ? res.swimlanes : undefined, summary: { outcome: res.outcome, reason: res.reason } }
+}
+
+/** Readability tips of a saved definition (never block). */
+export function readabilityOf(def: { name?: unknown; description?: unknown; nodes?: unknown; edges?: unknown; user_variables?: unknown; trigger_config?: unknown }) {
+  try {
+    return workflowReadabilityChecks({ name: def.name as string, description: def.description === undefined ? undefined : (def.description ?? null) as string | null, nodes: (Array.isArray(def.nodes) ? def.nodes : []) as WorkflowNode[], edges: (Array.isArray(def.edges) ? def.edges : []) as any[], user_variables: Array.isArray(def.user_variables) ? def.user_variables : [], trigger_config: def.trigger_config })
+  } catch {
+    return []
+  }
 }
 
 const DEFINITION_DEFAULTS: Record<WorkflowDefinitionField, unknown> = {
@@ -191,7 +233,7 @@ function validateGraph(triggerType: string, nodes: unknown, edges: unknown) {
 /** The draft definition (what the editor shows), in author-payload shape. */
 export async function getWorkflowDefinition(ctx: ServiceContext, workflowId: string): Promise<WorkflowDefinition> {
   requirePerm(ctx, 'workflows.view')
-  requireWorkflowScope(ctx, workflowId)
+  await requireWorkflowAccess(ctx, workflowId)
   const { data, error } = await (ctx.supabase as any).from('workflows')
     .select(WORKFLOW_DEFINITION_FIELDS.join(', ')).eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
@@ -204,7 +246,7 @@ export async function getWorkflowDefinition(ctx: ServiceContext, workflowId: str
  * trigger node (type = trigger_type). `publish: true` also publishes v1
  * (needs workflows.activate).
  */
-export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteInput & { name: string }) {
+export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteInput & { name: string }, options: WorkflowLayoutOptions = {}) {
   // The UI and MCP gate creation on workflows.create, the API has always
   // used workflows.edit: either is enough.
   if (!hasPerm(ctx, 'workflows.create')) requirePerm(ctx, 'workflows.edit')
@@ -213,14 +255,20 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
   const name = String(input.name ?? '').trim()
   if (!name) throw ServiceError.validation('name is required')
   const triggerType = input.trigger_type || 'webhook_received'
-  const nodes = input.nodes ?? []
+  let nodes = input.nodes ?? []
   const edges = input.edges ?? []
   if (!Array.isArray(nodes) || !nodes.some((node) => isPlainObject(node) && node.type === triggerType)) {
     throw ServiceError.validation(`Nodes must include a trigger node of type '${triggerType}'`)
   }
   validateGraph(triggerType, nodes, edges)
+  // A workflow written without a usable layout comes out readable (Tidy); a deliberate one is kept.
+  const layout = laidOut(nodes, edges, input.swimlanes, input.layout, options.unplacedNodeIds)
+  if (layout) nodes = layout.nodes
+  const swimlanes = layout?.swimlanes ?? input.swimlanes
   // Restricted tables / references / agents: only someone holding the grant binds them (lib/services/object-bindings).
   await assertObjectsBindable(ctx, nodes)
+  // UserTasks instance steps: instance admins only (pen test F-3).
+  await assertInstanceSave(ctx, [], nodes, 'workflow')
 
   const { data, error } = await (ctx.supabase as any).from('workflows').insert({
     tenant_id: ctx.tenantId,
@@ -231,7 +279,7 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
     nodes,
     edges,
     user_variables: input.user_variables ?? [],
-    swimlanes: input.swimlanes ?? [],
+    swimlanes: swimlanes ?? [],
     sections: input.sections ?? [],
     ...(input.tags !== undefined ? { tags: input.tags } : {}),
     is_active: input.publish ? true : (input.is_active ?? false),
@@ -249,7 +297,7 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
 
   const published = input.publish ? await publishWorkflow(ctx, data.id, input.publish_notes) : null
   // Wiring warnings (references that will be blank, ignored config keys): advisory, never block the save.
-  const warnings = await workflowWiringWarnings(ctx.supabase, ctx.tenantId, { nodes, edges, user_variables: input.user_variables, trigger_type: triggerType, trigger_config: input.trigger_config })
+  const warnings = await workflowWiringWarnings(ctx.supabase, ctx.tenantId, { nodes, edges, user_variables: input.user_variables, trigger_type: triggerType, trigger_config: input.trigger_config }, { access: ctx })
   return {
     workflow_id: data.id as string,
     name,
@@ -259,6 +307,8 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
     published: Boolean(published),
     ...(published ? { version_number: published.version_number, version_id: published.version_id } : {}),
     warnings,
+    ...(layout ? { layout: layout.summary } : {}),
+    readability: readabilityOf({ name, description: input.description ?? null, nodes, edges, user_variables: input.user_variables, trigger_config: input.trigger_config }),
   }
 }
 
@@ -268,17 +318,54 @@ export async function createWorkflow(ctx: ServiceContext, input: WorkflowWriteIn
  * reports `changed: false` and leaves has_unpublished_changes alone.
  * `publish: true` then publishes the draft (needs workflows.activate).
  */
-export async function updateWorkflow(ctx: ServiceContext, workflowId: string, input: WorkflowWriteInput) {
+export interface WorkflowUpdateOptions {
+  /**
+   * The draft's updated_at the caller read: a conflict (nothing saved) when
+   * the draft was saved since, and the save itself only lands on that
+   * version (read-modify-write callers: lib/services/workflow-patch).
+   */
+  expectedUpdatedAt?: string | null
+  /** Skip the wiring warnings (a layout-only save cannot change them). */
+  skipWarnings?: boolean
+  /** Ids of nodes the caller sent without a position (see WorkflowWriteInput.layout). */
+  unplacedNodeIds?: string[]
+}
+
+const STALE_DRAFT = 'The workflow draft was changed since you read it. Read it again and retry.'
+
+/**
+ * The draft as stored (author payload + updated_at) for an editor: workflows.edit
+ * or an Edit grant on it, within the credential's workflow scope.
+ */
+export async function loadWorkflowDraft(ctx: ServiceContext, workflowId: string): Promise<WorkflowDefinition & { updated_at: string | null }> {
+  await requireDesignAccess(ctx, 'workflow', workflowId)
+  await requireWorkflowAccess(ctx, workflowId)
+  const { data, error } = await (ctx.supabase as any).from('workflows')
+    .select(`${WORKFLOW_DEFINITION_FIELDS.join(', ')}, updated_at`).eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
+  if (error) throw dbError(error)
+  if (!data) throw ServiceError.notFound('Workflow not found')
+  return { ...toWorkflowDefinition(data), updated_at: (data.updated_at ?? null) as string | null }
+}
+
+export async function updateWorkflow(ctx: ServiceContext, workflowId: string, input: WorkflowWriteInput, options: WorkflowUpdateOptions = {}) {
   // workflows.edit, or (signed in) an Edit grant on this workflow — lib/services/design-access.ts.
   await requireDesignAccess(ctx, 'workflow', workflowId)
   if (input.publish) requirePerm(ctx, 'workflows.activate')
-  requireWorkflowScope(ctx, workflowId)
+  await requireWorkflowAccess(ctx, workflowId, 'edit')
+  const guarded = typeof options.expectedUpdatedAt === 'string' && options.expectedUpdatedAt.length > 0
   const { data: existing, error } = await (ctx.supabase as any).from('workflows')
-    .select(`id, is_active, ${WORKFLOW_DEFINITION_FIELDS.join(', ')}`).eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
+    .select(`id, is_active, ${WORKFLOW_DEFINITION_FIELDS.join(', ')}${guarded ? ', updated_at' : ''}`).eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)
   if (!existing) throw ServiceError.notFound('Workflow not found')
+  if (guarded && existing.updated_at !== options.expectedUpdatedAt) throw new ServiceError('conflict', STALE_DRAFT, { status: 409, details: { updated_at: existing.updated_at ?? null } })
 
   const before = toWorkflowDefinition(existing)
+  // Nodes sent (or layout "auto"): the layout step — Tidy a missing / degenerate layout, place new steps, keep the rest.
+  let layout: ReturnType<typeof laidOut> = null
+  if (input.nodes != null || input.layout === 'auto') {
+    layout = laidOut(input.nodes ?? before.nodes, input.edges ?? before.edges, input.swimlanes ?? before.swimlanes, input.layout, options.unplacedNodeIds)
+    if (layout) input = { ...input, nodes: layout.nodes, ...(layout.swimlanes ? { swimlanes: layout.swimlanes } : {}) }
+  }
   const changes: Record<string, unknown> = {}
   for (const field of WORKFLOW_DEFINITION_FIELDS) {
     // null clears a field: back to its default ([] / {}), description stays null.
@@ -296,18 +383,23 @@ export async function updateWorkflow(ctx: ServiceContext, workflowId: string, in
     )
   }
   if (changes.nodes !== undefined) await assertObjectsBindable(ctx, changes.nodes, before.nodes)
+  if (changes.nodes !== undefined) await assertInstanceSave(ctx, before.nodes, changes.nodes, 'workflow')
   const activeChange = input.is_active !== undefined && input.is_active !== Boolean(existing.is_active)
   if (activeChange) requirePerm(ctx, 'workflows.activate')
   if (activeChange && input.is_active) await assertActivatable(ctx, workflowId)
 
   const changedFields = Object.keys(changes)
+  let savedAt: string | null = guarded ? (existing.updated_at ?? null) : null
   if (changedFields.length || activeChange) {
     const update: Record<string, unknown> = { ...changes }
     if (changedFields.length) update.has_unpublished_changes = true
     if (activeChange) update.is_active = input.is_active
-    const { error: updateError } = await (ctx.supabase as any).from('workflows')
-      .update(update).eq('id', workflowId).eq('tenant_id', ctx.tenantId)
+    let query = (ctx.supabase as any).from('workflows').update(update).eq('id', workflowId).eq('tenant_id', ctx.tenantId)
+    if (guarded) query = query.eq('updated_at', existing.updated_at).select('updated_at').maybeSingle()
+    const { data: saved, error: updateError } = await query
     if (updateError) throw dbError(updateError, 'Failed to update workflow')
+    if (guarded && !saved) throw new ServiceError('conflict', STALE_DRAFT, { status: 409 })
+    if (guarded) savedAt = (saved.updated_at ?? null) as string | null
     invalidateDataTableTriggerCache(ctx.tenantId)
     await audit(ctx, {
       objectType: 'workflow', objectId: workflowId, action: 'update',
@@ -319,21 +411,24 @@ export async function updateWorkflow(ctx: ServiceContext, workflowId: string, in
 
   const published = input.publish ? await publishWorkflow(ctx, workflowId, input.publish_notes) : null
   // Wiring warnings for the saved draft (advisory, never block the save).
-  const warnings = await workflowWiringWarnings(ctx.supabase, ctx.tenantId, {
+  const warnings = options.skipWarnings ? [] : await workflowWiringWarnings(ctx.supabase, ctx.tenantId, {
     nodes: changes.nodes ?? before.nodes,
     edges: changes.edges ?? before.edges,
     user_variables: changes.user_variables ?? before.user_variables,
     trigger_type: changes.trigger_type ?? before.trigger_type,
     trigger_config: changes.trigger_config ?? before.trigger_config,
-  })
+  }, { access: ctx })
   return {
     workflow_id: workflowId,
     name: String(changes.name ?? before.name),
     changed: changedFields.length > 0 || activeChange,
     updated_fields: [...changedFields, ...(activeChange ? ['is_active'] : [])],
+    ...(guarded ? { updated_at: savedAt } : {}),
     published: Boolean(published),
     ...(published ? { version_number: published.version_number, version_id: published.version_id } : {}),
     warnings,
+    ...(layout && input.layout !== 'keep' ? { layout: layout.summary } : {}),
+    ...(options.skipWarnings ? {} : { readability: readabilityOf({ name: changes.name ?? before.name, description: changes.description !== undefined ? changes.description : (before.description ?? null), nodes: changes.nodes ?? before.nodes, edges: changes.edges ?? before.edges, user_variables: changes.user_variables ?? before.user_variables, trigger_config: changes.trigger_config ?? before.trigger_config }) }),
   }
 }
 
@@ -354,7 +449,7 @@ export async function assertPublishable(ctx: ServiceContext, workflow: { nodes?:
 /** Snapshot the current draft as the next active version (what runs execute) and activate the workflow. */
 export async function publishWorkflow(ctx: ServiceContext, workflowId: string, notes?: string | null, options: { onConflict?: 'keep_both' | 'take_over' | null } = {}) {
   requirePerm(ctx, 'workflows.activate')
-  requireWorkflowScope(ctx, workflowId)
+  await requireWorkflowAccess(ctx, workflowId, 'edit')
   const db = ctx.supabase as any
   const { data: workflow, error } = await db.from('workflows')
     .select('*').eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
@@ -366,6 +461,8 @@ export async function publishWorkflow(ctx: ServiceContext, workflowId: string, n
   await assertPublishable(ctx, workflow)
   // Governance steps (roles, retention changes) publish only for someone who holds their permission.
   assertGovernancePublishable(ctx, workflow.nodes ?? [])
+  // UserTasks instance steps: published by an instance admin only (pen test F-3).
+  await assertInstancePublish(ctx, workflow.nodes ?? [], 'workflow')
   // Restricted objects the steps use: the publisher vouches, so they must hold the grants (lib/services/object-bindings).
   await assertObjectsBindable(ctx, workflow.nodes ?? [])
   // The integrity check (lib/workflow-integrity.ts): what cannot work refuses the publish; the rest is returned.
@@ -448,7 +545,7 @@ export async function publishIntegrity(ctx: ServiceContext, workflow: Record<str
   try { db = await serviceRoleClient(ctx) } catch { /* unit tests: no service-role credentials */ }
   const warnings = await workflowWiringWarnings(db, ctx.tenantId, {
     nodes: workflow.nodes, edges: workflow.edges, user_variables: workflow.user_variables, trigger_type: workflow.trigger_type, trigger_config: workflow.trigger_config,
-  })
+  }, { access: ctx })
   const errors = integrityErrors(warnings)
   if (errors.length) {
     const lines = errors.map((w) => `${w.node_label}: ${w.message}`)
@@ -463,6 +560,7 @@ export async function publishIntegrity(ctx: ServiceContext, workflow: Record<str
  */
 export async function getWorkflowAgentPins(ctx: ServiceContext, workflowId: string) {
   requirePerm(ctx, 'workflows.view')
+  await requireWorkflowAccess(ctx, workflowId)
   const db = ctx.supabase as any
   const { data: workflow } = await db.from('workflows').select('id, published_version_id').eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (!workflow) throw ServiceError.notFound('Workflow not found')
@@ -489,7 +587,7 @@ export async function getWorkflowAgentPins(ctx: ServiceContext, workflowId: stri
  */
 export async function updatePinnedAgentVersion(ctx: ServiceContext, workflowId: string, nodeId?: string | null) {
   requirePerm(ctx, 'workflows.activate')
-  requireWorkflowScope(ctx, workflowId)
+  await requireWorkflowAccess(ctx, workflowId, 'edit')
   const db = ctx.supabase as any
   const { data: workflow } = await db.from('workflows').select('id, name, published_version_id').eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (!workflow) throw ServiceError.notFound('Workflow not found')
@@ -499,6 +597,7 @@ export async function updatePinnedAgentVersion(ctx: ServiceContext, workflowId: 
   if (!live) throw ServiceError.notFound('Published version not found')
   // A re-pin publishes a new version in this person's name: same governance gate as publishing.
   assertGovernancePublishable(ctx, live.nodes ?? [])
+  await assertInstancePublish(ctx, live.nodes ?? [], 'workflow')
   const { agentPins, currentAgentVersions, pinAgentVersions } = await import('@/lib/agents/pins')
   const pins = agentPins(live.nodes).filter((p) => !nodeId || p.node_id === nodeId)
   if (!pins.length) throw ServiceError.validation(nodeId ? 'That step is not a Run Agent step of the published version' : 'The published version has no Run Agent steps')

@@ -334,7 +334,7 @@ describe('MCP report edge contracts', () => {
         },
       ],
       users: [
-        { id: 'user_1', tenant_id: 'test-tenant', display_name: 'Andy Hayes', created_at: '2026-04-01T00:00:00.000Z' },
+        { id: 'user_1', tenant_id: 'test-tenant', display_name: 'Sam Taylor', created_at: '2026-04-01T00:00:00.000Z' },
         { id: 'user_2', tenant_id: 'test-tenant', display_name: 'Sam Lee', created_at: '2026-04-01T00:00:00.000Z' },
       ],
     })

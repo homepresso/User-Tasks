@@ -329,6 +329,45 @@
  * are unchanged (the old FOR ALL policies of task_dependencies,
  * task_escalations, task_reminders and task_responses were split per
  * command with the same expressions).
+ * 20270207100000_saved_workspace_themes.sql added saved_workspace_themes
+ * (the workspace's saved theme library): members read their current
+ * workspace's rows like form_themes; no end-user writes — INSERT / UPDATE /
+ * DELETE are not granted, so every caller gets 42501. Only new lines.
+ * 20270208100000_out_of_office_delegations.sql added out_of_office (members
+ * read their workspace's rows), task_delegations and task_delegation_log
+ * (only the people involved read them); no end-user writes. Only new lines.
+ * 20270209120000_app_favorites.sql added app_favorites (favourite apps per
+ * person: a person reads their own rows in the workspaces they see; no
+ * end-user writes — INSERT / UPDATE / DELETE are not granted, so every caller
+ * gets 42501). Only new lines.
+ * 20270212100000_report_favorites.sql added report_favorites (favourite
+ * reports per person, same rules as app_favorites: a person reads their own
+ * rows in the workspaces they see; no end-user writes — every caller gets
+ * 42501). Only new lines.
+ * Pen test 2026-12-09 fixes (F-2, F-8, F-9, SURF-AP-2) changed these, on
+ * purpose, and added two callers:
+ *  - a_deactivated (home and current workspace A, membership inactive) and
+ *    a_suspended (user a while workspace A has deleted_at set): new callers,
+ *    only new lines; neither sees any workspace's rows (only their own user /
+ *    membership / notification / job rows and the public gallery).
+ *  - 20270216100000_rls_member_tenant_resolution.sql: agents, agent_versions,
+ *    agent_eval_cases, agent_cost_settings and tenant_connectors SELECT use
+ *    rls_member_tenant_ids() (every active membership of a live workspace,
+ *    like workflows), so ab_cur_a and ab_unified now also see B's rows; anon's
+ *    tenant_connectors SELECT is 42501 (no grant; credentials column not
+ *    granted to authenticated either).
+ *  - 20270216100100_audit_log_writes_service_only.sql: INSERT / UPDATE /
+ *    DELETE on object_audit_log, permission_audit_log, lifecycle_events,
+ *    workflow_logs and integration_call_logs are 42501 for every caller.
+ *  - 20270216100200_data_tables_read_needs_data_view.sql: custom_table_rows
+ *    SELECT needs a data permission (the fixture's callers hold none: [];
+ *    anon 42501), and custom_table_row_changes follows rows. custom_tables
+ *    (table definitions) is unchanged.
+ *  - Round 2, 20270216100500_notifications_member_tenants.sql:
+ *    notifications SELECT / UPDATE also need the row's workspace to be an
+ *    active membership (rls_member_tenant_ids()), so a_suspended no longer
+ *    reads or updates A's notification, and moving a notification into a
+ *    workspace the caller is not a member of (a / b "move") is 42501.
  * End users are simulated the way PostgREST does it: SET ROLE + request.jwt.claims.
  * Everything runs in one transaction that is rolled back.
  */
@@ -362,6 +401,8 @@ const USERS = {
   ab_cur_b: { home: 'A', current: 'B', member: { A: true, B: true } },
   ab_unified: { home: 'A', current: null, member: { A: true, B: true } },
   b_inactive: { home: 'A', current: 'A', member: { A: true, B: false } },
+  // Deactivated in their home and current workspace (pen test 2026-12-09 F-2).
+  a_deactivated: { home: 'A', current: 'A', member: { A: false } },
 } as const satisfies Record<string, { home: K; current: K | null; member: Partial<Record<K, boolean>> }>
 type UserKey = keyof typeof USERS
 const U = Object.fromEntries(Object.keys(USERS).map((k) => [k, uid(`user:${k}`)])) as Record<UserKey, string>
@@ -371,10 +412,12 @@ const GHOST = uid('user:ghost')
 const SPARE: Record<K, string> = { A: uid('user:spare:A'), B: uid('user:spare:B') }
 const OWNER: Record<K, string> = { A: U.a, B: U.b }
 
-const CALLERS: Array<{ name: string; role: 'anon' | 'authenticated'; sub?: string }> = [
+const CALLERS: Array<{ name: string; role: 'anon' | 'authenticated'; sub?: string; suspend?: K }> = [
   { name: 'anon', role: 'anon' },
   { name: 'ghost', role: 'authenticated', sub: GHOST },
   ...(Object.keys(USERS) as UserKey[]).map((k) => ({ name: k, role: 'authenticated' as const, sub: U[k] })),
+  // User a while workspace A is suspended (tenants.deleted_at set): sees nothing of A (pen test 2026-12-09 F-2 / F-8).
+  { name: 'a_suspended', role: 'authenticated', sub: U.a, suspend: 'A' },
 ]
 
 /** Fixture id of `table`'s row `v` in tenant `k`. */
@@ -409,6 +452,11 @@ const SPECS: Spec[] = [
   {
     table: 'workflow_logs',
     make: (k, v) => ({ workflow_id: id('workflows', k), run_id: id('workflow_runs', k), tenant_id: TENANT[k], message: `log ${v}` }),
+  },
+  // One-time run secrets (20270211100000): service role only — no end-user access at all.
+  {
+    table: 'workflow_run_secrets',
+    make: (k, v) => ({ run_id: id('workflow_runs', k), tenant_id: TENANT[k], name: `secret_${v}`, ciphertext: 'enc:v1:rls-fixture', expires_at: new Date(Date.now() + 3_600_000).toISOString() }),
   },
   { table: 'workflow_queue', make: (k) => ({ workflow_id: id('workflows', k), tenant_id: TENANT[k], trigger_type: 'manual' }) },
   {
@@ -480,6 +528,12 @@ const SPECS: Spec[] = [
   { table: 'forms', make: (k, v) => ({ tenant_id: TENANT[k], name: `form ${v}` }) },
   { table: 'form_versions', make: (k, v) => ({ tenant_id: TENANT[k], form_id: id('forms', k), version: v === 'row' ? 1 : 2, name: `form ${v}` }) },
   { table: 'form_themes', make: (k, v) => ({ tenant_id: TENANT[k], name: `theme ${v}` }) },
+  // Out of office and delegations (20270208100000): members read their workspace's out-of-office rows;
+  // delegations and the delegation log only for the people involved; no end-user writes.
+  { table: 'out_of_office', move: null, touch: 'enabled', make: (k, v) => ({ tenant_id: TENANT[k], user_id: v === 'row' ? OWNER[k] : (k === 'A' ? U.ab_cur_a : U.ab_cur_b), enabled: true, message: `away ${v}` }) },
+  { table: 'task_delegations', make: (k, v) => ({ tenant_id: TENANT[k], delegator_id: OWNER[k], delegate_id: k === 'A' ? U.ab_cur_a : U.ab_cur_b, applies: 'window', note: `delegation ${v}` }) },
+  { table: 'task_delegation_log', make: (k) => ({ tenant_id: TENANT[k], task_id: id('tasks', k), delegation_id: id('task_delegations', k), from_user: OWNER[k], to_user: k === 'A' ? U.ab_cur_a : U.ab_cur_b }) },
+  { table: 'saved_workspace_themes', make: (k, v) => ({ tenant_id: TENANT[k], name: `saved theme ${v}`, theme: { meta: { name: `saved theme ${v}` } } }) },
   // Custom form controls (20261201000000): members SELECT their workspace's rows, writes service role only.
   { table: 'form_controls', make: (k, v) => ({ tenant_id: TENANT[k], tag: `rls-${v.replace(/[^a-z0-9]/g, '')}-control`, name: `control ${v}`, latest_version: '1.0.0' }) },
   { table: 'form_control_versions', make: (k, v) => ({ tenant_id: TENANT[k], control_id: id('form_controls', k), version: v === 'row' ? '1.0.0' : '2.0.0', manifest: {}, bundle: 'x', sha256: 'a'.repeat(64), size_bytes: 1 }) },
@@ -724,6 +778,10 @@ const SPECS: Spec[] = [
   { table: 'app_editors', make: (k, v) => ({ tenant_id: TENANT[k], app_id: id('apps', k), user_id: OWNER[k] }), variants: ['row'], touch: 'user_id' },
   // App drafts (20270123090000): published snapshots — editors read every version, the audience the published one; no end-user writes.
   { table: 'app_versions', make: (k, v) => ({ tenant_id: TENANT[k], app_id: id('apps', k), version: v === 'row' ? 1 : 2, snapshot: {} }), touch: 'note' },
+  // Favourite apps (20270209120000): a person reads their own rows in the workspaces they see; no end-user writes.
+  { table: 'app_favorites', make: (k, v) => ({ tenant_id: TENANT[k], user_id: v === 'row' ? OWNER[k] : U.ab_unified, app_id: id('apps', k) }), touch: 'expanded' },
+  // Favourite reports (20270212100000): a person reads their own rows in the workspaces they see; no end-user writes.
+  { table: 'report_favorites', make: (k, v) => ({ tenant_id: TENANT[k], user_id: v === 'row' ? OWNER[k] : U.ab_unified, report_id: id('reports', k, 'own') }), touch: 'position' },
   // Tag colours (20270121150000): members read their workspace's styles; writes need tags.manage (the fixture's callers have none).
   { table: 'tag_styles', make: (k, v) => ({ tenant_id: TENANT[k], name: `tag ${v}`, color: 'teal' }) },
   // Report rollups (20270123100000): permission-gated SELECT (the fixture's callers hold none), no client writes.
@@ -911,6 +969,7 @@ describe.skipIf(!DB_URL)('RLS semantics snapshot (local DB)', () => {
 
     const result: Record<string, Record<string, unknown>> = {}
     for (const caller of CALLERS) {
+      if (caller.suspend) await db.query('UPDATE public.tenants SET deleted_at = now() WHERE id = $1', [TENANT[caller.suspend]])
       await db.query(`SET LOCAL ROLE ${caller.role}`)
       await db.query(`SELECT set_config('request.jwt.claims', $1, true)`, [
         JSON.stringify(caller.sub ? { sub: caller.sub, role: caller.role, aud: 'authenticated' } : { role: caller.role }),
@@ -963,6 +1022,7 @@ describe.skipIf(!DB_URL)('RLS semantics snapshot (local DB)', () => {
         ;(result[table] ??= {})[caller.name] = entry
       }
       await db.query('RESET ROLE')
+      if (caller.suspend) await db.query('UPDATE public.tenants SET deleted_at = NULL WHERE id = $1', [TENANT[caller.suspend]])
     }
 
     await expect(JSON.stringify(result, null, 1) + '\n').toMatchFileSnapshot(process.env.RLS_SEMANTICS_SNAPSHOT || './__snapshots__/rls-semantics.json')

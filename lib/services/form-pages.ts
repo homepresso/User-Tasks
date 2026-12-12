@@ -20,6 +20,7 @@
  */
 
 import { requirePerm, hasPerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { audit, dbError, syncChange } from './_shared'
 import { authorizeWorkflowAccess } from './workflow-designer-runs'
 import { startFormKind, formPagePath } from '@/lib/forms/workflow-start-form'
@@ -54,6 +55,8 @@ export interface RunDefinition {
 
 /** The workflow as runs see it: the published version's nodes / inputs, else the draft. */
 export async function loadRunDefinition(ctx: ServiceContext, workflowId: string): Promise<RunDefinition> {
+  // Personal builder scope: only workflows they can see (no change for anyone else).
+  await requireObjectAccess(ctx, 'workflow', workflowId, 'view')
   const { data: workflow, error } = await (ctx.supabase as any).from('workflows')
     .select('id, name, description, is_active, nodes, user_variables, published_version_id').eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)

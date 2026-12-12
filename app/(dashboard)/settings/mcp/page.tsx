@@ -3,14 +3,13 @@
 import { serverQuery } from '@/lib/server-read'
 import { useQuery } from '@tanstack/react-query'
 import { usePermissions } from '@/lib/permissions-context'
-import { useDashboardAuth } from '@/lib/dashboard-auth-context'
+import { useWorkspaceId } from '@/lib/dashboard-auth-context'
 import { McpSettingsView } from './mcp-settings-view'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
 
 export default function McpSettingsPage() {
   const { can } = usePermissions()
-  const { profile } = useDashboardAuth()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
+  const tenantId = useWorkspaceId()
 
   const { data, isLoading } = useQuery({
     queryKey: ['mcp-settings', tenantId],

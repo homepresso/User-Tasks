@@ -29,8 +29,9 @@ export const FRAME_PATH_PREFIX = '/form-controls/frame/'
 export const BUNDLE_PATH_PREFIX = '/form-controls/bundle/'
 
 /** Path of a control version's frame document. */
-export function frameUrl(tag: string, version: string, params: { task?: string | null; workspace?: string | null; anonymous?: string | null } = {}): string {
+export function frameUrl(tag: string, version: string, params: { task?: string | null; workspace?: string | null; anonymous?: string | null; /** Where it is placed: the route refuses a control whose manifest targets don't include it ("not available" document). */ target?: 'form' | 'app' | null } = {}): string {
   const query = new URLSearchParams()
+  if (params.target) query.set('for', params.target)
   // A public form link (anonymous visitors): the link token picks the form and workspace.
   if (params.anonymous) query.set('p', params.anonymous)
   if (params.task) query.set('task', params.task)
@@ -200,6 +201,8 @@ export const FRAME_RUNTIME = `(function () {
     el.addEventListener(cfg.events.blur, function () { post({ type: 'blur' }); });
     el.addEventListener(cfg.events.validity, function (e) { var d = detail(e); post({ type: 'validity', valid: d.valid !== false, message: typeof d.message === 'string' ? d.message : undefined }); });
     el.addEventListener(cfg.events.resize, function (e) { var d = detail(e); if (typeof d.height === 'number') post({ type: 'resize', height: d.height }); });
+    // App widgets: a named event (the host accepts only the names the manifest declared).
+    el.addEventListener(cfg.events.event, function (e) { var d = detail(e); if (typeof d.name === 'string') post({ type: 'event', name: d.name.slice(0, 64), detail: 'detail' in d ? d.detail : null }); });
     el.addEventListener(cfg.events.request, function (e) {
       var d = detail(e), id = 'r' + (++seq);
       if (typeof d.resolve !== 'function' || typeof d.reject !== 'function') return;

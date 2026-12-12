@@ -1,10 +1,11 @@
 import {
-  INSTANCE_ACTION_LABELS, INSTANCE_DATASET_COLUMNS, isInstanceAction, projectRow, workspaceSummary,
+  INSTANCE_ACTION_LABELS, INSTANCE_DATASET_COLUMNS, INVENTORY_VIEW_ACTION, isInstanceAction, projectRow, workspaceSummary,
   type InstanceDataset, type InstanceDatasetParams,
 } from '@/lib/instance-admin/schema'
 import { ServiceError } from '../context'
 import { instanceDb } from './access'
 import { accountStates, authKind, lockedAccounts } from './auth-state'
+import { listInventory } from './inventory'
 import { dailyCounts, workspaceStats, type WorkspaceStats } from './stats'
 
 /**
@@ -34,13 +35,13 @@ const ago = (days: number) => new Date(Date.now() - days * DAY)
 const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : null)
 const num = (v: unknown) => { const n = Number(v ?? 0); return Number.isFinite(n) ? n : 0 }
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0)
-const like = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`).replace(/[,()"*]/g, ' ')}%`
+export const like = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`).replace(/[,()"*]/g, ' ')}%`
 
-function paging(params: InstanceDatasetParams, defaultLimit = 25) {
+export function paging(params: InstanceDatasetParams, defaultLimit = 25) {
   return { limit: Math.min(200, Math.max(1, params.limit ?? defaultLimit)), offset: Math.max(0, params.offset ?? 0) }
 }
 
-function sortRows(rows: Array<Record<string, unknown>>, key: string, dir: 'asc' | 'desc') {
+export function sortRows(rows: Array<Record<string, unknown>>, key: string, dir: 'asc' | 'desc') {
   const sign = dir === 'asc' ? 1 : -1
   return [...rows].sort((a, b) => {
     const x = a[key]; const y = b[key]
@@ -70,7 +71,7 @@ async function tenantNames(ids: readonly string[]): Promise<Map<string, { name: 
   return out
 }
 
-async function userNames(ids: readonly string[]): Promise<Map<string, { name: string; email: string }>> {
+export async function userNames(ids: readonly string[]): Promise<Map<string, { name: string; email: string }>> {
   const out = new Map<string, { name: string; email: string }>()
   const unique = [...new Set(ids.filter(Boolean))]
   for (let i = 0; i < unique.length; i += 200) {
@@ -421,6 +422,7 @@ const ASSET_KINDS: Array<{ kind: string; label: string; table: string; active?: 
   { kind: 'decision_tables', label: 'Decision tables', table: 'decision_tables' },
   { kind: 'email_templates', label: 'Email templates', table: 'email_templates' },
   { kind: 'integrations', label: 'Integrations', table: 'integrations', active: (q) => q.eq('is_active', true) },
+  { kind: 'packages', label: 'Packages installed', table: 'package_installs' },
   { kind: 'api_keys', label: 'API keys', table: 'api_keys', active: (q) => q.eq('is_revoked', false) },
   { kind: 'workflow_runs', label: 'Workflow runs (all time)', table: 'workflow_runs' },
   { kind: 'tasks', label: 'Tasks (all time)', table: 'tasks', scope: (q) => q.is('deleted_at', null) },
@@ -437,10 +439,21 @@ export async function listAssets(params: InstanceDatasetParams): Promise<Instanc
     const { count, error } = await q
     return error ? null : Number(count ?? 0)
   }
-  const rows = await Promise.all(ASSET_KINDS.map(async (k) => ({
+  const rows: Array<Record<string, unknown>> = await Promise.all(ASSET_KINDS.map(async (k) => ({
     workspace_id: params.workspace_id ?? null, kind: k.kind, label: k.label,
-    count: await head(k.table, k.scope), active: k.active ? await head(k.table, (q) => k.active!(k.scope ? k.scope(q) : q)) : null,
+    count: await head(k.table, k.scope), active: k.active ? await head(k.table, (q) => k.active!(k.scope ? k.scope(q) : q)) : null, bytes: null,
   })))
+  // Files: a count and a total size only — never names (a file name can be content).
+  const [formFiles, attachments, bytes] = await Promise.all([
+    head('form_files'), head('task_attachments', (q) => q.is('deleted_at', null)),
+    params.workspace_id
+      ? workspaceStats([params.workspace_id]).then((m) => m.get(params.workspace_id!)?.storage_bytes ?? null)
+      : (db.rpc('instance_admin_storage_bytes') as Promise<{ data: unknown; error: unknown }>).then((r) => (r.error ? null : num(r.data))),
+  ])
+  rows.push({
+    workspace_id: params.workspace_id ?? null, kind: 'files', label: 'Files (count and size; names never shown)',
+    count: formFiles === null && attachments === null ? null : (formFiles ?? 0) + (attachments ?? 0), active: null, bytes,
+  })
   return page('assets', rows, { ...params, limit: params.limit ?? 50 }, { sort: 'label', dir: 'asc' })
 }
 
@@ -574,7 +587,7 @@ export async function listInstanceAudit(params: InstanceDatasetParams): Promise<
     dataset: 'audit', total: count ?? rows.length, limit, offset,
     rows: rows.map((r) => projectRow('audit', {
       ...r, workspace_id: r.target_tenant_id, workspace: names.get(r.target_tenant_id)?.name ?? null,
-      action_label: isInstanceAction(r.action) ? INSTANCE_ACTION_LABELS[r.action as keyof typeof INSTANCE_ACTION_LABELS] : r.action,
+      action_label: isInstanceAction(r.action) ? INSTANCE_ACTION_LABELS[r.action as keyof typeof INSTANCE_ACTION_LABELS] : r.action === INVENTORY_VIEW_ACTION ? 'Viewed asset inventory' : r.action,
     })),
   }
 }
@@ -728,5 +741,15 @@ export async function readDataset(dataset: InstanceDataset, params: InstanceData
     case 'licences': return listLicences(params)
     case 'audit': return listInstanceAudit(params)
     case 'workspace_audit': return listWorkspaceAudit(params)
+    case 'inventory_workflows':
+    case 'inventory_forms':
+    case 'inventory_data_tables':
+    case 'inventory_apps':
+    case 'inventory_reports':
+    case 'inventory_agents':
+    case 'inventory_integrations':
+    case 'inventory_packages':
+    case 'inventory_email_templates':
+      return listInventory(dataset, params)
   }
 }

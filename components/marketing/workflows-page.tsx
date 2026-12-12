@@ -1,10 +1,8 @@
 import Link from "next/link"
 import {
   AlarmClock,
-  ArrowRight,
   BadgeCheck,
   Braces,
-  CalendarClock,
   CircleStop,
   Download,
   FlaskConical,
@@ -13,25 +11,24 @@ import {
   Layers,
   KeyRound,
   ListChecks,
-  Puzzle,
   Radio,
   Repeat,
   RotateCcw,
   Scale,
   ShieldCheck,
-  Split,
-  Timer,
+  Split as SplitIcon,
   UserCheck,
   Users,
   Workflow,
-  Zap,
 } from "lucide-react"
 import { ProductHero } from "@/components/marketing/product-hero"
-import { CheckList, DocLinks, FaqList, FeatureCard, InlineCode, MarketingFooter, MarketingHeader, Pill, SectionHeading, Shot, Snippet } from "@/components/marketing/marketing-ui"
+import { CheckList, DocLinks, FaqList, FeatureCard, InlineCode, MarketingFooter, MarketingHeader, SectionHeading, Shot, Snippet } from "@/components/marketing/marketing-ui"
 import { OFFICIAL_ACTIONS } from "@/lib/docs/content/custom-actions"
 import { SCREENSHOTS } from "@/lib/docs/screenshots"
 import { CONNECTOR_COUNT, WORKFLOW_NODE_COUNT } from "@/lib/marketing-connectors"
 import { WORKFLOWS_PAGE } from "@/lib/marketing-pages"
+import { Button, FactsLine, GradientText, Heading, Section, SiteRoot, Split, Stack } from "@/components/site/primitives"
+import { CtaBand } from "@/components/site/cta-band"
 
 /**
  * /workflows — the workflow headliner page, alongside /forms and /documents:
@@ -47,12 +44,12 @@ const SITE_URL = "https://usertasks.com"
 
 const FLOW_BLOCKS = [
   { icon: GitBranch, title: "Branch by Condition", body: "If, else-if and else, each branch a set of AND / OR rules over any variable or expression." },
-  { icon: GitMerge, title: "Branch by Value", body: "One outgoing path per value — approver level, region, status — plus a default." },
+  { icon: GitMerge, title: "Branch by Value", body: "One outgoing path per value (approver level, region, status), plus a default." },
   { icon: Repeat, title: "Loops", body: "For each item in a list (lines, files, rows) or N times, with the current item in the data picker." },
-  { icon: Split, title: "Parallel and sequential", body: "Fan out to two or more branches at once, or one after another." },
+  { icon: SplitIcon, title: "Parallel and sequential", body: "Fan out to two or more branches at once, or one after another." },
   { icon: Layers, title: "Sub-workflows", body: "Call a shared workflow as a step: wait for its variables, or start it and carry on." },
   { icon: RotateCcw, title: "Go To Activity", body: "Send work back for rework and approve again, without long edges across the canvas." },
-  { icon: Scale, title: "Decision tables", body: "Ordered, typed rules — first match wins — that analysts change without touching the flow." },
+  { icon: Scale, title: "Decision tables", body: "Ordered, typed rules (first match wins) that analysts change without touching the flow." },
   { icon: CircleStop, title: "End Workflow", body: "Stop a path deliberately with a reason in the run log." },
 ]
 
@@ -85,58 +82,44 @@ export function WorkflowsPage() {
   }
 
   return (
-    <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)">
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-(color:--mkt-paper)" aria-hidden="true" />
+    <SiteRoot>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <MarketingHeader tone="night" />
 
-      <main>
+      <main id="main">
         {/* Hero */}
         <ProductHero
           crumb="Workflows"
           eyebrow="Workflows"
           icon={Workflow}
-          title={<>Processes you can <span className="mkt-gradient-text">actually see.</span></>}
-          intro={<>Real processes branch, loop, wait for people, run steps side by side, call other processes and fail in interesting ways. Model all of it on one canvas — or as JSON — test it with the real forms, publish it as a version and move live runs forward when the process changes. <strong className="text-white">{WORKFLOW_NODE_COUNT} node types</strong>, durable runs, every step recorded.</>}
+          title={<>Processes you can <GradientText>actually see.</GradientText></>}
+          intro={<>Real processes branch, loop, wait for people, run steps side by side, call other processes and fail in interesting ways. Model all of it on one canvas or as JSON, test it with the real forms, publish it as a version and move live runs forward when the process changes. <strong className="text-(color:--site-dark-fg)">{WORKFLOW_NODE_COUNT} node types</strong>, durable runs, every step recorded.</>}
           primary={{ href: "/docs/workflows", label: "Read the workflow guide" }}
           secondary={{ href: "/gallery", label: "Start from a package" }}
           scenes={["canvas", "process", "deploy"]}
           bullets={["Branches, loops, parallel paths and sub-workflows", "People, rules, timers and events in one flow", "Tested with real forms, versioned, migrated live"]}
         />
-        <section className="relative">
-          <div className="mx-auto max-w-6xl px-4 pb-6 pt-14 sm:px-6">
-            <div className="mt-12">
-              <Shot name="workflows-designer" alt="The designer with a purchase request workflow in four swimlanes (requester intake, department manager, finance, procurement): a section that checks the request, a branch on the amount, manager and finance approval tasks, finance checks in parallel, and a section that loops over the order lines; the Finance approval User Task settings are open in sections" sizes="(min-width: 1152px) 1104px, 100vw" priority />
-            </div>
-            <ul className="mt-8 grid gap-3 text-sm text-(color:--mkt-text) sm:grid-cols-3">
-              {[
-                [Workflow, "Branches, loops, parallel paths and sub-workflows"],
-                [ListChecks, "People, rules, timers and events in the same flow"],
-                [FlaskConical, "Tested with real forms, versioned, migrated live"],
-              ].map(([Icon, text]) => {
-                const I = Icon as typeof Workflow
-                return <li key={text as string} className="flex items-start gap-2"><I size={16} className="mt-0.5 shrink-0 text-(color:--mkt-bronze)" aria-hidden="true" />{text as string}</li>
-              })}
-            </ul>
+        <Section label="The designer">
+          <Shot name="workflows-designer" alt="The designer with a purchase request workflow in four swimlanes (requester intake, department manager, finance, procurement): a section that checks the request, a branch on the amount, manager and finance approval tasks, finance checks in parallel, and a section that loops over the order lines; the Finance approval User Task settings are open in sections" sizes="(min-width: 1152px) 1104px, 100vw" priority />
+          <div className="s-follow">
+            <FactsLine facts={["Branches, loops, parallel paths and sub-workflows", "People, rules, timers and events in the same flow", "Tested with real forms, versioned, migrated live"]} />
           </div>
-        </section>
+        </Section>
 
         {/* Control flow */}
-        <section id="control-flow" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="control-flow" tone="muted" label="Control flow">
             <SectionHeading eyebrow="Control flow" title="Every shape a process takes.">
               Each node shows a one-line summary of its settings, so a published flow reads like a specification. Group related steps in sections; sketch with placeholders before every system exists.
             </SectionHeading>
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               {FLOW_BLOCKS.map((block) => <FeatureCard key={block.title} icon={block.icon} title={block.title}>{block.body}</FeatureCard>)}
             </div>
             <DocLinks links={[{ href: "/docs/workflows/sub-workflows", label: "Sub-workflows, loops and parallel paths" }, { href: "/docs/workflows/designer", label: "The designer" }, { href: "/docs/workflows/nodes", label: "Node reference" }, { href: "/documents", label: "Document steps" }, { href: "/media", label: "Image, audio and video steps" }]} />
-          </div>
-        </section>
+        </Section>
 
         {/* Decision tables */}
-        <section id="rules" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[2fr_3fr]">
+        <Section id="rules" label="Business rules">
+          <Split ratio="wide-right">
             <div>
               <SectionHeading eyebrow="Business rules" title="Rules out of the flow, where analysts can change them.">
                 A decision table takes typed inputs, checks ordered rules and returns typed outputs. The workflow branches on the result; the policy changes without a new workflow version.
@@ -144,63 +127,59 @@ export function WorkflowsPage() {
               <CheckList items={[
                 "Number, text, boolean and date inputs with comparison operators",
                 "First enabled match wins; each rule labelled for the audit trail",
-                <>Results as variables — <InlineCode>{"{{approver_level}}"}</InlineCode>, <InlineCode>{"{{rule_label}}"}</InlineCode> — for the next step</>,
+                <>Results as variables (<InlineCode>{"{{approver_level}}"}</InlineCode>, <InlineCode>{"{{rule_label}}"}</InlineCode>) for the next step</>,
                 "Test a table from the API; read once per run, even inside loops",
               ]} />
               <DocLinks links={[{ href: "/docs/decision-tables", label: "Decision tables" }]} />
             </div>
             <Shot name="decision-table" alt="The Invoice approval policy decision table with rules by amount, vendor risk and category" sizes="(min-width: 1024px) 650px, 100vw" />
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* People */}
-        <section id="people" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="people" tone="muted" label="People in the loop">
             <SectionHeading eyebrow="People in the loop" title="Human steps that are part of the flow, not a side channel.">
               A User Task waits for a person and continues on the outcome they choose. Each outcome is an edge on the canvas, and every field they fill in is a typed variable downstream.
             </SectionHeading>
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <FeatureCard icon={ListChecks} title="Forms and outcomes">Grid forms with lookups and attachments, and outcomes such as Approved, Rejected or Needs info.</FeatureCard>
               <FeatureCard icon={Users} title="Assignment">A person, a variable, a team or a queue. Several assignees with first response, all, consensus, unanimous or custom rules.</FeatureCard>
               <FeatureCard icon={AlarmClock} title="Due dates and escalation">Relative or fixed due dates, reminders, escalation and redirection.</FeatureCard>
               <FeatureCard icon={UserCheck} title="Manager view">Managers see their reports’ work and can act on their behalf, with a recorded reason.</FeatureCard>
             </div>
             <DocLinks links={[{ href: "/forms", label: "Forms" }, { href: "/docs/tasks/assignment-and-slas", label: "Assignment and SLAs" }, { href: "/docs/tasks/manager-view", label: "Manager view" }]} />
-          </div>
-        </section>
+        </Section>
 
         {/* Time and events */}
-        <section id="time-and-events" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="time-and-events" label="Time, SLAs and events">
             <SectionHeading eyebrow="Time, SLAs and events" title="Wait for days. Start on anything. Know when it’s late." />
-            <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-3">
-              <div>
-                <h3 className="flex items-center gap-2 font-semibold"><Zap size={18} className="text-(color:--mkt-bronze)" aria-hidden="true" />Triggers</h3>
-                <ul className="mt-3 space-y-1.5 text-sm leading-6 text-(color:--mkt-text)">
-                  {TRIGGERS.map((trigger) => <li key={trigger} className="flex gap-2"><span className="mt-2.5 h-1 w-1 shrink-0 rounded-full bg-(color:--mkt-bronze)" aria-hidden="true" />{trigger}</li>)}
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
+              <Stack>
+                <Heading level={3} size="h4">Triggers</Heading>
+                <ul className="s-points s-small">
+                  {TRIGGERS.map((trigger) => <li key={trigger}>{trigger}</li>)}
                 </ul>
-              </div>
-              <div>
-                <h3 className="flex items-center gap-2 font-semibold"><Timer size={18} className="text-(color:--mkt-bronze)" aria-hidden="true" />Timers and waits</h3>
-                <p className="mt-3 text-sm leading-6 text-(color:--mkt-text)">Pause for a duration or until a date — <InlineCode>{"{{=ADD_DAYS(due_date, -3)}}"}</InlineCode>. Long waits hold nothing in memory: the run is parked and the queue wakes it. A run can also wait for an external event and resume with its values.</p>
-                <div className="mt-4"><Snippet code={`usertasks events complete <event-id> \\
+              </Stack>
+              <Stack>
+                <Heading level={3} size="h4">Timers and waits</Heading>
+                <p className="text-sm leading-6 text-(color:--site-fg-body)">Pause for a duration or until a date, such as <InlineCode>{"{{=ADD_DAYS(due_date, -3)}}"}</InlineCode>. Long waits hold nothing in memory: the run is parked and the queue wakes it. A run can also wait for an external event and resume with its values.</p>
+                <div className="min-w-0"><Snippet wrap code={`usertasks events complete <event-id> \\
   --set return_variables:='{"payment_status":"settled"}'`} /></div>
-              </div>
-              <div>
-                <h3 className="flex items-center gap-2 font-semibold"><CalendarClock size={18} className="text-(color:--mkt-bronze)" aria-hidden="true" />SLAs</h3>
-                <p className="mt-3 text-sm leading-6 text-(color:--mkt-text)">Set SLA gives a run a deadline and a warning threshold. Warnings and breaches start Workflow SLA triggers, appear in run lists and reports, and go to your log platform as events.</p>
+              </Stack>
+              <Stack>
+                <Heading level={3} size="h4">SLAs</Heading>
+                <p className="text-sm leading-6 text-(color:--site-fg-body)">Set SLA gives a run a deadline and a warning threshold. Warnings and breaches start Workflow SLA triggers, appear in run lists and reports, and go to your log platform as events.</p>
                 <DocLinks links={[{ href: "/docs/workflows/triggers", label: "Triggers" }, { href: "/docs/workflows/timing", label: "Delays, pauses and SLAs" }]} />
-              </div>
+              </Stack>
             </div>
-          </div>
-        </section>
+        </Section>
 
         {/* Errors */}
-        <section id="errors" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[3fr_2fr]">
+        <Section id="errors" tone="muted" label="Error paths and retries">
+          <Split ratio="wide-left">
             <div className="min-w-0">
               <SectionHeading eyebrow="Error paths and retries" title="Decide what a failure means, step by step.">
-                Every node either stops the run or continues on error. Continue, and the next steps see what failed — so the flow can retry, compensate or hand the problem to a person.
+                Every node either stops the run or continues on error. Continue, and the next steps see what failed, so the flow can retry, compensate or hand the problem to a person.
               </SectionHeading>
               <div className="mt-6">
                 <Snippet language="text" code={`Create payment          onError: continue
@@ -215,34 +194,30 @@ Payment failed?         {{has_error}} equals true
               <CheckList items={[
                 "Workflow Error triggers start a central error workflow with the failing run, node and message",
                 "Resume, pause or cancel runs from the run page, the API or the CLI",
-                "Queue jobs retried with backoff before they are marked dead — with events either way",
+                "Queue jobs retried with backoff before they are marked dead, with events either way",
                 "HTTP 4xx and 5xx answers stored with their status, so you branch on them",
               ]} />
               <DocLinks links={[{ href: "/docs/workflows/error-handling", label: "Error handling" }]} />
             </div>
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* Save & Test */}
-        <section id="save-and-test" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <Section id="save-and-test" label="Save and test">
             <SectionHeading eyebrow="Save & Test" title="Test the draft the way people will use it.">
-              Save & Test runs the draft with saved test cases. When the run reaches a User Task, the task appears right there in test mode — fill it in, choose an outcome and watch the run continue.
+              Save & Test runs the draft with saved test cases. When the run reaches a User Task, the task appears right there in test mode: fill it in, choose an outcome and watch the run continue.
             </SectionHeading>
-            <div className="mt-10">
-              <Shot name="workflows-save-test" alt="The Test Workflow dialog: a Finance approval task in test mode with the approved amount, cost centre, a comment and Approved and Rejected buttons, above the process view showing the steps completed so far and the task waiting" sizes="(min-width: 1152px) 1104px, 100vw" />
-            </div>
+            <Shot name="workflows-save-test" alt="The Test Workflow dialog: a Finance approval task in test mode with the approved amount, cost centre, a comment and Approved and Rejected buttons, above the process view showing the steps completed so far and the task waiting" sizes="(min-width: 1152px) 1104px, 100vw" />
             <div className="mt-8 grid gap-5 md:grid-cols-3">
               <FeatureCard icon={FlaskConical} title="Test cases">Named sets of inputs that are kept with the workflow. Run one or all.</FeatureCard>
               <FeatureCard icon={ListChecks} title="Real forms">Start forms and task forms drawn exactly as people see them and checked on the server.</FeatureCard>
               <FeatureCard icon={Radio} title="Process view and logs">The path taken, each step’s input, output and log. Test runs stay out of reports.</FeatureCard>
             </div>
-          </div>
-        </section>
+        </Section>
 
         {/* Runs */}
-        <section id="runs" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[3fr_2fr]">
+        <Section id="runs" tone="muted" label="Every run, on the canvas">
+          <Split ratio="wide-left">
             <Shot name="workflows-process-viewer" alt="The process view of a completed run: the path through the approval policy, the manager and finance approvals and both parallel branches marked completed, and the steps that did not run greyed out" sizes="(min-width: 1024px) 650px, 100vw" />
             <div>
               <SectionHeading eyebrow="Every run, on the canvas" title="See the path each run took.">
@@ -255,15 +230,15 @@ Payment failed?         {{has_error}} equals true
               ]} />
               <DocLinks links={[{ href: "/docs/workflows/versions-and-runs", label: "Versions and runs" }, { href: "/docs/observability", label: "Observability" }]} />
             </div>
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* Versions */}
-        <section id="versions" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[2fr_3fr]">
+        <Section id="versions" label="Versions and live migration">
+          <Split ratio="wide-right">
             <div>
               <SectionHeading eyebrow="Versions and live migration" title="Change the process while it runs.">
-                Publishing freezes the draft as a numbered version. Runs in progress finish on the version they started — or you move them forward.
+                Publishing freezes the draft as a numbered version. Runs in progress finish on the version they started, or you move them forward.
               </SectionHeading>
               <CheckList items={[
                 "Pick the target version and, for each step instances wait at, where they continue",
@@ -274,34 +249,34 @@ Payment failed?         {{has_error}} equals true
               <DocLinks links={[{ href: "/docs/workflows/versions-and-runs#migrating-live-instances", label: "Migrating live instances" }, { href: "/docs/config-as-code", label: "Config as code" }]} />
             </div>
             <Shot name="migrate-instances" alt="The migration wizard mapping the step waiting instances are at to a step of the new version, with a graph preview" sizes="(min-width: 1024px) 650px, 100vw" />
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         {/* As code */}
-        <section id="as-code" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/50">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-2">
+        <Section id="as-code" tone="muted" label="Designer or JSON">
+          <Split>
             <div>
               <SectionHeading eyebrow="Designer or JSON" title="The same definition, from the canvas, the CLI or an AI assistant.">
-                The designer and the API share one definition — nodes, edges and variables. Edit it in your editor, review it in a pull request, or let Claude or ChatGPT build it through the MCP server.
+                The designer and the API share one definition: nodes, edges and variables. Edit it in your editor, review it in a pull request, or let Claude or ChatGPT build it through the MCP server.
               </SectionHeading>
               <DocLinks links={[{ href: "/docs/workflows", label: "Authoring as JSON" }, { href: "/docs/mcp", label: "MCP server" }, { href: "/connectors", label: `${CONNECTOR_COUNT} connectors and any API` }, { href: "/workflow-automation", label: "Workflow automation for people and systems" }]} />
             </div>
+            <div className="min-w-0">
             <Snippet code={`usertasks workflows definition <id> -o json > invoice.json
 $EDITOR invoice.json
 usertasks workflows update <id> -f invoice.json
 usertasks workflows publish <id> --set notes="CFO step for new vendors"
 usertasks workflows migrate-instances <id> --to <version-id> --all --dry-run`} />
-          </div>
-        </section>
-
+            </div>
+          </Split>
+        </Section>
 
         {/* Custom actions */}
-        <section id="actions" className="scroll-mt-8 border-t border-(color:--mkt-ink)/[0.07]">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
-            <SectionHeading eyebrow="Custom actions" title="Build any action — or install one.">
+        <Section id="actions" label="Custom actions">
+            <SectionHeading eyebrow="Custom actions" title="Build any action, or install one.">
               When no built-in step fits, write your own in JavaScript or TypeScript. A typed manifest turns it into a node with a function picker, a generated input panel and typed outputs in the data picker. It runs in a sandbox, and reaches only what an administrator grants.
             </SectionHeading>
-            <div className="mt-10 grid grid-cols-1 items-start gap-10 lg:grid-cols-2">
+            <Split>
               <div className="min-w-0">
                 <Snippet language="typescript" code={`import { defineAction } from '@user-tasks/action'
 
@@ -321,55 +296,49 @@ export default defineAction({
               <div className="grid gap-5 sm:grid-cols-2">
                 <FeatureCard icon={Braces} title="A typed contract">Operations with typed inputs and outputs. The designer builds the input panel from them, and the data picker lists the outputs with their types.</FeatureCard>
                 <FeatureCard icon={ShieldCheck} title="Isolated per run">QuickJS compiled to WebAssembly: a fresh engine for every run, with capped memory, stack and time. No process, environment, file system or network.</FeatureCard>
-                <FeatureCard icon={KeyRound} title="Capabilities and grants">HTTP to approved hosts through the egress guard, granted data tables, input files and declared secrets — nothing else.</FeatureCard>
+                <FeatureCard icon={KeyRound} title="Capabilities and grants">HTTP to approved hosts through the egress guard, granted data tables, input files and declared secrets, and nothing else.</FeatureCard>
                 <FeatureCard icon={BadgeCheck} title="Versioned and signed">Immutable versions with SHA-256 and optional ed25519 signatures; pin a version on a node, or disable an action everywhere at once.</FeatureCard>
               </div>
-            </div>
-            <div className="mt-12">
-              <h3 className="flex items-center gap-2 font-semibold"><Puzzle size={18} className="text-(color:--mkt-bronze)" aria-hidden="true" />Six official actions, ready to install</h3>
-              <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            </Split>
+            <div className="s-follow" data-gap="sm">
+              <Heading level={3} size="h4">Six official actions, ready to install</Heading>
+              <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {OFFICIAL_ACTIONS.map((action) => (
                   <li key={action.key}>
-                    <Link href={`/gallery/actions/${action.slug}`} className="block h-full rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white)/70 p-4 hover:border-(color:--mkt-bronze)/40">
-                      <span className="font-semibold">{action.name}</span>
-                      <span className="mt-1 block text-sm leading-6 text-(color:--mkt-text)">{action.summary}</span>
+                    <Link href={`/gallery/actions/${action.slug}`} className="s-card s-card-link h-full">
+                      <span className="s-heading" data-size="h4">{action.name}</span>
+                      <span className="s-small">{action.summary}</span>
                     </Link>
                   </li>
                 ))}
               </ul>
             </div>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <a href="/downloads/action-starter.zip" download className="inline-flex items-center justify-center gap-2 rounded-lg bg-(color:--mkt-primary) px-6 py-3 font-semibold text-(color:--mkt-paper) hover:bg-(color:--mkt-primary-hover)">
+            <div className="s-actions mt-8">
+              {/* A plain <a> with the site button look: the zip needs the download attribute, which Button does not pass. */}
+              <a href="/downloads/action-starter.zip" download className="s-button" data-variant="primary">
                 <Download size={16} aria-hidden="true" /> Download the starter kit
               </a>
-              <Link href="/gallery/actions" className="inline-flex items-center justify-center gap-2 rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">
-                Browse official actions
-              </Link>
+              <Button href="/gallery/actions" variant="secondary">Browse official actions</Button>
             </div>
-            <p className="mt-4 max-w-3xl text-sm leading-6 text-(color:--mkt-muted)">The kit has the same action in TypeScript and plain JavaScript, a test harness that runs your samples in the real sandbox, and a package script. <InlineCode>@user-tasks/action</InlineCode> brings the types, <InlineCode>defineAction</InlineCode> and <InlineCode>runAction</InlineCode> for your own tests.</p>
+            <p className="mt-4 max-w-3xl text-sm leading-6 text-(color:--site-fg-muted)">The kit has the same action in TypeScript and plain JavaScript, a test harness that runs your samples in the real sandbox, and a package script. <InlineCode>@user-tasks/action</InlineCode> brings the types, <InlineCode>defineAction</InlineCode> and <InlineCode>runAction</InlineCode> for your own tests.</p>
             <DocLinks links={[{ href: "/docs/workflows/custom-actions", label: "Custom workflow actions" }, { href: "/docs/workflows/custom-actions#security-model", label: "Security model" }, { href: "/docs/workflows/official-actions", label: "Official actions reference" }]} />
-          </div>
-        </section>
+        </Section>
 
         <FaqList faqs={FAQS} />
 
-        {/* CTA */}
-        <section className="mx-auto max-w-6xl px-4 pb-24 sm:px-6">
-          <div className="rounded-3xl border border-(color:--mkt-ink)/10 bg-gradient-to-br from-(color:--mkt-primary)/[0.06] via-transparent to-(color:--mkt-gold)/[0.12] p-8 text-center sm:p-14">
-            <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">Model the process you actually have.</h2>
-            <p className="mx-auto mt-4 max-w-2xl text-(color:--mkt-text)">Start in the cloud or self-host it next to your systems. Open source under Apache-2.0.</p>
-            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-              <Link href="/docs/workflows" className="inline-flex items-center justify-center gap-2 rounded-lg bg-(color:--mkt-primary) px-6 py-3 font-semibold text-(color:--mkt-paper) hover:bg-(color:--mkt-primary-hover)">Workflow guide <ArrowRight size={16} aria-hidden="true" /></Link>
-              <Link href="/connectors" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Integrations and AI</Link>
-              <Link href="/media" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Images, audio and video</Link>
-              <Link href="/use-cases" className="inline-flex items-center justify-center rounded-lg border border-(color:--mkt-ink)/15 px-6 py-3 font-medium text-(color:--mkt-ink-soft) hover:border-(color:--mkt-ink)/30">Use cases</Link>
-            </div>
-          </div>
-        </section>
+        <CtaBand
+          heading="Model the process you actually have."
+          intro="Start in the cloud or self-host it next to your systems. Open source under Apache-2.0."
+          actions={[
+            { href: "/docs/workflows", label: "Workflow guide" },
+            { href: "/connectors", label: "Integrations and AI" },
+            { href: "/media", label: "Images, audio and video" },
+            { href: "/use-cases", label: "Use cases" },
+          ]}
+        />
       </main>
 
       <MarketingFooter />
-    </div>
+    </SiteRoot>
   )
 }
-

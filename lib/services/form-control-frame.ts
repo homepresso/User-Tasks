@@ -15,6 +15,7 @@
 
 import { createHash } from 'node:crypto'
 import { buildFrameDocument, FRAME_HEADERS, frameContentSecurityPolicy, frameErrorDocument } from '@/lib/forms/custom-controls/frame'
+import { supportsTarget } from '@/lib/forms/custom-controls/manifest'
 import { fromSession, isServiceError, ServiceError, type ServiceContext } from './context'
 import { loadControlForFrame } from './form-controls'
 
@@ -103,12 +104,27 @@ async function anonymousFrameContext(token: string, tag: string, version: string
   return ctx
 }
 
+/**
+ * `?for=form|app`: where the frame is placed. A control whose manifest
+ * targets don't include it is not served (the host shows the "not
+ * available" document) — e.g. an app-only component on a form saved before
+ * forms refused them. Without `for` (library previews) any target loads.
+ */
+export function assertFrameTarget(name: string, manifest: Parameters<typeof supportsTarget>[0], placement: string | null): void {
+  if (placement !== 'form' && placement !== 'app') return
+  if (supportsTarget(manifest, placement)) return
+  throw ServiceError.forbidden(placement === 'form'
+    ? `The control "${name}" is not available on forms (it is an app widget only)`
+    : `The component "${name}" is not available in apps (it is a form control only)`)
+}
+
 export async function serveControlFrame(request: Request, tag: string, version: string): Promise<Response> {
   try {
     const search = new URL(request.url).searchParams
     const token = search.get('p')
     const ctx = token ? await anonymousFrameContext(token, tag, version) : await frameContext(search)
     const raw = await loadControlForFrame(ctx, tag, version)
+    assertFrameTarget(raw.control.name, raw.manifest, search.get('for'))
     const loaded = token ? { ...raw, approvedHosts: [] as string[] } : raw
     const { html, hashes } = builtFrameDocument(loaded.manifest, loaded.bundle, loaded.sha256)
     const etag = frameETag(loaded.sha256, hashes, loaded.approvedHosts)
@@ -132,6 +148,8 @@ export async function serveTrustedBundle(request: Request, tag: string, file: st
     const ctx = await frameContext(new URL(request.url).searchParams)
     const loaded = await loadControlForFrame(ctx, tag, version)
     if (!loaded.control.trusted) throw ServiceError.forbidden('This control is not trusted for inline rendering')
+    // Inline rendering is for forms only (apps always use the sandboxed frame).
+    assertFrameTarget(loaded.control.name, loaded.manifest, 'form')
     return new Response(request.method === 'HEAD' ? null : loaded.bundle, {
       status: 200,
       headers: {

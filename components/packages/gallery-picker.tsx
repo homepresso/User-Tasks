@@ -175,6 +175,7 @@ export function GalleryPicker({ open, onOpenChange, onPick, installedUids, initi
           </span>
           <Checkbox checked={nativeOnly} onChange={(e) => setNativeOnly(e.target.checked)} data-testid="gallery-native" label={NATIVE_BADGE.label} />
         </div>
+        {index.data && index.data.community_source === null && source === 'community' && <InlineNotice tone="info" message="Community packages are off on this instance (self-hosted installs make no outbound calls by default). An administrator can turn them on by setting GALLERY_INDEX_URL." />}
         {index.data?.community_error && <InlineNotice tone="warning" message={`${index.data.community_error}. Showing the official packages.`} />}
         {index.data && (
           <p className="flex items-center gap-1.5 text-xs text-fg-muted">

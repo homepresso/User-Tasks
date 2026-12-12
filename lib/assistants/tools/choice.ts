@@ -51,6 +51,7 @@ export const WHERE_TO_BUILD_TOOL = 'ask_where_to_build'
 export function whereToBuildTool(item: OpenItem): AssistantToolDef {
   return {
     name: WHERE_TO_BUILD_TOOL,
+    requires: { none: 'asks the person a question with buttons (offered only with write tools, which declare their own)' },
     description: `Ask the person whether to build in the ${item.noun} they have open or create a new ${item.noun}. Call this BEFORE creating a new ${item.noun} when they asked to build or create one without saying where. The question is shown as two buttons; their answer arrives as their next message — end your turn after calling it.`,
     parameters: {
       type: 'object',

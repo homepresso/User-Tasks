@@ -1,0 +1,108 @@
+/*
+ * The timeline widget (components/apps/widgets/timeline-view.tsx).
+ *
+ * Each item is a two-column grid: a fixed gutter (the dot / icon sits fully
+ * inside it, so the card's padding never clips it) and the body. The line
+ * runs down the centre of the gutter, behind the dot, from the first dot's
+ * centre to the last one's (a day heading ends a run). Spacing follows the
+ * app's density: comfortable (default) or compact ([data-app-density]).
+ */
+.tl-list {
+  --tl-dot: 1.75rem;
+  --tl-gutter: 1.75rem;
+  --tl-gap: 0.75rem;
+  --tl-step: 1rem;
+  --tl-lines: 3;
+  list-style: none;
+  margin: 0;
+  padding: 0.125rem 0.25rem 0.125rem 0;
+}
+[data-app-density="compact"] .tl-list {
+  --tl-dot: 1.5rem;
+  --tl-gutter: 1.5rem;
+  --tl-gap: 0.625rem;
+  --tl-step: 0.625rem;
+  --tl-lines: 2;
+}
+
+.tl-item {
+  display: grid;
+  grid-template-columns: var(--tl-gutter) minmax(0, 1fr);
+  column-gap: var(--tl-gap);
+}
+.tl-gutter { position: relative; display: flex; justify-content: center; }
+.tl-body { padding-bottom: var(--tl-step); }
+.tl-item[data-last] .tl-body { padding-bottom: calc(var(--tl-step) / 2); }
+
+/* The line: centred in the gutter; from the dot's centre on the first item of a run, to it on the last. */
+.tl-line {
+  position: absolute;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  top: 0;
+  bottom: 0;
+  background: var(--color-border);
+}
+.tl-item[data-first] .tl-line { top: calc(var(--tl-dot) / 2); }
+.tl-item[data-last] .tl-line { bottom: auto; height: calc(var(--tl-dot) / 2); }
+.tl-item[data-first][data-last] .tl-line { display: none; }
+
+/* The dot: an opaque disc (it hides the line under a translucent wash), then the tone. */
+.tl-dot-wrap {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: var(--tl-dot);
+  height: var(--tl-dot);
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: var(--color-panel);
+}
+.tl-dot { display: inline-flex; align-items: center; justify-content: center; border-radius: 9999px; }
+.tl-dot-icon {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--tl-ring, var(--color-border));
+  background: var(--tl-wash, var(--color-subtle));
+  color: var(--tl-ink, var(--color-fg-muted));
+}
+.tl-icon { width: calc(var(--tl-dot) * 0.5); height: calc(var(--tl-dot) * 0.5); }
+.tl-dot-plain {
+  width: 0.625rem;
+  height: 0.625rem;
+  background: var(--tl-ink, var(--color-border-strong));
+  box-shadow: 0 0 0 3px var(--color-panel);
+}
+
+.tl-item[data-tone="info"] { --tl-wash: var(--color-info-wash); --tl-ink: var(--color-info); --tl-ring: color-mix(in oklab, var(--color-info) 30%, transparent); }
+.tl-item[data-tone="success"] { --tl-wash: var(--color-success-wash); --tl-ink: var(--color-success); --tl-ring: color-mix(in oklab, var(--color-success) 30%, transparent); }
+.tl-item[data-tone="warning"] { --tl-wash: var(--color-warning-wash); --tl-ink: var(--color-warning); --tl-ring: color-mix(in oklab, var(--color-warning) 30%, transparent); }
+.tl-item[data-tone="danger"] { --tl-wash: var(--color-danger-wash); --tl-ink: var(--color-danger); --tl-ring: color-mix(in oklab, var(--color-danger) 30%, transparent); }
+.tl-item[data-tone="accent"] {
+  --tl-ink: var(--app-secondary-text, var(--app-accent-text, var(--theme-primary-text, var(--color-primary))));
+  --tl-wash: color-mix(in oklab, var(--app-secondary-mark, var(--app-mark, var(--theme-primary))) 15%, var(--color-panel));
+  --tl-ring: color-mix(in oklab, var(--app-secondary-mark, var(--app-mark, var(--theme-primary))) 30%, transparent);
+}
+
+/* The title's first line (1.25rem) sits on the dot's centre line. */
+.tl-body { padding-top: calc((var(--tl-dot) - 1.25rem) / 2); }
+
+.tl-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--tl-lines);
+  line-clamp: var(--tl-lines);
+  overflow: hidden;
+}
+
+/* Day headings (group_by_date): a small label in the body column, the line paused. */
+.tl-heading {
+  padding: 0.25rem 0 0.375rem calc(var(--tl-gutter) + var(--tl-gap));
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-panel);
+}
+.tl-heading:not(:first-child) { margin-top: 0.25rem; }

@@ -75,3 +75,20 @@ export async function sendPasswordResetEmail(to: string, origin: string, token: 
   })
   return result.success
 }
+
+export async function sendMagicLinkEmail(to: string, origin: string, token: string): Promise<boolean> {
+  const actionUrl = `${origin}/sign-in-link?token=${encodeURIComponent(token)}`
+  const result = await sendEmail({
+    to,
+    subject: 'Your UserTasks sign-in link',
+    body: accountEmailHtml({
+      origin,
+      heading: 'Your sign-in link',
+      body: 'Use the button below to sign in to UserTasks. You do not need your password.',
+      actionLabel: 'Sign in to UserTasks',
+      actionUrl,
+      note: 'The link expires in 15 minutes and works once. If you did not ask to sign in, ignore this email: nobody can sign in without the link, and your password stays the same.',
+    }),
+  })
+  return result.success
+}

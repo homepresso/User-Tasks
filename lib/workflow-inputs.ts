@@ -165,9 +165,25 @@ export function deriveInputFields(userVariables: unknown): WorkflowInputField[] 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 
-/** True when a submitted value counts as "not provided". */
+/**
+ * True when a submitted value counts as "not provided". Without a type (and
+ * for attachments): blank text, "[]" or an empty list. For a typed input,
+ * isEmptyInputFor: a text-like input keeps "[]" / "{}" as its value (an app
+ * clearing a JSON list it passes as text), a json input keeps an empty list
+ * / object (an explicit "clear"); only attachments treat "[]" as no files.
+ */
 export function isEmptyInput(value: unknown): boolean {
   return value === undefined || value === null || (typeof value === 'string' && (value.trim() === '' || value.trim() === '[]')) || (Array.isArray(value) && value.length === 0)
+}
+
+/** "Not provided" for an input of this type (see isEmptyInput). */
+export function isEmptyInputFor(type: WorkflowInputType, value: unknown): boolean {
+  // Text and JSON inputs keep "[]" (and an empty list / object): an app clearing a list on purpose. Every other type as before.
+  if (type !== 'text' && type !== 'json') return isEmptyInput(value)
+  if (value === undefined || value === null) return true
+  if (typeof value === 'string') return value.trim() === ''
+  if (type === 'text' && Array.isArray(value)) return value.length === 0
+  return false
 }
 
 type Coerced = { ok: true; value: unknown } | { ok: false; message: string }
@@ -262,7 +278,7 @@ export function validateWorkflowInputs(fields: readonly WorkflowInputField[], su
 
   for (const field of fields) {
     const raw = input[field.key]
-    const empty = isEmptyInput(raw) && !(field.type === 'text' && raw === '' && !field.required)
+    const empty = isEmptyInputFor(field.type, raw) && !(field.type === 'text' && raw === '' && !field.required)
     if (empty) {
       if (field.required && isEmptyInput(field.default)) errors.push({ field: field.key, message: `${field.label} is required` })
       continue

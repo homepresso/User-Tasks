@@ -8,8 +8,12 @@ import { grantTenantEntitlement, listTenantEntitlements } from '@/lib/licensing/
 import { resumeLicencePausedRuns } from '@/lib/licensing/paused-runs'
 import { rateLimit } from '@/lib/rate-limit'
 import { ServiceError, type ServiceContext } from '../context'
-import { instanceDb, requireInstanceAdmin, type InstanceAdmin } from './access'
+import { instanceDb, isInstanceAdminUser, requireInstanceAdmin, type InstanceAdmin } from './access'
 import { revokeSessions, sendPasswordReset, unlockAccount } from './auth-state'
+import {
+  deleteAccount, deletionBlockers, loadWorkspaceAnyState, protectedWorkspaces, purgeWorkspace,
+  removeFromWorkspace, restoreWorkspace, scheduleWorkspaceDeletion, soleOwnerOf,
+} from './deletion'
 import { invitationStatus } from './reads'
 
 /**
@@ -164,7 +168,65 @@ const LEGACY_ROLES = new Set(['owner', 'admin', 'manager', 'member', 'viewer'])
 
 /* ── The actions ──────────────────────────────────────────────────────── */
 
-type Handler = (input: any, admin: InstanceAdmin, target: Target) => Promise<Done>
+type Handler = (input: any, admin: InstanceAdmin, target: Target, ctx: ServiceContext) => Promise<Done>
+
+/** A workspace in any state (scheduled ones included), for the deletion actions. */
+async function loadAnyTenant(tenantId: string) {
+  const t = await loadWorkspaceAnyState(tenantId)
+  if (!t) throw ServiceError.notFound('No such workspace')
+  return t
+}
+
+function requireTyped(typed: string, expected: string, what: string): void {
+  if (typed.trim().toLowerCase() !== expected.trim().toLowerCase()) throw ServiceError.validation(`Type the ${what} exactly to confirm`)
+}
+
+async function guardWorkspace(admin: InstanceAdmin, ctx: ServiceContext, tenantId: string): Promise<void> {
+  if ((await protectedWorkspaces(admin, ctx.tenantId)).has(tenantId)) {
+    throw ServiceError.forbidden('This workspace cannot be deleted from here: the Cloud admin app runs in it')
+  }
+}
+
+async function guardPerson(admin: InstanceAdmin, userId: string): Promise<void> {
+  if (userId === admin.userId) throw ServiceError.forbidden('You cannot delete or remove yourself')
+  if ((await isInstanceAdminUser(userId)).ok) throw ServiceError.forbidden('Instance admins cannot be deleted from here: take them off INSTANCE_ADMIN_EMAILS first')
+}
+
+const WORKSPACE_BY_SLUG = new Set<InstanceAction>(['schedule_workspace_deletion', 'restore_workspace', 'purge_workspace', 'force_delete_workspace'])
+const PERSON_BY_EMAIL = new Set<InstanceAction>(['delete_user', 'force_delete_user'])
+
+/**
+ * The deletion actions also work from a form opened on its own (no ids in
+ * it): the workspace is found by the typed address (slug, scheduled ones
+ * included), the person by the typed email.
+ */
+async function fillIds(action: InstanceAction, input: any): Promise<void> {
+  const db = instanceDb() as any
+  if (WORKSPACE_BY_SLUG.has(action) && !input.workspace_id && input.confirm_slug) {
+    const { data } = await db.from('tenants').select('id').eq('slug', String(input.confirm_slug).trim().toLowerCase()).maybeSingle()
+    if (!data) throw ServiceError.notFound(`No workspace has the address "${input.confirm_slug}"`)
+    input.workspace_id = data.id
+  }
+  if (PERSON_BY_EMAIL.has(action) && !input.user_id && input.confirm_email) {
+    const email = String(input.confirm_email).trim().replace(/[\\%_]/g, (m: string) => `\\${m}`)
+    const { data } = await db.from('users').select('id').ilike('email', email).is('deleted_at', null).limit(2)
+    if ((data ?? []).length !== 1) throw ServiceError.notFound(`No person has the email "${input.confirm_email}"`)
+    input.user_id = data[0].id
+  }
+}
+
+const workspaceTarget = async (i: any): Promise<Target> => { const t = await loadAnyTenant(i.workspace_id); return { workspaceId: t.id, userId: null, type: 'workspace', id: t.id, label: `${t.name} (${t.slug})` } }
+const accountTarget = async (i: any): Promise<Target> => { const u = await loadUser(i.user_id); return { workspaceId: null, userId: u.id, type: 'user', id: u.id, label: u.email } }
+
+function purgeDetail(r: Awaited<ReturnType<typeof purgeWorkspace>>) {
+  return { done: r.done, rows_deleted: r.rows, files_deleted: r.files, people_deleted: r.people_deleted, people_anonymised: r.people_anonymised, members_moved: r.moved, error: r.error ?? null }
+}
+
+function purgeMessage(name: string, r: Awaited<ReturnType<typeof purgeWorkspace>>): string {
+  if (r.done) return `Deleted ${name}: ${r.rows} rows, ${r.files} files, ${r.people_deleted} people whose only workspace it was${r.people_anonymised ? ` (${r.people_anonymised} kept as "Deleted user")` : ''}`
+  if (r.error) return `The purge of ${name} stopped: ${r.error}. Run Force delete to finish it.`
+  return `Purging ${name}: ${r.rows} rows and ${r.files} files so far. The purge job finishes it within the next 15 minutes.`
+}
 
 const HANDLERS: Record<InstanceAction, { target: (input: any) => Promise<Target>; run: Handler }> = {
   unlock_user: {
@@ -389,6 +451,111 @@ const HANDLERS: Record<InstanceAction, { target: (input: any) => Promise<Target>
       }
     },
   },
+  schedule_workspace_deletion: {
+    target: workspaceTarget,
+    run: async (i, admin, _t, ctx) => {
+      const tenant = await loadAnyTenant(i.workspace_id)
+      requireTyped(i.confirm_slug, tenant.slug, 'workspace address (slug)')
+      await guardWorkspace(admin, ctx, tenant.id)
+      if (tenant.deleted_at) return { outcome: 'noop', message: `${tenant.name} is already scheduled for deletion (purge after ${String(tenant.purge_after ?? '').slice(0, 10) || 'no date'})`, detail: { purge_after: tenant.purge_after }, workspaceAudit: null }
+      const blockers = await deletionBlockers(tenant.id)
+      if ((blockers.paid.length || blockers.legalHolds) && !i.override_checks) {
+        const why = [blockers.paid.length ? `paid licences (${blockers.paid.join(', ')})` : '', blockers.legalHolds ? `${blockers.legalHolds} form${blockers.legalHolds === 1 ? '' : 's'} on legal hold` : ''].filter(Boolean).join(' and ')
+        throw ServiceError.conflict(`${tenant.name} has ${why}: tick "Override checks" to delete it anyway`)
+      }
+      const row = await scheduleWorkspaceDeletion(tenant.id, { graceDays: i.grace_days, reason: i.reason, by: admin.email })
+      return {
+        outcome: 'ok', message: `${tenant.name} is suspended and will be deleted after ${row.purge_after.slice(0, 10)}. Restore it before then to undo.`,
+        detail: { purge_after: row.purge_after, grace_days: i.grace_days, overridden: Boolean(i.override_checks && (blockers.paid.length || blockers.legalHolds)), paid: blockers.paid.join(', ') || null, legal_holds: blockers.legalHolds },
+        workspaceAudit: { objectType: 'workspace', objectId: tenant.id, summary: `Scheduled the workspace for deletion after ${row.purge_after.slice(0, 10)} (suspended now)` },
+      }
+    },
+  },
+  restore_workspace: {
+    target: workspaceTarget,
+    run: async (i) => {
+      const tenant = await loadAnyTenant(i.workspace_id)
+      if (!tenant.deleted_at) return { outcome: 'noop', message: `${tenant.name} is not scheduled for deletion`, detail: {}, workspaceAudit: null }
+      if (tenant.purge_status === 'purging' || (tenant.purge_detail as any)?.rows_deleted) throw ServiceError.conflict(`The purge of ${tenant.name} has started: it cannot be restored`)
+      await restoreWorkspace(tenant.id)
+      return { outcome: 'ok', message: `Restored ${tenant.name}: members can use it again`, detail: { was_purge_after: tenant.purge_after }, workspaceAudit: { objectType: 'workspace', objectId: tenant.id, summary: 'Restored the workspace (deletion cancelled)' } }
+    },
+  },
+  purge_workspace: {
+    target: workspaceTarget,
+    run: async (i, admin, _t, ctx) => {
+      const tenant = await loadAnyTenant(i.workspace_id)
+      requireTyped(i.confirm_slug, tenant.slug, 'workspace address (slug)')
+      await guardWorkspace(admin, ctx, tenant.id)
+      if (!tenant.deleted_at) throw ServiceError.conflict(`Schedule ${tenant.name} for deletion first (or use Force delete)`)
+      const r = await purgeWorkspace(tenant.id, { budgetMs: 45_000 })
+      return { outcome: 'ok', message: purgeMessage(tenant.name, r), detail: { ...purgeDetail(r), forced: false }, workspaceAudit: r.done ? null : { objectType: 'workspace', objectId: tenant.id, summary: 'Started purging the workspace now (grace period skipped)' } }
+    },
+  },
+  force_delete_workspace: {
+    target: workspaceTarget,
+    run: async (i, admin, _t, ctx) => {
+      const tenant = await loadAnyTenant(i.workspace_id)
+      requireTyped(i.confirm_slug, tenant.slug, 'workspace address (slug)')
+      await guardWorkspace(admin, ctx, tenant.id)
+      const blockers = await deletionBlockers(tenant.id).catch(() => ({ paid: [] as string[], legalHolds: 0 }))
+      if (!tenant.deleted_at) await scheduleWorkspaceDeletion(tenant.id, { graceDays: 7, reason: i.reason, by: admin.email })
+      await (instanceDb() as any).from('tenants').update({ purge_after: new Date().toISOString(), purge_status: 'purging' }).eq('id', tenant.id)
+      const r = await purgeWorkspace(tenant.id, { budgetMs: 45_000 })
+      return {
+        outcome: 'ok', message: purgeMessage(tenant.name, r),
+        detail: { ...purgeDetail(r), forced: true, was_scheduled: Boolean(tenant.deleted_at), paid: blockers.paid.join(', ') || null, legal_holds: blockers.legalHolds },
+        workspaceAudit: r.done ? null : { objectType: 'workspace', objectId: tenant.id, summary: 'Force deleted the workspace (purge in progress)' },
+      }
+    },
+  },
+  remove_user_from_workspace: {
+    target: async (i) => { const [t, u] = await Promise.all([loadAnyTenant(i.workspace_id), loadUser(i.user_id)]); return { workspaceId: t.id, userId: u.id, type: 'member', id: u.id, label: `${u.email} in ${t.name}` } },
+    run: async (i, admin) => {
+      const [tenant, user] = await Promise.all([loadAnyTenant(i.workspace_id), loadUser(i.user_id)])
+      await guardPerson(admin, user.id)
+      const m = await membership(tenant.id, user.id)
+      if (!m) return { outcome: 'noop', message: `${user.email} is not a member of ${tenant.name}`, detail: {}, workspaceAudit: null }
+      if (!i.force) await guardLastOwner(tenant.id, user.id, true)
+      const r = await removeFromWorkspace(tenant.id, user.id)
+      await revokeSessions(user.id).catch(() => null)
+      return {
+        outcome: 'ok', message: `Removed ${user.email} from ${tenant.name}${r.keys ? ` and revoked ${r.keys} API key${r.keys === 1 ? '' : 's'}` : ''}`,
+        detail: { api_keys_revoked: r.keys, home_moved: r.homeMoved, forced: Boolean(i.force) },
+        workspaceAudit: { objectType: 'member', objectId: user.id, summary: `Removed ${user.email} from the workspace` },
+      }
+    },
+  },
+  delete_user: {
+    target: accountTarget,
+    run: async (i, admin) => {
+      const user = await loadUser(i.user_id)
+      requireTyped(i.confirm_email, user.email, 'email address')
+      await guardPerson(admin, user.id)
+      const sole = await soleOwnerOf(user.id)
+      if (sole.length) throw ServiceError.conflict(`${user.email} is the last owner of ${sole.map((t) => t.name).join(', ')}: make someone else an owner first, or use Force delete`)
+      const mode = await deleteAccount(user.id)
+      return {
+        outcome: 'ok', message: mode === 'anonymised' ? `Deleted ${user.email}: kept as "Deleted user" (no personal data) because records still point to them` : `Deleted ${user.email} everywhere`,
+        detail: { mode, forced: false }, workspaceAudit: { objectType: 'member', objectId: user.id, summary: `Deleted the person ${user.email}` },
+      }
+    },
+  },
+  force_delete_user: {
+    target: accountTarget,
+    run: async (i, admin) => {
+      const user = await loadUser(i.user_id)
+      requireTyped(i.confirm_email, user.email, 'email address')
+      await guardPerson(admin, user.id)
+      const sole = await soleOwnerOf(user.id)
+      const mode = await deleteAccount(user.id)
+      return {
+        outcome: 'ok', message: `${mode === 'anonymised' ? `Deleted ${user.email}: kept as "Deleted user"` : `Deleted ${user.email} everywhere`}${sole.length ? `. ${sole.map((t) => t.name).join(', ')} now ${sole.length === 1 ? 'has' : 'have'} no owner` : ''}`,
+        detail: { mode, forced: true, left_without_owner: sole.map((t) => t.name).join(', ') || null },
+        workspaceAudit: { objectType: 'member', objectId: user.id, summary: `Force deleted the person ${user.email}` },
+      }
+    },
+  },
 }
 
 /**
@@ -405,7 +572,11 @@ export async function runInstanceAction(
   const schema = INSTANCE_ACTION_INPUTS[action]
   if (!schema) throw ServiceError.validation('Unknown action')
   const parsed = schema.safeParse(rawInput ?? {})
-  if (!parsed.success) throw ServiceError.validation(`${INSTANCE_ACTION_LABELS[action]}: ${parsed.error.issues[0]?.message ?? 'check the fields'}`, parsed.error.issues)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const field = issue?.path?.length ? `${issue.path.join('.')}: ` : ''
+    throw ServiceError.validation(`${INSTANCE_ACTION_LABELS[action]}: ${field}${issue?.message ?? 'check the fields'}`, parsed.error.issues)
+  }
   const input = parsed.data as any
   await requireAuditTable()
   const key: string | null = input.idempotency_key ?? null
@@ -416,14 +587,22 @@ export async function runInstanceAction(
   const handler = HANDLERS[action]
   let target: Target
   try {
+    await fillIds(action, input)
     target = await handler.target(input)
   } catch (error) {
     await writeInstanceAudit(admin, action, { workspaceId: input.workspace_id ?? null, userId: input.user_id ?? null, type: 'unknown', id: input.invitation_id ?? null, label: null }, input.reason, 'refused', { error: (error as Error).message }, options.ip ?? null, null).catch(() => null)
     throw error
   }
+  // Account actions are shown in every workspace the person belongs to: read
+  // them first (deleting a person removes their memberships).
+  let memberOf: string[] = []
+  if (!target.workspaceId && target.userId) {
+    const { data } = await (instanceDb() as any).from('user_memberships').select('tenant_id').eq('user_id', target.userId).eq('is_active', true).limit(50)
+    memberOf = ((data ?? []) as any[]).map((m) => m.tenant_id)
+  }
   let done: Done
   try {
-    done = await handler.run(input, admin, target)
+    done = await handler.run(input, admin, target, ctx)
   } catch (error) {
     const refused = error instanceof ServiceError && error.status < 500
     await writeInstanceAudit(admin, action, target, input.reason, refused ? 'refused' : 'error', { error: (error as Error).message.slice(0, 500) }, options.ip ?? null, null).catch(() => null)
@@ -436,11 +615,7 @@ export async function runInstanceAction(
   result.audit_id = auditId
   if (done.workspaceAudit) {
     // The workspace(s) that see it: the target workspace, else (account actions) every workspace the person belongs to.
-    let workspaces = target.workspaceId ? [target.workspaceId] : []
-    if (!workspaces.length && target.userId) {
-      const { data } = await (instanceDb() as any).from('user_memberships').select('tenant_id').eq('user_id', target.userId).eq('is_active', true).limit(50)
-      workspaces = ((data ?? []) as any[]).map((m) => m.tenant_id)
-    }
+    const workspaces = target.workspaceId ? [target.workspaceId] : memberOf
     const written = await Promise.all(workspaces.map((w) => writeWorkspaceAudit(admin, action, w, done.workspaceAudit!, input.reason, auditId)))
     result.detail = { ...result.detail, workspace_audit_rows: written.filter(Boolean).length }
   }

@@ -14,7 +14,7 @@ A task is a unit of work for a person. Most tasks are created by **User Task** n
 
 ## Where people work
 
-- **My tasks** — the signed-in user's one task list, with filters and saved views. Tasks waiting for your response are in it with the status **Queued** (see [Queued tasks](#queued-tasks)).
+- **My tasks** — the signed-in user's one task list, with filters and saved views. Tasks assigned to you that wait for you to accept are in it with the chip **Waiting for you to accept**; your teams' unclaimed tasks are under the **Queued** filter (see [Queued tasks](#queued-tasks)).
 - **My team** — for managers: the open tasks of the people who report to you (see [Manager view](/docs/tasks/manager-view)).
 - **Task tracker** — the work you assigned to others, your team members' work, or every task, in tabs: **Following**, **Assigned by me**, **Team members** and **All tasks** (see [Following tasks](#following-tasks)). Everyone with task access opens it: without **View all tasks** it shows **Following** only — the tasks you follow and the ones [shared with you](#invite-read-only).
 - **Task detail** — description, fields, outcome buttons, notes, files, subtasks and history.
@@ -25,7 +25,7 @@ My tasks, My team, the Task tracker and the **My tasks** list on Home work the s
 
 **Sorting.** Click a column header to sort by it: once for ascending, again for descending, a third time to go back to the list's own order. The arrow shows the direction; keyboard users press Enter or Space on the header. Tasks with no value (no due date, no assignee) go last either way. Priority sorts critical → low; status sorts queued and blocked work before to do, in progress, completed. The sort covers the whole list before it is split into pages, and applies inside each group when the list is grouped. Each list remembers your sort, per user, in this browser. The sortable columns are Task, Assignee, Status, Priority, Progress, Due and Updated (Task tracker and My team); Task, Status, Priority, Due and Progress (My tasks — dragging a row to reorder clears the column sort); Task, Due / SLA, Priority, Status and Assigned (Home — the list is paged on the server, so the server sorts it; on a narrow screen a **Sort** menu replaces the headers).
 
-**Status.** Every list shows open work by default — everything except **Completed** and **Cancelled** (My tasks and Home also show **Queued**). Turn on **Show completed** to bring closed tasks back. The **Status** menu narrows the open statuses; nothing picked means all of them. The choice is remembered per user, per list, in this browser. On the tracker's **Following** tab the same switch replaces the old **Hide completed**. On **My team**, completed tasks are opt-in too, and the workload cards still count open tasks only.
+**Status.** Every list shows open work by default — everything except **Completed** and **Cancelled** (on My tasks and Home that includes the tasks waiting for you to accept; choose **Queued** for your teams' unclaimed tasks too). Turn on **Show completed** to bring closed tasks back. The **Status** menu narrows the open statuses; nothing picked means all of them. The choice is remembered per user, per list, in this browser. On the tracker's **Following** tab the same switch replaces the old **Hide completed**. On **My team**, completed tasks are opt-in too, and the workload cards still count open tasks only.
 
 **Opening a task.** Click a row (or press Enter on its title) to open its details under the row. On Home on a phone they open in a bottom sheet. Escape closes them. The details are the same on every list:
 
@@ -86,7 +86,8 @@ In a User Task \`task_description\` template, values interpolated into HTML are 
 | Status | Meaning |
 |---|---|
 | \`draft\` | Created but not yet issued |
-| *Queued* | Shown in the list, not stored: an open task waiting for your response (\`acceptance_status\` \`pending\`, a pending collaborative invitation, or an unclaimed task of your team) |
+| *Waiting for you to accept* | A chip, not a status: an open task assigned to you (\`acceptance_status\` \`pending\`) or a pending collaborative invitation. It keeps its own status (usually *To do*) |
+| *Queued* | Shown in the list, not stored: an unclaimed task of one of your teams (or an AAD group you may claim for). The **Queued** filter lists everything waiting for your response: these and the ones waiting for you to accept |
 | \`todo\` | Waiting to be worked on |
 | \`in_progress\` | Accepted or started |
 | \`blocked\` | Waiting on something else |
@@ -193,16 +194,19 @@ Automatic steps are summarised so they don't drown the people: emails (*Emailed 
 - **Task page** — **Timeline** in the header, and **Recent activity** (the last three events and **View full timeline**) on the Details tab. A standalone task's timeline is its own history: created, assigned, accepted, comments, subtasks, attachments, invites and completed.
 - **Process view** — a **Timeline** tab next to Process view, Variables and Logs. It is the first tab for people who don't build workflows (no **Edit workflows**); builders open on the Process view. \`?tab=timeline\` links straight to it, and **/timeline/<run id>** opens it on its own page. Home's progress view has a **Timeline** button.
 
+**People's email addresses.** If you can see the workspace's members (**View members**, the permission behind the People pages), the Timeline, the Process view and the run header show each person's email address with their name: assignees and collaborators, who started the run, who completed, declined or acted on a task, who it was delegated or redirected to and on whose behalf, and form submitters where they are shown. Wide screens show it under or beside the name; on a narrow screen tap the mail icon to see it and copy it. Without **View members** you see names only (your own email always shows) — the addresses are never sent to your browser, the API or **Copy as text**.
+
 **What you see.** Only what you may see, by the same rules as the process views: a run in your run scope (you can see all runs, or you are involved in it or hold a View grant on its workflow) shows everything, error text and values included; a run whose progress you may follow (you started it, your submission started it, you have a task in it, or you are invited to view one of its tasks) shows the people and steps but no internal values or error text, and names who submitted the form only to the submitter. Comments, notes, form values and reassignment lines appear only for tasks you can open or are [invited to view](#invite-read-only). A workflow task whose run you can't see shows the task's own history. Anything else isn't found — the Timeline button simply doesn't show where there is nothing for you.
 
 **API, MCP, CLI and the Agent.** \`GET /api/v1/workflows/runs/{id}/timeline\` and \`GET /api/v1/tasks/{id}/timeline\`, the MCP tools \`workflows_run_timeline\` and \`tasks_timeline\`, \`usertasks runs timeline <id>\` and \`usertasks tasks timeline <id>\`. Ask the Agent *“what's happened on this request?”* on a task or a run: it reads the same timeline (\`get_timeline\`).
 
 ## Queued tasks
 
-There is one task list. When a task is assigned to you, it is either **added** straight to **My tasks** or **queued**: it is in **My tasks** too, with the status **Queued**, until you respond. Choose **Queued** in the **Status** filter to see only these (old links to \`/tasks/queue\` open \`/tasks?status=queued\`). The side menu's **My tasks** count includes them.
+There is one task list. When a task is assigned to you, it is either **added** straight to **My tasks** or **queued** for you to accept. Either way it is in **My tasks** (on the task list, Home's My tasks and Up next on a phone): a queued one carries the chip **Waiting for you to accept**, keeps its own status (so status filters for open work show it), sorts first, and has **Accept** and **Decline** right in the row. The same goes for a collaborative task you've been invited to and haven't answered yet. The side menu's **My tasks** count and Home's **My tasks** card include them (the card says how many wait for you to accept).
 
-- **Accept** makes the task yours (it moves to *In progress*); **Decline** asks for a short reason, cancels it for you and fires **Task Rejected** triggers so a workflow can reroute it.
-- A task assigned to a **team** with no assignee yet is queued for every member, with **Claim**: the first member to claim it becomes its assignee. An **AAD group** task in claim mode works the same way for the group's members.
+- **Accept** makes the task yours (it moves to *In progress*); **Decline** asks for an optional reason, cancels it for you and fires **Task Rejected** triggers so a workflow can reroute it.
+- A task assigned to a **team** with no assignee yet is the team's **queue**: it is not in your default list. Choose **Queued** in the **Status** filter (Home: **Show → Queued**) to see everything waiting for your response — the tasks waiting for you to accept, and your teams' unclaimed tasks with **Claim**: the first member to claim it becomes its assignee. An **AAD group** task in claim mode works the same way for the group's members. Old links to \`/tasks/queue\` open \`/tasks?status=queued\`.
+- **API and MCP.** \`GET /api/v1/home/tasks\` and the MCP tool \`home_tasks\` keep listing only accepted tasks by default; pass \`include_pending=true\` (MCP: \`include_pending: true\`) to get the ones waiting for your acceptance too, each with \`awaiting_acceptance: true\` and \`action: "accept"\`. \`GET /api/v1/home/queue\` and \`home_queue\` list everything waiting for you (accept or claim). The MCP tool \`tasks_list\` has always included tasks awaiting acceptance; each row now carries \`acceptance_status\`.
 - **Hold**, **Redirect**, **Escalate** and completing with an outcome are on the task page, and in each row's **Actions** (below).
 - You can also ask the Agent: *"accept the contract review"*, *"hold it until Monday — waiting on legal"*, or *"accept and approve it"* (one **Accept and complete** card).
 
@@ -217,7 +221,7 @@ There is one task list. When a task is assigned to you, it is either **added** s
 - **Who can invite and remove.** The people working on the task (the assignee, collaborators, members of the assigned team), the person who assigned it, the assignee's managers, managers of its workflow, and admins (**Complete any task**). Anyone who can see the task sees the **Shared with N people / groups** chip and the list of invites.
 - **Notifications.** People invited directly get a bell notification and an email, with your note. Members of an invited team or role get a bell notification when the group has at most 25 people; larger groups aren't notified (it would be noise), but the task is still in their tracker.
 - **Removing an invite** takes access away unless something else lets them see the task, and removes the follow the invite created.
-- **History and audit.** The task history says *Andy Hayes invited Finance (team) to view* (and *stopped sharing with …*); each change is in the audit log (\`share\` / \`unshare\`).
+- **History and audit.** The task history says *Sam Taylor invited Finance (team) to view* (and *stopped sharing with …*); each change is in the audit log (\`share\` / \`unshare\`).
 - **Not the same as Add collaborator…** — that puts people *on* the task to work on it (and is limited to tasks that allow several people). Invite never makes anyone an assignee.
 
 API: \`GET\` / \`POST /api/v1/tasks/{id}/viewers\` and \`DELETE /api/v1/tasks/{id}/viewers/{viewerId}\`. MCP: \`tasks_viewers_list\`, \`tasks_viewers_add\`, \`tasks_viewers_remove\`. CLI: \`usertasks tasks viewers <id>\`, \`usertasks tasks viewers-add <id>\`, \`usertasks tasks viewers-remove <id> <viewerId>\`. A body names who to invite: \`{ "viewers": [{ "type": "team", "id": "…" }], "note": "…", "include_subtasks": true }\`.
@@ -399,6 +403,7 @@ A User Task lists its \`outcomes\`, for example **Approved** and **Rejected**. E
 | \`text\`, \`textarea\` (long text) | string | \`placeholder\`, \`min_length\` / \`max_length\`, \`pattern\` |
 | \`rich_text\` | sanitised HTML | formatted text; the plain text is \`{{task_data.<key>_text}}\` — see [Rich text](/docs/tasks/forms#rich-text) |
 | \`text_list\` | array of strings | a bulleted / numbered / plain list of items — see [Text list](/docs/tasks/forms#text-list) |
+| \`address\` | string (the object with \`address.output: "structured"\`) | Address autocomplete from a Google Maps Platform / Azure Maps connector; the picked address is \`{{task_data.<key>_address}}\` (line1, city, region, postcode, country_code, lat, lng…) — see [Address autocomplete](/docs/tasks/address-autocomplete) |
 | \`email\`, \`phone\`, \`url\` | string | checked for the format; a URL can show link text (\`url_config\`) — see [Links](/docs/tasks/forms#links-with-display-text) |
 | \`number\`, \`currency\` | number | \`min\` / \`max\`; currency has a \`currency\` code |
 | \`date\` | \`YYYY-MM-DD\` | \`min_date\` / \`max_date\` |
@@ -973,6 +978,10 @@ The selected value is \`{{task_data.<key>}}\` (an array when several are allowed
 Suggestions are authorised by the **task**, not by data-table or integration permissions: the caller needs **Complete tasks** and must be able to act on that open task (its assignee, a collaborator, a member of its team, or a queue manager — a tenant-wide API key acts on any task of its workspace). The server reads the lookup from the task's stored form and runs only that query — the configured table or reference, columns and filters; nothing in the request can change them. Results contain only the shown, value and fill fields, integration credentials never reach the browser, lookups are rate limited per user (120 a minute) and time out with a friendly message. On completion the value is checked again against the source with the same configuration (re-queried by value, or matched with what the API returned to this task) unless free text is allowed, and \`<key>_item\` is computed on the server. Lookups travel with exports and packages: the table, reference and integration are dependencies and their ids are remapped on install.
 
 API clients completing a task can ask for suggestions with \`POST /api/v1/tasks/{id}/lookup\` (\`{ "field_key", "query", "values" }\`), the MCP tool \`tasks_lookup\` or \`usertasks tasks lookup <id>\`.
+
+### Show as cards
+
+**Show as** → **Cards to pick from** shows the lookup's records as cards instead of a search box: a picture (cover or avatar), the label and description, a badge and up to six more fields, 1–4 cards per row. The whole card is the click target (Enter / Space with the keyboard); one card is picked, or several with **Allow several**, and the value, \`<key>_label\` and \`<key>_item\` are stored as for a search. **Cards to look at** shows them without picking. Cards use the same source, filters, sharing rules and **Allow anonymous read** as the search. The first records (Max suggestions) load without typing, and a search box appears when there are more. In a spec: \`display: "cards"\`, \`cards: { image, image_style, badge, fields, columns, select }\`.
 
 ## Data table fields
 
@@ -2439,6 +2448,32 @@ The preview draws the draft as its page will, read only for the design: reviewer
 - The designer's **Preview** always shows what you are editing — the draft.
 - In a workflow's **Save & Test**, User Tasks that link a reusable form show its **published** version, like the workflow itself. Tick **Use form drafts** (shown to people with **Edit forms** when the workflow links a form) to test with each form's draft instead. Real runs never use a draft, and published workflows stay on their pinned version. A **Form submitted** trigger's test submission always uses the published form.
 
+### Change the layout and design in small steps
+
+To rearrange or restyle a form without sending all of its fields, layout and theme again, use \`POST /api/v1/forms/{id}/patch\` (MCP \`forms_patch\`, \`usertasks forms patch\`) with a list of \`ops\`:
+
+- \`move_field\` — before or after another field (on its own row with \`new_row\`), into a section, or onto a page.
+- \`set_columns\` — a field's row, or every row of a section (its fields re-flow); \`set_span\` — a field's width.
+- \`update_field\` — label, placeholder, help text, required, appearance (not the key or type).
+- \`add_section\` / \`update_section\` / \`remove_section\` — group fields under a title, change it, or ungroup them.
+- \`update_page\`, \`header\`, \`update_button\` — page titles, the form header, button labels and styles.
+- \`theme\` — set only the theme settings you name (colours, fonts, radius, spacing, header…), remove some with \`unset\`, or go back to the workspace theme. Other settings stay.
+
+\`\`\`json title="Two columns for the contact fields and a darker accent"
+{ "ops": [
+  { "op": "add_section", "title": "Contact details", "field_keys": ["email", "phone"], "columns": 2 },
+  { "op": "theme", "set": { "colors": { "light": { "accent": "#1D4ED8" } } } }
+], "save_to": "draft" }
+\`\`\`
+
+The change is checked and saved like any other form save (a new version, or the draft with \`save_to: "draft"\`); if one op fails, nothing is saved. \`expected_version\` (or \`expected_updated_at\` for the draft) refuses the save with a 409 if someone changed the form since you read it. The Agent uses the same call, so it can tidy a form of any size.
+
+### Readable forms from MCP and the Agent
+
+When \`forms_create\` or \`forms_update\` gets a form with more than 10 fields and no layout, or a flat one (every field on its own row, no sections or pages), the server arranges it: short fields two to a row, long ones (text areas, tables, lists, files, addresses) full width, and fields whose keys share a prefix (\`applicant_name\`, \`applicant_email\`…) grouped into a titled section. Fields keep their order, and a layout someone arranged is never changed. Pass \`auto_layout: false\` to save it as sent. The result says what was arranged (\`layout_arranged\`).
+
+The result also lists \`readability\` tips, each with the \`forms_patch\` op that fixes it: fields without a label or with a generic one (*Field 1*), a long flat layout, many fields and no sections, lookups, lists and uploads without help text, and buttons with placeholder text (*Button*, *Click here*). In the form designer the same tips are under **Checks → Readability**; **Arrange fields** applies the suggested layout as one undo step.
+
 ### Drafts in the API, MCP, CLI and the Agent
 
 - REST: \`GET /api/v1/forms/{id}\` returns the published version (editors also get \`draft\`: who saved it last and when); \`?version=draft\` returns the draft's content. \`GET\` / \`PUT\` / \`DELETE /forms/{id}/draft\` read, save and discard it, \`GET /forms/{id}/draft/compare\` compares, \`POST /forms/{id}/publish\` publishes (\`{ "note": "…" }\`), \`/forms/{id}/draft/reviewers\` shares, and \`POST /forms/{id}/versions/{n}/restore\` restores a version as the draft. \`PATCH /forms/{id}\` still publishes directly, as before.
@@ -2802,6 +2837,86 @@ By API: \`POST /api/v1/tasks/{id}/action\` with \`"on_behalf": true\` and \`"on_
 | Reassign a report's task | **Assign tasks** |
 | Take ownership of an unassigned task, or reassign any task | **Complete any task (break-glass)**, or an Edit grant on the task's workflow, and **Complete tasks** |
 | Edit reporting lines | **Manage roles** |
+`,
+  },
+  {
+    slug: 'tasks/out-of-office',
+    title: 'Out of office, delegation and routing rules',
+    description: 'Set yourself out of office, send your tasks to a delegate for a date range or permanently, and route particular tasks (by workflow, form, priority, team…) to particular people. Managers and admins can do it for others.',
+    body: `
+## Out of office
+
+Turn it on from the **avatar menu → Out of office**, the **Out of office** button next to Queue rules on **Home** and **My tasks**, or **Settings → Out of office**. You can set:
+
+- **From / Until** — both optional: no start means from now, no end means until you turn it off;
+- a **message** others see when they assign you a task;
+- **Send tasks to** — your delegate, who gets every new task meant for you while you are away;
+- **Move my open tasks too** — open tasks assigned only to you move to the delegate when out of office starts (on by default);
+- **Give back untouched tasks when I'm back** — when it ends, tasks the delegate has not started, accepted or answered come back to you; the rest stay with them (on by default).
+
+While you are away your avatar shows a small plane, the avatar menu says **Out of office until …** with **Turn off out of office**, and Home and My tasks show a banner with **Turn off**. Turning it off keeps the message and delegates for next time.
+
+Being out of office without a delegate changes nothing about routing: tasks keep coming to you.
+
+## Delegations and routing rules
+
+On **Settings → Out of office**, **Routing rules and delegations** adds rules such as *tasks from the Expenses workflow go to Ben*. Each rule has:
+
+| Setting | Choices |
+|---|---|
+| Which tasks | **Every task**, or **tasks matching conditions** — the same conditions as [queue rules](/docs/tasks#task-queue-rules): workflow, form, priority, source, who assigned it and their team / org unit / project, the task's team, due date, title, tags… (all or any of them) |
+| Go to | a person (an active member who can complete tasks, not you) |
+| When | **While out of office**, **Between dates**, or **Permanently** |
+
+Rules are tried in order (move them up and down): rules with conditions first, then every-task rules, then your out-of-office delegate. The **first** rule that applies and matches wins.
+
+When a delegate is **deactivated or removed** from the workspace (Team page, SCIM or directory sync), every delegation to them is **switched off** with the reason shown on the out-of-office page, the untouched tasks they had come back, and you get a notification and an email. Choose another delegate to turn it on again. The 5-minute job does the same as a safety net, and routing skips a delegate who is not an active member.
+
+## How a task is routed
+
+Every way a task reaches a person checks their delegations first: a workflow User Task (one person, everyone, task-rule groups and stages), a manual task, Assign to…, a manager's reassign, redirect, escalate, invite, the escalation job, agents and approvals, REST, MCP and the CLI.
+
+- The **delegate becomes the assignee**. The original person keeps **read access** to the task (a read-only invite, *Delegated to …*), so they can follow it; the invite goes when the task comes back.
+- **Chains** are followed (Ana → Ben → Chen) up to **5 hops**. A **loop** (Ana → Ben → Ana) or a longer chain leaves the task with the original person, with a warning in the run log.
+- **Never** to the person who started the workflow run or a requester, never to people the step's [task rules](/docs/tasks/task-rules) exclude (separation of duties): that rule is skipped and the next one tried. Never when the step turns delegation off (**User Task → Advanced → Follow the assignee's out of office / delegation**; \`allow_delegate: false\`).
+- Giving a task to **yourself** (taking ownership, claiming a team task) is never re-routed. Team and claim pools route when someone takes the task.
+- The task history shows **delegated from … to …**; the delegate's notification says **Delegated to you (for …)**, and the original person is told too.
+- In a workflow, \`{{user_task_assignee_id}}\` is who got the task and \`{{user_task_original_assignee_id}}\` who it was meant for.
+
+When a delegation starts (out of office turned on, or its start date passes) the person's matching open tasks move within 5 minutes (right away when you save, up to 200 at a time); when it ends the untouched ones come back. Both people get one summary notification and email.
+
+## Managing someone else's
+
+Managers can manage the out of office, delegate and rules of anyone below them in the [reporting lines](/docs/tasks/manager-view); people with **Manage others' delegations and out of office** (\`tasks.manage_delegations\`, Owner and Admin by default) can manage anyone's. On **Settings → Out of office** pick the person under **Manage for**. You can also click the person on the [org chart](/docs/governance/organization) and use **Set out of office** in their side panel. Every change is audited (**Out of office** and **Delegation** in the audit log, with *self*, *manager* or *admin*), and the person is notified.
+
+## API, MCP and CLI
+
+| Action | REST (\`/api/v1\`) | MCP | CLI |
+|---|---|---|---|
+| Get | \`GET /out-of-office\` | \`out_of_office_get\` | \`usertasks out-of-office get\` |
+| Turn on / configure | \`PUT /out-of-office\` | \`out_of_office_set\` | \`usertasks out-of-office set --set enabled:=true --set delegate_id=<id>\` |
+| Turn off | \`DELETE /out-of-office\` | \`out_of_office_clear\` | \`usertasks out-of-office off\` |
+| Who is away | \`GET /out-of-office/away?user_ids=…\` | \`out_of_office_away\` | \`usertasks out-of-office away\` |
+| List / get delegations | \`GET /delegations\`, \`GET /delegations/{id}\` | \`delegations_list\`, \`delegations_get\` | \`usertasks delegations list\` / \`get\` |
+| Create / change / delete | \`POST /delegations\`, \`PATCH\` / \`DELETE /delegations/{id}\` | \`delegations_create\` / \`update\` / \`delete\` | \`usertasks delegations create\` / \`update\` / \`delete\` |
+| Reorder | \`POST /delegations/reorder\` | \`delegations_reorder\` | \`usertasks delegations reorder\` |
+
+Each takes \`user_id\` / \`delegator_id\` to act for someone else (a report, or anyone with \`tasks.manage_delegations\`); without it, the call is about the credential's own person. A routing rule for a workflow:
+
+\`\`\`json
+{ "delegate_id": "<person>", "applies": "window", "conditions": [{ "field": "workflow", "op": "is", "value": ["<workflow id>"] }] }
+\`\`\`
+
+Delegations are runtime state: config-as-code does not export them.
+
+## Permissions
+
+| Action | Needs |
+|---|---|
+| Your own out of office and delegations | **View own tasks** |
+| Someone below you in the reporting lines | being their manager (any level) |
+| Anyone's | **Manage others' delegations and out of office** — Owner and Admin by default |
+| Be a delegate | being an active member with **Complete tasks** |
 `,
   },
   {

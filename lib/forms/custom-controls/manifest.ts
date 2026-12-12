@@ -8,10 +8,10 @@
 
 import { isPlainObject } from '@/lib/utils/guards'
 import {
-  CONTROL_CAPABILITIES, CONTROL_DISPLAY_FORMATS, CONTROL_PROP_TYPES, CONTROL_VALUE_TYPES, FORM_CONTROL_MANIFEST_VERSION,
+  CONTROL_CAPABILITIES, CONTROL_DISPLAY_FORMATS, CONTROL_EVENT_NAME_RE, CONTROL_PROP_TYPES, CONTROL_TARGETS, CONTROL_VALUE_TYPES, FORM_CONTROL_MANIFEST_VERSION,
   PACKAGE_LIMITS, RESERVED_ELEMENT_PROPERTIES,
   type ControlCapability, type ControlContextSpec, type ControlDisplayFormat, type ControlEventSpec, type ControlPropSpec, type ControlPropType,
-  type ControlValueType, type FormControlManifest,
+  type ControlTarget, type ControlValueType, type FormControlManifest,
 } from './contract'
 import { normalizeValueSchema, validateAgainstSchema } from './json-schema'
 import { parseOutputSpec } from './output'
@@ -258,6 +258,22 @@ export function parseFormControlManifest(raw: unknown): FormControlManifest {
     return [eventDescription ? { name: eventName, description: eventDescription } : { name: eventName }]
   })
 
+  if (m.targets !== undefined) {
+    const raw = Array.isArray(m.targets) ? m.targets : [m.targets]
+    for (const t of raw) {
+      if (!(CONTROL_TARGETS as readonly unknown[]).includes(t)) throw new ManifestError(`Unknown target "${String(t)}" (use ${CONTROL_TARGETS.join(', ')})`)
+    }
+    const targets = CONTROL_TARGETS.filter((t) => raw.includes(t))
+    if (!targets.length) throw new ManifestError('targets needs at least one of form, app')
+    // Stored as given: absent means both; ["form"] / ["app"] restrict it.
+    manifest.targets = targets
+  }
+  // An explicit app component must declare events it can raise; without targets, events with other names are simply never raised in apps.
+  if (manifest.targets?.includes('app')) {
+    const bad = manifest.events.find((e) => !CONTROL_EVENT_NAME_RE.test(e.name))
+    if (bad) throw new ManifestError(`Event name "${bad.name}" can't be raised in an app (letters, digits, _ . : -; starts with a letter; 64 at most)`)
+  }
+
   if (isPlainObject(m.validation) && m.validation.reports_validity === true) manifest.validation.reports_validity = true
 
   if (isPlainObject(m.size)) {
@@ -349,4 +365,50 @@ export function resolveControlProps(manifest: Pick<FormControlManifest, 'props'>
     else if (prop.default !== undefined) out[prop.name] = prop.default
   }
   return out
+}
+
+/** Where a component can be placed: a manifest without `targets` works on forms and in apps; ["form"] / ["app"] restrict it. */
+export function controlTargets(manifest: Pick<FormControlManifest, 'targets'> | null | undefined): ControlTarget[] {
+  const targets = (manifest?.targets ?? []).filter((t): t is ControlTarget => (CONTROL_TARGETS as readonly string[]).includes(t))
+  return targets.length ? targets : [...CONTROL_TARGETS]
+}
+
+/** Can this component be placed on a form / as an app widget? */
+export function supportsTarget(manifest: Pick<FormControlManifest, 'targets'> | null | undefined, target: ControlTarget): boolean {
+  return controlTargets(manifest).includes(target)
+}
+
+/** The newest stored version with the same major as `pinned` and not older than it (null when none) — what the frame serves for a pinned version. */
+export function compatibleVersion(pinned: string, available: readonly string[]): string | null {
+  if (available.includes(pinned)) return pinned
+  const major = pinned.split('.')[0]
+  const candidates = available.filter((v) => isSemver(v) && v.split('.')[0] === major && compareSemver(v, pinned) >= 0)
+  return candidates.sort((a, b) => compareSemver(b, a))[0] ?? null
+}
+
+/**
+ * Save-time guard (forms service, every write path): custom controls on a
+ * form whose manifest — the version the form pins, or the compatible one the
+ * frame would serve — does not list the "form" target (app-only components).
+ * `library`: tag → { name, versions: { version → raw manifest } }. Controls
+ * not in the library are left to the other checks (they render the "not
+ * available" note).
+ */
+export function formTargetErrors(
+  refs: ReadonlyArray<{ tag: string; version: string; field_key: string }>,
+  library: ReadonlyMap<string, { name: string; versions: Record<string, unknown> }>,
+): string[] {
+  const errors: string[] = []
+  for (const ref of refs) {
+    const control = library.get(ref.tag)
+    if (!control) continue
+    const chosen = ref.version ? compatibleVersion(ref.version, Object.keys(control.versions)) : null
+    if (!chosen) continue
+    let manifest: FormControlManifest
+    try { manifest = parseFormControlManifest(control.versions[chosen]) } catch { continue }
+    if (!supportsTarget(manifest, 'form')) {
+      errors.push(`field "${ref.field_key}": the custom control "${control.name}" (<${ref.tag}> ${chosen}) is an app widget only — its manifest targets don't include "form". Remove the field, or use a version whose manifest lists the "form" target`)
+    }
+  }
+  return errors
 }

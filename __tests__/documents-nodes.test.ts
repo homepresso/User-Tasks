@@ -17,10 +17,10 @@ vi.mock('@/lib/storage/files', () => ({
   storeWorkflowFile: async (_c: unknown, tenantId: string, body: Uint8Array, ext: string, contentType: string) => {
     const path = `workflow-files/${tenantId}/${crypto.randomUUID()}.${ext}`
     store.set(path, { bytes: new Uint8Array(body), type: contentType })
-    return { url: `https://files.example.com/${path}`, path, ref: `storage://task-files/${path}` }
+    return { url: `https://files.example.com/${path}`, path, ref: `storage://task-files-private/${path}` }
   },
   fetchFile: async (url: string) => {
-    const key = url.replace(/^storage:\/\/task-files\//, '')
+    const key = url.replace(/^storage:\/\/task-files(?:-private)?\//, '')
     const hit = store.get(decodeURIComponent(key))
     return hit ? new Response(hit.bytes as unknown as BodyInit, { headers: { 'content-type': hit.type } }) : new Response('nope', { status: 404 })
   },
@@ -94,7 +94,7 @@ describe('Compare node', () => {
     expect(output).toMatchObject({ mode: 'words', identical: false, files: { redline_docx: 'v2-comparison-redline.docx', report: 'v2-comparison.html' } })
     expect(vars.comparison.changes).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'changed', old_text: '24', new_text: '36' })]))
     expect(vars.comparison_similarity).toBeGreaterThan(90)
-    expect(vars.comparison_redline_docx).toMatchObject({ _file: true, name: 'v2-comparison-redline.docx', mime_type: expect.stringContaining('wordprocessingml'), storage_ref: expect.stringMatching(/^storage:\/\/task-files\/workflow-files\//) })
+    expect(vars.comparison_redline_docx).toMatchObject({ _file: true, name: 'v2-comparison-redline.docx', mime_type: expect.stringContaining('wordprocessingml'), storage_ref: expect.stringMatching(/^storage:\/\/task-files-private\/workflow-files\//) })
     expect(vars.comparison_redline_docx.checksum_sha256).toMatch(/^[0-9a-f]{64}$/)
     const redline = await readDocument(bytesOf(vars.comparison_redline_docx), 'r.docx', null, { trackedChanges: 'show' })
     expect(redline.text).toContain('2436 months')

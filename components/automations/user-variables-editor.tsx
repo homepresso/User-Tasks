@@ -130,6 +130,14 @@ export function UserVariablesEditor({ variables, onChange }: UserVariablesEditor
                   label="Required input"
                   className="shrink-0 text-xs"
                 />
+                <Checkbox
+                  checked={Boolean(v.sensitive)}
+                  onChange={(e) => updateVariable(v.id, 'sensitive', e.target.checked)}
+                  label="Sensitive"
+                  title="A one-time secret: never stored or shown in run history, logs or exports; the person who started the run can reveal it once (an app button's reveal)"
+                  className="shrink-0 text-xs"
+                  data-user-variable-sensitive
+                />
                 {v.type === 'string' && (
                   <Select
                     value={v.format ?? 'text'}

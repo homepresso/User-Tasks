@@ -67,7 +67,7 @@ describe('built-in presets pass the token audit', () => {
 describe('legibility pass for stored / custom themes', () => {
   it('repairs a stored theme with the old dark-OS washes (dark tint under dark text)', () => {
     // A Gallery theme saved before Gallery had a dark palette: its dark palette is the light one.
-    const stored = defaultWorkspaceTheme()
+    const stored = presetToWorkspaceTheme('basecamp')!
     stored.colors.dark = structuredClone(stored.colors.light)
     stored.colors.dark.primaryLight = '#070605'
     stored.colors.dark.accentLight = '#352919'

@@ -214,6 +214,34 @@ describe('install into another workspace', () => {
     expect(mem.tables.tenants.find((t) => t.id === B)!.settings.apps.icons).toHaveLength(1)
   })
 
+  it('carries a PNG app icon (base64) and installs it as a filled library icon; the same image is reused', async () => {
+    const { makePng } = await import('./fixtures/images')
+    const PNG_ICON = id(42)
+    files.set(`task-files/app-icons/${A}/${PNG_ICON}.png`, makePng(64, 64, { text: 'secret location' }))
+    const tenantA = mem.tables.tenants.find((t) => t.id === A)!
+    tenantA.settings.apps.icons.push({ id: PNG_ICON, token: `svg:${PNG_ICON}`, name: 'Logo', tint: false, format: 'png', fill: true })
+    mem.tables.apps.find((a) => a.id === APP)!.icon = `svg:${PNG_ICON}`
+    const [asset] = await exportApps(mem, A, [APP])
+    const png = asset.icons.find((i: any) => i.id === PNG_ICON)
+    expect(png).toMatchObject({ name: 'Logo', format: 'png', fill: true, tint: false })
+    expect(typeof png.data).toBe('string')
+    expect(png.svg).toBeUndefined()
+    const result = await applyAppManifest(ctxB(), structuredClone(asset), null, idMapsB())
+    const app = mem.tables.apps.find((a) => a.id === result.id)!
+    const library = mem.tables.tenants.find((t) => t.id === B)!.settings.apps.icons
+    const entry = library.find((i: any) => i.format === 'png')
+    expect(entry).toMatchObject({ name: 'Logo', format: 'png', fill: true, tint: false })
+    expect(app.icon).toBe(`svg:${entry.id}`)
+    const stored = files.get(`task-files/app-icons/${B}/${entry.id}.png`)!
+    expect(stored[1]).toBe(0x50)
+    // Metadata is stripped again on install.
+    expect(new TextDecoder().decode(stored)).not.toContain('secret location')
+    // Plans compare icons by content: the PNG asset is stable.
+    expect(comparableAppAsset(asset).icon).toBe(comparableAppAsset(structuredClone(asset)).icon)
+    await applyAppManifest(ctxB(), structuredClone(asset), null, idMapsB())
+    expect(mem.tables.tenants.find((t) => t.id === B)!.settings.apps.icons.filter((i: any) => i.format === 'png')).toHaveLength(1)
+  })
+
   it('keeps "Allow app viewers" on card views only for installers with Manage references', async () => {
     const [asset] = await exportApps(mem, A, [APP])
     const gated = await applyAppManifest(ctxB(['apps.manage']), structuredClone(asset), null, idMapsB())

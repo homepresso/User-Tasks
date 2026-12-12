@@ -64,6 +64,30 @@ usertasks workflows publish <id>
 \`\`\`
 
 AI assistants can author workflows the same way through MCP (\`workflows_catalog\`, \`workflows_create\`, \`workflows_update\`); see [MCP](/docs/mcp).
+
+### Small edits without the whole definition
+
+A big workflow doesn't have to be sent back whole to change it. Two calls work on the draft by id:
+
+- **Layout** (\`POST /api/v1/workflows/{id}/layout\`, MCP \`workflows_layout\`, \`usertasks workflows layout\`): \`mode: "auto"\` is the designer's **Tidy** (the same engine); \`positions\` moves named steps; \`sections\` and \`swimlanes\` add, change or remove sections and swimlanes. Only positions and groups change. The reply is a summary (steps moved, bounding box), not the definition.
+- **Patch** (\`POST /api/v1/workflows/{id}/patch\`, MCP \`workflows_patch\`, \`usertasks workflows patch\`): a list of \`ops\` — change a step's label or some of its settings, add a step after another, insert one on an edge, remove one (optionally joining its paths), add, change or remove connections, rename. The result is checked like a full save; if any op or check fails, nothing is saved. \`tidy: true\` tidies the canvas afterwards.
+
+\`\`\`json title="Tidy a workflow, then rename one step"
+POST /api/v1/workflows/{id}/layout   { "mode": "auto" }
+POST /api/v1/workflows/{id}/patch    { "ops": [{ "op": "update_node", "node_id": "n1", "label": "Over 10,000 USD?" }] }
+\`\`\`
+
+Both return \`updated_at\`. Send it back as \`expected_updated_at\` on the next call: if someone saved the draft in between, you get a 409 and nothing is saved. The in-app Agent uses the same calls, so it can tidy or edit a workflow of any size.
+
+### Readable in the designer
+
+Workflows written through the API, MCP or the Agent should be as easy to follow as ones drawn by hand. The server helps:
+
+- **Layout.** Leave \`position\` out of the nodes. If most steps have no position, every step sits on the same spot, or many cards overlap, the workflow is saved **tidied** (the designer's Tidy). A few new steps without a position go below the step that leads into them, clear of the other cards. A deliberate layout is never moved. \`layout: "auto"\` always tidies; \`layout: "keep"\` saves positions exactly as sent. The result says what happened (\`layout.outcome\`: tidied, placed or kept).
+- **Readability tips.** \`workflows_create\`, \`workflows_update\`, \`workflows_patch\` and \`workflows_validate\` (and \`POST\` / \`PATCH /workflows\`) return \`readability\`. It lists generic or missing step labels (*Set Variable*, *Condition 2*), branches and outcomes that don't say when they run (*Branch 1*), a missing workflow description, variables without a description or never used, more than 12 steps with no sections, overlapping steps, paths that stop without an End step, and long unlabelled connections. Each tip has a \`hint\` naming the call that fixes it. The tips never block a save.
+- **Sections.** For a long workflow without sections, the tip proposes sections (\`sections\`: a label and the steps) worked out from the graph: a branch with its paths up to where they join, a loop with its body, a task with its outcomes, and runs of plain steps. Rename them after the phase they stand for and pass them to \`workflows_layout\` with \`mode: "auto"\`.
+
+In the designer, the status bar shows **N readability tips**. Open it to see each tip: **Show step** selects the step, **Tidy layout** and **Add sections** fix the layout ones in one click (one undo step each).
 `,
   },
   {
@@ -128,6 +152,7 @@ Declare **user variables** with defaults; they are available to every node and c
 ## Keyboard and layout tips
 
 - Select several nodes to move them together; sections move their contents.
+- **Tidy** lays the whole canvas out as a top-down flowchart. Ask the Agent to "tidy this workflow" for the same result, or call \`workflows_layout\` with \`mode: "auto"\`.
 - Use **Placeholder** nodes to sketch a flow before every integration exists.
 - **Go To Activity** keeps rework loops readable instead of drawing long edges back up the canvas.
 `,
@@ -179,9 +204,13 @@ A schedule trigger runs \`every_minutes\`, \`hourly\`, \`daily\`, \`weekly\`, \`
 { "schedule_mode": "weekly", "day_of_week": 1, "time_of_day": "07:00", "timezone": "America/New_York" }
 \`\`\`
 
+The fields per mode: \`interval_minutes\` (every_minutes), \`minute_of_hour\` 0–59 (hourly), \`time_of_day\` \`"HH:MM"\` (daily, weekly, monthly), \`day_of_week\` 0 = Sunday … 6 (weekly), \`day_of_month\` 1–31, clamped to the month's last day (monthly), \`run_at\` ISO date-time (once). They go in the schedule trigger node's config (an API or MCP \`trigger_config\` is merged into it).
+
+A simple cron is accepted too and saved as those fields: \`{ "cron": "0 7 * * 1", "timezone": "America/New_York" }\`. The forms a schedule can repeat on are \`*/N * * * *\` (every N minutes), \`M * * * *\` (hourly), \`M H * * *\` (daily), \`M H * * D\` (weekly) and \`M H D * *\` (monthly); lists, ranges and months are refused with a message saying so.
+
 ## Variables a trigger provides
 
-Every run starts with \`workflow_id\`, \`workflow_name\`, \`workflow_started_at\`, \`workflow_started_by\`, \`workflow_started_via\`, \`workflow_owner_id\`, \`workflow_initiator_user_id\`, \`tenant_id\`, \`task_id\` and \`trigger_type\`, plus the user variables' defaults and whatever the trigger or caller passes. The per-trigger variables are listed in the [node reference](/docs/workflows/nodes#category-trigger).
+Every run starts with \`workflow_id\`, \`workflow_name\`, \`workflow_started_at\`, \`workflow_started_by\`, \`workflow_started_via\`, \`workflow_owner_id\`, \`workflow_initiator_user_id\`, \`tenant_id\`, \`task_id\`, \`trigger_type\` and \`run_id\` / \`workflow_run_id\` (the run's id: use it for log or notification ids, or a link to the run; \`run_id\` keeps a value the start data brings, \`workflow_run_id\` is always the run), plus the user variables' defaults and whatever the trigger or caller passes. The per-trigger variables are listed in the [node reference](/docs/workflows/nodes#category-trigger).
 
 ### Who started the run
 
@@ -217,7 +246,9 @@ This reference is generated from the engine's node catalog (\`lib/workflow-schem
 Every node also has two engine-level options:
 
 - \`onError\`: \`stop\` (default) fails the run; \`continue\` logs the error, sets \`last_error\`, \`last_error_node\` and \`has_error\`, and carries on. See [Error handling](/docs/workflows/error-handling).
-- \`executionMode\`: \`sync\` (default) or \`async\` for nodes that can be fired and forgotten, such as Call Sub Workflow.
+- \`executionMode\`: \`sync\` (default: the next step runs after this one completes) or \`async\` (fire and forget: the run goes on at once and later steps can't use this step's outputs; Call Sub Workflow starts the sub-run without waiting for it). Not offered on triggers, Condition, Switch, End Workflow or Placeholder.
+
+Both sit on the node beside \`config\` (not inside it): \`{"id":"fetch","type":"call_reference","label":"Fetch order","onError":"continue","config":{…}}\`. Retries and time limits are step settings inside \`config\` where a step has them (for example Custom Activity's \`retry_attempts\` and \`timeout_ms\`).
 
 ::nodes
 `,
@@ -257,6 +288,8 @@ When a setting is **only** an expression (\`{{lines}}\`), the raw value is passe
 
 A whole-string function returns its typed value and is evaluated exactly once, so \`{{=GUID()}}\` or \`{{=NOW()}}\` give one value per node.
 
+A function's result is a value, not a template: it is never scanned again for \`{{…}}\`. So text that contains merge tags meant for someone else — an e-mail body with \`{{firstName}}\` passed through \`{{=TO_JSON(body)}}\` — arrives exactly as written, even inside a longer string such as a JSON payload.
+
 ## Operators and truthiness
 
 Inside \`{{= … }}\` — as a whole expression or as a function argument — you can compare and calculate:
@@ -279,6 +312,10 @@ Order {{= line_count + 1 }} of {{max}}
 
 Operands are literals (\`"text"\`, \`12.5\`, \`true\`, \`false\`, \`null\`), variables (\`{{amount}}\` or \`amount\`), functions and parenthesised expressions. A snake_case name with no value (\`contact_phone\`, \`total_cost\`) is empty (null), as is an expression that is only a name with no value (\`{{= missing }}\`) — never the name's own text; the form designer flags unknown names in labels. Other unquoted words (\`open\`, \`example.com\`) are read as plain text, as before — quote text to be safe. Unquoted dates and ids with two or more separators (\`2026-01-05\`, \`021-555-1234\`) are text, not subtraction.
 
+**Quotes and backslashes.** Inside a quoted literal, \`\\"\`, \`\\'\` and \`\\\\\` stand for a quote and a backslash; other backslash sequences (\`\\d\`) stay as written, for regular expressions. A variable's text reaches a function exactly as it is, quotes, backslashes and line breaks included, so \`{{=FROM_JSON(payload)}}\` parses JSON a step built.
+
+**MAP.** Inside a \`MAP(rows, "…")\` body every unquoted name is a column of the row (or a variable): a column the row doesn't have is empty (null), never its own name, so \`MAP(rows, "IS_EMPTY(fcmToken)")\` is true for rows without \`fcmToken\`. Quote text you mean literally.
+
 **Truthiness.** \`IF\`, \`AND\`, \`OR\` and \`NOT\` treat \`false\`, \`0\`, \`""\`, \`"false"\`, \`"0"\`, \`"no"\`, \`"off"\`, \`"null"\`, null, missing values and empty lists as false, and everything else as true — the same rules as the Condition node's \`is_true\` / \`is_false\`. So a form field or API value of \`"false"\` takes the else branch.
 
 ## Node outputs
@@ -295,6 +332,7 @@ Form fields are never bare variables. \`{{full_name}}\` is blank: write the path
 | User Task (latest completed) | \`{{task_data.<key>}}\`, \`{{outcome}}\`, \`{{outcome_notes}}\` (the comment), \`{{completed_by}}\` / \`{{completed_by_name}}\` / \`{{completed_by_email}}\` |
 | A particular User Task | \`{{<step>_task_data.<key>}}\`, \`{{<step>_outcome}}\`, \`{{<step>_outcome_notes}}\`, where \`<step>\` is the step's label in snake_case: **HR approval** → \`{{hr_approval_task_data.comment}}\`. These stay after later User Tasks; \`task_data\` and \`outcome\` are replaced by each one. |
 | Data step (insert, update, get) | the row id in \`output_row_id_var\` (default \`{{row_id}}\`) |
+| Data step (get, list) | each row as an object: its columns plus \`row_id\` and \`_row_id\` (the row's id, what update and delete take). A table's own \`id\` column is its auto-number, not the row id: write \`{{=FIRST(rows)._row_id}}\`, not \`FIRST(rows).id\` |
 | Date Math | \`output_var\` (default \`{{new_date}}\`) |
 
 ## Setting variables
@@ -312,11 +350,24 @@ Names must be filled in and unique within the node. If a row's value fails, the 
 
 ## User variables
 
-Declare variables with defaults in the designer's variables panel or in the definition's \`user_variables\`. They are the workflow's [inputs](/docs/workflows/versions-and-runs#running-workflows): callers override them with \`variables\` when starting a run, and a variable can be marked required:
+Declare variables with defaults in the designer's variables panel or in the definition's \`user_variables\`. They are the workflow's [inputs](/docs/workflows/versions-and-runs#running-workflows): callers override them with \`variables\` when starting a run, and a variable can be marked required. A blank value counts as not provided, so the default applies. A text or JSON input keeps \`[]\` (and \`{}\`), so an app can clear a list on purpose; for files, \`[]\` means no files:
 
 \`\`\`json
 { "workflow_id": "…", "variables": { "currency": "EUR", "amount": 1200 } }
 \`\`\`
+
+## Sensitive values (one-time secrets)
+
+Some runs produce something that must be shown once and never stored, for example an API key or webhook signing secret the workflow just created. Mark it **Sensitive**:
+
+- on a user variable (\`{ "name": "api_key", "sensitive": true }\`), or
+- on a **Call API / Reference** step: tick **Sensitive** on an output, set \`sensitive: true\` on the step (every mapped output), or list response paths under **Keep out of run history** (\`redact_paths: ["key", "data.secret"]\`).
+
+The run keeps the value in memory only. Later steps still read it (\`{{api_key}}\` in an HTTP header, \`{{=LENGTH(api_key)}}\`). Everything stored or shown about the run holds \`{ "$sensitive": true }\` or \`[sensitive]\` instead: step results, the trace, run variables, logs, the timeline, the event stream and log export, exports, and what a caller or result variable reads back. Any other value that repeats the secret, such as a message built from it, is replaced with \`[sensitive]\` when it is stored. Don't pass a secret on in a variable you need after a wait; read the sensitive variable itself.
+
+**Showing it once.** An encrypted copy is kept for about 10 minutes for the person who started the run. An app button that starts the workflow can show it with an \`on_result\` **reveal** (see [Apps](/docs/tasks/apps)): a dialog with the value, Copy and a "shown once" warning. After one reveal the copy is deleted. Another person, a second reveal, or a reveal after it expires are refused. Runs started by schedules, webhooks or other automations have no one to show it to, so nothing is kept, and the run log says so. The copy is encrypted with the server's encryption key (\`ENCRYPTION_KEY\` or KMS data keys). A server without a key keeps no copy.
+
+A run that waits (a task, a delay, an event) and resumes within those 10 minutes still has the value. After that, steps read it as empty, and the run log says so.
 
 ## Live references
 
@@ -408,6 +459,8 @@ Files are read for the workflow's own workspace only, and run details show their
 ## Named outputs are optional
 
 You can still map reference outputs to variables (**Outputs → Variables**). In a Call Reference node the **Response model** tree also has **+** on each field to add a named output (\`custom_outputs\`: name + path relative to the response). Existing output mappings keep working unchanged.
+
+An output whose path the response doesn't have sets its variable to null (empty) — for example \`error_text\` of a Firebase function call that succeeded. A blank path, \`$\` or \`.\` is the whole response.
 `,
   },
   {
@@ -518,6 +571,8 @@ Each node has an \`onError\` setting:
 
 Branch on \`{{has_error}}\` to compensate, notify or create a task for a person.
 
+A run is never continued past its step limit, a cancellation or an expired extension licence, whatever \`onError\` says. In the designer it is **On error** (Stop workflow / Continue) in the step's settings; in a workflow definition (API, MCP \`workflows_create\` / \`workflows_update\`, CLI) it is the node's \`onError\` key, beside \`config\`.
+
 ## Ending a run as failed
 
 **End Workflow** ends the run as completed by default. Set **End the run as** to **Failed** (\`status: "failed"\`) to fail it instead: the reason becomes the run's error, the run shows red and Workflow Error triggers fire — for example when your own checks find a problem. The [platform self-test](/docs/workflows/self-test) ends this way when a check fails.
@@ -534,6 +589,12 @@ A workflow with a **Workflow Error** trigger runs whenever another workflow (or 
 Queue jobs are retried automatically with backoff before they are marked dead; \`workflow.queue.failed\` and \`workflow.queue.dead\` events tell you when that happens.
 
 ::image run-detail | A run's detail page with the path taken and each step's status | Run detail: the path taken, each step's status and duration, and the failing step's error.
+
+## Seeing what a step sent
+
+Click a step on the run's canvas (run detail, or the designer's **Save & Test**) to see its **Inputs** beside its **Output**. Inputs are what the step sent after \`{{variables}}\` were filled in: a Call API / Reference step's input values (and body), an HTTP Request's method, URL, headers and body, a Send Email's recipients, subject and body, a Sub-workflow's mapped inputs, a Custom action's inputs and a Build JSON Object's built values. **Copy JSON** copies either one.
+
+Inputs are a short, safe copy: credential-like names (\`password\`, \`*_token\`, \`api_key\`, \`Authorization\`, secrets …) show \`[redacted]\`, sensitive variables stay hidden, long text and lists are cut with a marker, and each step keeps about 8 KB. A step marked **Sensitive** (\`sensitive: true\`) keeps no inputs. The API (\`GET /api/v1/workflows/runs/<id>\`), MCP \`workflows_run_get\` and the CLI return them as \`node_results.<step id>.inputs\`.
 
 ## Finding failures
 
@@ -604,6 +665,8 @@ curl -X POST "$USERTASKS_URL/api/v1/workflows/start" \\
 \`\`\`
 
 Values are checked against the inputs and converted to their type (\`"1200"\` becomes \`1200\` for a number input). A missing required input or a value of the wrong type is a \`400\` with one entry per field in \`details\`, and nothing starts. Variables that are not declared inputs are passed through unchanged and listed in \`warnings\`; a workflow without inputs accepts any variables. MCP has \`workflows_inputs_get\` and \`workflows_start\`.
+
+**Long runs.** Without \`async\`, the call waits until the run finishes or pauses, which suits short runs. For runs that may take more than about 30 seconds (backfills, loops over many records), start with \`"async": true\`: the call returns at once with \`job_id\`. MCP \`workflows_start\` also returns \`run_id\` when a worker picks the job up within a few seconds; \`workflows_run_get\` takes either \`run_id\` or \`job_id\`, so poll it until the status is \`completed\`, \`failed\` or \`waiting_for_event\`. A waiting call that times out on the client does not stop the run; find it in the run list.
 
 ## Run statuses
 

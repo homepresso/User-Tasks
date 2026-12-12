@@ -81,7 +81,8 @@ Describe 'Compare-Version' {
   It 'compares <a> and <b> as <want>' -TestCases @(
     @{ a = '0.1.0'; b = '0.1.0'; want = 0 }, @{ a = '0.2.0'; b = '0.1.9'; want = 1 }, @{ a = '0.1.10'; b = '0.1.9'; want = 1 },
     @{ a = '1.0.0'; b = '1.0.0-rc.1'; want = 1 }, @{ a = '1.0.0-rc.1'; b = '1.0.0'; want = -1 }, @{ a = '0.9.9'; b = '1.0.0'; want = -1 },
-    @{ a = '0.4.7'; b = '0.4.6'; want = 1 }
+    @{ a = '0.4.7'; b = '0.4.6'; want = 1 }, @{ a = '1.0.0'; b = '0.4.7'; want = 1 }, @{ a = '0.4.7'; b = '1.0.0'; want = -1 },
+    @{ a = '1.0.0'; b = '0.4.10'; want = 1 }, @{ a = '1.0.1'; b = '1.0.0'; want = 1 }
   ) {
     param($a, $b, $want)
     Compare-Version $a $b | Should -Be $want

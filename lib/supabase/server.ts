@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr"
 import { supabaseAnonKey, supabaseUrl } from "@/lib/config/bootstrap"
-import { activeDbProvider, lazyPostgresFetch } from "@/lib/providers/db"
+import { activeDbProvider, dbFetch, lazyPostgresFetch } from "@/lib/providers/db"
+import { markUserScopedDb } from "@/lib/providers/db/user-scoped"
 import { activeAuthProviderId, resolveAuthProvider, type SessionUser } from "@/lib/providers/auth"
 import { requestCookieDomain, supabaseCookieOptions } from "@/lib/providers/auth/cookies"
 import { cookies } from "next/headers"
@@ -20,7 +21,8 @@ export async function createSupabaseAuthClient() {
   // domain (lib/providers/auth/cookies.ts); host-only otherwise.
   const domain = await requestCookieDomain()
 
-  return createServerClient<Database>(
+  // Registered as user-scoped: audit / log writes swap it for the service role (privilegedDb).
+  return markUserScopedDb(createServerClient<Database>(
     supabaseUrl()!,
     supabaseAnonKey()!,
     {
@@ -44,10 +46,11 @@ export async function createSupabaseAuthClient() {
         suppressGetSessionWarning: true,
       } as any,
       // DB_PROVIDER=postgres: REST queries run in-process (lib/providers/db/postgres)
-      // with this session's verified access token as the RLS identity.
-      ...(activeDbProvider() === "postgres" ? { global: { fetch: lazyPostgresFetch("session") } } : {}),
+      // with this session's verified access token as the RLS identity. Either
+      // way requests time out (DB_REQUEST_TIMEOUT_MS, lib/providers/db/timeout-fetch).
+      global: { fetch: activeDbProvider() === "postgres" ? dbFetch(undefined, lazyPostgresFetch("session")) : dbFetch() },
     }
-  )
+  ))
 }
 
 type SessionClient = Awaited<ReturnType<typeof createSupabaseAuthClient>>

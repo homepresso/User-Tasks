@@ -82,8 +82,12 @@ export const bulkDeleteJob = defineJobKind({
 /** Activate / deactivate workflows (no publish), as the list's bulk buttons always did. */
 export async function setWorkflowsActive(ctx: ServiceContext, workflowIds: string[], active: boolean) {
   requirePerm(ctx, 'workflows.activate')
+  // Object grants / Personal builder scope: only workflows the person may change.
+  const { filterAccessibleIds } = await import('@/lib/services/object-access')
+  const allowed = await filterAccessibleIds(ctx, 'workflow', workflowIds, 'edit')
+  if (!allowed.length) return { updated: 0 }
   const { data, error } = await (getDb(ctx) as any).from('workflows').update({ is_active: active })
-    .eq('tenant_id', ctx.tenantId).in('id', workflowIds).select('id')
+    .eq('tenant_id', ctx.tenantId).in('id', allowed).select('id')
   if (error) throw dbError(error)
   invalidateDataTableTriggerCache()
   return { updated: (data ?? []).length }

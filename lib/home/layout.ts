@@ -33,6 +33,42 @@ export const HOME_WIDGET_IDS = [
 export type HomeWidgetId = (typeof HOME_WIDGET_IDS)[number]
 
 /**
+ * Report widgets on Home (lib/home/report-widgets.ts): a widget of a saved
+ * report, either the person's own (`report:<key>`, defined in
+ * users.preferences.home_report_widgets) or one an admin shared to the
+ * workspace widget library (`ws:<key>`, tenants.settings.home_widgets).
+ * The layout stores them like any other widget; which keys exist (and which
+ * the person may see) is decided on the server (applyReportWidgets).
+ */
+export type ReportGridId = `report:${string}` | `ws:${string}`
+/**
+ * Agent insight widgets on Home (lib/home/agent-widgets.ts): `agent:<key>`,
+ * one of the person's own configured agent insight widgets (KPIs, runs over
+ * time, breakdown, leaderboard, recent runs) in
+ * users.preferences.home_agent_widgets. Which keys exist is decided on the
+ * server (applyAgentWidgets); the data is read with the viewer's own scope.
+ */
+export type AgentGridId = `agent:${string}`
+/** Any id a Home layout can hold. */
+export type HomeGridId = HomeWidgetId | ReportGridId | AgentGridId
+export const REPORT_WIDGET_KEY_RE = /^[a-z0-9]{6,16}$/
+const REPORT_GRID_ID_RE = /^(report|ws):[a-z0-9]{6,16}$/
+const AGENT_GRID_ID_RE = /^agent:[a-z0-9]{6,16}$/
+
+export function isReportGridId(id: unknown): id is ReportGridId {
+  return typeof id === 'string' && REPORT_GRID_ID_RE.test(id)
+}
+
+export function isAgentGridId(id: unknown): id is AgentGridId {
+  return typeof id === 'string' && AGENT_GRID_ID_RE.test(id)
+}
+
+/** Bounds of every report widget (its default size depends on its kind: reportWidgetDefaultSize). */
+export const REPORT_WIDGET_BOUNDS = { minW: 2, maxW: 12, minH: 3, maxH: 30, tabletMinW: 3 } as const
+/** Bounds of every agent insight widget (default sizes per type: lib/home/agent-widgets.ts). */
+export const AGENT_WIDGET_BOUNDS = { minW: 3, maxW: 12, minH: 3, maxH: 20, tabletMinW: 3 } as const
+
+/**
  * Widgets that were retired. Saved layouts that still list one read without
  * it (normalise drops unknown ids), and PUT still accepts the id so older
  * clients keep working; it is dropped on save.
@@ -129,8 +165,13 @@ export type GridDefLookup = (id: string) => GridItemDef | undefined
 export interface GridItem<Id extends string = string> { id: Id; w: number; h: number }
 
 const DEFS = new Map<string, HomeWidgetDef>(HOME_WIDGETS.map((d) => [d.id, d]))
-/** Home's catalogue as a grid lookup (the default everywhere below). */
-export const homeGridDefs: GridDefLookup = (id) => DEFS.get(id)
+/** A report widget's grid entry (the dashboard's own lookup adds its real title). */
+// group 'list': the grid gives it a card (border, padding, scroll), like the task list.
+export const REPORT_GRID_DEF: GridItemDef = { title: 'Report widget', group: 'list', w: 6, h: 8, ...REPORT_WIDGET_BOUNDS }
+/** An agent insight widget's grid entry (carded like a report widget; the dashboard's lookup adds its real title). */
+export const AGENT_GRID_DEF: GridItemDef = { title: 'Agent insights', group: 'list', w: 6, h: 8, ...AGENT_WIDGET_BOUNDS }
+/** Home's catalogue as a grid lookup (the default everywhere below); report widgets share REPORT_GRID_DEF, agent widgets AGENT_GRID_DEF. */
+export const homeGridDefs: GridDefLookup = (id) => DEFS.get(id) ?? (isReportGridId(id) ? REPORT_GRID_DEF : isAgentGridId(id) ? AGENT_GRID_DEF : undefined)
 /** Bounds for an id the lookup doesn't know (never expected; keeps the math total). */
 const FALLBACK_DEF: GridItemDef = { title: 'Widget', group: 'list', w: 6, h: 6, minW: 1, maxW: DESKTOP_COLS, minH: 1, maxH: MAX_ROWS, tabletMinW: 1 }
 const defOf = (lookup: GridDefLookup, id: string): GridItemDef => lookup(id) ?? FALLBACK_DEF
@@ -144,12 +185,17 @@ export function isHomeWidgetId(id: unknown): id is HomeWidgetId {
   return typeof id === 'string' && DEFS.has(id)
 }
 
-export interface HomeLayoutItem { id: HomeWidgetId; w: number; h: number }
+/** A built-in widget id, or a well-formed report or agent widget id. */
+export function isHomeGridId(id: unknown): id is HomeGridId {
+  return isHomeWidgetId(id) || isReportGridId(id) || isAgentGridId(id)
+}
+
+export interface HomeLayoutItem { id: HomeGridId; w: number; h: number }
 export interface HomeLayout {
   /** Visible widgets in reading order. */
   items: HomeLayoutItem[]
   /** Widgets the person hid (add them back from "+ Add widget"). */
-  hidden: HomeWidgetId[]
+  hidden: HomeGridId[]
 }
 
 /**
@@ -169,10 +215,10 @@ export function defaultHomeLayout(can?: (perm: string) => boolean): HomeLayout {
   return { items, hidden: [] }
 }
 
-/** Rows of ROW_PX (with GAP_PX between them) that hold `px` pixels of content. */
-export function rowsForHeight(px: number): number {
+/** Rows of ROW_PX (with `gap` px between them — GAP_PX on Home; app pages may use a roomier gap) that hold `px` pixels of content. */
+export function rowsForHeight(px: number, gap: number = GAP_PX): number {
   if (!Number.isFinite(px) || px <= 0) return 1
-  return Math.max(1, Math.ceil((px + GAP_PX) / (ROW_PX + GAP_PX)))
+  return Math.max(1, Math.ceil((px + gap) / (ROW_PX + gap)))
 }
 
 /**
@@ -224,7 +270,7 @@ export function toggleExpandedWidget(expanded: readonly HomeWidgetId[], id: Home
 const intOr = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : fallback)
 
 /** One item within its widget's bounds. */
-export function clampItem<Id extends string = HomeWidgetId>(id: Id, w: unknown, h: unknown, lookup: GridDefLookup = homeGridDefs): GridItem<Id> {
+export function clampItem<Id extends string = HomeGridId>(id: Id, w: unknown, h: unknown, lookup: GridDefLookup = homeGridDefs): GridItem<Id> {
   const d = defOf(lookup, id)
   return { id, w: clamp(intOr(w, d.w), d.minW, d.maxW), h: clamp(intOr(h, d.h), d.minH, d.maxH) }
 }
@@ -233,8 +279,10 @@ export function clampItem<Id extends string = HomeWidgetId>(id: Id, w: unknown, 
  * Where a widget goes back in: right after the nearest widget that comes
  * before it in the default order and is on the page (first when none is).
  */
-function defaultSpot(items: readonly HomeLayoutItem[], id: HomeWidgetId): number {
-  const rank = ORDER.get(id)!
+function defaultSpot(items: readonly HomeLayoutItem[], id: HomeGridId): number {
+  const rank = ORDER.get(id)
+  // Report and agent widgets have no default spot: they go last.
+  if (rank === undefined) return items.length
   let best = -1
   let at = 0
   items.forEach((item, i) => {
@@ -261,14 +309,14 @@ export function normaliseHomeLayout(raw: unknown): HomeLayout {
   const legacyCompact = value.items.some((entry) => LEGACY_COMPACT_IDS.has(String((entry as { id?: unknown } | null)?.id)))
   for (const entry of value.items.slice(0, 100)) {
     const id = (entry as { id?: unknown } | null)?.id
-    if (!isHomeWidgetId(id) || seen.has(id)) continue
+    if (!isHomeGridId(id) || seen.has(id)) continue
     seen.add(id)
     items.push(clampItem(id, (entry as { w?: unknown }).w, (entry as { h?: unknown }).h))
   }
   if (legacyCompact) items = mergeLegacyCards(items)
-  const hidden: HomeWidgetId[] = []
+  const hidden: HomeGridId[] = []
   for (const id of Array.isArray(value.hidden) ? value.hidden.slice(0, 100) : []) {
-    if (!isHomeWidgetId(id) || seen.has(id)) continue
+    if (!isHomeGridId(id) || seen.has(id)) continue
     seen.add(id)
     hidden.push(id)
   }
@@ -289,7 +337,7 @@ const LEGACY_CARD_W = 4
  * four share one row. Widths the person chose themselves are kept.
  */
 function mergeLegacyCards(items: HomeLayoutItem[]): HomeLayoutItem[] {
-  const cards = new Set(HOME_WIDGETS.filter((d) => d.row === 'cards').map((d) => d.id))
+  const cards = new Set<string>(HOME_WIDGETS.filter((d) => d.row === 'cards').map((d) => d.id))
   let out = items.map((i) => (cards.has(i.id) && i.w === LEGACY_CARD_W ? clampItem(i.id, DEFS.get(i.id)!.w, i.h) : i))
   const decisions = out.find((i) => i.id === 'chart.decisions')
   const tasksAt = out.findIndex((i) => i.id === 'metric.tasks')
@@ -306,6 +354,16 @@ export function isDefaultHomeLayout(layout: HomeLayout): boolean {
 }
 
 const INPUT_WIDGET_IDS = [...HOME_WIDGET_IDS, ...RETIRED_HOME_WIDGET_IDS] as const
+/** Report widgets a layout can hold at most (personal + workspace; lib/home/report-widgets.ts). */
+export const MAX_LAYOUT_REPORT_WIDGETS = 64
+/** Agent insight widgets a layout can hold at most (lib/home/agent-widgets.ts MAX_HOME_AGENT_WIDGETS + the starter tile). */
+export const MAX_LAYOUT_AGENT_WIDGETS = 13
+const inputId = z.union([
+  z.enum(INPUT_WIDGET_IDS),
+  z.string().regex(REPORT_GRID_ID_RE, 'Report widget ids are report:<key> or ws:<key>'),
+  z.string().regex(AGENT_GRID_ID_RE, 'Agent widget ids are agent:<key>'),
+])
+const MAX_INPUT_IDS = INPUT_WIDGET_IDS.length + MAX_LAYOUT_REPORT_WIDGETS + MAX_LAYOUT_AGENT_WIDGETS
 
 /**
  * What PUT /home/layout accepts: known ids only, whole numbers within the
@@ -314,11 +372,11 @@ const INPUT_WIDGET_IDS = [...HOME_WIDGET_IDS, ...RETIRED_HOME_WIDGET_IDS] as con
  */
 export const homeLayoutInputSchema = z.object({
   items: z.array(z.object({
-    id: z.enum(INPUT_WIDGET_IDS),
+    id: inputId,
     w: z.number().int().min(1).max(DESKTOP_COLS).describe('Columns on the 12-column desktop grid'),
     h: z.number().int().min(1).max(MAX_ROWS).describe(`Rows of ${ROW_PX}px`),
-  }).strict()).max(INPUT_WIDGET_IDS.length).describe('Visible widgets in reading order'),
-  hidden: z.array(z.enum(INPUT_WIDGET_IDS)).max(INPUT_WIDGET_IDS.length).optional().describe('Widgets to hide'),
+  }).strict()).max(MAX_INPUT_IDS).describe('Visible widgets in reading order'),
+  hidden: z.array(inputId).max(MAX_INPUT_IDS).optional().describe('Widgets to hide'),
 }).strict().superRefine((value, ctx) => {
   const ids = [...value.items.map((i) => i.id), ...(value.hidden ?? [])]
   const dup = ids.find((id, i) => ids.indexOf(id) !== i)
@@ -369,17 +427,17 @@ export function resizeWidget<L extends { items: readonly GridItem[] }>(layout: L
   return { ...layout, items: layout.items.map((item) => (item.id === id ? { ...item, ...clampItem(id, w, h, lookup) } : item)) }
 }
 
-export function hideWidget(layout: HomeLayout, id: HomeWidgetId): HomeLayout {
+export function hideWidget(layout: HomeLayout, id: HomeGridId): HomeLayout {
   if (!layout.items.some((i) => i.id === id)) return layout
   return { items: layout.items.filter((i) => i.id !== id), hidden: [...layout.hidden.filter((h) => h !== id), id] }
 }
 
-/** Show a hidden widget again, in its default spot at its default size. */
-export function showWidget(layout: HomeLayout, id: HomeWidgetId): HomeLayout {
+/** Show a hidden widget again, in its default spot at its default size (report and agent widgets: last, at `size` when given). */
+export function showWidget(layout: HomeLayout, id: HomeGridId, size?: { w: number; h: number }): HomeLayout {
   if (layout.items.some((i) => i.id === id)) return layout
-  const def = DEFS.get(id)!
+  const def = DEFS.get(id) ?? (isAgentGridId(id) ? AGENT_GRID_DEF : REPORT_GRID_DEF)
   const items = [...layout.items]
-  items.splice(defaultSpot(items, id), 0, { id, w: def.w, h: def.h })
+  items.splice(defaultSpot(items, id), 0, clampItem(id, size?.w ?? def.w, size?.h ?? def.h))
   return { items, hidden: layout.hidden.filter((h) => h !== id) }
 }
 
@@ -462,7 +520,7 @@ export function availableItems(layout: HomeLayout, can: (perm: string) => boolea
   })
 }
 
-export function canUseWidget(id: HomeWidgetId, can: (perm: string) => boolean): boolean {
+export function canUseWidget(id: HomeGridId, can: (perm: string) => boolean): boolean {
   const perm = DEFS.get(id)?.perm
   return !perm || perm.some((p) => can(p))
 }

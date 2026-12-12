@@ -62,9 +62,9 @@ describe('SharePoint trial pages', () => {
     for (const href of internal(on)) expect(resolves(href), href).toBe(true)
   })
 
-  it('/sharepoint/get-started: four timed steps, the real commands, HowTo + FAQ, production-ready vs beta', () => {
+  it('/sharepoint/get-started: four timed steps, the real commands, HowTo + FAQ', () => {
     const html = renderToStaticMarkup(SharePointGetStartedPage({ trialsAvailable: true }))
-    for (const text of ['(Get-SPFarm).Id', 'Get-SPAuthenticationRealm', 'irm https://usertasks.com/install.ps1 | iex', 'curl -fsSL https://usertasks.com/install.sh | sh', 'Install-UserTasksAddin.ps1 -SiteUrls', 'setup code', 'Settings → Licence', 'Settings → Extensions', 'EGRESS_PRIVATE_ALLOW', 'Production-ready', 'Beta']) {
+    for (const text of ['(Get-SPFarm).Id', 'Get-SPAuthenticationRealm', 'irm https://usertasks.com/install.ps1 | iex', 'curl -fsSL https://usertasks.com/install.sh | sh', 'Install-UserTasksAddin.ps1 -SiteUrls', 'setup code', 'Settings → Licence', 'Settings → Extensions', 'EGRESS_PRIVATE_ALLOW']) {
       expect(html, text).toContain(text.replace(/&/g, '&amp;'))
     }
     expect(html).not.toMatch(/\.msi|MSI installer|NZD/)

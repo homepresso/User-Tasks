@@ -2,6 +2,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- table / reference rows are free-form JSON */
 
+import { referencePickerOption } from '@/lib/custom-references/types'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Ban, Check, Database, ExternalLink, Info, Link2, Lock, Plus, Unlink } from 'lucide-react'
@@ -307,7 +308,7 @@ export function DataBindingSettings({ state, source, readOnly, onChange }: {
             <label htmlFor="data-binding-reference" className="mb-0.5 block text-2xs font-semibold text-fg-muted">API reference</label>
             <AutocompleteSelect id="data-binding-reference" className="w-full" value={binding?.kind === 'reference' ? binding.source_id : ''} disabled={readOnly || refsLoading}
               onChange={(v) => chooseReference(v)} placeholder={refsLoading ? 'Loading…' : 'Search references…'} emptyLabel="No references match"
-              options={(refs?.rows ?? []).map((r) => ({ value: String(r.id), label: String(r.name), hint: r.integration?.name ? String(r.integration.name) : undefined }))} />
+              options={(refs?.rows ?? []).map((r) => referencePickerOption(r as Parameters<typeof referencePickerOption>[0]))} />
             {refs?.error && <p className="mt-0.5 text-2xs text-danger">{refs.error}</p>}
           </div>
           {binding?.kind === 'reference' && refInputs.length > 0 && (

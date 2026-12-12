@@ -52,7 +52,7 @@ export function QuerySettingsPage({ access }: { access: Access }) {
 
   useEffect(() => { if (data) setDraft(data.settings) }, [data])
 
-  if (!canView) return <div className="max-w-3xl"><InlineNotice tone="warning" message="You need the View settings permission to see this page." /></div>
+  if (!canView) return <div className="max-w-[72ch]"><InlineNotice tone="warning" message="You need the View settings permission to see this page." /></div>
   if (isLoading || !data || !draft) return <PageSkeleton variant="settings" />
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings)
@@ -89,7 +89,7 @@ export function QuerySettingsPage({ access }: { access: Access }) {
   }
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><Gauge size={22} /> Query</h1>
         <p className="text-sm mt-1" style={muted}>
@@ -176,7 +176,7 @@ export function QuerySettingsPage({ access }: { access: Access }) {
       {data.apps.length > 0 && (
         <Card padding="md" className="space-y-3">
           <h2 className="font-semibold">Apps</h2>
-          <p className="text-xs" style={muted}>Overrides App widgets for one app (and its widgets{draft.allow_widget_override ? ', unless a widget chooses its own' : ''}).{cloud && !draft.allow_widget_override ? ' On the cloud edition these apply only while per-app and per-widget data sources are allowed above.' : ''}</p>
+          <p className="text-xs" style={muted}>Overrides App widgets for one app (and its widgets{draft.allow_widget_override ? ', unless a widget chooses its own' : ''}).{cloud && !draft.allow_widget_override ? ' In the hosted sandbox these apply only while per-app and per-widget data sources are allowed above.' : ''}</p>
           <div className="grid gap-2 sm:grid-cols-2">
             {data.apps.map((app) => (
               <label key={app.id} className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{app.name}</span>

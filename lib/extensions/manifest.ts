@@ -14,6 +14,7 @@
  * renderers read manifests in the browser.
  */
 
+import { compileUserRegex } from '@/lib/safe-regex'
 import { z } from 'zod'
 import { ACTION_FIELD_TYPES, type ActionField } from '@/lib/custom-actions/contract'
 import { isSemver, isValidRange, satisfiesRange } from '@/lib/packages/semver'
@@ -645,7 +646,7 @@ export function parseExtensionManifest(raw: unknown): ExtensionManifest {
     for (const field of keys) {
       if ((field.type === 'select' || field.type === 'multiselect') && !field.options?.length) issues.push(`settings page ${page.id}: field ${field.key} needs options`)
       if (field.pattern) {
-        try { new RegExp(field.pattern.regex) } catch { issues.push(`settings page ${page.id}: field ${field.key} has an invalid pattern`) }
+        try { compileUserRegex(field.pattern.regex) } catch { issues.push(`settings page ${page.id}: field ${field.key} has an invalid pattern (or one that can take exponential time)`) }
       }
     }
   }

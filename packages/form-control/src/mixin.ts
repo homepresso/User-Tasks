@@ -14,7 +14,7 @@
  * The mixin adds the host properties (value, disabled, readonly, required,
  * invalid, error, props, theme, locale, context, label, description) to
  * `static properties` — merged with the base's — and the helpers
- * emitChange, emitBlur, setValidity, emitResize, request, prop, themeToken,
+ * emitChange, emitBlur, setValidity, emitResize, emitEvent, request, prop, themeToken,
  * utLabel and utDescription. It declares no class fields, so Lit's
  * accessors are not shadowed.
  */
@@ -99,6 +99,10 @@ export function UserTasksControlMixin<TBase extends Constructor<HTMLElement>>(
     emitResize(height: number): void {
       if (!Number.isFinite(height) || height <= 0) return
       this.dispatchEvent(new CustomEvent(CONTROL_EVENTS.resize, controlEventInit({ height: Math.ceil(height) })))
+    }
+
+    emitEvent(name: string, detail: unknown = null): void {
+      this.dispatchEvent(new CustomEvent(CONTROL_EVENTS.event, controlEventInit({ name, detail })))
     }
 
     request(kind: ControlRequestKind, payload: unknown): Promise<unknown> {

@@ -62,7 +62,7 @@ export function modelEgressMessage(url: string, refusal: EgressRefusal, fallback
   }
   if (!isPrivateRefusal(refusal)) return fallback
   if (edition === 'cloud') {
-    return `${MODEL_SERVER} is on a private network (${hostPort}). Private, loopback and internal addresses aren't reachable from the cloud edition: expose the model server over HTTPS on a public address (for example behind a reverse proxy that checks an API key) and use that URL.`
+    return `${MODEL_SERVER} is on a private network (${hostPort}). Private, loopback and internal addresses aren't reachable from the hosted sandbox: expose the model server over HTTPS on a public address (for example behind a reverse proxy that checks an API key) and use that URL.`
   }
   const entry = suggestedAllowEntry(host, refusal)
   return `${MODEL_SERVER} is on a private network (${hostPort}). Allow it with EGRESS_PRIVATE_ALLOW=${entry} (or ALLOW_PRIVATE_EGRESS=true) and restart. Entries are hosts, addresses or CIDRs, without the port.`

@@ -1,4 +1,5 @@
 import { getServiceDb } from '@/lib/providers/db'
+import { CONFIDENTIAL_FILES_BUCKET, LEGACY_TASK_FILES_BUCKET } from '@/lib/storage/buckets'
 import { keysetPages } from '@/lib/jobs/keyset-pages'
 import { enqueueDataTableEventWorkflows, invalidateDataTableTriggerCache } from '@/lib/data-table-workflow-triggers'
 import { deactivateWorkflowsReferencingAgent } from '@/lib/agent-references'
@@ -68,8 +69,8 @@ export async function enqueueDeletionJob(
 }
 
 /**
- * Remove data-table file objects (task-files bucket) through the storage
- * provider. Like before, failures don't block the row delete; keys that
+ * Remove data-table file objects through the storage provider: the private
+ * bucket, and the legacy public copies (task-files, same keys). Like before, failures don't block the row delete; keys that
  * aren't valid object keys are skipped.
  */
 async function removeTaskFiles(supabase: SupabaseStorageClient, paths: string[]) {
@@ -77,7 +78,8 @@ async function removeTaskFiles(supabase: SupabaseStorageClient, paths: string[])
   if (keys.length === 0) return
   try {
     const storage = await getStorageProviderFor(supabase)
-    await storage.delete('task-files', keys)
+    await storage.delete(CONFIDENTIAL_FILES_BUCKET, keys)
+    await storage.delete(LEGACY_TASK_FILES_BUCKET, keys)
   } catch (error) {
     console.warn('[deletion-queue] could not remove stored files:', (error as Error).message)
   }

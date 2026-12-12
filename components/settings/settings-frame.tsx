@@ -21,6 +21,7 @@ import {
   Network,
   Package,
   Palette,
+  PlaneTakeoff,
   Plug,
   Radio,
   ScanText,
@@ -83,6 +84,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
     items: [
       { label: "Profile", href: "/settings", icon: User, everyone: true },
       { label: "Preferences", href: "/settings?tab=preferences", icon: SlidersHorizontal, everyone: true },
+      { label: "Out of office", href: "/settings/out-of-office", icon: PlaneTakeoff, everyone: true },
     ],
   },
   {
@@ -148,7 +150,6 @@ export function settingsTabFrom(raw: string | null): SettingsTab {
 }
 
 /** Pages whose content is a form get the 720px reading width; the rest fill the column. */
-const NARROW = new Set(["/settings", "/settings/document-ocr", "/settings/query", "/settings/assistants", "/settings/invitations", "/settings/webhooks", "/settings/sso"])
 /** Editors that take the whole canvas, without the sub-nav. */
 const FULL_BLEED = new Set(["/settings/theme"])
 
@@ -227,7 +228,6 @@ export function SettingsFrame({ children }: { children: React.ReactNode }) {
 
   if (FULL_BLEED.has(pathname)) return <>{children}</>
 
-  const narrow = NARROW.has(pathname)
   const all = groups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label })))
   const current = all.find((i) => isActive(i, pathname, tab))
 
@@ -287,7 +287,8 @@ export function SettingsFrame({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      <div className={cn("min-w-0 flex-1", narrow && "max-w-[720px]")}>{children}</div>
+      {/* Full width; single fields stop at 48rem (--ds-field-max, components/ui/input.tsx). */}
+      <div className="min-w-0 flex-1 [--ds-field-max:48rem]">{children}</div>
     </div>
   )
 }

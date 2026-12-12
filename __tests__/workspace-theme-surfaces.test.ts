@@ -21,7 +21,7 @@ import {
   MAX_FONT_BYTES, familyFromFileName, resolveManifestWorkspaceTheme, uploadWorkspaceThemeFont, validateFontUpload, workspaceThemeToManifest,
 } from '@/lib/services/workspace-theme'
 import { filesToManifest, manifestToFiles } from '@/lib/github-sync/layout'
-import { THEME_TEMPLATES, defaultWorkspaceTheme, presetToWorkspaceTheme } from '@/lib/theme/presets'
+import { DEFAULT_THEME_PRESET_ID, THEME_TEMPLATES, defaultWorkspaceTheme, presetToWorkspaceTheme } from '@/lib/theme/presets'
 import type { WorkspaceTheme } from '@/lib/theme/schema'
 import { createMemorySupabase } from './fixtures/supabase-memory'
 import { pinDefaultStorageProvider } from './fixtures/pin-storage'
@@ -243,7 +243,7 @@ describe('MCP workspace_theme_* tools', () => {
     const reader = server(db, ['tasks.view_own'])
     const got = await reader.callTool('workspace_theme_get', {})
     expect(got.isError).toBeFalsy()
-    expect(JSON.parse(textOf(got))).toMatchObject({ version: 0, workspace_theme: { meta: { basePreset: 'basecamp' } } })
+    expect(JSON.parse(textOf(got))).toMatchObject({ version: 0, workspace_theme: { meta: { basePreset: DEFAULT_THEME_PRESET_ID } } })
     expect(JSON.parse(textOf(await reader.callTool('workspace_theme_presets_list', {}))).total).toBe(THEME_TEMPLATES.length)
 
     for (const [tool, args] of [
@@ -317,8 +317,9 @@ describe('config-as-code: workspace_theme section', () => {
     const dry = await applyConfig(ctx(db, PERMISSION_KEYS, B), { files, dry_run: true })
     const asset = dry.plan.assets.find((a) => a.section === 'workspace_theme')!
     expect(asset).toMatchObject({ action: 'update', name: 'Acme brand' })
-    // Night Drive vs the default template: many fields (capped at 50; Gallery's dark palette is Noir-derived, so fewer than before).
-    expect(asset.diffs!.map((d) => d.path)).toEqual(expect.arrayContaining(['branding.wordmark', 'colors.light.surface']))
+    // Night Drive vs the default template (UserTasks): many fields, capped at 50 in path order.
+    expect(asset.diffs!.map((d) => d.path)).toEqual(expect.arrayContaining(['branding.wordmark', 'chrome.topbar.edge', 'colors.dark.surface']))
+    expect(asset.diffs!.length).toBe(50)
     expect(asset.diffs!.length).toBeGreaterThan(20)
     const warnings = dry.warnings.map((w) => w.warning).join('\n')
     expect(warnings).toMatch(/branding\.logoLight: dropped/)

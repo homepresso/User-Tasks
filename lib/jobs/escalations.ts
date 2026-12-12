@@ -4,6 +4,8 @@ import { keysetPages } from './keyset-pages'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
 import { processTaskRuleChecks } from '@/lib/tasks/task-rules-sweep'
+import { workspaceManagerOf } from '@/lib/reporting-lines'
+import { blockedFromTask, recordDelegatedAssignments, routeAssignee, runStarterOf, type DelegationMove } from '@/lib/tasks/delegation-server'
 
 /**
  * Process task escalations.
@@ -19,7 +21,7 @@ export async function processTaskEscalations(options: { supabase?: SupabaseClien
   // escalations past the cut never ran).
   const pages = keysetPages<any>(() => supabase
     .from("task_escalations")
-    .select(`*, task:tasks(id, assignee_id, tenant_id, status, acceptance_status, ${QUEUE_TASK_COLUMNS})`)
+    .select(`*, task:tasks(id, assignee_id, tenant_id, status, acceptance_status, allow_delegate, workflow_run_id, ${QUEUE_TASK_COLUMNS})`)
     .eq("is_escalated", false))
 
   let escalated = 0
@@ -58,14 +60,31 @@ export async function processTaskEscalations(options: { supabase?: SupabaseClien
         const { data: t } = await supabase.from("teams").select("name").eq("id", esc.team_id).single()
         escalateLabel = t?.name ?? "a team"
       } else if (esc.escalation_type === "manager") {
-        // Find assignee's manager
+        // The assignee's manager in the task's workspace (its reporting lines,
+        // not the legacy global users.manager_id), if an active member there.
         if (task.assignee_id) {
-          const { data: assignee } = await supabase.from("users").select("manager_id").eq("id", task.assignee_id).single()
-          if (assignee?.manager_id) {
-            escalateToUserId = assignee.manager_id
-            const { data: mgr } = await supabase.from("users").select("display_name").eq("id", assignee.manager_id).single()
+          const managerId = await workspaceManagerOf(supabase, task.tenant_id, task.assignee_id)
+          if (managerId) {
+            escalateToUserId = managerId
+            const { data: mgr } = await supabase.from("users").select("display_name").eq("id", managerId).single()
             escalateLabel = mgr?.display_name ?? "manager"
           }
+        }
+      }
+
+      // Out of office / delegation: the escalation person may have delegated their tasks.
+      let delegationMove: DelegationMove | null = null
+      if (escalateToUserId) {
+        const routed = await routeAssignee(supabase, {
+          tenantId: task.tenant_id, userId: escalateToUserId,
+          facts: queueFactsFromTask(task, { assignedBy: null, origins: ["escalation"] }),
+          allowDelegate: task.allow_delegate !== false, blockedIds: blockedFromTask(task, [await runStarterOf(supabase, task)]),
+        })
+        if (routed.move && routed.userId) {
+          delegationMove = routed.move
+          escalateToUserId = routed.userId
+          const { data: d } = await supabase.from("users").select("display_name").eq("id", routed.userId).maybeSingle()
+          escalateLabel = d?.display_name ?? escalateLabel
         }
       }
 
@@ -126,6 +145,8 @@ export async function processTaskEscalations(options: { supabase?: SupabaseClien
           task_id: task.id,
         })
       }
+
+      if (delegationMove) await recordDelegatedAssignments(supabase, { tenantId: task.tenant_id, taskId: task.id, title: task.title, moves: [delegationMove], actorId: null })
 
       // Record lifecycle event
       await supabase.from("lifecycle_events").insert({

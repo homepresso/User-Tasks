@@ -73,12 +73,38 @@ export interface ServiceContext {
   credentialOwnerId?: string | null
   /** API key / OAuth token id (API callers), so a background job can re-check it. */
   credentialId?: string | null
+  /** Credential capabilities (instance.admin …), API key / OAuth / MCP callers only. */
+  capabilities?: readonly string[]
   /** Background job this context runs (authKind 'job'). */
   jobId?: string
   /** Anonymous form visitor (authKind 'anonymous'). */
   anonymous?: AnonymousScope
   /** 'agent': made through the in-app Agent (audit metadata `agent: true`). */
   via?: 'agent'
+  /**
+   * A session on behalf of the signed-in person: the in-app Agent's tool
+   * context (fromMcpContext of lib/assistants/tools/designer.ts
+   * personMcpContext — keyType 'user', via 'agent', the person's own id and
+   * permissions). Per-item grants that count for a signed-in session (an
+   * object's Edit grant: lib/services/design-access.ts) count for it too, so
+   * the Agent can do what the person can do in the app — no more, no less.
+   *
+   * It does NOT make the context a session for anything else: the client is
+   * still the service-role one (authKind stays 'mcp'), so services keep
+   * their explicit tenant filters and visibility checks (they must never
+   * rely on RLS for it). Check it with actsAsSignedInPerson().
+   */
+  onBehalfOfSession?: boolean
+}
+
+/**
+ * Is this the signed-in person acting — in the app (a session) or through
+ * the in-app Agent on their behalf (onBehalfOfSession)? Grants that apply to
+ * people signed in (never to API keys / OAuth tokens) use this.
+ */
+export function actsAsSignedInPerson(ctx: ServiceContext): boolean {
+  if (!ctx.actorId) return false
+  return ctx.authKind === 'session' || (ctx.onBehalfOfSession === true && ctx.via === 'agent' && ctx.keyType === 'user')
 }
 
 /** True for an anonymous form visitor's context. */
@@ -192,6 +218,7 @@ export function fromApiAuth(auth: ApiKeySuccessResult): ServiceContext {
     oauthScopes: auth.authKind === 'oauth' ? auth.oauthScopes ?? [] : undefined,
     credentialOwnerId: auth.createdBy ?? null,
     credentialId: auth.keyId ?? null,
+    capabilities: auth.capabilities ?? [],
   }
 }
 
@@ -209,7 +236,10 @@ export function fromMcpContext(ctx: McpContext): ServiceContext {
     keyType: ctx.keyType,
     oauthScopes: ctx.oauthScopes,
     credentialOwnerId: ctx.credentialOwnerId ?? null,
+    capabilities: (ctx as { capabilities?: string[] }).capabilities ?? [],
     ...(ctx.via === 'agent' ? { via: 'agent' as const } : {}),
+    // The in-app Agent bound to the signed-in person: a session on their behalf (grants count as in the app).
+    ...(ctx.via === 'agent' && ctx.keyType === 'user' && ctx.actingUserId ? { onBehalfOfSession: true } : {}),
   }
 }
 

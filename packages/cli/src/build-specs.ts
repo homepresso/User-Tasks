@@ -26,7 +26,22 @@ interface Operation {
   'x-usertasks-download'?: boolean
   'x-usertasks-cli'?: { resource: string; verb: string; positional?: string[]; listKey?: string; flags?: Record<string, string> }
 }
-export interface OpenApiDoc { paths: Record<string, Partial<Record<(typeof METHODS)[number], Operation>>> }
+export interface OpenApiDoc {
+  paths: Record<string, Partial<Record<(typeof METHODS)[number], Operation>>>
+  components?: { schemas?: Record<string, JsonSchema> }
+}
+
+const REF_PREFIX = '#/components/schemas/'
+
+/** Follow a `$ref` to components/schemas; siblings (e.g. description) win. */
+function deref(schema: JsonSchema | undefined, doc: OpenApiDoc): JsonSchema | undefined {
+  const ref = schema?.$ref
+  if (typeof ref !== 'string' || !ref.startsWith(REF_PREFIX)) return schema
+  const target = doc.components?.schemas?.[ref.slice(REF_PREFIX.length)]
+  if (!target) return schema
+  const { $ref: _ref, ...siblings } = schema!
+  return { ...deref(target, doc), ...siblings }
+}
 
 function typeOf(schema: JsonSchema | undefined): string | undefined {
   if (!schema) return undefined
@@ -36,10 +51,11 @@ function typeOf(schema: JsonSchema | undefined): string | undefined {
   return undefined
 }
 
-function bodyFields(schema: JsonSchema | undefined): BodyFieldSpec[] {
+function bodyFields(bodySchema: JsonSchema | undefined, doc: OpenApiDoc): BodyFieldSpec[] {
+  const schema = deref(bodySchema, doc)
   const properties = (schema?.properties ?? {}) as Record<string, JsonSchema>
   const required = new Set((schema?.required as string[] | undefined) ?? [])
-  return Object.entries(properties).map(([name, prop]) => ({
+  return Object.entries(properties).map(([name, propSchema]) => [name, deref(propSchema, doc)!] as const).map(([name, prop]) => ({
     name,
     ...(typeOf(prop) ? { type: typeOf(prop) } : {}),
     required: required.has(name),
@@ -89,7 +105,7 @@ export function buildCommandSpecs(doc: OpenApiDoc): CommandSpec[] {
         })
 
       const bodySchema = op.requestBody?.content?.['application/json']?.schema
-      const fields = bodyFields(bodySchema)
+      const fields = bodyFields(bodySchema, doc)
       const bodyPositional = (cli.positional ?? []).filter((name) => !pathParams.includes(name) && fields.some((f) => f.name === name))
       const upper = method.toUpperCase() as CommandSpec['method']
       specs.push({

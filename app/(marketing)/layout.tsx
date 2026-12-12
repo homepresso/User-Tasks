@@ -26,7 +26,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
   assertCloudRoute()
   return (
     <div
-      className="mkt"
+      className="mkt mkt-site"
       style={{
         '--theme-primary': 'var(--mkt-primary)',
         '--theme-primary-hover': 'var(--mkt-primary-hover)',

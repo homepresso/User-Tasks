@@ -31,10 +31,10 @@ function ctx(db: any, permissions: string[]): ServiceContext {
   return { db, supabase: db, tenantId: 'tenant-a', actorId: 'user-1', permissions: new Set(permissions), authKind: 'session', source: 'ui' }
 }
 
-function post(body: unknown, contentType = 'application/json') {
+function post(body: unknown, contentType = 'application/json', accept?: string) {
   return POST(new NextRequest('http://localhost/api/internal/read', {
     method: 'POST',
-    headers: { 'content-type': contentType },
+    headers: { 'content-type': contentType, ...(accept ? { accept } : {}) },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   }))
 }
@@ -109,6 +109,18 @@ describe('POST /api/internal/read', () => {
     expect((await post({ reads: [{ name: 'agents.list' }] })).status).toBe(403)
   })
 
+  it('streams one line per read as each finishes when asked (application/x-ndjson)', async () => {
+    const res = await post({ reads: [{ name: 'agents.meta', args: { id: 'ag2' } }, { name: 'agents.nope' }, { name: 'agents.meta', args: { id: 'ag1' } }] }, 'application/json', 'application/x-ndjson, application/json')
+    expect(res.headers.get('content-type')).toContain('application/x-ndjson')
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const lines = (await res.text()).trim().split('\n').map((l) => JSON.parse(l))
+    expect(lines).toHaveLength(3)
+    const byIndex = Object.fromEntries(lines.map((l: any) => [l.i, l.r]))
+    expect(byIndex[0]).toMatchObject({ ok: true, data: { id: 'ag2' } })
+    expect(byIndex[1]).toMatchObject({ ok: false, status: 404 })
+    expect(byIndex[2]).toMatchObject({ ok: true, data: { id: 'ag1' } })
+  })
+
   it('accepts JSON only, and bounded batches', async () => {
     expect((await post('reads=1', 'application/x-www-form-urlencoded')).status).toBe(415)
     expect((await post('{not json')).status).toBe(400)
@@ -134,6 +146,32 @@ describe('serverRead batching (browser)', () => {
     expect(a).toEqual({ data: ['agents.list'], error: null })
     expect(b).toEqual({ data: null, error: { message: 'Forbidden', status: 403 } })
     await expect(serverQuery('agents.meta', { id: 'x' })).rejects.toThrow('Forbidden')
+  })
+
+  it('resolves each read as its streamed line arrives (lines split across chunks; a missing line fails its read)', async () => {
+    let push!: (text: string) => void
+    let end!: () => void
+    const encoder = new TextEncoder()
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      expect(String((init.headers as Record<string, string>).Accept)).toContain('application/x-ndjson')
+      const body = new ReadableStream<Uint8Array>({ start(c) { push = (t) => c.enqueue(encoder.encode(t)); end = () => c.close() } })
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/x-ndjson; charset=utf-8' } })
+    })
+    const { serverRead } = await import('@/lib/server-read')
+    const order: string[] = []
+    const a = serverRead('agents.list').then((r) => { order.push('a'); return r })
+    const b = serverRead('agents.meta', { id: 'x' }).then((r) => { order.push('b'); return r })
+    const c = serverRead('agents.meta', { id: 'y' }).then((r) => { order.push('c'); return r })
+    await vi.waitFor(() => expect(push).toBeTypeOf('function'))
+    // The slow read (index 0) answers last; index 1 arrives split over two chunks.
+    push('{"i":1,"r":{"ok":true,"da')
+    push('ta":"B"}}\n')
+    expect(await b).toEqual({ data: 'B', error: null })
+    expect(order).toEqual(['b'])
+    push('{"i":0,"r":{"ok":true,"data":"A"}}')
+    end()
+    expect(await a).toEqual({ data: 'A', error: null })
+    expect(await c).toEqual({ data: null, error: { message: 'Missing result', status: 500 } })
   })
 
   it('turns a failed request or network error into per-read errors (never rejects)', async () => {

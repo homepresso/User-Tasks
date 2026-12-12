@@ -82,7 +82,7 @@ function Overlay({ children, onClose, wide, title, subtitle }: { children: React
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose() }}>
       <DialogContent
-        size={wide ? 'xl' : 'lg'}
+        size={wide ? "wide" : "lg"}
         className="max-h-[85vh]"
         title={<span className="flex items-center gap-2"><GitBranch size={16} className="text-fg-muted" aria-hidden="true" />{title}</span>}
         description={subtitle}

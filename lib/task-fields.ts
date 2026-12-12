@@ -45,6 +45,22 @@ export function normalizeTaskFieldValue(field: string, value: unknown): unknown 
 export const TASK_STATUS_VALUES = new Set(['draft', 'todo', 'in_progress', 'blocked', 'completed', 'cancelled'])
 export const TASK_PRIORITY_VALUES = new Set(['critical', 'high', 'medium', 'low', 'none'])
 
+/** Everyday words for a priority → the task_priority enum value. */
+const TASK_PRIORITY_ALIASES: Record<string, string> = { urgent: 'critical', highest: 'critical', normal: 'medium', med: 'medium', lowest: 'low' }
+
+/**
+ * A priority as configured or resolved from a {{variable}} (a decision table
+ * output, a form choice): trimmed, case-insensitive, "urgent" read as
+ * critical. Anything else (blank included) is the fallback, with valid false
+ * so the caller can warn.
+ */
+export function normalizeTaskPriority(value: unknown, fallback = 'medium'): { priority: string; valid: boolean } {
+  const raw = String(value ?? '').trim().toLowerCase()
+  const mapped = TASK_PRIORITY_ALIASES[raw] ?? raw
+  if (TASK_PRIORITY_VALUES.has(mapped)) return { priority: mapped, valid: true }
+  return { priority: fallback, valid: false }
+}
+
 /** Validate a value for an allowlisted field. Returns an error message or null. */
 export function validateTaskFieldValue(field: string, value: unknown): string | null {
   if (field === 'status' && value != null && !TASK_STATUS_VALUES.has(String(value))) {

@@ -47,6 +47,7 @@ const eventLabels: Record<string, string> = {
   task_held: 'put this task on hold',
   task_rejected: 'rejected this task',
   task_data_saved: 'updated the task fields',
+  delegated: 'delegated this task',
 }
 
 /** Timeline dot per event: semantic tone, neutral by default. */
@@ -55,6 +56,7 @@ const eventDots: Record<string, string> = {
   started: 'bg-info',
   completed: 'bg-success',
   reassigned: 'bg-warning',
+  delegated: 'bg-info',
   escalated: 'bg-danger',
   blocked: 'bg-danger',
   unblocked: 'bg-success',
@@ -147,6 +149,9 @@ export function ActivityTimeline({ events, taskId, readOnly = false }: TimelineP
               eventLabel = 'took ownership of this task'
             } else if ((event.metadata?.action === 'viewers_invited' || event.metadata?.action === 'viewer_removed') && typeof event.metadata?.message === 'string') {
               // Invite (read only): "invited Finance (team) to view" / "stopped sharing with Priya Nair".
+              eventLabel = event.metadata.message
+            } else if (event.event_type === 'delegated' && typeof event.metadata?.message === 'string') {
+              // Out of office / delegation: "delegated from Ana to Ben" / "returned to the original assignee".
               eventLabel = event.metadata.message
             } else if (isSubtaskEvent) {
               eventLabel = event.event_type === 'completed' ? 'completed subtask' : 'reopened subtask'

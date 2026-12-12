@@ -681,7 +681,7 @@ function DecisionTableTesterDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        size="lg"
+        size="wide"
         title="Test rules"
         description={`Quickly test ${ruleName} with sample inputs and inspect the matching outputs.`}
       >

@@ -99,6 +99,17 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "priority",
           "newest"
         ]
+      },
+      {
+        "name": "include_pending",
+        "flag": "include-pending",
+        "description": "true: also tasks waiting for my acceptance (awaiting_acceptance true, action accept), as the app's My tasks lists them. Default false.",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ]
       }
     ],
     "body": null,
@@ -316,6 +327,209 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "destructive": true
   },
   {
+    "operationId": "listFavoriteApps",
+    "method": "GET",
+    "path": "/home/favorite-apps",
+    "resource": "home",
+    "verb": "favorite-apps",
+    "summary": "My favourite apps (side menu Favourites), in my order",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "listKey": "apps",
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "reorderFavoriteApps",
+    "method": "PUT",
+    "path": "/home/favorite-apps/order",
+    "resource": "home",
+    "verb": "reorder-favorite-apps",
+    "summary": "Reorder my favourite apps",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "ids",
+          "type": "array",
+          "required": true,
+          "description": "App ids, first to last"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "favoriteApp",
+    "method": "PUT",
+    "path": "/home/favorite-apps/{id}",
+    "resource": "home",
+    "verb": "favorite-app",
+    "summary": "Add an app to my favourites",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "updateFavoriteApp",
+    "method": "PATCH",
+    "path": "/home/favorite-apps/{id}",
+    "resource": "home",
+    "verb": "expand-favorite-app",
+    "summary": "Show a favourite app's navigation open or closed in the side menu",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "expanded",
+          "type": "boolean",
+          "required": true,
+          "description": "true: the app's pages are listed under it in the side menu"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "unfavoriteApp",
+    "method": "DELETE",
+    "path": "/home/favorite-apps/{id}",
+    "resource": "home",
+    "verb": "unfavorite-app",
+    "summary": "Remove an app from my favourites",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
+    "operationId": "listFavoriteReports",
+    "method": "GET",
+    "path": "/home/favorite-reports",
+    "resource": "home",
+    "verb": "favorite-reports",
+    "summary": "My favourite reports (side menu Favourites), in my order",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "listKey": "reports",
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "favoriteReport",
+    "method": "PUT",
+    "path": "/home/favorite-reports/{id}",
+    "resource": "home",
+    "verb": "favorite-report",
+    "summary": "Add a report to my favourites",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "unfavoriteReport",
+    "method": "DELETE",
+    "path": "/home/favorite-reports/{id}",
+    "resource": "home",
+    "verb": "unfavorite-report",
+    "summary": "Remove a report from my favourites",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
+    "operationId": "listFavorites",
+    "method": "GET",
+    "path": "/home/favorites",
+    "resource": "home",
+    "verb": "favorites-menu",
+    "summary": "My side menu Favourites: favourite apps and reports in one order",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "listKey": "items",
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "reorderFavorites",
+    "method": "PUT",
+    "path": "/home/favorites/order",
+    "resource": "home",
+    "verb": "reorder-favorites",
+    "summary": "Reorder my side menu Favourites (apps and reports together)",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "items",
+          "type": "array",
+          "required": true,
+          "description": "app:<id> / report:<id>, first to last"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
     "operationId": "getHomePreferences",
     "method": "GET",
     "path": "/home/preferences",
@@ -413,6 +627,466 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "summary": "Reset my Home layout in this workspace to the default",
     "permission": null,
     "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
+    "operationId": "getHomeReportWidgets",
+    "method": "GET",
+    "path": "/home/report-widgets",
+    "resource": "home",
+    "verb": "report-widgets",
+    "summary": "My report widgets on Home, and the workspace widgets I can add",
+    "permission": "reports.view",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "addHomeReportWidget",
+    "method": "POST",
+    "path": "/home/report-widgets",
+    "resource": "home",
+    "verb": "add-report-widget",
+    "summary": "Add a report widget to my Home",
+    "permission": "reports.view",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "widget_id",
+          "required": true,
+          "description": "The report widget: a summary chart's id (config.charts[].id) or @main (the report's main chart or table)"
+        },
+        {
+          "name": "title",
+          "required": false,
+          "description": "Title shown on the card (empty: the widget's own title)"
+        },
+        {
+          "name": "filters",
+          "type": "object",
+          "required": false,
+          "description": "Filters: mode all (the report's saved filters, the default) or filtered (conditions on the report's fields — static, logged-in user, date, date range, or in apps a page filter / value — that only narrow the report); viewer_override lets viewers change them on the widget"
+        },
+        {
+          "name": "w",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "h",
+          "type": "integer",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "updateHomeReportWidget",
+    "method": "PATCH",
+    "path": "/home/report-widgets/{id}",
+    "resource": "home",
+    "verb": "update-report-widget",
+    "summary": "Rename one of my Home report widgets or change its filters",
+    "permission": "reports.view",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "title",
+          "required": false,
+          "description": "Title shown on the card (empty: the widget's own title)"
+        },
+        {
+          "name": "filters",
+          "type": "object",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "removeHomeReportWidget",
+    "method": "DELETE",
+    "path": "/home/report-widgets/{id}",
+    "resource": "home",
+    "verb": "remove-report-widget",
+    "summary": "Remove one of my Home report widgets",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
+    "operationId": "getHomeReportWidgetData",
+    "method": "GET",
+    "path": "/home/report-widgets/{id}/data",
+    "resource": "home",
+    "verb": "report-widget-data",
+    "summary": "Run one Home report widget (mine or a workspace one) with my access",
+    "permission": "reports.view",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "timezone",
+        "flag": "timezone",
+        "description": "IANA time zone for chart time buckets (default UTC)",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "getHomeAgentWidgets",
+    "method": "GET",
+    "path": "/home/agent-widgets",
+    "resource": "home",
+    "verb": "agent-widgets",
+    "summary": "My agent insight widgets on Home",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "addHomeAgentWidget",
+    "method": "POST",
+    "path": "/home/agent-widgets",
+    "resource": "home",
+    "verb": "add-agent-widget",
+    "summary": "Add an agent insight widget to my Home",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "required": true,
+          "description": "agent_kpis | agent_trend | agent_breakdown | agent_leaderboard | agent_recent_runs"
+        },
+        {
+          "name": "title",
+          "required": false,
+          "description": "Title shown on the card (empty: the widget type's title)"
+        },
+        {
+          "name": "config",
+          "type": "object",
+          "required": false,
+          "description": "The app widget's settings without page bindings: scope (auto default | me | reports | my_teams | team | workspace), team (a team id or my_teams; with scope team), agent_id, include (all | agents | assistant), date_range ({ preset: \"7d\" | \"30d\" | \"90d\" | \"this_month\" | … } or { from, to }; default the last 30 days); agent_kpis: metrics [runs, users, success_rate, avg_duration, tokens, cost], compare; agent_trend: measure, interval, stack_by; agent_breakdown: by, measure, chart (horizontal_bar | bar | donut | pie | table), limit; agent_leaderboard: by (person | team), measure, limit; agent_recent_runs: limit"
+        },
+        {
+          "name": "w",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "h",
+          "type": "integer",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "updateHomeAgentWidget",
+    "method": "PATCH",
+    "path": "/home/agent-widgets/{id}",
+    "resource": "home",
+    "verb": "update-agent-widget",
+    "summary": "Rename, resize or change the settings of one of my Home agent widgets",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "title",
+          "required": false,
+          "description": "Title shown on the card (empty: the widget type's title)"
+        },
+        {
+          "name": "config",
+          "type": "object",
+          "required": false,
+          "description": "Replaces the settings (validated as on add)"
+        },
+        {
+          "name": "w",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "h",
+          "type": "integer",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "removeHomeAgentWidget",
+    "method": "DELETE",
+    "path": "/home/agent-widgets/{id}",
+    "resource": "home",
+    "verb": "remove-agent-widget",
+    "summary": "Remove one of my Home agent widgets",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
+    "operationId": "getHomeAgentWidgetData",
+    "method": "GET",
+    "path": "/home/agent-widgets/{id}/data",
+    "resource": "home",
+    "verb": "agent-widget-data",
+    "summary": "Read one of my Home agent widgets with my own scope",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "getWorkspaceReportWidgets",
+    "method": "GET",
+    "path": "/home/workspace-widgets",
+    "resource": "home",
+    "verb": "workspace-widgets",
+    "summary": "The workspace widget library (admins)",
+    "permission": "settings.edit",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "shareWorkspaceReportWidget",
+    "method": "POST",
+    "path": "/home/workspace-widgets",
+    "resource": "home",
+    "verb": "share-workspace-widget",
+    "summary": "Share a report widget to workspace dashboards",
+    "permission": "settings.edit",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "widget_id",
+          "required": true,
+          "description": "The report widget: a summary chart's id (config.charts[].id) or @main (the report's main chart or table)"
+        },
+        {
+          "name": "title",
+          "required": false,
+          "description": "Title shown on the card (empty: the widget's own title)"
+        },
+        {
+          "name": "filters",
+          "type": "object",
+          "required": false,
+          "description": "Filters: mode all (the report's saved filters, the default) or filtered (conditions on the report's fields — static, logged-in user, date, date range, or in apps a page filter / value — that only narrow the report); viewer_override lets viewers change them on the widget"
+        },
+        {
+          "name": "w",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "h",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "default_on",
+          "type": "boolean",
+          "required": false,
+          "description": "Added to everyone's Home by default (new and existing people)"
+        },
+        {
+          "name": "locked",
+          "type": "boolean",
+          "required": false,
+          "description": "With default_on: people can't hide it"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "reorderWorkspaceReportWidgets",
+    "method": "PUT",
+    "path": "/home/workspace-widgets/order",
+    "resource": "home",
+    "verb": "reorder-workspace-widgets",
+    "summary": "Re-order the workspace widget library",
+    "permission": "settings.edit",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "keys",
+          "type": "array",
+          "required": true,
+          "description": "Widget keys, first to last"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "updateWorkspaceReportWidget",
+    "method": "PATCH",
+    "path": "/home/workspace-widgets/{id}",
+    "resource": "home",
+    "verb": "update-workspace-widget",
+    "summary": "Rename, resize, or change default-on / lock of a workspace widget",
+    "permission": "settings.edit",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "title",
+          "required": false,
+          "description": "Title shown on the card (empty: the widget's own title)"
+        },
+        {
+          "name": "filters",
+          "type": "object",
+          "required": false
+        },
+        {
+          "name": "default_on",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "locked",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "w",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "h",
+          "type": "integer",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "removeWorkspaceReportWidget",
+    "method": "DELETE",
+    "path": "/home/workspace-widgets/{id}",
+    "resource": "home",
+    "verb": "remove-workspace-widget",
+    "summary": "Remove a widget from workspace dashboards (it leaves everyone's Home)",
+    "permission": "settings.edit",
+    "positional": [
+      "id"
+    ],
     "pathFlags": [],
     "query": [],
     "body": null,
@@ -542,6 +1216,11 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "publish_notes",
           "type": "string",
           "required": false
+        },
+        {
+          "name": "layout",
+          "required": false,
+          "description": "Canvas layout of the nodes sent. Omitted: a workflow without positions (or with overlapping ones) is laid out with the designer's Tidy, new steps without a position are placed below the step before them, deliberate positions are kept. auto: always Tidy. keep: positions saved as sent."
         }
       ]
     },
@@ -676,6 +1355,11 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "publish_notes",
           "type": "string",
           "required": false
+        },
+        {
+          "name": "layout",
+          "required": false,
+          "description": "Canvas layout of the nodes sent. Omitted: a workflow without positions (or with overlapping ones) is laid out with the designer's Tidy, new steps without a position are placed below the step before them, deliberate positions are kept. auto: always Tidy. keep: positions saved as sent."
         }
       ]
     },
@@ -715,6 +1399,98 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "pathFlags": [],
     "query": [],
     "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "layoutWorkflow",
+    "method": "POST",
+    "path": "/workflows/{id}/layout",
+    "resource": "workflows",
+    "verb": "layout",
+    "summary": "Change where the steps sit on the canvas (Tidy, move steps, sections, swimlanes) without sending the definition",
+    "permission": "workflows.edit",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "mode",
+          "type": "string",
+          "required": false,
+          "description": "auto: the designer's Tidy — every step laid out as a top-down flowchart (branches side by side, joins below, loops to the right), sections and swimlanes re-fitted. keep (default): only what positions / sections / swimlanes name"
+        },
+        {
+          "name": "positions",
+          "type": "array",
+          "required": false,
+          "description": "Move these nodes (top-left corner, applied after mode auto). Moving a section moves its steps; a step moved into a section joins it"
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "required": false,
+          "description": "Add / update / remove sections (titled, coloured boxes grouping steps; a section_group node, its steps carry sectionId). The box fits its steps"
+        },
+        {
+          "name": "swimlanes",
+          "type": "array",
+          "required": false,
+          "description": "Add / update / remove swimlanes (horizontal titled bands; a step belongs to the band its card sits in)"
+        },
+        {
+          "name": "expected_updated_at",
+          "type": "string",
+          "required": false,
+          "description": "The draft updated_at you last read (returned by these calls as updated_at): 409 and nothing saved when the draft was saved since. Omitted: applied to the current draft."
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "patchWorkflow",
+    "method": "POST",
+    "path": "/workflows/{id}/patch",
+    "resource": "workflows",
+    "verb": "patch",
+    "summary": "Edit steps and connections by id (labels, settings, add / insert / remove steps and edges, rename) without sending the definition",
+    "permission": "workflows.edit",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "ops",
+          "type": "array",
+          "required": true,
+          "description": "Changes, applied in order (later ops see earlier ones): update_node, add_node, insert_node, remove_node, add_edge, update_edge, remove_edge, rename, set_description"
+        },
+        {
+          "name": "tidy",
+          "type": "boolean",
+          "required": false,
+          "description": "Re-lay the canvas afterwards (the designer's Tidy)"
+        },
+        {
+          "name": "expected_updated_at",
+          "type": "string",
+          "required": false,
+          "description": "The draft updated_at you last read (returned by these calls as updated_at): 409 and nothing saved when the draft was saved since. Omitted: applied to the current draft."
+        }
+      ]
+    },
     "paginated": false,
     "envelope": true,
     "destructive": false
@@ -2234,6 +3010,415 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "destructive": false
   },
   {
+    "operationId": "getOutOfOffice",
+    "method": "GET",
+    "path": "/out-of-office",
+    "resource": "out-of-office",
+    "verb": "get",
+    "summary": "Get a person's out of office, delegate and routing rules",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "user_id",
+        "flag": "user-id",
+        "description": "The person (default: you)",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "setOutOfOffice",
+    "method": "PUT",
+    "path": "/out-of-office",
+    "resource": "out-of-office",
+    "verb": "set",
+    "summary": "Turn out of office on or off and configure it",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "required": false,
+          "description": "The person (default: you)"
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "name": "ends_at",
+          "required": false
+        },
+        {
+          "name": "message",
+          "required": false,
+          "description": "Shown to others (assignee pickers, their task list)"
+        },
+        {
+          "name": "delegate_id",
+          "required": false,
+          "description": "Main delegate; null removes it"
+        },
+        {
+          "name": "include_existing",
+          "type": "boolean",
+          "required": false,
+          "description": "With delegate_id: move open tasks too (default true)"
+        },
+        {
+          "name": "return_on_end",
+          "type": "boolean",
+          "required": false,
+          "description": "With delegate_id: give back untouched tasks when it ends (default true)"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "clearOutOfOffice",
+    "method": "DELETE",
+    "path": "/out-of-office",
+    "resource": "out-of-office",
+    "verb": "off",
+    "summary": "Turn out of office off",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "user_id",
+        "flag": "user-id",
+        "description": "The person (default: you)",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
+    "operationId": "getAwayStatus",
+    "method": "GET",
+    "path": "/out-of-office/away",
+    "resource": "out-of-office",
+    "verb": "away",
+    "summary": "Which of some people are out of office now (and who gets their tasks)",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "user_ids",
+        "flag": "user-ids",
+        "description": "Comma-separated user ids (at most 200)",
+        "required": true,
+        "type": "string"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "listDelegations",
+    "method": "GET",
+    "path": "/delegations",
+    "resource": "delegations",
+    "verb": "list",
+    "summary": "List delegations and routing rules",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "delegator_id",
+        "flag": "delegator-id",
+        "description": "Only this person's (you, a report, or anyone with tasks.manage_delegations)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "delegate_id",
+        "flag": "delegate-id",
+        "description": "Only those sending tasks to this person",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "active",
+        "flag": "active",
+        "description": "Only those applying now (true) / not (false)",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ]
+      }
+    ],
+    "body": null,
+    "listKey": "delegations",
+    "paginated": false,
+    "cursor": true,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "createDelegation",
+    "method": "POST",
+    "path": "/delegations",
+    "resource": "delegations",
+    "verb": "create",
+    "summary": "Create a delegation or routing rule",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "delegator_id",
+          "type": "string",
+          "required": false,
+          "description": "Whose tasks (default: you)"
+        },
+        {
+          "name": "delegate_id",
+          "type": "string",
+          "required": true,
+          "description": "Who gets the tasks (an active member who can complete tasks, not the delegator)"
+        },
+        {
+          "name": "applies",
+          "type": "string",
+          "required": false,
+          "description": "out_of_office (default): while the delegator is out of office; window: between starts_at and ends_at (no ends_at = permanent)"
+        },
+        {
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "name": "ends_at",
+          "required": false
+        },
+        {
+          "name": "match",
+          "type": "string",
+          "required": false,
+          "description": "All conditions (default) or any one"
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "required": false,
+          "description": "[] or absent: every task (the fallback); else a routing rule, e.g. [{\"field\":\"workflow\",\"op\":\"is\",\"value\":[\"<workflow id>\"]}]"
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "required": false,
+          "description": "Order among this person's rules (lower first); rules with conditions always come before \"every task\" rules"
+        },
+        {
+          "name": "include_existing",
+          "type": "boolean",
+          "required": false,
+          "description": "Move the delegator's matching open tasks too when it starts (default true)"
+        },
+        {
+          "name": "return_on_end",
+          "type": "boolean",
+          "required": false,
+          "description": "Give back the moved tasks the delegate has not touched when it ends (default true)"
+        },
+        {
+          "name": "note",
+          "required": false
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "reorderDelegations",
+    "method": "POST",
+    "path": "/delegations/reorder",
+    "resource": "delegations",
+    "verb": "reorder",
+    "summary": "Reorder a person's routing rules",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ids",
+          "type": "array",
+          "required": true
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "getDelegation",
+    "method": "GET",
+    "path": "/delegations/{id}",
+    "resource": "delegations",
+    "verb": "get",
+    "summary": "Get a delegation",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "updateDelegation",
+    "method": "PATCH",
+    "path": "/delegations/{id}",
+    "resource": "delegations",
+    "verb": "update",
+    "summary": "Change a delegation (send only what changes)",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "delegate_id",
+          "type": "string",
+          "required": false,
+          "description": "Who gets the tasks (an active member who can complete tasks, not the delegator)"
+        },
+        {
+          "name": "applies",
+          "type": "string",
+          "required": false,
+          "description": "out_of_office (default): while the delegator is out of office; window: between starts_at and ends_at (no ends_at = permanent)"
+        },
+        {
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "name": "ends_at",
+          "required": false
+        },
+        {
+          "name": "match",
+          "type": "string",
+          "required": false,
+          "description": "All conditions (default) or any one"
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "required": false,
+          "description": "[] or absent: every task (the fallback); else a routing rule, e.g. [{\"field\":\"workflow\",\"op\":\"is\",\"value\":[\"<workflow id>\"]}]"
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "required": false,
+          "description": "Order among this person's rules (lower first); rules with conditions always come before \"every task\" rules"
+        },
+        {
+          "name": "include_existing",
+          "type": "boolean",
+          "required": false,
+          "description": "Move the delegator's matching open tasks too when it starts (default true)"
+        },
+        {
+          "name": "return_on_end",
+          "type": "boolean",
+          "required": false,
+          "description": "Give back the moved tasks the delegate has not touched when it ends (default true)"
+        },
+        {
+          "name": "note",
+          "required": false
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "required": false
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "deleteDelegation",
+    "method": "DELETE",
+    "path": "/delegations/{id}",
+    "resource": "delegations",
+    "verb": "delete",
+    "summary": "Delete a delegation",
+    "permission": null,
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": null,
+    "paginated": false,
+    "envelope": true,
+    "destructive": true
+  },
+  {
     "operationId": "getRunTimeline",
     "method": "GET",
     "path": "/workflows/runs/{id}/timeline",
@@ -2357,7 +3542,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "output_config",
           "type": "object",
           "required": false,
-          "description": "variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
+          "description": "parameters (typed inputs callers pass: name, label, description, type string | text | number | boolean | date | datetime | choice | object | collection | file | files | record, required, default, options, fields, max_items, table_id), variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
         },
         {
           "name": "integration_id",
@@ -2476,7 +3661,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "output_config",
           "type": "object",
           "required": false,
-          "description": "variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
+          "description": "parameters (typed inputs callers pass: name, label, description, type string | text | number | boolean | date | datetime | choice | object | collection | file | files | record, required, default, options, fields, max_items, table_id), variables (typed outputs: name, type, required, enum, description), strict_outputs, document_access, data_access {grants: [{table_id, read, insert, update, delete}]} (default: no tables), task_access/task_scope, workflow_access/workflow_scope, knowledge {table_ids, files}, limits {max_run_tokens, max_tool_calls, daily_token_budget, monthly_token_budget, daily_cost_budget, monthly_cost_budget, budget_currency}, approval {tools, assignee_user_id, assignee_team_id}, egress {allowed_hosts}"
         },
         {
           "name": "integration_id",
@@ -2575,6 +3760,12 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "max_iterations",
           "type": "integer",
           "required": false
+        },
+        {
+          "name": "parameters",
+          "type": "object",
+          "required": false,
+          "description": "The agent's typed parameters ({ name: value }), checked against its declarations (output_config.parameters): unknown names and wrong types are refused (400). collection: a list, or data-table rows by reference { table_id, view_id?, filters?: [{ field, operator, value }], search?, limit? }; record: a row id or { table_id, row_id } — references are read with the caller's access. file / files: an uploaded file id (POST /files/uploads), a https URL or { name, mime_type, content_base64 } (10 MB together)."
         }
       ]
     },
@@ -2657,7 +3848,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
       {
         "name": "caller_type",
         "flag": "caller-type",
-        "description": "manual | api | queued | workflow_node | eval",
+        "description": "manual | api | mcp | app_widget | queued | workflow_node | eval",
         "required": false,
         "type": "string"
       }
@@ -2819,6 +4010,163 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "destructive": false
   },
   {
+    "operationId": "getAgentInsights",
+    "method": "GET",
+    "path": "/agents/insights",
+    "resource": "agents",
+    "verb": "insights",
+    "summary": "Agent insights: runs, people, success rate, duration, tokens and estimated cost (USD) with breakdowns, a leaderboard and recent runs, for the caller's scope",
+    "permission": null,
+    "positional": [],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "scope",
+        "flag": "scope",
+        "description": "auto (default) | me | reports | my_teams | team | workspace",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "auto",
+          "me",
+          "reports",
+          "my_teams",
+          "team",
+          "workspace"
+        ]
+      },
+      {
+        "name": "team_id",
+        "flag": "team-id",
+        "description": "scope=team: the team id",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "period",
+        "flag": "period",
+        "description": "Period preset (default 30d); from / to win",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "7d",
+          "30d",
+          "90d",
+          "this_month",
+          "last_month"
+        ]
+      },
+      {
+        "name": "from",
+        "flag": "from",
+        "description": "First day (UTC, YYYY-MM-DD, inclusive)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "to",
+        "flag": "to",
+        "description": "Last day (UTC, inclusive; at most 366 days)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "agent_id",
+        "flag": "agent-id",
+        "description": "Only this agent's runs",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "include",
+        "flag": "include",
+        "description": "all (default) | agents (agent runs only) | assistant (in-product Agent requests only)",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "all",
+          "agents",
+          "assistant"
+        ]
+      },
+      {
+        "name": "sections",
+        "flag": "sections",
+        "description": "Comma-separated: totals, previous, trend, breakdowns, leaderboard, recent (default all)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "interval",
+        "flag": "interval",
+        "description": "Trend buckets (default day; week past 120 days)",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "day",
+          "week",
+          "month"
+        ]
+      },
+      {
+        "name": "measure",
+        "flag": "measure",
+        "description": "runs (default) | tokens | cost — what trend, breakdowns and leaderboard rank by",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "runs",
+          "tokens",
+          "cost"
+        ]
+      },
+      {
+        "name": "stack_by",
+        "flag": "stack-by",
+        "description": "Trend series (default outcome)",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "none",
+          "outcome",
+          "agent",
+          "entry",
+          "model"
+        ]
+      },
+      {
+        "name": "breakdowns",
+        "flag": "breakdowns",
+        "description": "Comma-separated: agent, use_case, entry, model, provider, outcome (default all)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "leaderboard_by",
+        "flag": "leaderboard-by",
+        "description": "person (default when the scope shows people) | team",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "person",
+          "team"
+        ]
+      },
+      {
+        "name": "recent_limit",
+        "flag": "recent-limit",
+        "description": "Recent runs (default 10)",
+        "required": false,
+        "type": "integer"
+      }
+    ],
+    "body": null,
+    "paginated": false,
+    "cursor": true,
+    "envelope": true,
+    "destructive": false
+  },
+  {
     "operationId": "updateAgentCostSettings",
     "method": "PUT",
     "path": "/agents/cost-settings",
@@ -2939,6 +4287,11 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "required": false
         },
         {
+          "name": "parameters",
+          "required": false,
+          "description": "The agent's parameter values this case passes (checked against its declarations)"
+        },
+        {
           "name": "is_active",
           "type": "boolean",
           "required": false
@@ -2980,6 +4333,11 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "expected",
           "type": "object",
           "required": false
+        },
+        {
+          "name": "parameters",
+          "required": false,
+          "description": "The agent's parameter values this case passes (checked against its declarations)"
         },
         {
           "name": "is_active",
@@ -4421,7 +5779,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "request_config",
           "type": "object",
           "required": false,
-          "description": "Full request config; overrides the shorthand fields. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path?, columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size?, max_rows?, paging_inputs?, include_total?, api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
+          "description": "Full request config; overrides the shorthand fields. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path? (the JSON level the reference returns), columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size? (default 100; without follow_pages one read returns one page), max_rows? (Row limit: most rows a read returns; default 1000, up to the workspace ceiling references.max_rows_ceiling, default 50000), paging_inputs?, include_total?, paging_meta?: [{ name, path }] (up to 20 fields kept next to the rows → { rows, … }: paging fields, or a summary object / list up to 16 KB of JSON), follow_pages?: { next_path, cursor_param?, max_pages? (≤ 100) } (read pages until max_rows: the next-page link at next_path, or with cursor_param the connector's cursor sent back as that operation parameter, e.g. Firestore next_cursor → start_after), api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
         },
         {
           "name": "inputs",
@@ -4503,7 +5861,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "request_config",
           "type": "object",
           "required": false,
-          "description": "Replaces the request config. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path?, columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size?, max_rows?, paging_inputs?, include_total?, api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
+          "description": "Replaces the request config. Custom reference: { origin: 'custom', custom: { kind: 'list'|'read'|'create'|'update'|'upsert'|'delete'|'execute', source: { type: 'operation', reference_id | from: 'template'|'openapi', key | from: 'endpoint', method, path_template; params: [{ name, value }] } | { type: 'table', schema?, table, columns }, inputs: [{ name, type, mode: 'ask'|'fixed', required?, default_value?, fixed_value? | fixed_setting? }], rows_path? (the JSON level the reference returns), columns: [{ path, alias?, type? }], filter?: { op: 'and'|'or', conditions: [{ field, operator, value?, api_param? } | group] }, sort?, distinct?, page_size? (default 100; without follow_pages one read returns one page), max_rows? (Row limit: most rows a read returns; default 1000, up to the workspace ceiling references.max_rows_ceiling, default 50000), paging_inputs?, include_total?, paging_meta?: [{ name, path }] (up to 20 fields kept next to the rows → { rows, … }: paging fields, or a summary object / list up to 16 KB of JSON), follow_pages?: { next_path, cursor_param?, max_pages? (≤ 100) } (read pages until max_rows: the next-page link at next_path, or with cursor_param the connector's cursor sent back as that operation parameter, e.g. Firestore next_cursor → start_after), api?, read?, write?: { method?, body?: { mode: 'source'|'none'|'inputs'|'mapped', fields?: [{ path, value?, type? }] }, idempotency?: { input, header? }, success_statuses?, set?: [{ column, value }], key?: [{ column, value }], returning?, procedure?: { schema?, name, params: [{ name, value? }] }, max_affected? (default 1, ≤ 1000), not_found?: 'error'|'noop', id_field? } } } — the server builds the request, public inputs (Fixed ones hidden), outputs and response model. Write kinds: Update/Delete need a key or conditions (never unbounded); database writes run in a transaction rolled back past max_affected; output { status, affected_rows, id, record }."
         },
         {
           "name": "inputs",
@@ -4601,6 +5959,12 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "type": "boolean",
           "required": false,
           "description": "Fold a successful response into the reference's response model (inferred from the sample, merged with earlier samples) and return it as response_schema"
+        },
+        {
+          "name": "read_only",
+          "type": "boolean",
+          "required": false,
+          "description": "Refuse (403, nothing sent) unless the call can only read: a connector reference declared read, or a hand-built one that only reads (GET / HEAD / OPTIONS, one SELECT, ...). Not with capture_schema"
         }
       ]
     },
@@ -4653,6 +6017,21 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "sources",
           "type": "array",
           "required": true
+        },
+        {
+          "name": "shape",
+          "required": false,
+          "description": "Row shape. \"flat\": one key per column ({ customer_name, order_total }); \"nested\" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read"
+        },
+        {
+          "name": "columns",
+          "required": false,
+          "description": "Flat objects: the columns in output order (omit for every field, the join keys once)"
+        },
+        {
+          "name": "levels",
+          "required": false,
+          "description": "Per reference source alias, the JSON level its rows come from (e.g. { \"invoices\": \"data.items\" }) instead of guessing the list in the response"
         }
       ]
     },
@@ -4709,6 +6088,21 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "type": "array",
           "required": false,
           "description": "Full replacement source list (rebuilds the generated reference outputs)"
+        },
+        {
+          "name": "shape",
+          "required": false,
+          "description": "Row shape. \"flat\": one key per column ({ customer_name, order_total }); \"nested\" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read"
+        },
+        {
+          "name": "columns",
+          "required": false,
+          "description": "Flat objects: the columns in output order (omit for every field, the join keys once)"
+        },
+        {
+          "name": "levels",
+          "required": false,
+          "description": "Per reference source alias, the JSON level its rows come from (e.g. { \"invoices\": \"data.items\" }) instead of guessing the list in the response"
         }
       ]
     },
@@ -4761,6 +6155,21 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "type": "array",
           "required": false,
           "description": "Test these sources instead of the stored ones (nothing is saved)"
+        },
+        {
+          "name": "shape",
+          "required": false,
+          "description": "Row shape. \"flat\": one key per column ({ customer_name, order_total }); \"nested\" (the default, and every object made without it): rows nested by source alias ({ customers: {…}, orders: {…} }). Switching changes the paths callers read"
+        },
+        {
+          "name": "columns",
+          "required": false,
+          "description": "Flat objects: the columns in output order (omit for every field, the join keys once)"
+        },
+        {
+          "name": "levels",
+          "required": false,
+          "description": "Per reference source alias, the JSON level its rows come from (e.g. { \"invoices\": \"data.items\" }) instead of guessing the list in the response"
         }
       ]
     },
@@ -5363,7 +6772,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
         {
           "name": "buttons",
           "required": false,
-          "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" } }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
+          "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | task_action | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" }, task_action? (act on an open workflow task after the submission, as the submitter: { operation: complete | claim | reassign, target: { by: record, workflow_id, step?, variable, value: \"{{ticket_id}}\" } | { by: task_id, task_id }, outcome?, comment?, values? { <task field>: \"{{field}}\" }, assign_to?, if_none? message | ignore | fail }) }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
         },
         {
           "name": "header",
@@ -5470,7 +6879,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
         {
           "name": "buttons",
           "required": false,
-          "description": "New buttons (a content change). The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" } }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
+          "description": "New buttons (a content change). The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | task_action | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" }, task_action? (act on an open workflow task after the submission, as the submitter: { operation: complete | claim | reassign, target: { by: record, workflow_id, step?, variable, value: \"{{ticket_id}}\" } | { by: task_id, task_id }, outcome?, comment?, values? { <task field>: \"{{field}}\" }, assign_to?, if_none? message | ignore | fail }) }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
         },
         {
           "name": "header",
@@ -5517,6 +6926,51 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "paginated": false,
     "envelope": true,
     "destructive": true
+  },
+  {
+    "operationId": "patchForm",
+    "method": "POST",
+    "path": "/forms/{id}/patch",
+    "resource": "forms",
+    "verb": "patch",
+    "summary": "Change a form's layout and design in small steps (move fields, columns, sections, labels, theme keys) without resending it",
+    "permission": "forms.edit",
+    "positional": [
+      "id"
+    ],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "ops",
+          "type": "array",
+          "required": true,
+          "description": "Changes, applied in order: move_field, set_columns, set_span, update_field, add_section, update_section, remove_section, update_page, theme, header, update_button"
+        },
+        {
+          "name": "save_to",
+          "type": "string",
+          "required": false,
+          "description": "published (default): a new version at once. draft: the working draft (publish it with forms_publish / POST /forms/{id}/publish)"
+        },
+        {
+          "name": "expected_version",
+          "type": "integer",
+          "required": false,
+          "description": "published: the version you read; 409 and nothing saved when the form is on another one"
+        },
+        {
+          "name": "expected_updated_at",
+          "required": false,
+          "description": "draft: the draft updated_at you read; 409 and nothing saved when it was saved since"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
   },
   {
     "operationId": "duplicateForm",
@@ -5706,7 +7160,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
         {
           "name": "buttons",
           "required": false,
-          "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" } }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
+          "description": "The button bar: [{ id, label, kind (submit, cancel, draft, outcome, delete, link — delete: forms bound to an external record whose provider can delete it; confirms, then deletes the record; link: only opens its redirect, no submission), style (primary, secondary, outline, danger), outcome? (outcome buttons: the task outcome), hidden? (not shown in the bar), icon? (a button icon name: chevron-right, save, send, check, pencil, x …), icon_after?, size? (sm | md | lg), color? (#rrggbb: its own fill, or border and text for secondary / outline), visible_when? { field, operator, value? } (shown only while it holds), actions? [{ type: save_target | message | success_screen | start_workflow | task_action | redirect | close (save_target, forms bound to a record whose binding has writes: rules: write the record, always first — operation? create | update, conflict? refuse | overwrite, values? { <source field>: \"<template, e.g. {{user.email}}>\" }, options? { <provider option>: bool }), text?, title?, screen_button?, url? (an app page, an allowed address, {{target.return_url}} = back to where the bound record lives, or {{target.url.<name>}} = a page the system holding the record names, e.g. edit), workflow_id?, inputs? { <workflow input>: \"{{field}}\" }, task_action? (act on an open workflow task after the submission, as the submitter: { operation: complete | claim | reassign, target: { by: record, workflow_id, step?, variable, value: \"{{ticket_id}}\" } | { by: task_id, task_id }, outcome?, comment?, values? { <task field>: \"{{field}}\" }, assign_to?, if_none? message | ignore | fail }) }] }]; null = Submit and Cancel. A start_workflow action needs workflows.activate to add."
         },
         {
           "name": "header",
@@ -7997,7 +9451,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "nav",
           "type": "object",
           "required": false,
-          "description": "Navigation style and header options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_style, density, shell, … }"
+          "description": "Navigation, header and brand options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_title?: a different title in the header than the app name, show_refresh?: false hides the header’s Refresh button, header_style: plain | tinted | band | colored | gradient | banner | pattern | outline, header_background?: { color, gradient_from, gradient_to, gradient_direction, image_fit, image_position, overlay_color, overlay_opacity, text, pattern, border_width, border_radius }, header_height?: compact | normal | tall, banner_url?, colors?: { <role>: #rrggbb | accent | secondary | neutral | { light, dark? } | auto (text roles), chart: [colours] } (see app.brand.colors), density: comfortable | compact, secondary_color: #rrggbb (second brand colour), radius: sm | md | lg, shell, … }"
         },
         {
           "name": "params",
@@ -8157,7 +9611,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "nav",
           "type": "object",
           "required": false,
-          "description": "Navigation style and header options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_style, density, shell, … }"
+          "description": "Navigation, header and brand options: { style: top | sidebar | drawer | tabs | bottom | mega | none, header_title?: a different title in the header than the app name, show_refresh?: false hides the header’s Refresh button, header_style: plain | tinted | band | colored | gradient | banner | pattern | outline, header_background?: { color, gradient_from, gradient_to, gradient_direction, image_fit, image_position, overlay_color, overlay_opacity, text, pattern, border_width, border_radius }, header_height?: compact | normal | tall, banner_url?, colors?: { <role>: #rrggbb | accent | secondary | neutral | { light, dark? } | auto (text roles), chart: [colours] } (see app.brand.colors), density: comfortable | compact, secondary_color: #rrggbb (second brand colour), radius: sm | md | lg, shell, … }"
         },
         {
           "name": "params",
@@ -8650,6 +10104,38 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
     "destructive": false
   },
   {
+    "operationId": "getAppRunStatus",
+    "method": "POST",
+    "path": "/apps/runs/status",
+    "resource": "apps",
+    "verb": "run-status",
+    "summary": "The outcome of background runs started by app actions (start_workflow run \"background\"), by run ticket; waits up to wait_ms for one to end",
+    "permission": "apps.view",
+    "positional": [],
+    "pathFlags": [],
+    "query": [],
+    "body": {
+      "required": true,
+      "fields": [
+        {
+          "name": "tickets",
+          "type": "array",
+          "required": true,
+          "description": "Run tickets from background starts"
+        },
+        {
+          "name": "wait_ms",
+          "type": "integer",
+          "required": false,
+          "description": "Wait up to this long for a run to end (long poll)"
+        }
+      ]
+    },
+    "paginated": false,
+    "envelope": true,
+    "destructive": false
+  },
+  {
     "operationId": "searchAppObjects",
     "method": "GET",
     "path": "/apps/spec/search",
@@ -8791,7 +10277,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "app",
           "type": "object",
           "required": false,
-          "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name), color? (#rrggbb, only when asked), nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
+          "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name, or an uploaded icon token svg:<uuid> from apps_media_upload), color? (#rrggbb, only when asked), brand? { accent, secondary, header, header_background, header_height, banner_url, colors, density, radius }, nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, header_title? (a different title in the header than the name), show_refresh? (false hides the header’s Refresh button), density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
         },
         {
           "name": "pages",
@@ -8865,7 +10351,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "app",
           "type": "object",
           "required": false,
-          "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name), color? (#rrggbb, only when asked), nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
+          "description": "App settings: { name, slug?, subtitle?, description?, icon? (lucide name, or an uploaded icon token svg:<uuid> from apps_media_upload), color? (#rrggbb, only when asked), brand? { accent, secondary, header, header_background, header_height, banner_url, colors, density, radius }, nav? { style: tabs | top | sidebar | drawer | bottom | mega | none, header_style?, header_title? (a different title in the header than the name), show_refresh? (false hides the header’s Refresh button), density? }, menu? [entries], params?, variables?, rules?, style? }. For an existing app: only what changes."
         },
         {
           "name": "pages",
@@ -9661,6 +11147,18 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "type": "array",
           "required": false,
           "description": "Permission keys, e.g. [\"tasks.view_all\", \"workflows.view\"]"
+        },
+        {
+          "name": "asset_scope",
+          "type": "string",
+          "required": false,
+          "description": "Asset scope: 'all' (default) — the permissions reach every asset of the workspace; 'own_and_shared' (Personal builder) — people holding the role see and work on only the workflows, forms, agents, data tables, reports and integrations they created or that are shared with them (a grant naming them or a team they are in). Owners and admins are never scoped. A Personal builder role cannot include team.change_roles, apps.manage, workflows.view_runs, workflows.manage_runs, settings.manage_api_keys, observability.view, sync.* or packages.manage / packages.install."
+        },
+        {
+          "name": "can_share",
+          "type": "boolean",
+          "required": false,
+          "description": "Personal builder roles only: holders may share the assets they own (View / Edit / Run grants to people and teams). Default false"
         }
       ]
     },
@@ -9718,6 +11216,18 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "type": "array",
           "required": false,
           "description": "Replaces the role permission list"
+        },
+        {
+          "name": "asset_scope",
+          "type": "string",
+          "required": false,
+          "description": "Asset scope: 'all' (default) — the permissions reach every asset of the workspace; 'own_and_shared' (Personal builder) — people holding the role see and work on only the workflows, forms, agents, data tables, reports and integrations they created or that are shared with them (a grant naming them or a team they are in). Owners and admins are never scoped. A Personal builder role cannot include team.change_roles, apps.manage, workflows.view_runs, workflows.manage_runs, settings.manage_api_keys, observability.view, sync.* or packages.manage / packages.install. Custom roles only."
+        },
+        {
+          "name": "can_share",
+          "type": "boolean",
+          "required": false,
+          "description": "Personal builder roles only: holders may share the assets they own"
         }
       ]
     },
@@ -11610,7 +13120,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "name": "chrome",
           "type": "object",
           "required": true,
-          "description": "Sidebar, top bar and canvas backgrounds: solid, gradient or a dot texture."
+          "description": "Sidebar, top bar and page (canvas) backgrounds: solid, gradient or a dot / grid texture; the page can also carry soft glows and a grid that fades out below the page header."
         },
         {
           "name": "branding",
@@ -15300,6 +16810,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
           "jobs",
           "integrations",
           "packages",
+          "email",
           "realtime",
           "platform"
         ]
@@ -15665,6 +17176,59 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
         "description": "Status filter (dataset-specific, e.g. Locked, pending, Failing, expiring)",
         "required": false,
         "type": "string"
+      }
+    ],
+    "body": null,
+    "listKey": "rows",
+    "paginated": true,
+    "envelope": true,
+    "destructive": false
+  },
+  {
+    "operationId": "listInstanceWorkspaceInventory",
+    "method": "GET",
+    "path": "/instance/workspaces/{id}/assets/{kind}",
+    "resource": "instance",
+    "verb": "workspace-assets",
+    "summary": "A workspace's assets by name: workflows, forms, data-tables, apps, reports, agents, integrations, packages or email-templates (instance admin)",
+    "permission": null,
+    "positional": [
+      "id",
+      "kind"
+    ],
+    "pathFlags": [],
+    "query": [
+      {
+        "name": "q",
+        "flag": "q",
+        "description": "Search (names, emails, slugs)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "status",
+        "flag": "status",
+        "description": "Status filter (dataset-specific, e.g. Locked, pending, Failing, expiring)",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "sort",
+        "flag": "sort",
+        "description": "Column key to sort by",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "dir",
+        "flag": "dir",
+        "description": "Sort direction",
+        "required": false,
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ]
       }
     ],
     "body": null,

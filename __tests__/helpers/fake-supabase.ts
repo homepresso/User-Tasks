@@ -7,6 +7,7 @@
  * Every request is recorded in `calls` so tests can count round trips.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingTenantRpcs } from './acting-tenant-rpc'
 
 type Row = Record<string, unknown>
 type Filter = (row: Row) => boolean
@@ -77,11 +78,15 @@ function containsValue(have: unknown, want: unknown): boolean {
 let idCounter = 0
 const newId = () => `00000000-0000-4000-8000-${String(++idCounter).padStart(12, '0')}`
 
-export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupabase {
+/**
+ * `options.authUserId`: the signed-in user for get_current_tenant_id (a
+ * session client); without it that RPC answers null, as for the service role.
+ */
+export function createFakeSupabase(seed: Record<string, Row[]> = {}, options: { authUserId?: string } = {}): FakeSupabase {
   const tables: Record<string, Row[]> = {}
   for (const [name, rows] of Object.entries(seed)) tables[name] = rows.map((r) => ({ ...r }))
   const calls: FakeCall[] = []
-  const rpcs: FakeSupabase['rpcs'] = {}
+  const rpcs: FakeSupabase['rpcs'] = { ...actingTenantRpcs(tables, options.authUserId) }
   const errors: FakeSupabase['errors'] = {}
 
   function builder(table: string): QueryBuilder {

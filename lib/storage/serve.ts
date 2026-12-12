@@ -1,5 +1,5 @@
 import type { StorageProvider } from '@/lib/providers/storage/types'
-import { bucketPolicy, isSafeStorageKey, type BucketPolicy } from './buckets'
+import { bucketPolicy, CONFIDENTIAL_FILES_BUCKET, isSafeStorageKey, type BucketPolicy } from './buckets'
 import { verifyFilesSignature } from './signing'
 
 /**
@@ -9,8 +9,12 @@ import { verifyFilesSignature } from './signing'
  *  - public buckets (all current ones): no session needed; cached publicly
  *    (the object's Cache-Control, else one hour) with ETag / 304 support
  *  - private buckets: an app-signed URL (lib/storage/signing.ts), or a
- *    signed-in member of the tenant that owns the key (bucket policy);
- *    otherwise 404, so object names don't leak
+ *    signed-in member of the tenant that owns the key (bucket policy: from
+ *    the key, or the data table the key names); otherwise 404, so object
+ *    names don't leak
+ *  - confidential workspace files (task-files-private, and the same keys
+ *    under the public task-files bucket, where older copies still live) are
+ *    always private: the private copy is served, else the legacy one
  *
  * The files are user uploads served from the app's origin, so every response
  * is locked down: nosniff, a sandboxing CSP (no scripts, even for SVG or
@@ -24,6 +28,16 @@ export interface ServeFileDeps {
   policy?: (bucket: string) => BucketPolicy | null
   /** Tenants the signed-in user belongs to (null = not signed in). Only called for private buckets. */
   sessionTenants: () => Promise<string[] | null>
+  /** Tenant of a data table (null = unknown / deleted). Only called for data-table file keys. */
+  tableTenant?: (tableId: string) => Promise<string | null>
+}
+
+/** Tenant that owns an object of a private bucket: from the key, or the data table it names. */
+export async function storageObjectOwner(policy: BucketPolicy, key: string, tableTenant?: (tableId: string) => Promise<string | null>): Promise<string | null> {
+  const owner = policy.tenantFromKey?.(key) ?? null
+  if (owner) return owner
+  const table = policy.tableFromKey?.(key) ?? null
+  return table && tableTenant ? tableTenant(table) : null
 }
 
 const SANDBOX_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self'; media-src 'self'; sandbox"
@@ -62,18 +76,26 @@ function notFound(): Response {
   return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' } })
 }
 
-export async function serveStorageFile(request: Request, bucket: string, segments: string[], deps: ServeFileDeps): Promise<Response> {
-  const policy = (deps.policy ?? bucketPolicy)(bucket)
+export async function serveStorageFile(request: Request, requestedBucket: string, segments: string[], deps: ServeFileDeps): Promise<Response> {
+  const policyOf = deps.policy ?? bucketPolicy
+  let bucket = requestedBucket
+  let policy = policyOf(bucket)
   if (!policy || policy.unserved) return notFound()
   // Route params arrive decoded; reject traversal / control characters outright.
   const key = segments.join('/')
   if (!isSafeStorageKey(key)) return new Response('Bad request', { status: 400, headers: { 'Cache-Control': 'no-store' } })
+  // A confidential key under a public bucket (an older link) is served as the private object it is.
+  if (policy.public && policy.confidentialKey?.(key)) {
+    bucket = CONFIDENTIAL_FILES_BUCKET
+    policy = policyOf(bucket)
+    if (!policy) return notFound()
+  }
 
   if (!policy.public) {
     const url = new URL(request.url)
     const signed = verifyFilesSignature(bucket, key, url.searchParams.get('expires'), url.searchParams.get('signature'))
     if (!signed) {
-      const owner = policy.tenantFromKey?.(key) ?? null
+      const owner = await storageObjectOwner(policy, key, deps.tableTenant)
       const tenants = owner ? await deps.sessionTenants() : null
       if (!owner || !tenants || !tenants.includes(owner)) return notFound()
     }
@@ -81,7 +103,10 @@ export async function serveStorageFile(request: Request, bucket: string, segment
 
   const provider = await deps.provider()
   const head = request.method === 'HEAD'
-  const object = head ? await provider.head(bucket, key) : await provider.get(bucket, key)
+  const read = (from: string) => (head ? provider.head(from, key) : provider.get(from, key))
+  let object = await read(bucket)
+  // Written before the private bucket existed: the legacy copy (same key) until the copy job moves it.
+  if (!object && policy.legacyBucket) object = await read(policy.legacyBucket)
   if (!object) return notFound()
 
   const contentType = contentTypeFor(key, object.contentType)

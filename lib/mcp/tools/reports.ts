@@ -325,12 +325,19 @@ function normalizeReferenceRow(row: any) {
   return row
 }
 
+/**
+ * The rows of an API reference source. `maxRows`: the report's source row
+ * limit (source_max_rows) — at most the reference's own row limit and the
+ * workspace ceiling (lib/custom-references/row-limits); `truncated` when the
+ * reference stopped at its limit.
+ */
 async function executeReferenceSourceRows(
   supabase: any,
   tenantId: string,
   source: ReportSource,
   sourceInputs?: Record<string, any>,
-) {
+  maxRows?: number | null,
+): Promise<{ rows: any[]; truncated: boolean; limit: number | null }> {
   const referenceId = getReferenceReportSourceId(source.key)
   if (!referenceId) throw new Error(`Invalid reference source key: ${source.key}`)
 
@@ -339,8 +346,13 @@ async function executeReferenceSourceRows(
     referenceId,
     inputValues: normalizeReferenceInputValues(sourceInputs),
     expectedTenantId: tenantId,
+    ...(maxRows ? { maxRows } : {}),
     // A report reads: a write reference is never run as a report source.
     readOnly: true,
+    // Report inputs are saved by report editors (not reference editors) and run for every viewer:
+    // they never choose who a call acts as (Firebase as_uid / as_user). No person is passed: a
+    // report is shared data, so an "Act as: signed-in person" connector uses its fixed uid or refuses.
+    inputTrust: { fixed: [] },
   })
 
   if (result.status >= 400) {
@@ -352,7 +364,18 @@ async function executeReferenceSourceRows(
     throw new Error(message)
   }
 
-  return normalizeReferenceResultRows(result.data).map(normalizeReferenceRow)
+  const stats = (result as any).shaping?.stats
+  return {
+    rows: normalizeReferenceResultRows(result.data).map(normalizeReferenceRow),
+    truncated: !!stats?.truncated,
+    limit: Number.isFinite(Number(stats?.limit)) ? Number(stats.limit) : null,
+  }
+}
+
+/** A report's source row limit (source_max_rows): a whole number ≥ 1, else none (the reference's own limit). */
+function sourceMaxRowsOf(config: Partial<ReportConfig>): number | null {
+  const n = Math.floor(Number((config as { source_max_rows?: unknown }).source_max_rows))
+  return Number.isFinite(n) && n >= 1 ? n : null
 }
 
 function inferRuntimeColumns(rows: any[], existingColumns: ReportColumn[]) {
@@ -410,7 +433,7 @@ async function fetchJoinRows(
   }
 
   if (isReferenceReportSourceKey(source.key)) {
-    const rows = await executeReferenceSourceRows(supabase, tenantId, source, sourceInputs)
+    const { rows } = await executeReferenceSourceRows(supabase, tenantId, source, sourceInputs)
     return rows.filter((row) => uniqueLookupValues.includes(getValue(row, foreignField)))
   }
 
@@ -844,9 +867,17 @@ export async function executeReportPreview(
     || isClientScopedField(config.date_range?.field)
   const fetchLimit = needsWideFetch ? Math.max(maxResultRows(tenantId), limit) : limit
   let result: any[] = []
+  // API reference sources: whether the reference stopped at its row limit (the report says so).
+  let rowLimitNotice: { truncated: true; notice: string } | null = null
 
   if (isReferenceReportSourceKey(source.key)) {
-    result = await executeReferenceSourceRows(supabase, tenantId, source, config.source_inputs)
+    const asked = sourceMaxRowsOf(config)
+    const read = await executeReferenceSourceRows(supabase, tenantId, source, config.source_inputs, asked)
+    result = read.rows
+    if (read.truncated) {
+      const { rowLimitNote } = await import('@/lib/custom-references/row-limits')
+      rowLimitNotice = { truncated: true, notice: rowLimitNote(read.rows.length, asked !== null && read.limit !== null && asked <= read.limit ? 'report' : 'reference') }
+    }
   } else {
     let query = (supabase as any).from(source.table).select(buildSelectClause(source, [...requiredColumns]))
 
@@ -1047,6 +1078,7 @@ export async function executeReportPreview(
     total: result.length,
     available_columns: inferRuntimeColumns(result, allColumns),
     joins: normalizedJoins,
+    ...(rowLimitNotice ?? {}),
   }
 }
 
@@ -1732,7 +1764,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
   })
 
   server.tool('reports_preview', 'Validate and preview a full custom report configuration before saving it. Supports the same config shape as saved reports, including joins, filters, group_by, aggregations, date ranges, chart settings, summary charts, and drill targets. When the config has summary charts (config.charts), each chart\'s aggregated series is returned too.', {
-    config: z.string().describe('JSON string matching the saved report config shape, including data_source, columns, filters, joins, visualization, sort, date_range, row_limit, chart_style, charts, and drill_target. For grouped reports, reference derived output keys such as COUNT_id in columns/sort instead of source-prefixed aliases like workflow_runs._count.'),
+    config: z.string().describe('JSON string matching the saved report config shape, including data_source, columns, filters, joins, visualization, sort, date_range, row_limit, source_max_rows (API reference sources: rows read from the reference — at most its own row limit, default its limit; the result has truncated + notice when the reference stopped at its limit), chart_style, charts, and drill_target. For grouped reports, reference derived output keys such as COUNT_id in columns/sort instead of source-prefixed aliases like workflow_runs._count.'),
     timezone: z.string().optional().describe('IANA time zone for summary chart day / week / month / weekday / hour buckets (default UTC)'),
   }, async (args) => {
     const parsedConfig = parseJsonString<ReportConfig>(args.config, 'config')
@@ -1820,7 +1852,7 @@ export function registerReportTools(server: McpToolServer, ctx: McpContext) {
     name: z.string().describe('Report name'),
     description: z.string().optional(),
     category: z.string().optional().describe('Report category'),
-    config: z.string().describe('JSON string matching the full ReportConfig shape: data_source, columns, filters, joins, group_by, aggregations, calculated_columns, visualization, sort, date_range, row_limit, drill_target, and chart_style. Canonical grouped example: {"data_source":"workflow_runs","columns":["status","COUNT_id"],"group_by":["status"],"aggregations":[{"field":"id","fn":"COUNT"}],"visualization":"bar","sort":{"field":"COUNT_id","direction":"desc"}}'),
+    config: z.string().describe('JSON string matching the full ReportConfig shape: data_source, columns, filters, joins, group_by, aggregations, calculated_columns, visualization, sort, date_range, row_limit, source_max_rows (API reference sources), drill_target, and chart_style. Canonical grouped example: {"data_source":"workflow_runs","columns":["status","COUNT_id"],"group_by":["status"],"aggregations":[{"field":"id","fn":"COUNT"}],"visualization":"bar","sort":{"field":"COUNT_id","direction":"desc"}}'),
     is_shared: z.boolean().optional().describe('Whether the report is shared'),
     tags: z.array(z.string()).optional().describe('Optional tags'),
   }, async (args) => {

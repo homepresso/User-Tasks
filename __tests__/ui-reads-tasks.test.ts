@@ -156,11 +156,11 @@ describe('tasks.list', () => {
     expect(ids(result)).toEqual(['t1', 't5', 't6', 't7'])
   })
 
-  it('unified view (no current tenant) adds no tenant filter; an explicit tenantId wins', async () => {
+  it('no current tenant stored (the retired unified view) still lists the context workspace only; another tenantId lists nothing', async () => {
     const db = memory(seed())
     db.tables.users[0].current_tenant_id = null
-    expect(ids(await runUiRead(ctx(db, VIEW), { name: 'tasks.list', args: { status: ['todo'], priority: ['high'] } }))).toEqual(['t1', 't3'])
-    expect(ids(await runUiRead(ctx(memory(seed()), VIEW), { name: 'tasks.list', args: { tenantId: 'tenant-b' } }))).toEqual(['t3'])
+    expect(ids(await runUiRead(ctx(db, VIEW), { name: 'tasks.list', args: { status: ['todo'], priority: ['high'] } }))).toEqual(['t1'])
+    expect(ids(await runUiRead(ctx(memory(seed()), VIEW), { name: 'tasks.list', args: { tenantId: 'tenant-b' } }))).toEqual([])
   })
 
   it('applies due cutoffs, search, assignee and sort direction', async () => {
@@ -239,8 +239,8 @@ describe('task detail reads', () => {
     const result = await runUiRead(ctx(db, VIEW), { name: 'tasks.dependencyCandidates', args: { excludeTaskId: 't1', search: ' shared ' } })
     expect(result).toEqual({ ok: true, data: [{ id: 'shared-1', label: 'Shared with me' }] })
     expect(calls).toEqual([{ name: 'search_visible_tasks', args: { p_user_id: 'u1', p_tenant_id: 'tenant-a', p_search: 'shared', p_exclude: 't1', p_limit: 8 } }])
-    // Only the current-workspace lookup reads a table.
-    expect(from.mock.calls.map(([table]) => table)).toEqual(['users'])
+    // No table is read: the workspace is the context's.
+    expect(from.mock.calls.map(([table]) => table)).toEqual([])
   })
 
   it('subtasks are live children in sequence order', async () => {

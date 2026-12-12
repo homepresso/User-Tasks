@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { requireSessionTenantId } from '@/lib/acting-tenant'
 import { normalizeTaskFieldValue, UPDATABLE_TASK_FIELDS, validateTaskFieldValue } from '@/lib/task-fields'
 import { sanitizeTaskDescription } from '@/lib/html-sanitize'
 import { revalidatePath } from 'next/cache'
@@ -22,6 +23,7 @@ import type { SubtaskInput } from '@/lib/tasks/subtask-input'
 import { findRecentDuplicate } from '@/lib/recent-duplicate'
 import { decideAcceptance, type QueueTaskFacts } from '@/lib/tasks/queue-rules'
 import { decideAcceptanceForAssignees } from '@/lib/tasks/queue-rules-server'
+import { delegatedTitle, delegationDb, recordDelegatedAssignments, routeAssignees, type DelegationMove } from '@/lib/tasks/delegation-server'
 import { mapLimit } from '@/lib/media/http'
 
 const REORDER_CONCURRENCY = 8
@@ -82,15 +84,14 @@ export async function createTask(formData: FormData) {
   }
   const parsedAvailableOutcomes = availableOutcomesJson ? parseJson(availableOutcomesJson, 'outcomes', null) : null
 
-  // Ensure user has a current tenant set (required for RPC which uses get_current_tenant_id)
   const user = await getCachedUser()
   if (!user) throw new Error('Not authenticated')
 
-  const { data: profile } = await supabase
-    .from('users')
-    .select('current_tenant_id, tenant_id, preferences')
-    .eq('id', user.id)
-    .single()
+  // The acting workspace (lib/acting-tenant.ts): refused for a deactivated
+  // membership or a suspended workspace. create_task_with_subtasks derives the
+  // same tenant from get_current_tenant_id(), which already falls back to the
+  // home workspace, so no temporary workspace switch is needed.
+  const createTenantId = await requireSessionTenantId(supabase)
 
   // assignee_ids is client JSON and the assignment writes below use the
   // service role: every id must be a person this user can see (their own
@@ -101,25 +102,8 @@ export async function createTask(formData: FormData) {
 
   // A repeated submit (double click, retry) opens the task this user just
   // created (create_task_with_subtasks sets assigner_id = auth.uid()).
-  const createTenantId = profile?.current_tenant_id ?? profile?.tenant_id
-  if (createTenantId) {
-    const recent = await findRecentDuplicate<{ id: string }>(supabase, 'tasks', { tenant_id: createTenantId, assigner_id: user.id, title, parent_task_id: null })
-    if (recent) redirect(`/tasks/${recent.id}`)
-  }
-
-  // If in unified view (current_tenant_id is null), temporarily set to home
-  // tenant — the create RPC derives tenant from get_current_tenant_id().
-  // Remember to restore it, otherwise the user is silently switched out of
-  // unified view as a side effect of creating a task.
-  const tenantWasSwapped = !profile?.current_tenant_id && Boolean(profile?.tenant_id)
-  if (tenantWasSwapped) {
-    await supabase.from('users').update({ current_tenant_id: profile!.tenant_id }).eq('id', user.id)
-  }
-  const restoreTenantView = async () => {
-    if (tenantWasSwapped) {
-      await supabase.from('users').update({ current_tenant_id: null }).eq('id', user.id).then(() => {}, () => {})
-    }
-  }
+  const recent = await findRecentDuplicate<{ id: string }>(supabase, 'tasks', { tenant_id: createTenantId, assigner_id: user.id, title, parent_task_id: null })
+  if (recent) redirect(`/tasks/${recent.id}`)
 
   const { data, error } = await supabase.rpc('create_task_with_subtasks', {
     p_title: title,
@@ -132,7 +116,6 @@ export async function createTask(formData: FormData) {
   })
 
   if (error) {
-    await restoreTenantView()
     throw new Error(error.message ?? 'Failed to create task')
   }
 
@@ -172,10 +155,9 @@ export async function createTask(formData: FormData) {
   // Any team id (team queue or "assign to a team's members") must be a team of this workspace:
   // it is written to the task with the service role below.
   if (assignedTeamId) {
-    const { data: team } = await supabase.from('teams').select('id').eq('id', assignedTeamId).eq('tenant_id', createTenantId ?? '').maybeSingle()
+    const { data: team } = await supabase.from('teams').select('id').eq('id', assignedTeamId).eq('tenant_id', createTenantId).maybeSingle()
     if (!team) {
-      await restoreTenantView()
-      throw new Error('Team not found')
+        throw new Error('Team not found')
     }
   }
   if (teamQueue) assigneeIds = []
@@ -188,7 +170,7 @@ export async function createTask(formData: FormData) {
     assigneeIds = members?.map((m: any) => m.user_id) ?? []
   }
 
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
+  const tenantId = createTenantId
   // Queued (pending) or added (accepted): each assignee's own queue rules
   // decide (lib/tasks/queue-rules.ts); no assignee → the default rules.
   const queueFacts: QueueTaskFacts = {
@@ -199,6 +181,16 @@ export async function createTask(formData: FormData) {
     due_date: dueDate || null, title, description: description ?? null, has_attachments: false,
     is_subtask: Boolean(taskData?.task?.parent_task_id), tags: [],
   }
+  // Out of office / delegation: each person may have delegated their tasks
+  // (never back to you, the creator; assigning to yourself is never re-routed).
+  const routingDb = await delegationDb(supabase)
+  const routing = teamQueue
+    ? null
+    : await routeAssignees(routingDb, { tenantId, userIds: assigneeIds, facts: queueFacts, actorId: user.id, blockedIds: [user.id] })
+  const delegationMoves: DelegationMove[] = routing?.moves ?? []
+  if (routing) assigneeIds = routing.ids
+  const delegatedFor = new Map(delegationMoves.map((m) => [m.to, m]))
+  const noteTitle = async (assignee: string, fallback: string) => delegatedFor.has(assignee) ? delegatedTitle(routingDb, delegatedFor.get(assignee), title) : fallback
   const assigneeDecisions = await decideAcceptanceForAssignees(supabase, { tenantId, assigneeIds, facts: queueFacts })
   const acceptanceFor = (assignee: string | null | undefined) =>
     (assignee ? assigneeDecisions.get(assignee) : undefined) ?? decideAcceptance({ preferences: null, facts: queueFacts })
@@ -220,6 +212,7 @@ export async function createTask(formData: FormData) {
     updates.assignment_group_id = groupId
     if (assignedTeamId) updates.assigned_team_id = assignedTeamId
 
+    const taskForAssignee = new Map<string, string>([[assigneeIds[0], taskData.task.id]])
     // Update the original task as the first copy
     updates.assignee_id = assigneeIds[0]
     updates.acceptance_status = acceptanceFor(assigneeIds[0])
@@ -238,6 +231,7 @@ export async function createTask(formData: FormData) {
       })
       if (copy) {
         const copyTask = (copy as any).task
+        taskForAssignee.set(assigneeIds[i], copyTask.id)
         const copyUpdates: Record<string, any> = {
           assignment_mode: 'individual',
           assignment_group_id: groupId,
@@ -251,13 +245,17 @@ export async function createTask(formData: FormData) {
     }
 
     // Notify all assignees (one insert, not one round trip per person)
-    const assignedNotes = assigneeIds.filter((aid) => aid !== user.id).map((aid) => ({
+    const assignedNotes = await Promise.all(assigneeIds.filter((aid) => aid !== user.id).map(async (aid) => ({
       user_id: aid, tenant_id: tenantId, type: 'task_assigned',
-      title: 'New task assigned to you',
+      title: await noteTitle(aid, 'New task assigned to you'),
       body: assignedBody(aid),
-      task_id: taskData.task.id,
-    }))
+      task_id: taskForAssignee.get(aid) ?? taskData.task.id,
+    })))
     if (assignedNotes.length) await taskWriter(user.id).from('notifications').insert(assignedNotes as any)
+    for (const move of delegationMoves) {
+      const copyId = taskForAssignee.get(move.to)
+      if (copyId && tenantId) await recordDelegatedAssignments(routingDb, { tenantId, taskId: copyId, title, moves: [move], actorId: user.id })
+    }
   } else if (assignmentMode === 'collaborative' && assigneeIds.length > 1) {
     // ─── Collaborative mode: one task, multiple assignees ───
     updates.assignment_mode = 'collaborative'
@@ -286,6 +284,7 @@ export async function createTask(formData: FormData) {
       task_id: taskData.task.id,
     }))
     if (collaboratorNotes.length) await taskWriter(user.id).from('notifications').insert(collaboratorNotes as any)
+    if (delegationMoves.length && tenantId) await recordDelegatedAssignments(routingDb, { tenantId, taskId: taskData.task.id, title, moves: delegationMoves, actorId: user.id })
   } else {
     // ─── Single assignment ───
     const singleAssignee = assigneeIds[0] || null
@@ -299,11 +298,12 @@ export async function createTask(formData: FormData) {
     if (singleAssignee && singleAssignee !== user.id) {
       await taskWriter(user.id).from('notifications').insert({
         user_id: singleAssignee, tenant_id: tenantId, type: 'task_assigned',
-        title: 'New task assigned to you',
+        title: await noteTitle(singleAssignee, 'New task assigned to you'),
         body: assignedBody(singleAssignee),
         task_id: taskData.task.id,
       } as any)
     }
+    if (delegationMoves.length && tenantId) await recordDelegatedAssignments(routingDb, { tenantId, taskId: taskData.task.id, title, moves: delegationMoves, actorId: user.id })
   }
 
   // Auto-invite assignees who aren't members of this tenant
@@ -320,7 +320,6 @@ export async function createTask(formData: FormData) {
     }
   }
 
-  await restoreTenantView()
 
   revalidatePath('/tasks')
   revalidatePath('/tasks/assigned')

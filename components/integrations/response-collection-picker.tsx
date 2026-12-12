@@ -31,7 +31,7 @@ import { CELL_FORMAT_LABELS } from '@/lib/formatting/cell-format'
 const muted = { color: 'var(--theme-muted-text)' }
 const border = { borderColor: 'var(--theme-surface-border)' }
 const inputCls = 'h-7 w-full min-w-0 rounded border px-2 font-mono text-2xs outline-none focus-visible:ring-2'
-const inputStyle: React.CSSProperties = { ...border, backgroundColor: 'var(--theme-topbar)', color: 'var(--theme-topbar-text)', ['--tw-ring-color' as string]: 'var(--theme-primary)' }
+const inputStyle: React.CSSProperties = { ...border, backgroundColor: 'var(--theme-input-bg)', color: 'var(--theme-card-text)', ['--tw-ring-color' as string]: 'var(--theme-focus-ring)' }
 
 export interface ReferenceInputLike { name: string; required?: boolean; default_value?: unknown; description?: string }
 

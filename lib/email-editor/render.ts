@@ -103,3 +103,49 @@ export function renderEmailTemplate(template: RenderableTemplate, ctx: Expressio
     text: renderTemplateText(template.text_body ?? '', renderCtx),
   }
 }
+
+/** The Send Email step's message settings (the node config keys the engine reads). */
+export interface SendEmailStepConfig {
+  to?: unknown
+  from?: unknown
+  reply_to?: unknown
+  /** Custom subject / HTML body (used when there is no template). */
+  subject?: unknown
+  body?: unknown
+  template_variables?: TemplateVariableMappings | null
+}
+
+export interface RenderedSendEmail {
+  to: string
+  from: string
+  replyTo: string
+  subject: string
+  html: string
+  /** The template's plain-text part ('' for a custom body: the provider derives one). */
+  text: string
+}
+
+const asText = (value: unknown): string => (value === undefined || value === null ? '' : String(value))
+
+/**
+ * The message a Send Email step sends: THE render path of the workflow
+ * engine's send_email node (lib/workflow-engine.ts) and of every preview of
+ * it (lib/services/email-preview.ts), so a preview shows exactly what goes
+ * out. A template renders with the step's variable mappings and the link
+ * helpers; a custom subject is one header line and a custom HTML body
+ * escapes run values ({{{var}}} / *_html stay raw, sanitised). Pure: it
+ * never sends and never loads anything (the caller passes the template).
+ */
+export function renderSendEmailStep(config: SendEmailStepConfig, ctx: ExpressionContext, template?: RenderableTemplate | null): RenderedSendEmail {
+  const renderedTemplate = template ? renderEmailTemplate(template, ctx, config.template_variables) : null
+  const subject = renderedTemplate ? renderedTemplate.subject : emailSubjectLine(resolveExpression(asText(config.subject), ctx))
+  const html = renderedTemplate ? renderedTemplate.html : renderTemplateHtml(asText(config.body), ctx)
+  return {
+    to: config.to ? asText(resolveExpression(asText(config.to), ctx)) : '',
+    from: config.from ? asText(resolveExpression(asText(config.from), ctx)) : '',
+    replyTo: config.reply_to ? asText(resolveExpression(asText(config.reply_to), ctx)) : '',
+    subject: asText(subject),
+    html: asText(html),
+    text: renderedTemplate?.text ?? '',
+  }
+}

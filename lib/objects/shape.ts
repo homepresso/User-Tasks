@@ -10,7 +10,7 @@ import { normalizeObjectSource, objectReferenceShape, type ObjectReferenceShape,
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a client of any schema */
 
-export async function loadObjectReferenceShape(db: any, tenantId: string, objectId: string, rawSources: unknown[]): Promise<ObjectReferenceShape> {
+export async function loadObjectReferenceShape(db: any, tenantId: string, objectId: string, rawSources: unknown[], config?: unknown): Promise<ObjectReferenceShape> {
   const sources: ObjectSource[] = rawSources.map(normalizeObjectSource)
   const tableIds = [...new Set(sources.filter((s) => s.sourceType === 'table' && s.tableId).map((s) => s.tableId as string))]
   const referenceIds = [...new Set(sources.filter((s) => s.sourceType === 'reference' && s.referenceId).map((s) => s.referenceId as string))]
@@ -21,5 +21,5 @@ export async function loadObjectReferenceShape(db: any, tenantId: string, object
   return objectReferenceShape(objectId, sources, {
     tables: new Map(((tables ?? []) as any[]).map((t) => [t.id, t])),
     references: new Map(((references ?? []) as any[]).map((r) => [r.id, r])),
-  })
+  }, config)
 }

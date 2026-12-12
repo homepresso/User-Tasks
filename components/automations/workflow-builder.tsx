@@ -33,6 +33,8 @@ import { saveWorkflow, deleteWorkflow, publishWorkflow, getWorkflowPackageBlock 
 import { validateWorkflow } from "@/lib/workflow-validation"
 import { formatWiringWarning, type WiringWarning } from "@/lib/workflow-wiring"
 import { checkWorkflowIntegrity } from "@/lib/workflow-integrity"
+import { applySuggestedSections, workflowReadabilityChecks, type SuggestedSection } from "@/lib/workflow-readability"
+import { ReadabilityButton } from "./readability-button"
 import {
   canRedo, canUndo, commit, createHistory, describeChange, historyShortcut, redo as redoHistory, redoLabel,
   sameSnapshot, shortcutHints, undo as undoHistory, undoLabel, type DesignerSnapshot, type HistoryState,
@@ -125,6 +127,8 @@ export interface UserVariable {
   description: string
   /** Input parameter settings (Run dialog, API/CLI starts): a start must supply a value (or the default applies). */
   required?: boolean
+  /** A one-time secret (lib/workflow-secrets.ts): the run keeps it in memory only; stored and shown as a marker; revealed once to the run's starter. */
+  sensitive?: boolean
   /** Refines a string input: date, datetime, email, url or select (with `options`). */
   format?: 'text' | 'date' | 'datetime' | 'email' | 'url' | 'select' | 'attachments'
   /** Attachments inputs: counts, sizes, types (lib/forms/attachments.ts; set in the start form designer). */
@@ -1040,14 +1044,9 @@ export function WorkflowBuilder({
     if (tidying || nodes.length < 2) return
     setTidying(true)
     try {
-      const { layoutWorkflow, applyLayout } = await import("@/lib/workflow-layout")
-      const result = layoutWorkflow({ nodes, edges, swimlanes, sizes: nodeSizes })
-      const laneById = new Map(result.swimlanes.map((l) => [l.id, l]))
-      const nextLanes = swimlanes.map((l) => {
-        const fitted = laneById.get(l.id)
-        return fitted && (fitted.y !== l.y || fitted.height !== l.height) ? { ...l, y: fitted.y, height: fitted.height } : l
-      })
-      const laidOut = applyLayout(nodes, result)
+      // The same Tidy as the workflows_layout tool / POST /workflows/{id}/layout (lib/workflow-layout tidyWorkflow).
+      const { tidyWorkflow } = await import("@/lib/workflow-layout")
+      const { nodes: laidOut, swimlanes: nextLanes, result } = tidyWorkflow({ nodes, edges, swimlanes, sizes: nodeSizes })
       // Animation frames are not history entries; the final layout is one "tidy layout" entry.
       suppressHistoryRef.current = true
       try { await animateNodesTo(laidOut) } finally { suppressHistoryRef.current = false }
@@ -1058,6 +1057,16 @@ export function WorkflowBuilder({
     } finally {
       setTidying(false)
     }
+  }
+
+  /** Readability fix: the suggested sections (lib/workflow-readability), then Tidy so each box fits its steps — one undo step. */
+  function handleAddSections(sections: SuggestedSection[]) {
+    if (tidying || !sections.length) return
+    const { nodes: next, swimlanes: nextLanes, bounds } = applySuggestedSections({ nodes, edges, swimlanes }, sections, (i) => `section_${Date.now().toString(36)}_${i}`)
+    pendingChangeLabelRef.current = "add sections"
+    setNodes(next)
+    if (nextLanes.some((l, i) => l !== swimlanes[i])) setSwimlanes(nextLanes)
+    canvasView.fitBounds(bounds)
   }
 
   const importRef = useRef<HTMLInputElement>(null)
@@ -1141,6 +1150,11 @@ export function WorkflowBuilder({
     wiringWarnings = checkWorkflowIntegrity({ nodes, edges, workflowVariables: userVariables, linkedForms, triggerType: effectiveTriggerType }).filter((w) => w.severity !== 'info')
     wiringCache.current = { parts: wiringParts, warnings: wiringWarnings }
   }
+
+  // Readability tips (labels, sections, overlaps, dead ends, variables): advisory, a count in the status bar.
+  const readability = useMemo(() => {
+    try { return workflowReadabilityChecks({ nodes, edges, user_variables: userVariables }) } catch { return [] }
+  }, [nodes, edges, userVariables])
 
   // Plain <input>/<textarea> in the config panel take a dropped {{token}}
   // natively (at the drop caret); highlight the one under the pointer.
@@ -1518,6 +1532,7 @@ export function WorkflowBuilder({
               </button>
             </Tooltip>
           )}
+          <ReadabilityButton checks={readability} tidying={tidying} onSelectNode={setSelectedNodeId} onTidy={handleAutoLayout} onAddSections={handleAddSections} />
           {validation.valid && nodes.length > 0 && (
             <span className="inline-flex items-center gap-1 text-success">
               <CheckCircle size={12} aria-hidden="true" />

@@ -32,7 +32,8 @@ export type TimelineIcon =
   | 'workflow' | 'alert' | 'paperclip' | 'list' | 'share' | 'flag' | 'hourglass' | 'bot' | 'pause'
   | 'arrow' | 'cog' | 'rules' | 'bell' | 'plug' | 'save' | 'timer' | 'stop'
 
-export interface TimelinePerson { id: string | null; name: string; avatar_url: string | null }
+/** email: only when the viewer may see members' details (lib/services/member-emails.ts); absent otherwise. */
+export interface TimelinePerson { id: string | null; name: string; avatar_url: string | null; email?: string | null }
 
 export interface TimelineLink {
   kind: 'task' | 'form' | 'process' | 'run'
@@ -59,6 +60,8 @@ export interface TimelineEvent {
   actor: TimelinePerson | null
   /** Acted for this person (a manager / workflow manager / admin on their behalf). */
   on_behalf_of?: TimelinePerson | null
+  /** Other people the line names (assigned / reassigned / redirected / escalated to), for their emails. */
+  people?: TimelinePerson[]
   /** How it was done when not in the app: agent, api, mcp, email… */
   via?: string | null
   icon: TimelineIcon
@@ -160,19 +163,26 @@ export function formatGap(ms: number | null | undefined): string {
   return h % 24 ? `${d} d ${h % 24} h` : `${d} d`
 }
 
+/** "Priya Shah <priya@example.com>" when the payload carries the email (only for viewers who may see it), else the name. */
+export function personText(p: Pick<TimelinePerson, 'name' | 'email'>): string {
+  return p.email ? `${p.name} <${p.email}>` : p.name
+}
+
 /** Plain-text version (Copy as text, the Agent): one line per event, children indented. */
 export function timelineAsText(timeline: Pick<RunTimeline, 'header' | 'events'>, format: (iso: string) => string = (iso) => iso.replace('T', ' ').slice(0, 16)): string {
   const h = timeline.header
   const lines: string[] = []
   lines.push([h.workflow?.name, h.title].filter(Boolean).join(' — ') || 'Timeline')
-  const meta = [h.status_label, h.started_by ? `started by ${h.started_by.name}` : h.started_how, h.duration_ms != null ? `took ${formatGap(h.duration_ms)}` : null, h.current].filter(Boolean)
+  const meta = [h.status_label, h.started_by ? `started by ${personText(h.started_by)}` : h.started_how, h.duration_ms != null ? `took ${formatGap(h.duration_ms)}` : null, h.current].filter(Boolean)
   if (meta.length) lines.push(meta.join(' · '))
   lines.push('')
   const line = (e: TimelineEvent, indent: string) => {
     const when = e.at ? `${format(e.at)}  ` : ''
-    const who = e.actor && !e.title.includes(e.actor.name) ? ` (${e.actor.name}${e.on_behalf_of ? ` for ${e.on_behalf_of.name}` : ''})` : ''
+    const who = e.actor && (!e.title.includes(e.actor.name) || e.actor.email || e.on_behalf_of?.email) ? ` (${personText(e.actor)}${e.on_behalf_of ? ` for ${personText(e.on_behalf_of)}` : ''})` : ''
     const badge = e.badge ? ` [${e.badge.label}]` : ''
     lines.push(`${indent}${when}${e.kind === 'now' ? 'Now: ' : ''}${e.title}${e.step && !e.title.includes(e.step) ? ` (${e.step})` : ''}${badge}${who}`)
+    const named = (e.people ?? []).filter((p) => p.email && p.id !== e.actor?.id)
+    if (named.length) lines.push(`${indent}    ${named.map(personText).join(', ')}`)
     if (e.note) lines.push(`${indent}    Reason: ${e.note}`)
     if (e.body) lines.push(`${indent}    “${e.body.replace(/\s+/g, ' ').slice(0, 500)}”`)
     for (const f of e.fields ?? []) lines.push(`${indent}    ${f.label}: ${f.value}`)

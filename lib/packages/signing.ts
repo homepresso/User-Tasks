@@ -13,7 +13,7 @@
  * show the fingerprint so it can be checked out of band).
  */
 
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { decryptSecret, encryptSecret } from '@/lib/secret-crypto'
 import type { AnySupabaseClient } from '@/lib/services/context'
 import { keyFingerprint, publicKeyBase64 } from './format'
@@ -29,7 +29,13 @@ export interface SigningKey {
   source: 'env' | 'stored' | 'generated'
 }
 
-export type SignerTrust = 'instance' | 'trusted' | 'untrusted' | 'unsigned'
+/**
+ * `instance`: this instance's key, built by the installing workspace (or one
+ * the installer manages packages in); `instance_other_workspace`: this
+ * instance's key, but another (or an unrecorded) workspace built it.
+ */
+export type SignerTrust = 'instance' | 'instance_other_workspace' | 'trusted' | 'untrusted' | 'unsigned'
+export const SIGNER_TRUSTS = ['instance', 'instance_other_workspace', 'trusted', 'untrusted', 'unsigned'] as const
 
 function fromPem(pem: string, source: SigningKey['source']): SigningKey {
   const key = createPrivateKey(pem)
@@ -83,9 +89,24 @@ export function trustedFingerprints(): string[] {
   return GALLERY_FINGERPRINT && !configured.includes(GALLERY_FINGERPRINT) ? [...configured, GALLERY_FINGERPRINT] : configured
 }
 
-export function signerTrust(fingerprint: string | null, instance: string | null): SignerTrust {
+/** The opaque tag of the workspace that built a package (PackageFileManifest.source_workspace). */
+export function workspaceTag(fingerprint: string, tenantId: string): string {
+  return createHash('sha256').update(`${fingerprint.toLowerCase()}:${tenantId}`).digest('hex')
+}
+
+/**
+ * Trust of a signature. With `workspace`, this instance's key counts as
+ * `instance` only when the signed source_workspace tag is one of the
+ * workspaces given (the installing one, and others the installer manages
+ * packages in); otherwise `instance_other_workspace`.
+ */
+export function signerTrust(fingerprint: string | null, instance: string | null, workspace?: { sourceWorkspace?: string | null; tenantIds: readonly string[] }): SignerTrust {
   if (!fingerprint) return 'unsigned'
-  if (instance && fingerprint.toLowerCase() === instance.toLowerCase()) return 'instance'
+  if (instance && fingerprint.toLowerCase() === instance.toLowerCase()) {
+    if (!workspace) return 'instance'
+    const tag = workspace.sourceWorkspace ? String(workspace.sourceWorkspace).toLowerCase() : null
+    return tag && workspace.tenantIds.some((t) => workspaceTag(instance, t) === tag) ? 'instance' : 'instance_other_workspace'
+  }
   if (trustedFingerprints().includes(fingerprint.toLowerCase())) return 'trusted'
   return 'untrusted'
 }

@@ -45,6 +45,17 @@ export async function serviceContext(host: ObjectsHost) {
   }
 }
 
+/**
+ * The rows the acting person may see (object grants and the Personal builder
+ * scope, lib/services/object-access.ts). Jobs (no person) see every row.
+ */
+export async function visibleTo<T extends { id?: unknown }>(host: ObjectsHost, type: 'workflow' | 'form', rows: readonly T[]): Promise<T[]> {
+  if (!host.actorId || !rows.length) return [...rows]
+  const { filterAccessibleObjects } = await import('@/lib/services/object-access')
+  const db = host.db ?? host.serviceDb
+  return filterAccessibleObjects({ ...(await serviceContext(host)), db, supabase: db } as any, type, rows)
+}
+
 export async function asExtensionError<T>(run: () => Promise<T>): Promise<T> {
   const { isServiceError } = await import('@/lib/services/context')
   try {
@@ -66,6 +77,7 @@ export async function ownWorkflow(host: ObjectsHost, workflowId: string): Promis
   if (!UUID_RE.test(String(workflowId))) throw new ExtensionError('not_found', 'Workflow not found', 404)
   const { data } = await host.serviceDb.from('workflows').select('id, name, trigger_type').eq('tenant_id', tenantId).eq('id', workflowId).maybeSingle()
   if (!data || !(await triggerTypes(host.extensionId)).includes(String(data.trigger_type))) throw new ExtensionError('not_found', 'Workflow not found', 404)
+  if (!(await visibleTo(host, 'workflow', [data])).length) throw new ExtensionError('not_found', 'Workflow not found', 404)
   return data
 }
 
@@ -198,8 +210,9 @@ export function hostWorkflowObjects(host: ObjectsHost) {
         rows.push(...((data ?? []) as Array<Record<string, any>>))
         if ((data ?? []).length < PAGE) break
       }
-      const editors = await lastEditors(host, 'workflow', rows.map((r) => String(r.id)))
-      return rows.map((r) => {
+      const visible = await visibleTo(host, 'workflow', rows)
+      const editors = await lastEditors(host, 'workflow', visible.map((r) => String(r.id)))
+      return visible.map((r) => {
         const published = Boolean(r.published_version_id)
         return {
           id: String(r.id), name: String(r.name), trigger: String(r.trigger_type).split('.').pop() ?? '',
@@ -317,6 +330,7 @@ export async function ownForm(host: ObjectsHost, formId: string): Promise<{ id: 
   if (!UUID_RE.test(String(formId))) throw new ExtensionError('not_found', 'Form not found', 404)
   const { data } = await host.serviceDb.from('forms').select('id, layout, tags').eq('tenant_id', tenantId).eq('id', formId).maybeSingle()
   if (!data || layoutDataTarget(data.layout)?.extension !== host.extensionId) throw new ExtensionError('not_found', 'Form not found', 404)
+  if (!(await visibleTo(host, 'form', [data])).length) throw new ExtensionError('not_found', 'Form not found', 404)
   return { id: String(data.id), tags: Array.isArray(data.tags) ? data.tags : [] }
 }
 

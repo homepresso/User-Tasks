@@ -33,6 +33,7 @@ const theRule: AppRule = appRuleSchema.parse({
     { type: 'start_workflow', workflow_id: WF, inputs: { who: '{{sys.user.id}}' } },
     { type: 'call_reference', reference_id: REF, inputs: {}, allow_viewers: true },
     { type: 'table_update', table_id: T, row_id: '{{event.row.id}}', values: { name: 'x' } },
+    { type: 'call_reference', reference_id: REF, inputs: {}, allow_viewers: true, output: { var: 'c', path: 'customer', columns: { n: 'name' } } },
   ],
 })
 
@@ -70,6 +71,14 @@ describe('app rule server actions', () => {
     expect(r).toMatchObject({ type: 'call_reference', result: { customer: { name: 'Acme' } } })
     expect(executeReference).toHaveBeenCalledWith(expect.objectContaining({ referenceId: REF, inputValues: { name: 'Acme' }, readOnly: true }))
     expect(audit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ objectType: 'app', action: 'execute', metadata: expect.objectContaining({ rule_id: 'r1', path: 'then.0', object_id: REF }) }))
+  })
+
+  it('the viewer is the actor; only inputs the designer fixed may choose an identity (Firebase as_uid)', async () => {
+    await run(ctx(['integrations.view', 'apps.view']), 'then.0', { 'inputs.name': 'Acme' })
+    expect(executeReference).toHaveBeenCalledWith(expect.objectContaining({ actor: { userId: '77777777-7777-4777-8777-777777777777' }, inputTrust: { fixed: [] } }))
+    // A template slot (as_uid: {{var.uid}}) carries the browser's value: not fixed, so the executor refuses it.
+    const { fixedInputNames } = await import('@/lib/integrations/identity-trust')
+    expect(fixedInputNames({ as_uid: '{{var.uid}}', function_name: 'adminLedger', as_user: 'fixed' })).toEqual(['function_name', 'as_user'])
   })
 
   it('refuses client actions, unknown paths and unknown rules', async () => {
@@ -118,6 +127,15 @@ describe('app rule server actions', () => {
     expect(executeReference).toHaveBeenCalledTimes(1)
     rateOk = false
     await expect(run(c, 'then.0', {}, 'other-key-1')).rejects.toMatchObject({ code: 'rate_limited' })
+  })
+
+  it('R1: the saved output\'s path and columns apply on the server — unpicked fields never come back', async () => {
+    const r = await run(ctx(['apps.view']), 'then.6', {}, 'key-proj-1')
+    expect(r.result).toEqual({ n: 'Acme' })
+    expect(JSON.stringify(r)).not.toContain('720')
+    // A request can't widen it: only slot values are read from the browser.
+    const again = await runAppRuleAction(ctx(['apps.view']), 'app-1', { page: 'home', rule_id: 'r1', path: 'then.6', values: { output: '{}' } as never, idempotency_key: 'key-proj-2' })
+    expect(again.result).toEqual({ n: 'Acme' })
   })
 
   it('lookup filters use slot values, never templates', () => {

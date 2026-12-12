@@ -22,8 +22,8 @@ import {
   agentTitle, profileWho, type AgentProfile, type ProfileArea, type ProfileColor,
 } from '@/lib/assistants/profiles'
 import {
-  AGENT_TOOL_GROUPS, ASSISTANT_PROVIDERS, PROVIDER_PRESETS,
-  type AgentToolGroup, type AssistantLimits, type AssistantProvider, type ProfileInput,
+  AGENT_TOOL_GROUPS, API_REFERENCE_OPTIONS, ASSISTANT_PROVIDERS, PROVIDER_PRESETS,
+  type AgentToolGroup, type ApiReferencesMode, type AssistantLimits, type AssistantProvider, type ProfileInput,
 } from '@/lib/assistants/types'
 import { THINKING_LABELS, type ThinkingLevel } from '@/lib/agents/reasoning'
 import { agentProviderKind } from '@/lib/agents/provider'
@@ -83,7 +83,7 @@ export function AgentProfiles({ profiles, onChange, disabled, saved, defaults, r
   /** The saved profiles (test results, unsaved markers). */
   saved: AgentProfile[]
   /** The Default profile: the settings above. */
-  defaults: { modelLabel: string; thinking: ThinkingLevel; tools: Record<AgentToolGroup, boolean>; taskActions?: boolean; limits: AssistantLimits }
+  defaults: { modelLabel: string; thinking: ThinkingLevel; tools: Record<AgentToolGroup, boolean>; taskActions?: boolean; apiReferences?: ApiReferencesMode; limits: AssistantLimits }
   roleOptions: Option[]
   teamOptions: Option[]
   userOptions: Option[]
@@ -250,7 +250,7 @@ function ProfileSheet({ initial, isNew, onClose, onApply, roleOptions, teamOptio
   savedProfile: AgentProfile | null
   defaultProvider: string | null
   defaultModel: string
-  defaults: { tools: Record<AgentToolGroup, boolean>; taskActions?: boolean; limits: AssistantLimits }
+  defaults: { tools: Record<AgentToolGroup, boolean>; taskActions?: boolean; apiReferences?: ApiReferencesMode; limits: AssistantLimits }
 }) {
   const isMobile = useIsMobile()
   const [d, setD] = useState<ProfileDraft>(initial)
@@ -377,7 +377,7 @@ function ProfileSheet({ initial, isNew, onClose, onApply, roleOptions, teamOptio
             {mode === 'integration' && (
               <div className="space-y-1">
                 <label className="block text-xs font-medium" htmlFor={`${id}-int`}>Connection</label>
-                <Select id={`${id}-int`} value={d.integration_id ?? ''} onChange={(e) => set({ integration_id: e.target.value })} className="max-w-72">
+                <Select id={`${id}-int`} value={d.integration_id ?? ''} onChange={(e) => set({ integration_id: e.target.value })} wrapperClassName="max-w-72">
                   <option value="">Choose a connection…</option>
                   {integrations.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.type})</option>)}
                 </Select>
@@ -432,12 +432,21 @@ function ProfileSheet({ initial, isNew, onClose, onApply, roleOptions, teamOptio
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor={`${id}-task-actions`} className="text-sm">Let the Agent complete tasks (with confirmation)</label>
-              <Select id={`${id}-task-actions`} value={d.task_actions === true ? 'on' : d.task_actions === false ? 'off' : 'default'} className="max-w-72"
+              <Select id={`${id}-task-actions`} value={d.task_actions === true ? 'on' : d.task_actions === false ? 'off' : 'default'} wrapperClassName="max-w-72"
                 onChange={(e) => set({ task_actions: e.target.value === 'on' ? true : e.target.value === 'off' ? false : null })}
                 data-testid="assistants-profile-task-actions">
                 <option value="default">Same as the Default profile ({defaults.taskActions === false ? 'off' : 'on'})</option>
                 <option value="on">On</option>
                 <option value="off">Off</option>
+              </Select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor={`${id}-api-references`} className="text-sm">API references</label>
+              <Select id={`${id}-api-references`} value={d.api_references ?? 'default'} wrapperClassName="max-w-72"
+                onChange={(e) => set({ api_references: e.target.value === 'default' ? null : e.target.value as ApiReferencesMode })}
+                data-testid="assistants-profile-api-references">
+                <option value="default">Same as the Default profile ({API_REFERENCE_OPTIONS.find((o) => o.value === (defaults.apiReferences ?? 'off'))?.label ?? 'Off'})</option>
+                {API_REFERENCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
             </div>
             <p className="text-2xs" style={muted}>Each kind still needs the person&apos;s own permissions (e.g. building needs a build permission). A profile can turn help off, never grant more.</p>
@@ -525,7 +534,7 @@ function WhoGetsWhat({ userOptions, tenantId }: { userOptions: Option[]; tenantI
   return (
     <div className="space-y-2 border-t pt-3" style={fieldStyle} data-testid="assistants-model-preview">
       <label className="block text-sm font-medium" htmlFor="assistants-preview-user">Who gets what</label>
-      <Select id="assistants-preview-user" value={userId} onChange={(e) => setUserId(e.target.value)} className="max-w-72">
+      <Select id="assistants-preview-user" value={userId} onChange={(e) => setUserId(e.target.value)} wrapperClassName="max-w-72">
         <option value="">Pick a person…</option>
         {userOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </Select>

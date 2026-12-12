@@ -253,7 +253,6 @@ export function cleanScreenshot(input: ScreenshotInput): CleanScreenshot | { err
   if (type === 'image/svg+xml') {
     const text = new TextDecoder().decode(input.bytes).replace(/^﻿?\s*(<\?xml[\s\S]*?\?>\s*)?(<!DOCTYPE[^>]*>\s*)?/i, '')
     if (text.length > COMMUNITY_LIMITS.svgChars) return { error: `${name}: the SVG is too large` }
-    // sanitizeSvg caps at 50k characters for icons; screenshots may be larger, so sanitise in place with the same rules.
     const clean = sanitizeSvgDocument(text)
     if (!clean) return { error: `${name}: that SVG could not be used (it is not a valid, safe SVG image)` }
     return { type: 'image/svg+xml', ext: 'svg', bytes: new TextEncoder().encode(clean) }
@@ -263,26 +262,10 @@ export function cleanScreenshot(input: ScreenshotInput): CleanScreenshot | { err
 }
 
 /**
- * The icon sanitiser's rules for screenshot-sized SVGs, plus: no external
- * references of any kind (href / src / url() pointing anywhere but a
- * local #fragment) and no <animate>/<set> that could rewrite attributes.
+ * Screenshot SVGs: the one SVG sanitiser (lib/sanitize-svg.ts — strict XML
+ * parse, allowlisted SVG elements and attributes, local #refs only), with the
+ * screenshot size cap instead of the icon one.
  */
 export function sanitizeSvgDocument(raw: string): string | null {
-  const input = String(raw ?? '').trim()
-  if (!/^<svg[\s>]/i.test(input) || !/<\/svg>\s*$/i.test(input)) return null
-  if (input.length > COMMUNITY_LIMITS.svgChars) return null
-  // Process in 40k-character-safe steps: sanitizeSvg's own limit is for icons only.
-  let svg = input.replace(/<!--[\s\S]*?-->/g, '')
-  svg = svg.replace(/<(script|foreignObject|iframe|object|embed|style|animate|set|animateTransform|animateMotion|handler|listener)[\s\S]*?<\/\1\s*>/gi, '')
-  svg = svg.replace(/<(script|foreignObject|iframe|object|embed|style|animate|set|animateTransform|animateMotion|handler|listener)\b[^>]*\/?>/gi, '')
-  svg = svg.replace(/<use\b[^>]*>/gi, '').replace(/<\/use\s*>/gi, '')
-  svg = svg.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-  // Only local fragment links survive.
-  svg = svg.replace(/\s(href|xlink:href|src)\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*'|(?!#)[^\s>"']+)/gi, '')
-  svg = svg.replace(/url\(\s*(['"]?)(?!#)[^)]*\1\s*\)/gi, 'none')
-  const clean = svg.trim()
-  if (!clean || !/^<svg[\s>]/i.test(clean)) return null
-  // Final belt-and-braces pass with the icon sanitiser's rules when it fits its size cap.
-  if (clean.length <= 50_000) return sanitizeSvg(clean)
-  return clean
+  return sanitizeSvg(raw, COMMUNITY_LIMITS.svgChars)
 }

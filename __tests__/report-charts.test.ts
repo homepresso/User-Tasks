@@ -188,3 +188,61 @@ describe('report charts: measures and categories', () => {
     expect(r.points!.map((p) => p.label)).toEqual(['2', '9', '10'])
   })
 })
+
+describe('report chart value formats', () => {
+  it('formats currency, compact currency, percent and numbers', async () => {
+    const { formatReportValue, formatReportAxisValue } = await import('@/lib/report-charts')
+    expect(formatReportValue(8940940, { style: 'currency', currency: 'USD', compact: true })).toBe('$8.94M')
+    expect(formatReportValue(8940940, { style: 'currency' })).toBe('$8,940,940')
+    expect(formatReportValue(19693.7, { style: 'currency', currency: 'USD' })).toBe('$19,694')
+    expect(formatReportValue(42.5, { style: 'currency', currency: 'USD' })).toBe('$42.50')
+    expect(formatReportValue(1234.5, { style: 'currency', currency: 'EUR', decimals: 2 })).toBe('€1,234.50')
+    expect(formatReportValue(61.1, { style: 'percent' })).toBe('61%')
+    expect(formatReportValue(4.25, { style: 'percent', decimals: 1 })).toBe('4.3%')
+    expect(formatReportValue(1234567, { style: 'number', compact: true })).toBe('1.2M')
+    expect(formatReportValue(19693.7)).toBe('19,693.7')
+    expect(formatReportValue(12, undefined, 'nps')).toBe('+12')
+    expect(formatReportValue(null, { style: 'currency' })).toBe('—')
+    expect(formatReportAxisValue(4_000_000, { style: 'currency', currency: 'USD' })).toBe('$4M')
+    expect(formatReportAxisValue(350_000)).toBe('350K')
+    expect(formatReportAxisValue(500, { style: 'currency' })).toBe('$500')
+  })
+
+  it('inherits the measure column format unless the chart has its own; counts never inherit', async () => {
+    const { resolveReportChartFormat } = await import('@/lib/report-charts')
+    const usd = { style: 'currency' as const, currency: 'USD' }
+    const of = (key: string) => (key === 'data_amount' ? usd : undefined)
+    expect(resolveReportChartFormat({ measure: { fn: 'sum', field: 'data_amount' } }, of)).toEqual(usd)
+    expect(resolveReportChartFormat({ measure: { fn: 'count' } }, of)).toBeUndefined()
+    expect(resolveReportChartFormat({ measure: { fn: 'sum', field: 'data_amount' }, format: { style: 'number' } }, of)).toEqual({ style: 'number' })
+  })
+
+  it('reads data table column formats from the default grid view first', async () => {
+    const { reportFormatsFromTableViews } = await import('@/lib/report-charts')
+    const { customTableToSource } = await import('@/lib/report-sources')
+    const views = [
+      { id: 'a', name: 'All', columns: [{ key: 'amount', control: 'number' }, { key: 'rate', control: 'number', format: { kind: 'percent' } }] },
+      { id: 'b', name: 'Finance', default: true, columns: [{ key: 'amount', control: 'currency', control_options: { currency: 'eur', decimals: 2 } }] },
+    ]
+    const formats = reportFormatsFromTableViews(views)
+    expect(formats.get('amount')).toEqual({ style: 'currency', currency: 'EUR', decimals: 2 })
+    expect(formats.get('rate')).toEqual({ style: 'percent' })
+    const source = customTableToSource({ id: 't1', name: 'Orders', columns: [{ key: 'amount', name: 'Amount', type: 'number' }, { key: 'note', name: 'Note', type: 'text' }], views })
+    expect(source.columns.find((c) => c.key === 'data_amount')?.format).toEqual({ style: 'currency', currency: 'EUR', decimals: 2 })
+    expect(source.columns.find((c) => c.key === 'data_note')).not.toHaveProperty('format')
+    expect(reportFormatsFromTableViews(null).size).toBe(0)
+  })
+})
+
+describe('report chart time zone note', () => {
+  it('flags month buckets over bare calendar dates, not over date-times', () => {
+    const spec = chart({ type: 'area', dimension: { field: 'd', bucket: 'month' } })
+    const dates = aggregateReportChart([{ d: '2026-03-01' }, { d: '2026-04-30' }], spec, { timezone: 'America/Denver' })
+    expect(dates.dates_only).toBe(true)
+    expect(dates.points?.map((p) => p.key)).toEqual(['2026-03', '2026-04'])
+    const times = aggregateReportChart([{ d: '2026-03-01T03:00:00Z' }], spec, { timezone: 'America/Denver' })
+    expect(times.dates_only).toBeUndefined()
+    const hours = aggregateReportChart([{ d: '2026-03-01' }], chart({ type: 'column', dimension: { field: 'd', bucket: 'hour_of_day' } }), { timezone: 'UTC' })
+    expect(hours.dates_only).toBeUndefined()
+  })
+})

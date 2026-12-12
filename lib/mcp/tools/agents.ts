@@ -5,8 +5,11 @@ import { mcpOk, mcpErr } from '../server'
 import { agentExecutionRateLimit } from '@/lib/rate-limit'
 import { fromMcpContext, isServiceError } from '@/lib/services/context'
 import * as agents from '@/lib/services/agents'
-import { canAccessObject, deniedObjectIds } from '@/lib/services/object-access'
+import { canAccessObject, deniedObjectIds, applyIdFilter } from '@/lib/services/object-access'
+import { filterVisibleAgentRuns } from '@/lib/services/run-visibility'
 import { COST_SOURCES, GROUP_BYS, PERIOD_PRESETS } from '@/lib/agents/cost-breakdown'
+import { INSIGHT_BREAKDOWNS, INSIGHT_INCLUDE, INSIGHT_LEADERBOARDS, INSIGHT_MEASURES, INSIGHT_SCOPES, INSIGHT_STACKS } from '@/lib/agents/insights'
+import { agentInsights, INSIGHT_SECTIONS } from '@/lib/services/agent-insights'
 
 function parseJson(value: string | undefined, label: string): { ok: true; value: any } | { ok: false; error: string } {
   if (value === undefined) return { ok: true, value: undefined }
@@ -23,7 +26,7 @@ async function run<T>(fn: () => Promise<T>) {
 }
 
 const TOOLS_DESCRIPTION = 'JSON array of tool objects: {"type":"builtin","name":"http_get"} | {"type":"reference","referenceId":"<integration reference id>"} (the reference\'s inputs become the tool parameters; a bare reference id string is accepted too) | {"type":"mcp","mcpServerId":"<id>","mcpToolName":"<tool>"}. Add "requiresApproval":true to make a person approve each call. References and MCP servers must belong to this workspace.'
-const OUTPUT_CONFIG_DESCRIPTION = 'JSON object: {"variables":[{"name":"summary","type":"string|number|integer|boolean|array|object","required":true,"enum":["a","b"],"description":"..."}],"strict_outputs":false,"document_access":true,"data_access":{"grants":[{"table_id":"...","read":true,"insert":false,"update":false,"delete":false}]},"task_access":true,"task_scope":{"mode":"selected","team_ids":[],"workflow_ids":[]},"workflow_access":true,"workflow_scope":{"mode":"selected","workflow_ids":[]},"knowledge":{"table_ids":[],"files":[]},"limits":{"max_run_tokens":0,"max_tool_calls":0,"daily_token_budget":0,"monthly_token_budget":0,"daily_cost_budget":0,"monthly_cost_budget":0,"budget_currency":"USD"},"approval":{"tools":["http_post"] or ["*"],"assignee_user_id":null,"assignee_team_id":null},"egress":{"allowed_hosts":["api.example.com","*.example.org"]}}'
+const OUTPUT_CONFIG_DESCRIPTION = 'JSON object: {"parameters":[{"name":"customer","label":"Customer","type":"string|text|number|boolean|date|datetime|choice|object|collection|file|files|record","description":"shown to the model","required":true,"default":"…","options":["a","b"] (choice),"fields":[{"name":"amount_usd","type":"number","required":true}] (object / collection items),"max_items":500 (collection),"table_id":"…" (record / collection rows)}],"variables":[{"name":"summary","type":"string|number|integer|boolean|array|object","required":true,"enum":["a","b"],"description":"..."}],"strict_outputs":false,"document_access":true,"data_access":{"grants":[{"table_id":"...","read":true,"insert":false,"update":false,"delete":false}]},"task_access":true,"task_scope":{"mode":"selected","team_ids":[],"workflow_ids":[]},"workflow_access":true,"workflow_scope":{"mode":"selected","workflow_ids":[]},"knowledge":{"table_ids":[],"files":[]},"limits":{"max_run_tokens":0,"max_tool_calls":0,"daily_token_budget":0,"monthly_token_budget":0,"daily_cost_budget":0,"monthly_cost_budget":0,"budget_currency":"USD"},"approval":{"tools":["http_post"] or ["*"],"assignee_user_id":null,"assignee_team_id":null},"egress":{"allowed_hosts":["api.example.com","*.example.org"]}}'
 
 export function registerAgentTools(server: McpToolServer, ctx: McpContext) {
   const { tenantId, supabase } = ctx
@@ -77,7 +80,7 @@ export function registerAgentTools(server: McpToolServer, ctx: McpContext) {
     if (args.active !== undefined) query = query.eq('is_active', args.active)
     // Security trimming: agents with grants the caller isn't named in (lib/services/object-access).
     const denied = await deniedObjectIds(svc(), 'agent', 'view')
-    if (denied.size) query = query.not('id', 'in', `(${[...denied].join(',')})`)
+    query = applyIdFilter(query, denied)
     const { data, error } = await query
     if (error) return mcpErr(error.message)
     return mcpOk({ agents: data ?? [], count: (data ?? []).length })
@@ -94,10 +97,12 @@ export function registerAgentTools(server: McpToolServer, ctx: McpContext) {
 
     let runs = null
     if (args.include_runs) {
+      // Run records carry inputs and outputs: only the runs this caller may see (lib/services/run-visibility
+      // filterVisibleAgentRuns — agents.view or their own runs, and a workflow step's runs only with that run in scope).
       const { data: r } = await (supabase as any).from('agent_runs')
-        .select('id, status, input_message, output_response, iterations, total_tokens, duration_ms, created_at')
-        .eq('agent_id', args.agent_id).eq('tenant_id', tenantId).order('created_at', { ascending: false }).limit(10)
-      runs = r
+        .select('id, status, input_message, output_response, iterations, total_tokens, duration_ms, created_at, actor_id, initiated_by, workflow_run_id')
+        .eq('agent_id', args.agent_id).eq('tenant_id', tenantId).order('created_at', { ascending: false }).limit(25)
+      runs = (await filterVisibleAgentRuns(svc(), (r ?? []) as any[])).slice(0, 10).map(({ actor_id: _a, initiated_by: _i, ...run }: any) => run)
     }
     return mcpOk({ ...data, recent_runs: runs })
   })
@@ -146,9 +151,10 @@ ${capabilityModelNote}`, {
     }
   }))
 
-  server.tool('agents_execute', 'Execute an agent with a message by queueing a run (acting as the credential\'s user). Poll agents_job_get with the returned job_id for the result.', {
+  server.tool('agents_execute', 'Execute an agent with a message by queueing a run (acting as the credential\'s user). Poll agents_job_get with the returned job_id for the result. An agent with declared parameters (agents_get → output_config.parameters) takes them in `parameters`: values are checked against each parameter\'s type, required ones need a value, unknown names are refused; collection / record parameters may name data-table rows ({"table_id","view_id","filters"} or a row id), read with YOUR access.', {
     agent_id: z.string().describe('Agent ID'),
     message: z.string().describe('Input message to the agent (max 100k characters)'),
+    parameters: z.string().optional().describe('JSON object of the agent\'s parameters: {"customer":"Acme","invoices":[{"number":"INV-1","amount_usd":1200}],"receipt":"<uploaded file id>"}'),
   }, async (args) => {
     // Rate-limit agent executions per actor + per tenant to cap runaway LLM cost.
     const rateLimited = await agentExecutionRateLimit(tenantId, ctx.actingUserId ?? ctx.keyType ?? 'mcp')
@@ -159,7 +165,9 @@ ${capabilityModelNote}`, {
     if (typeof args.message !== 'string' || args.message.length === 0) return mcpErr('message is required')
     if (args.message.length > MAX_MESSAGE_CHARS) return mcpErr(`message exceeds the maximum length of ${MAX_MESSAGE_CHARS} characters`)
 
-    return run(async () => ({ ...(await agents.enqueueAgentRun(svc(), args.agent_id, { message: args.message })), agent_id: args.agent_id }))
+    const parameters = parseJson(args.parameters, 'parameters')
+    if (!parameters.ok) return mcpErr(parameters.error)
+    return run(async () => ({ ...(await agents.enqueueAgentRun(svc(), args.agent_id, { message: args.message, via: 'mcp', ...(parameters.value !== undefined ? { parameters: parameters.value } : {}) })), agent_id: args.agent_id }))
   })
 
   server.tool('agents_job_get', 'Get a queued agent job (from agents_execute or a REST async run): status, result (response, outputs, usage) and the agent run id.', {
@@ -171,15 +179,16 @@ ${capabilityModelNote}`, {
     limit: z.number().optional(),
   }, async (args) => {
     let query = (supabase as any).from('agent_runs')
-      .select('id, agent_id, status, input_message, output_response, iterations, total_tokens, cost_amount, cost_currency, cost_status, agent_version, duration_ms, caller_type, created_at')
+      .select('id, agent_id, status, input_message, output_response, iterations, total_tokens, cost_amount, cost_currency, cost_status, agent_version, duration_ms, caller_type, created_at, actor_id, initiated_by, workflow_run_id')
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: false }).limit(Math.min(args.limit ?? 20, 200))
     if (args.agent_id) query = query.eq('agent_id', args.agent_id)
     const deniedAgents = await deniedObjectIds(svc(), 'agent', 'view')
-    if (deniedAgents.size) query = query.not('agent_id', 'in', `(${[...deniedAgents].join(',')})`)
+    query = applyIdFilter(query, deniedAgents, 'agent_id')
     const { data, error } = await query
     if (error) return mcpErr(error.message)
-    return mcpOk({ runs: data ?? [], count: (data ?? []).length })
+    const visible = await filterVisibleAgentRuns(svc(), (data ?? []) as any[])
+    return mcpOk({ runs: visible, count: visible.length })
   })
 
   server.tool('agents_versions_list', 'List the saved versions of an agent (every change is a version), newest first, with their snapshots.', {
@@ -204,11 +213,14 @@ ${capabilityModelNote}`, {
     name: z.string(),
     input_message: z.string(),
     expected: z.string().optional().describe('JSON object of expectations'),
+    parameters: z.string().optional().describe('JSON object of the agent\'s parameter values this case passes ({} or null for none)'),
     is_active: z.boolean().optional(),
   }, async (args) => {
     const expected = parseJson(args.expected, 'expected')
     if (!expected.ok) return mcpErr(expected.error)
-    return run(() => agents.saveEvalCase(svc(), args.agent_id, { id: args.case_id ?? null, name: args.name, input_message: args.input_message, expected: expected.value ?? {}, is_active: args.is_active }))
+    const parameters = parseJson(args.parameters, 'parameters')
+    if (!parameters.ok) return mcpErr(parameters.error)
+    return run(() => agents.saveEvalCase(svc(), args.agent_id, { id: args.case_id ?? null, name: args.name, input_message: args.input_message, expected: expected.value ?? {}, is_active: args.is_active, ...(parameters.value !== undefined ? { parameters: parameters.value } : {}) }))
   })
 
   server.tool('agents_eval_case_delete', 'Delete an evaluation test case of an agent.', {
@@ -239,6 +251,24 @@ ${capabilityModelNote}`, {
     source: z.enum(COST_SOURCES).optional().describe('Only this source'),
     user: z.string().optional().describe('Only this person (user id; needs assistants.manage)'),
   }, async ({ days, ...breakdown }) => run(() => agents.workspaceAgentUsage(svc(), days ?? 30, breakdown)))
+
+  server.tool('agents_insights_get', 'Agent insights for the caller\'s scope, as the app\'s Agent insights widgets show them: totals (runs, people, success rate, average duration, tokens, estimated cost in USD), change from the previous period, a trend, breakdowns (top agents, use cases, entry points — workflow / API / MCP / app / chat —, models, providers, outcomes), a person or team leaderboard and recent runs. scope: auto (default, the widest the caller may see) | me | reports | my_teams | team (team_id) | workspace (agents.view, observability.view or assistants.manage); a scope the caller may not use is refused. People by name at workspace scope need observability.view or assistants.manage. Use case = the agent\'s first tag (else the agent), or the in-product Agent\'s capability.', {
+    scope: z.enum(INSIGHT_SCOPES).optional(),
+    team_id: z.string().optional().describe('scope team: the team id'),
+    period: z.enum(PERIOD_PRESETS).optional().describe('Default 30d; from / to win'),
+    from: z.string().optional().describe('First day, YYYY-MM-DD (UTC, inclusive)'),
+    to: z.string().optional().describe('Last day, YYYY-MM-DD (UTC, inclusive)'),
+    agent_id: z.string().optional().describe('Only this agent'),
+    include: z.enum(INSIGHT_INCLUDE).optional().describe('all (default) | agents | assistant'),
+    sections: z.array(z.enum(INSIGHT_SECTIONS)).optional().describe('Default: all'),
+    interval: z.enum(['day', 'week', 'month']).optional(),
+    measure: z.enum(INSIGHT_MEASURES).optional().describe('runs (default) | tokens | cost'),
+    stack_by: z.enum(INSIGHT_STACKS).optional(),
+    breakdowns: z.array(z.enum(INSIGHT_BREAKDOWNS)).optional(),
+    leaderboard_by: z.enum(INSIGHT_LEADERBOARDS).optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+    recent_limit: z.number().int().min(1).max(50).optional(),
+  }, async (args) => run(() => agentInsights(svc(), args)))
 
   server.tool('agents_cost_settings_update', 'Set the workspace\'s model price overrides and agent budgets. model_prices: JSON list of {"provider":"openai","model":"gpt-4.1","input_per_1m":2,"output_per_1m":8,"cached_input_per_1m":0.5,"currency":"USD","effective_date":"2026-10-29"}; budgets: {"daily_token_budget":0,"monthly_token_budget":0,"daily_cost_budget":0,"monthly_cost_budget":0,"budget_currency":"USD"} (0 = none).', {
     model_prices: z.string().optional().describe('JSON array of price entries'),

@@ -182,13 +182,15 @@ describe('plan → confirm → apply (the expense desk)', () => {
     expect(db.tables.apps).toHaveLength(1)
   })
 
-  it('without Build apps: a refusal the model can explain, never a card', async () => {
+  it('without Build apps (and editing no app): the app write tools are not offered, never a card', async () => {
     const perms = BUILDER.filter((p) => p !== 'apps.manage')
+    const offered = tools(perms, { area: 'app' })
+    expect(offered.map((t) => t.name).filter((n) => ['apps_apply_spec', 'apps_publish', 'apps_draft_discard', 'apps_version_restore'].includes(n))).toEqual([])
     const events: AssistantEvent[] = []
     const p = provider({ tool_calls: [call('a1', 'apps_apply_spec', expenseDesk())] }, { content: 'You need Build apps.' })
-    const r = await runAssistantTurn({ connection: conn, instructions: 'I', context: null, history: [{ role: 'user', content: EXPENSE_PROMPT }], tools: tools(perms, { area: 'app' }), onEvent: (e) => events.push(e), fetchImpl: p.fetchImpl })
+    const r = await runAssistantTurn({ connection: conn, instructions: 'I', context: null, history: [{ role: 'user', content: EXPENSE_PROMPT }], tools: offered, onEvent: (e) => events.push(e), fetchImpl: p.fetchImpl })
     expect(events.some((e) => e.type === 'confirm')).toBe(false)
-    expect(toolMessages(r.newMessages)[0]).toMatch(/Creating an app needs Build apps/)
+    expect(toolMessages(r.newMessages)[0]).toMatch(/Unknown tool: apps_apply_spec/)
   })
 })
 

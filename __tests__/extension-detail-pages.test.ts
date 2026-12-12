@@ -47,15 +47,15 @@ describe('extension product pages', () => {
         expect(body).toContain('Available')
         const buy = `/contact?subject=${encodeURIComponent(`${extension.name} add-on: buy`)}`
         expect(detailAction(extension, detail.contactSubject)).toEqual({ href: buy, label: 'Buy or ask a question' })
-        expect(body).not.toContain('Request early access')
+        expect(body).not.toContain('Talk to us about this add-on')
         expect(body).not.toMatch(/can't be bought or downloaded yet/)
       } else {
         expect(body).toContain('Early access')
         // Call to action: early access, at /contact with the subject the form pre-fills.
         const href = `/contact?subject=${encodeURIComponent(detail.contactSubject)}`
-        expect(detailAction(extension, detail.contactSubject)).toEqual({ href, label: 'Request early access' })
+        expect(detailAction(extension, detail.contactSubject)).toEqual({ href, label: 'Talk to us about this add-on' })
         for (const testId of ['status-cta', 'pricing-cta']) {
-          const tag = new RegExp(`<a [^>]*data-testid="${testId}"[^>]*>Request early access`).exec(main)?.[0] ?? ''
+          const tag = new RegExp(`<a [^>]*data-testid="${testId}"[^>]*>Talk to us about this add-on`).exec(main)?.[0] ?? ''
           expect(tag, testId).toContain(`href="${href}"`)
         }
         // Never sold or downloadable while in early access.
@@ -102,7 +102,7 @@ describe('extension product pages', () => {
     const flipped: Extension = { ...extensionById('infrastructure'), status: 'available' }
     expect(detailAction(flipped, 'x').label).toBe('Buy or ask a question')
     const body = text(renderToStaticMarkup(createElement(ExtensionDetailPage, { extension: flipped })))
-    expect(body).not.toContain('Request early access')
+    expect(body).not.toContain('Talk to us about this add-on')
     expect(body).not.toContain("can't be bought")
   })
 

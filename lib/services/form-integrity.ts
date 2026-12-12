@@ -14,6 +14,8 @@
  */
 
 import { normalizeTaskFields, type TaskFieldDef } from '@/lib/task-field-schema'
+import { customControlRefs } from '@/lib/forms/custom-controls/field'
+import { formTargetErrors } from '@/lib/forms/custom-controls/manifest'
 import { referencedColumns, DATA_TABLE_ROW_ID } from '@/lib/forms/data-table'
 import { LOOKUP_ROW_ID } from '@/lib/forms/lookup'
 import { layoutFormRules } from '@/lib/forms/form-rules'
@@ -65,12 +67,26 @@ export function formPlaceholders(rawFields: unknown, layout: unknown): string[] 
 }
 
 /**
+ * Custom controls whose manifest is an app widget only (explicit targets without
+ * "form") can't be placed on a form — on every write path (designer, REST,
+ * MCP, config-as-code / package import, drafts), as all go through
+ * formReferenceProblems. Forms saved before this check still load: the
+ * field shows the control's "not available" note.
+ */
+export async function customControlTargetProblems(db: any, tenantId: string, fields: unknown): Promise<string[]> {
+  const refs = customControlRefs(fields)
+  if (!refs.length) return []
+  const { controlLibraryForTags } = await import('./form-controls')
+  return formTargetErrors(refs, await controlLibraryForTags(db, tenantId, refs.map((r) => r.tag)))
+}
+
+/**
  * Errors (thrown by the caller) and warnings for a form's data references.
  * `previous`: the fields before this save (unchanged targets on a missing
  * table are warnings, not errors).
  */
 export async function formReferenceProblems(db: any, tenantId: string, stored: { fields: unknown; layout?: unknown }, previous: { fields: unknown } | null): Promise<{ errors: string[]; warnings: string[] }> {
-  const errors: string[] = [...formPlaceholders(stored.fields, stored.layout)]
+  const errors: string[] = [...formPlaceholders(stored.fields, stored.layout), ...await customControlTargetProblems(db, tenantId, stored.fields)]
   const warnings: string[] = []
   const uses = formTableUses(stored.fields)
   const before = new Set(formTableUses(previous?.fields).map((u) => `${u.field}|${u.tableId}`))

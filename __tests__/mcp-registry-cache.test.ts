@@ -10,6 +10,7 @@ import {
   getMcpToolCatalog,
   mcpToolCatalogBuildCount,
   registerAllTools,
+  unknownToolArguments,
   type McpContext,
 } from '@/lib/mcp/server'
 
@@ -91,5 +92,26 @@ describe('MCP tool registry cache', () => {
     const result = await client.callTool({ name: 'workflows_list', arguments: {} })
     expect(result.isError).toBe(true)
     expect((result.content as Array<{ text: string }>)[0].text).toContain('workflows.view')
+  })
+
+  it('rejects arguments a tool does not take instead of silently dropping them (GAPS 60)', async () => {
+    const client = await connect(createMcpProtocolServer(ctx({ permissions: ['apps.manage'] })))
+    const result = await client.callTool({ name: 'workflows_get', arguments: { workflow_id: '00000000-0000-0000-0000-000000000000', widgets: [] } })
+    expect(result.isError).toBe(true)
+    const text = (result.content as Array<{ text: string }>)[0].text
+    expect(text).toContain('does not take "widgets"')
+    expect(text).toContain('nothing was changed')
+    expect(text).toContain('workflow_id')
+    expect(unknownToolArguments(new Set(['a']), { a: 1, b: 2 })).toEqual(['b'])
+    expect(unknownToolArguments(new Set(['a']), undefined)).toEqual([])
+  })
+
+  it('apps_page_update takes widgets as a shorthand for layout.widgets', () => {
+    const keys = getMcpToolCatalog().inputKeys.get('apps_page_update')!
+    expect(keys.has('widgets')).toBe(true)
+    expect(keys.has('layout')).toBe(true)
+    const tool = getMcpToolCatalog().tools.find((t) => t.name === 'apps_page_update')!
+    expect(tool.description).toMatch(/widgets \(shorthand: replaces layout\.widgets only/)
+    expect(tool.description).toMatch(/Unknown keys are rejected/)
   })
 })

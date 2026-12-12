@@ -37,6 +37,22 @@ async function run(fn: () => Promise<unknown>) {
   }
 }
 
+/** shape / columns / levels of objects_create, objects_update and objects_test (all optional, additive). */
+const OBJECT_SHAPE_PARAMS = {
+  shape: z.enum(['nested', 'flat']).optional().describe('"flat": one key per column ({ customer_name, order_total }); "nested" (default): rows nested by source alias'),
+  columns: z.array(z.object({ alias: z.string(), field: z.string(), name: z.string().optional(), type: z.string().optional() })).max(60).optional()
+    .describe('Flat objects: columns in output order, each a field of one source with an output name, e.g. [{"alias":"customers","field":"name","name":"customer_name"}]'),
+  levels: z.record(z.string(), z.string()).optional().describe('Per reference source alias, the JSON level its rows come from, e.g. {"invoices":"data.items"}'),
+}
+
+function objectShapeArgs(args: { shape?: 'nested' | 'flat'; columns?: Array<{ alias: string; field: string; name?: string; type?: string }>; levels?: Record<string, string> }) {
+  return {
+    ...(args.shape !== undefined ? { shape: args.shape } : {}),
+    ...(args.columns !== undefined ? { columns: args.columns.map((c) => ({ ...c, name: c.name ?? c.field })) } : {}),
+    ...(args.levels !== undefined ? { levels: args.levels } : {}),
+  }
+}
+
 export function registerIntegrationTools(server: McpToolServer, ctx: McpContext) {
   const writeCtx = (): ServiceContext => fromMcpContext(ctx)
   const readCtx = (): ServiceContext => fromMcpContext(ctx) // reads are gated too (READ_TOOL_PERMISSIONS)
@@ -159,7 +175,7 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     connector_id: z.string().describe('Tenant connector ID'),
     display_name: z.string().optional().describe('Updated connector display name'),
     config: z.string().optional().describe('JSON string of connector configuration updates or full replacement'),
-    credentials: z.string().optional().describe('JSON string of connector credential updates or full replacement'),
+    credentials: z.string().optional().describe('JSON string of the credential fields to change, merged over the stored ones: send only what changes (e.g. {"webhook_secret":"…"} sets an optional webhook secret and keeps the stored service-account key); "" clears an optional field; "__SECRET__" keeps a value. connectors_get shows credential_status (set / not_set) per field.'),
     enabled: z.boolean().optional().describe('Enable or disable the connector and its backing integration'),
     regenerate_references: z.boolean().optional().describe('When true, replace generated references from the current connector template'),
   }, async (args) => {
@@ -273,12 +289,12 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     }
   })
 
-  server.tool('references_create', 'Create an API reference for an integration. References can be called in workflow call_reference nodes and agent tooling.', {
+  server.tool('references_create', 'Create an API reference for an integration. References can be called in workflow call_reference nodes and agent tooling. Prefer a custom reference at the level that holds the rows (rows_path + columns) over a raw one that returns the whole response: every caller then gets clean rows and fewer tokens.', {
     integration_id: z.string().describe('Integration ID this reference belongs to'),
     name: z.string().describe('Reference name'),
     description: z.string().optional(),
     method: z.enum(['GET', 'POST', 'PUT', 'DELETE', 'QUERY', 'EXEC', 'INSERT']).describe('HTTP or database method'),
-    request_config: z.string().describe('JSON string: {"method": "GET"|"POST"|"PUT"|"DELETE", "path_template": "/api/users/{{id}}", "body_template": "{}", "query_params": {}, "headers": {}}. A custom reference instead: {"origin": "custom", "custom": {"kind": "list"|"read"|"create"|"update"|"upsert"|"delete"|"execute", "source": {"type": "operation", "reference_id": "<an existing reference of this integration>", "params": [{"name": "<operation input>", "value": "{{input.x}} or a constant"}]}, "inputs": [{"name", "type", "mode": "ask"|"fixed", "fixed_value"?, "fixed_setting"?}], "rows_path": "items", "columns": [{"path", "alias"?}], "filter"?, "sort"?, "distinct"?, "page_size"?, "write"? (write kinds: method, body {mode, fields}, idempotency, set/key columns, procedure, max_affected, not_found)} } — the server builds the request, public inputs, outputs and model'),
+    request_config: z.string().describe('JSON string: {"method": "GET"|"POST"|"PUT"|"DELETE", "path_template": "/api/users/{{id}}", "body_template": "{}", "query_params": {}, "headers": {}}. A custom reference instead: {"origin": "custom", "custom": {"kind": "list"|"read"|"create"|"update"|"upsert"|"delete"|"execute", "source": {"type": "operation", "reference_id": "<an existing reference of this integration>", "params": [{"name": "<operation input>", "value": "{{input.x}} or a constant; inside JSON text use {{input.x|json}} (JSON literal) or {{input.x|json_inner}} (escaped, no quotes)"}]}, "inputs": [{"name", "type": "string"|"number"|"integer"|"boolean"|"date"|"array"|"object"|"json" (json = any JSON value, e.g. a filter that is a list or an object), "mode": "ask"|"fixed", "fixed_value"?, "fixed_setting"?}], "rows_path": "items" (the JSON level the reference returns: callers get those rows, not the whole response), "columns": [{"path", "alias"?}] (the fields kept), "filter"?, "sort"?, "distinct"?, "page_size"?, "max_rows"? (max_rows = Row limit: the most rows a read returns, default 1000, up to the workspace ceiling — references.max_rows_ceiling, default 50000; widgets and reports may only ask for fewer; a read that stops at it is marked truncated. Without follow_pages a read returns one page: set page_size to the same value; default page 100), "paging_meta"? ([{"name", "path"}]: up to 20 fields kept next to the rows → { rows, … }: paging fields such as next link or total, or a summary object / list up to 16 KB of JSON), "follow_pages"? ({"next_path": "@odata.nextLink" | "next_cursor", "cursor_param"?, "max_pages"? (≤ 100)}: read pages until max_rows — without cursor_param the value at next_path is a next-page link; with it the value is the connector cursor sent back as that operation parameter, e.g. Firestore {"next_path": "next_cursor", "cursor_param": "start_after"}), "write"? (write kinds: method, body {mode, fields}, idempotency, set/key columns, procedure, max_affected, not_found)} } — the server builds the request, public inputs, outputs and model'),
     inputs: z.string().optional().describe('JSON string of input definitions: [{"name": "id", "type": "string", "required": true, "location": "path"}]'),
     outputs: z.string().optional().describe('JSON string of output definitions: [{"name": "user_name", "path": "data.name", "type": "string"}]'),
     response_schema: z.string().optional().describe('JSON string response model: {"root": {"type": "object", "fields": [{"name": "data", "type": "array", "items": {"type": "object", "fields": [{"name": "email", "type": "string"}]}}]}}. "null" clears it. Optional — references_get derives one from outputs, and integrations_execute_reference with capture_schema infers it from a real response.'),
@@ -318,7 +334,7 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     name: z.string().optional(),
     description: z.string().optional(),
     method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(),
-    request_config: z.string().optional().describe('JSON string: {"method": "GET"|"POST"|"PUT"|"DELETE", "path_template": "/api/users/{{id}}", "body_template": "{}", "query_params": {}, "headers": {}}. A custom reference instead: {"origin": "custom", "custom": {"kind": "list"|"read"|"create"|"update"|"upsert"|"delete"|"execute", "source": {"type": "operation", "reference_id": "<an existing reference of this integration>", "params": [{"name": "<operation input>", "value": "{{input.x}} or a constant"}]}, "inputs": [{"name", "type", "mode": "ask"|"fixed", "fixed_value"?, "fixed_setting"?}], "rows_path": "items", "columns": [{"path", "alias"?}], "filter"?, "sort"?, "distinct"?, "page_size"?, "write"? (write kinds: method, body {mode, fields}, idempotency, set/key columns, procedure, max_affected, not_found)} } — the server builds the request, public inputs, outputs and model'),
+    request_config: z.string().optional().describe('JSON string: {"method": "GET"|"POST"|"PUT"|"DELETE", "path_template": "/api/users/{{id}}", "body_template": "{}", "query_params": {}, "headers": {}}. A custom reference instead: {"origin": "custom", "custom": {"kind": "list"|"read"|"create"|"update"|"upsert"|"delete"|"execute", "source": {"type": "operation", "reference_id": "<an existing reference of this integration>", "params": [{"name": "<operation input>", "value": "{{input.x}} or a constant; inside JSON text use {{input.x|json}} (JSON literal) or {{input.x|json_inner}} (escaped, no quotes)"}]}, "inputs": [{"name", "type": "string"|"number"|"integer"|"boolean"|"date"|"array"|"object"|"json" (json = any JSON value, e.g. a filter that is a list or an object), "mode": "ask"|"fixed", "fixed_value"?, "fixed_setting"?}], "rows_path": "items" (the JSON level the reference returns: callers get those rows, not the whole response), "columns": [{"path", "alias"?}] (the fields kept), "filter"?, "sort"?, "distinct"?, "page_size"?, "max_rows"? (max_rows = Row limit: the most rows a read returns, default 1000, up to the workspace ceiling — references.max_rows_ceiling, default 50000; widgets and reports may only ask for fewer; a read that stops at it is marked truncated. Without follow_pages a read returns one page: set page_size to the same value; default page 100), "paging_meta"? ([{"name", "path"}]: up to 20 fields kept next to the rows → { rows, … }: paging fields such as next link or total, or a summary object / list up to 16 KB of JSON), "follow_pages"? ({"next_path": "@odata.nextLink" | "next_cursor", "cursor_param"?, "max_pages"? (≤ 100)}: read pages until max_rows — without cursor_param the value at next_path is a next-page link; with it the value is the connector cursor sent back as that operation parameter, e.g. Firestore {"next_path": "next_cursor", "cursor_param": "start_after"}), "write"? (write kinds: method, body {mode, fields}, idempotency, set/key columns, procedure, max_affected, not_found)} } — the server builds the request, public inputs, outputs and model'),
     inputs: z.string().optional().describe('JSON string of input definitions: [{"name": "id", "type": "string", "required": true, "location": "path"}]'),
     outputs: z.string().optional().describe('JSON string of output definitions: [{"name": "user_name", "path": "data.name", "type": "string"}]'),
     response_schema: z.string().optional().describe('JSON string response model: {"root": {"type": "object", "fields": [{"name": "data", "type": "array", "items": {"type": "object", "fields": [{"name": "email", "type": "string"}]}}]}}. "null" clears it. Optional — references_get derives one from outputs, and integrations_execute_reference with capture_schema infers it from a real response.'),
@@ -364,7 +380,7 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     reference_ids: z.array(z.string()).min(1).max(1000).describe('Reference IDs'),
   }, async (args) => run(() => references.bulkDeleteReferences(writeCtx(), args.reference_ids)))
 
-  server.tool('objects_list', 'List composite objects. Objects join multiple data tables and/or references into a queryable entity and can auto-generate callable references for workflows and agents.', {
+  server.tool('objects_list', 'List composite objects. Objects join multiple data tables and/or references into a queryable entity (rows nested by source alias, or flat — one key per column — when config.shape is "flat"); each has its own reference, listed with the other references, and can auto-generate callable references for workflows and agents.', {
     limit: z.number().optional().describe('Max results (default 100)'),
   }, async (args) => run(async () => {
     const { objects: rows } = await objects.listObjects(readCtx(), { limit: Math.min(args.limit ?? 100, 200), offset: 0 })
@@ -375,22 +391,24 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     object_id: z.string().describe('Object ID'),
   }, async (args) => run(async () => objects.getObject(readCtx(), args.object_id)))
 
-  server.tool('objects_create', 'Create a composite object that joins multiple data tables and/or existing references. Exactly one source is primary; every other source joins to a source above it: joinOnLocal is a field of the joined source, joinOnForeign a field of joinToAlias (joinType left, inner, right, full or cross). Data table fields are column keys plus id and created_at. The object also creates its own callable reference ("Object: <name>", under the internal __objects__ integration) that returns { rows, count, first }; run objects_test to check the joins.', {
+  server.tool('objects_create', 'Create a composite object that joins multiple data tables and/or existing references. Exactly one source is primary; every other source joins to a source above it: joinOnLocal is a field of the joined source, joinOnForeign a field of joinToAlias (joinType left, inner, right, full or cross). Data table fields are column keys plus id and created_at. The object also creates its own callable reference (listed with the other references as an Object) that returns { rows, count, first }. Rows are nested by source alias ({ customers: {…}, orders: {…} }) unless shape is "flat": then one key per column ({ customer_name, order_total }) — pick them with columns (default: every field, join keys once). levels sets the JSON level a reference source\'s rows come from (e.g. data.items) instead of guessing. Run objects_test to check the joins.', {
     name: z.string().describe('Object name'),
     description: z.string().optional().describe('Object description'),
+    ...OBJECT_SHAPE_PARAMS,
     sources: z.string().describe('JSON string array of object sources. Example: [{"sourceType":"table","tableId":"tbl_1","alias":"orders","isPrimary":true},{"sourceType":"table","tableId":"tbl_2","alias":"customers","isPrimary":false,"joinType":"left","joinOnLocal":"customer_id","joinOnForeign":"customer_id","joinToAlias":"orders"}]'),
   }, async (args) => {
     const sourcesArg = parseJsonArg<unknown[]>(args.sources, 'sources')
     if (!sourcesArg.ok) return mcpErr('sources must be a valid JSON string array')
     const sources = sourcesArg.value
     return run(async () => {
-      const result = await objects.createObject(writeCtx(), { name: args.name, description: args.description, sources })
+      const result = await objects.createObject(writeCtx(), { name: args.name, description: args.description, sources, ...objectShapeArgs(args) })
       return { created: true, ...result }
     })
   })
 
-  server.tool('objects_update', 'Update a composite object: name, description, and/or a full replacement source list (same shape as objects_create, or the sources array returned by objects_get). The generated reference is renamed and its outputs rebuilt to match.', {
+  server.tool('objects_update', 'Update a composite object: name, description, and/or a full replacement source list (same shape as objects_create, or the sources array returned by objects_get). The generated reference is renamed and its outputs rebuilt to match. shape / columns / levels as in objects_create; switching shape changes the paths callers read (first.customers.name ↔ first.name), so check what uses the object first.', {
     object_id: z.string().describe('Object ID'),
+    ...OBJECT_SHAPE_PARAMS,
     name: z.string().optional().describe('New object name'),
     description: z.string().optional().describe('New description'),
     sources: z.union([z.string(), z.array(z.record(z.string(), z.any()))]).optional().describe('Full replacement sources: JSON string array or array (camelCase or snake_case keys)'),
@@ -402,13 +420,14 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
       sources = parsed.value
     } else sources = args.sources
     return run(async () => {
-      const { changed, ...object } = await objects.updateObject(writeCtx(), args.object_id, { name: args.name, description: args.description, sources })
+      const { changed, ...object } = await objects.updateObject(writeCtx(), args.object_id, { name: args.name, description: args.description, sources, ...objectShapeArgs(args) })
       return { updated: changed, object }
     })
   })
 
-  server.tool('objects_test', 'Run a composite object with sample inputs and return the joined rows (nested by source alias), each source\'s row count, timing and error, and warnings when a limit cut rows. Pass sources to test an edited source list without saving it. Reference sources make real (read-only) calls.', {
+  server.tool('objects_test', 'Run a composite object with sample inputs and return the joined rows (nested by source alias, or flat — one key per column — for a flat object), each source\'s row count, timing and error, and warnings when a limit cut rows. Pass sources (and/or shape, columns, levels) to test an edited object without saving it. Reference sources make real (read-only) calls.', {
     object_id: z.string().describe('Object ID'),
+    ...OBJECT_SHAPE_PARAMS,
     inputs: z.record(z.string(), z.any()).optional().describe('limit (default 50, max 500), offset, filter_column + filter_value (equality on a primary field), reference source inputs as {"<alias>": {"<input>": value}}'),
     sources: z.union([z.string(), z.array(z.record(z.string(), z.any()))]).optional().describe('Optional replacement sources to test (JSON string array or array); nothing is saved'),
   }, async (args) => {
@@ -418,7 +437,7 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
       if (!parsed.ok) return mcpErr('sources must be a valid JSON string array')
       sources = parsed.value
     } else sources = args.sources
-    return run(async () => objects.testObject(writeCtx(), args.object_id, { inputs: args.inputs ?? {}, ...(sources !== undefined ? { sources } : {}) }))
+    return run(async () => objects.testObject(writeCtx(), args.object_id, { inputs: args.inputs ?? {}, ...(sources !== undefined ? { sources } : {}), ...objectShapeArgs(args) }))
   })
 
   server.tool('objects_delete', 'Delete a composite object, its join sources, and any auto-generated references tied to the object.', {
@@ -428,19 +447,21 @@ export function registerIntegrationTools(server: McpToolServer, ctx: McpContext)
     return { deleted: true, object_id: args.object_id, deleted_reference_count: result.deleted_reference_count }
   }))
 
-  server.tool('integrations_execute_reference', 'Execute an integration API reference. A destructive reference (deletes, terminates, changes access or writes secrets) runs only with confirm: true — confirm with the user first.', {
+  server.tool('integrations_execute_reference', 'Execute an integration API reference. A destructive reference (deletes, terminates, changes access or writes secrets) runs only with confirm: true — confirm with the user first. A custom list reference also returns `stats` (truncated, limit, stopped_by, more_pages, pages, fetched, returned): whether the read stopped at its row limit and why.', {
     reference_id: z.string().describe('Integration reference ID'),
     inputs: z.record(z.string(), z.any()).optional().describe('Input parameters'),
     capture_schema: z.boolean().optional().describe("Fold a successful response into the reference's response model (what the workflow data picker browses) and return it"),
     confirm: z.boolean().optional().describe('Required (true) to run a destructive reference; ignored for others'),
+    read_only: z.boolean().optional().describe('Refuse (nothing sent) unless the call can only read: a connector reference declared read, or a hand-built one that only reads (GET / HEAD / OPTIONS, one SELECT, ...)'),
   }, async (args) => {
     try {
       const result: Record<string, any> = await references.executeReference(writeCtx(), args.reference_id, args.inputs ?? {}, {
         captureSchema: args.capture_schema === true,
         requireConfirmationForDestructive: true,
         confirm: args.confirm === true,
+        readOnly: args.read_only === true,
       })
-      return mcpOk({ status: result.status, data: result.data, ...(result.response_schema ? { response_schema: result.response_schema } : {}) })
+      return mcpOk({ status: result.status, data: result.data, ...(result.stats ? { stats: result.stats } : {}), ...(result.response_schema ? { response_schema: result.response_schema } : {}) })
     } catch (err) {
       const message = messageOf(err, 'unknown error')
       return mcpErr(message.startsWith('Execution failed') ? message : `Execution failed: ${message}`)

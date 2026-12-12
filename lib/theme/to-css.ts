@@ -20,7 +20,7 @@
  * unvalidated input.
  */
 
-import { isDarkColor } from './colors'
+import { isDarkColor, scaleAlpha } from './colors'
 import { derivedTokens, legibleBrandColor, legiblePalette, onColor, onSemantic, sidebarAccentFor } from './legibility'
 import { SLOT_FALLBACK, SYSTEM_FONT_STACKS, findThemeFont, googleFontsHrefs, type FontSlot } from './fonts'
 import type { FontRef, ThemeMode, ThemePalette, WorkspaceTheme } from './schema'
@@ -122,17 +122,112 @@ function gradientCss(g: Gradient): string {
   return `linear-gradient(${g.angle}deg, ${g.stops.map((s) => `${s.color} ${s.at}%`).join(', ')})`
 }
 
+/** The image layers (and their tile sizes) of a dots or grid texture. */
+export function textureLayers(texture: Texture): { images: string[]; sizes: string[] } {
+  const color = scaleAlpha(texture.color, texture.opacity ?? 1)
+  const tile = `${texture.size}px ${texture.size}px`
+  if (texture.pattern === 'grid') {
+    return {
+      images: [`linear-gradient(to right, ${color} 1px, transparent 1px)`, `linear-gradient(to bottom, ${color} 1px, transparent 1px)`],
+      sizes: [tile, tile],
+    }
+  }
+  if (texture.pattern === 'diagonal') {
+    return { images: [`repeating-linear-gradient(135deg, ${color} 0 1px, transparent 1px ${texture.size}px)`], sizes: ['auto'] }
+  }
+  return { images: [`radial-gradient(circle at 1px 1px, ${color} 1px, transparent 0)`], sizes: [tile] }
+}
+
 /** background-image / background-size pair for a solid | gradient | texture surface. */
 export function backgroundLayers(style: 'solid' | 'gradient' | 'texture', gradient?: Gradient, texture?: Texture): { image: string; size: string } {
   if (style === 'gradient' && gradient) return { image: gradientCss(gradient), size: 'auto' }
   if (style === 'texture' && texture) {
-    const dots = `radial-gradient(circle at 1px 1px, ${texture.color} 1px, transparent 0)`
-    const tile = `${texture.size}px ${texture.size}px`
+    const t = textureLayers(texture)
     return gradient
-      ? { image: `${dots}, ${gradientCss(gradient)}`, size: `${tile}, auto` }
-      : { image: dots, size: tile }
+      ? { image: [...t.images, gradientCss(gradient)].join(', '), size: [...t.sizes, 'auto'].join(', ') }
+      : { image: t.images.join(', '), size: t.sizes.join(', ') }
   }
   return { image: 'none', size: 'auto' }
+}
+
+type Canvas = WorkspaceTheme['chrome']['canvas']
+type Glow = NonNullable<Canvas['glows']>[number]
+
+const num = (n: number) => String(Number(n.toFixed(2)))
+
+/** One canvas glow: an ellipse at a fixed distance from the top of the page, fading to transparent at its edge. */
+export function glowCss(g: Glow): string {
+  return `radial-gradient(ellipse ${g.width}px ${g.height}px at ${num(g.x)}% ${g.y}px, ${scaleAlpha(g.color, g.opacity)}, transparent)`
+}
+
+type SidebarSplash = NonNullable<WorkspaceTheme['chrome']['sidebar']['splash']>
+
+/**
+ * The sidebar's pattern background (chrome.sidebar.splash) as variables for
+ * the `.premium-sidebar::before / ::after` rules themeRules adds: the glows
+ * (one layer each), the pattern and its size, and the fade as a mask (an
+ * ellipse at the top of the sidebar, opaque at its centre). Only a theme
+ * with a splash gets them, so older themes' output is unchanged.
+ */
+export function sidebarSplashVars(splash: SidebarSplash | undefined): Vars {
+  if (!splash || (!splash.glows?.length && !splash.texture)) return {}
+  const t = splash.texture
+  const layers = t ? textureLayers(t) : null
+  return {
+    '--theme-sidebar-glow-image': splash.glows?.length ? splash.glows.map(glowCss).join(', ') : 'none',
+    '--theme-sidebar-pattern-image': layers ? layers.images.join(', ') : 'none',
+    '--theme-sidebar-pattern-size': layers ? layers.sizes.join(', ') : 'auto',
+    '--theme-sidebar-pattern-mask': t?.fade ? `radial-gradient(ellipse ${t.fade.width}% ${t.fade.height}px at 50% 0, #000 35%, transparent 100%)` : 'none',
+  }
+}
+
+type TopbarEdge = NonNullable<WorkspaceTheme['chrome']['topbar']['edge']>
+
+/**
+ * The top bar's accent line (chrome.topbar.edge) as a background image for
+ * app/globals.css `.themed-topbar-edge::after`: one colour or two, at the
+ * edge's opacity, fading to transparent at both ends when `fade` is on.
+ * `none` without an edge.
+ */
+export function topbarEdgeCss(edge: TopbarEdge | undefined): { image: string; width: string } {
+  if (!edge) return { image: 'none', width: '1px' }
+  const a = scaleAlpha(edge.color, edge.opacity)
+  const b = scaleAlpha(edge.color2 ?? edge.color, edge.opacity)
+  const image = edge.fade
+    ? `linear-gradient(90deg, transparent, ${a} 30%, ${b} 70%, transparent)`
+    : `linear-gradient(90deg, ${a}, ${b})`
+  return { image, width: `${edge.width ?? 1}px` }
+}
+
+/** Whether the canvas carries a splash (glows or a faded texture): drawn from the top of the page and scrolled with it. */
+export function hasCanvasSplash(canvas: Canvas): boolean {
+  return Boolean(canvas.glows?.length || canvas.texture?.fade)
+}
+
+/**
+ * Page (canvas) background: glows on top, then the fade (an ellipse at the
+ * top that turns into the page colour, so the texture under it shows behind
+ * the page header only), then the texture. Every layer is a gradient sized
+ * to the page or a tile, so the whole splash is one static background:
+ * `background-attachment: local` (--theme-canvas-attachment) paints it with
+ * the scrolled content — no fixed layer, no repaint while scrolling.
+ */
+export function canvasLayers(canvas: Canvas): { image: string; size: string; attachment: 'scroll' | 'local' } {
+  const images: string[] = []
+  const sizes: string[] = []
+  for (const g of canvas.glows ?? []) { images.push(glowCss(g)); sizes.push('auto') }
+  const t = canvas.texture
+  if (t) {
+    if (t.fade) {
+      images.push(`radial-gradient(ellipse ${t.fade.width}% ${t.fade.height}px at 50% 0, transparent 35%, var(--theme-surface) 100%)`)
+      sizes.push('auto')
+    }
+    const layers = textureLayers(t)
+    images.push(...layers.images)
+    sizes.push(...layers.sizes)
+  }
+  if (images.length === 0) return { image: 'none', size: 'auto', attachment: 'scroll' }
+  return { image: images.join(', '), size: sizes.join(', '), attachment: hasCanvasSplash(canvas) ? 'local' : 'scroll' }
 }
 
 type Chrome = Pick<WorkspaceTheme['chrome'], 'sidebar' | 'topbar'>
@@ -175,6 +270,11 @@ export function paletteVars(input: ThemePalette, chrome?: Chrome, shadows?: Work
     '--theme-topbar': p.topbar,
     '--theme-topbar-text': p.topbarText,
     '--theme-topbar-muted': d.topbarMuted,
+    // Focus ring inside the top bar (app/globals.css .themed-topbar): 3:1 on the bar.
+    '--theme-topbar-focus-ring': d.topbarFocusRing,
+    // Brand colours as text on the bar (the phone tab bar's active tab, unread dots).
+    '--theme-topbar-primary-text': d.topbarPrimaryText,
+    '--theme-topbar-accent-text': d.topbarAccentText,
     '--theme-surface': p.surface,
     '--theme-surface-border': p.surfaceBorder,
     '--theme-card-bg': p.cardBg,
@@ -231,7 +331,8 @@ export function sharedVars(theme: WorkspaceTheme): Vars {
   const density = DENSITY[layout.density]
   const sidebar = backgroundLayers(chrome.sidebar.style, chrome.sidebar.gradient, chrome.sidebar.texture)
   const topbar = backgroundLayers(chrome.topbar.style, chrome.topbar.gradient, chrome.topbar.texture)
-  const canvas = backgroundLayers(chrome.canvas.texture ? 'texture' : 'solid', undefined, chrome.canvas.texture)
+  const canvas = canvasLayers(chrome.canvas)
+  const edge = topbarEdgeCss(chrome.topbar.edge)
   const px = (n: number) => `${n}px`
   const vars: Vars = {
     // Typography
@@ -283,9 +384,20 @@ export function sharedVars(theme: WorkspaceTheme): Vars {
     '--theme-sidebar-decoration-color': chrome.sidebar.decorationColor ?? '#FFFFFF',
     '--theme-topbar-image': topbar.image,
     '--theme-topbar-image-size': topbar.size,
+    '--theme-topbar-edge': edge.image,
+    '--theme-topbar-edge-width': edge.width,
     '--theme-canvas-image': canvas.image,
     '--theme-canvas-image-size': canvas.size,
   }
+  // Only a splash scrolls with the page (older themes' output is unchanged).
+  if (canvas.attachment === 'local') vars['--theme-canvas-attachment'] = 'local'
+  // The sidebar's pattern and glows: only themes that have them.
+  Object.assign(vars, sidebarSplashVars(chrome.sidebar.splash))
+  // Top bar text (B4): only what the theme sets (app/globals.css .themed-topbar falls back to the defaults).
+  const tt = chrome.topbar.text
+  if (tt?.font) vars['--theme-topbar-font'] = tt.font === 'display' ? 'var(--theme-font-display)' : 'var(--theme-font-sans)'
+  if (tt?.size) vars['--theme-topbar-font-size'] = px(tt.size)
+  if (tt?.weight) vars['--theme-topbar-font-weight'] = String(tt.weight)
   return vars
 }
 
@@ -315,7 +427,10 @@ export function themeVars(theme: WorkspaceTheme, mode: ThemeMode): Vars {
  */
 export function cacheableVars(theme: WorkspaceTheme, mode: ThemeMode): Vars {
   const shared = sharedVars(theme)
-  const chrome = Object.fromEntries(Object.entries(shared).filter(([k]) => k.startsWith('--sidebar-') || k.startsWith('--theme-sidebar-image') || k.startsWith('--theme-canvas-image')))
+  // A canvas splash (glows, faded grid) belongs to the app's own pages, which render the full
+  // stylesheet; pages outside the dashboard keep their own backgrounds.
+  const splash = hasCanvasSplash(theme.chrome.canvas)
+  const chrome = Object.fromEntries(Object.entries(shared).filter(([k]) => k.startsWith('--sidebar-') || k.startsWith('--theme-sidebar-image') || (!splash && k.startsWith('--theme-canvas-image'))))
   return { ...chrome, ...paletteVars(theme.colors[mode], theme.chrome, theme.shadows) }
 }
 
@@ -345,6 +460,15 @@ function themeRules(theme: WorkspaceTheme, scope: string): string[] {
   if (t.weights.heading) rules.push(`${scoped(scope, ['h1', 'h2'])}{font-weight:var(--theme-font-weight-heading)}`)
 
   if (t.uppercaseLabels) rules.push(`${scoped(scope, ['label'])}{text-transform:uppercase;letter-spacing:0.04em}`)
+
+  // Sidebar pattern background: glows (::before) and the pattern with its fade mask (::after), in a
+  // stacking context of the sidebar so both sit on its background and under its content.
+  if (Object.keys(sidebarSplashVars(theme.chrome.sidebar.splash)).length) {
+    rules.push(`${scoped(scope, ['.premium-sidebar'])}{isolation:isolate}`)
+    rules.push(`${scoped(scope, ['.premium-sidebar::before', '.premium-sidebar::after'])}{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none}`)
+    rules.push(`${scoped(scope, ['.premium-sidebar::before'])}{background-image:var(--theme-sidebar-glow-image)}`)
+    rules.push(`${scoped(scope, ['.premium-sidebar::after'])}{background-image:var(--theme-sidebar-pattern-image);background-size:var(--theme-sidebar-pattern-size);-webkit-mask-image:var(--theme-sidebar-pattern-mask);mask-image:var(--theme-sidebar-pattern-mask)}`)
+  }
 
   const deco = theme.chrome.sidebar.decorations
   if (deco !== 'off') rules.push(`${scoped(scope, ['.premium-sidebar .sidebar-decorations'])}{display:block}`)

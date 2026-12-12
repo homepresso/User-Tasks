@@ -15,12 +15,13 @@
  * row count, team size, email / avatar) for the picker's second line.
  */
 
+import { isObjectsIntegration } from '@/lib/objects/model'
 import { z } from 'zod'
 import { escapeLikePattern } from '@/lib/utils'
 import { getDb, hasPerm, ServiceError, type ServiceContext } from './context'
 import { dbError } from './_shared'
 import { getAppAccess } from './apps'
-import { canAccessObject, deniedObjectIds, type EnforcedObjectType } from './object-access'
+import { applyIdFilter, canAccessObject, deniedObjectIds, type AccessObjectType } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped joins */
 
@@ -92,7 +93,7 @@ export function pickerHint(kind: PickerKind, row: Record<string, any>): string |
     case 'user': return row.email ?? null
     case 'role': return row.description ? String(row.description).slice(0, 80) : null
     case 'agent': return [row.model, row.is_active === false ? 'Inactive' : null].filter(Boolean).join(' · ') || null
-    case 'reference': return row.integration?.name ? String(row.integration.name) : null
+    case 'reference': return isObjectsIntegration(row.integration) ? 'Object' : row.integration?.name ? String(row.integration.name) : null
     default: return null
   }
 }
@@ -146,22 +147,23 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
   // Security trimming (object grants): restricted objects the caller holds no grant on are left out
   // in the query itself, so paging stays exact.
   // (Never return a query builder from an async function: awaiting it would run the query.)
-  const GRANT_TYPE: Partial<Record<PickerKind, EnforcedObjectType>> = { table: 'data_table', report: 'report', agent: 'agent', reference: 'integration' }
+  // Workflows and forms: only a Personal builder's scope trims them (lib/asset-scope.ts).
+  const GRANT_TYPE: Partial<Record<PickerKind, AccessObjectType>> = { table: 'data_table', report: 'report', agent: 'agent', reference: 'integration', workflow: 'workflow', form: 'form' }
   const grantType = GRANT_TYPE[args.kind]
   const hidden = grantType ? await deniedObjectIds(ctx, grantType, 'view') : new Set<string>()
-  const withoutDenied = (query: any, column = 'id') => hidden.size ? query.not(column, 'in', `(${[...hidden].join(',')})`) : query
+  const withoutDenied = (query: any, column = 'id') => applyIdFilter(query, hidden, column)
   if (ids && !uuidIds?.length && args.kind !== 'page' && args.kind !== 'column' && args.kind !== 'view') return { items: [], next: null }
 
   switch (args.kind) {
     case 'workflow': {
       if (!hasPerm(ctx, 'workflows.view')) return denied('workflows.view')
-      const { data, error } = await page(db.from('workflows').select('id, name, is_active, published_version_id, trigger_type, run_count').eq('tenant_id', t).order('name'))
+      const { data, error } = await page(withoutDenied(db.from('workflows').select('id, name, is_active, published_version_id, trigger_type, run_count').eq('tenant_id', t).order('name')))
       if (error) throw dbError(error)
       return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? 'Workflow'), hint: pickerHint('workflow', r) })))
     }
     case 'form': {
       if (!hasPerm(ctx, 'forms.view') && !hasPerm(ctx, 'forms.edit') && !hasPerm(ctx, 'forms.submit')) return denied('forms.view')
-      const { data, error } = await page(db.from('forms').select('id, name, version, created_by').eq('tenant_id', t).order('name'))
+      const { data, error } = await page(withoutDenied(db.from('forms').select('id, name, version, created_by').eq('tenant_id', t).order('name')))
       if (error) throw dbError(error)
       const rows = (data ?? []) as any[]
       const owners = await userNames(db, rows.map((r) => r.created_by))
@@ -236,7 +238,7 @@ async function searchKind(ctx: ServiceContext, args: PickerSearchInput): Promise
       if (!hasPerm(ctx, 'integrations.view')) return denied('integrations.view')
       const { data, error } = await page(withoutDenied(db.from('integration_references').select('id, name, integration:integrations(name)').eq('tenant_id', t).order('name'), 'integration_id'))
       if (error) throw dbError(error)
-      return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? 'API reference'), hint: pickerHint('reference', r) })))
+      return finish(((data ?? []) as any[]).map((r) => ({ id: String(r.id), name: isObjectsIntegration(r.integration) ? String(r.name ?? 'Object').replace(/^Object: /, '') : String(r.name ?? 'API reference'), hint: pickerHint('reference', r) })))
     }
     case 'page': {
       // Pages of this app (slugs), for links and "open page" actions.

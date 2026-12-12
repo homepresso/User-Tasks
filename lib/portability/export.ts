@@ -308,15 +308,20 @@ export async function buildManifestExport(
   }
   if (idsByType.role?.length) {
     const { data } = await (supabase as any).from('roles')
-      .select('id, name, slug, description, permissions, is_system, retention_policy_id')
+      .select('*')
       .in('id', idsByType.role)
       .eq('tenant_id', tenantId)
     // Only CUSTOM roles travel: system roles are tenant-managed and never
-    // exported. is_system is selected purely for this filter and stripped
-    // from the manifest rows.
+    // exported. is_system is read purely for this filter. A Personal builder
+    // role carries its asset scope (lib/asset-scope.ts); 'all' roles stay as
+    // they always were (no new keys).
     payload.roles = (data ?? [])
       .filter((role: any) => !role.is_system)
-      .map(({ is_system: _isSystem, ...rest }: any) => rest)
+      .map((role: any) => ({
+        id: role.id, name: role.name, slug: role.slug, description: role.description ?? null,
+        permissions: role.permissions ?? [], retention_policy_id: role.retention_policy_id ?? null,
+        ...(role.asset_scope && role.asset_scope !== 'all' ? { asset_scope: role.asset_scope, can_share: role.can_share === true } : {}),
+      }))
   }
   if (idsByType.mcp_server?.length) {
     const { data } = await (supabase as any).from('mcp_servers')

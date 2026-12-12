@@ -18,7 +18,10 @@
  *                  .js / .mjs file, or `index.js`)
  *   value          { type, schema?, default? } — what the field stores
  *   props          designer-editable properties (the properties panel)
- *   events         extra events it emits (documentation only)
+ *   events         extra events it emits; for an app widget these are the
+ *                  names it may raise with `ut-event` (anything else is refused)
+ *   targets        where it can be placed: `form` (a form control), `app`
+ *                  (an app page widget); absent: both
  *   validation     { reports_validity?: boolean } — emits ut-validity
  *   size           { default_height?, min_height?, max_height?, full_width? }
  *   capabilities   host services it may request: lookup, files, network,
@@ -47,6 +50,8 @@
  *     ut-validity { valid, message? }  the control's own validity
  *     ut-resize   { height }           optional; the runtime also measures
  *     ut-request  { kind, payload, resolve, reject }  host services
+ *     ut-event    { name, detail }     app widgets: a named event the app's
+ *                                      rules and widget settings act on
  *   "No value" is null (the form's Required fails on null, '' and []).
  *   The host draws the field's label, help text and error message around
  *   the control; the control uses `label` / `description` / `error` as its
@@ -82,6 +87,13 @@ export type ControlCapability = (typeof CONTROL_CAPABILITIES)[number]
 
 export const CONTROL_DISPLAY_FORMATS = ['text', 'json', 'number', 'date', 'list'] as const
 export type ControlDisplayFormat = (typeof CONTROL_DISPLAY_FORMATS)[number]
+
+/** Where a component can be placed: a form (custom form control) and / or an app page (Custom component widget). */
+export const CONTROL_TARGETS = ['form', 'app'] as const
+export type ControlTarget = (typeof CONTROL_TARGETS)[number]
+
+/** A name an app widget may raise with `ut-event` (and declare in `events`). */
+export const CONTROL_EVENT_NAME_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/
 
 /** A JSON Schema subset the server enforces on values (lib/forms/custom-controls/json-schema.ts). */
 export interface ControlValueSchema {
@@ -228,6 +240,8 @@ export interface FormControlManifest {
   value: ControlValueSpec
   props: ControlPropSpec[]
   events: ControlEventSpec[]
+  /** Where it can be placed (absent: forms and apps). */
+  targets?: ControlTarget[]
   validation: { reports_validity?: boolean }
   size: ControlSizeSpec
   capabilities: ControlCapability[]
@@ -257,6 +271,7 @@ export const CONTROL_EVENTS = {
   validity: 'ut-validity',
   resize: 'ut-resize',
   request: 'ut-request',
+  event: 'ut-event',
 } as const
 
 /**
@@ -284,6 +299,8 @@ export interface ControlContext {
   task_id?: string | null
   workflow_id?: string | null
   field_key: string
+  /** App widgets: the app and page it sits on and the viewer's app role (field_key is the widget id). */
+  app?: { id: string; slug: string; page: string; role: string | null } | null
 }
 
 /** Everything the host tells the control (init, then partial updates). */
@@ -328,6 +345,8 @@ export type FrameMessage =
   | { ut: 1; channel: string; type: 'request'; request_id: string; kind: ControlRequestKind; payload: unknown }
   | { ut: 1; channel: string; type: 'focus-exit'; direction: 'forward' | 'backward' }
   | { ut: 1; channel: string; type: 'error'; message: string }
+  /** App widgets: a declared event (`ut-event`). */
+  | { ut: 1; channel: string; type: 'event'; name: string; detail: unknown }
 
 export const CONTROL_REQUEST_KINDS = ['lookup', 'upload', 'file', 'report', 'tile'] as const
 export type ControlRequestKind = (typeof CONTROL_REQUEST_KINDS)[number]
@@ -394,6 +413,10 @@ export const BRIDGE_LIMITS = {
   maxPendingRequests: 8,
   /** Validity / error message length. */
   messageLength: 500,
+  /** Largest serialised `ut-event` detail (bytes of JSON). */
+  eventBytes: 16 * 1024,
+  /** Events per second an app widget instance may raise (the rest are dropped). */
+  eventsPerSecond: 20,
 } as const
 
 /** Limits on a package (upload, URL import). */

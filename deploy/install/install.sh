@@ -12,6 +12,7 @@
 #   --preset <name>      USERTASKS_PRESET    standalone | postgres | supabase | custom
 #   --project <name>     USERTASKS_PROJECT   Docker Compose project name (default usertasks)
 #   --non-interactive    USERTASKS_NONINTERACTIVE=1   no questions: defaults and the options above
+#                        USERTASKS_BEHIND_PROXY       yes | no | <hops>: is a reverse proxy / load balancer in front (TRUSTED_PROXY_HOPS)
 #   --install-docker                         install Docker Engine (Linux) without asking
 #   --build                                  build the image locally if it can't be downloaded
 #   --no-browser         USERTASKS_NO_BROWSER=1
@@ -54,6 +55,7 @@ ut_install() {
   RELEASE_BASE=${USERTASKS_RELEASE_BASE:-https://github.com/homepresso/User-Tasks/releases}
   VERIFY_IMAGE="node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"
   EDITION_API=${USERTASKS_EDITION_API:-https://usertasks.com/api/public/extensions}
+  ut_url_check "$RELEASE_BASE" USERTASKS_RELEASE_BASE; ut_url_check "$EDITION_API" USERTASKS_EDITION_API
   V=${USERTASKS_VERSION:-}; DIR=${USERTASKS_DIR:-}; PORT=${USERTASKS_PORT:-}; URL=${USERTASKS_APP_URL:-}
   PRESET=${USERTASKS_PRESET:-}; PROJECT=${USERTASKS_PROJECT:-}; INSTALL_DOCKER=0; BUILD=0
   EDITION=${USERTASKS_EDITION:-}; LICENCE=${USERTASKS_LICENCE_FILE:-}; BUNDLE=""; BUNDLE_DOWNLOAD=0; PLATFORM=""; OUT=""; FROM=""
@@ -129,8 +131,9 @@ ut_install() {
   fi
   if [ -z "$V" ]; then
     ut_step "Looking up the latest release"
+    # Kept until ut_fetch checks it against the signed SHA256SUMS of the version it names.
     ut_get "$RELEASE_BASE/latest/download/release.json" "$DIR/releases/.latest.json" || ut_die "could not reach $RELEASE_BASE (check the network or proxy settings)"
-    V=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$DIR/releases/.latest.json" | head -n 1); rm -f "$DIR/releases/.latest.json"
+    V=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$DIR/releases/.latest.json" | head -n 1)
   fi
   printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || ut_die "not a release version: '$V'"
   ut_fetch "$V" "${BUNDLE_DIR:+$BUNDLE_DIR/release}"
@@ -211,8 +214,30 @@ ut_confirm() {
   case "$_a" in [Yy]*) return 0 ;; *) return 1 ;; esac
 }
 
+# ut_url_check <url> <what>: downloads are HTTPS only. Plain http:// is refused, except to
+# this machine (127.0.0.1, localhost, [::1]: local test servers), and file:// (a local copy).
+ut_url_check() {
+  case "$1" in
+    https://*|file://*) return 0 ;;
+    http://*@*) ut_die "${2:-the address} must be https:// (got: $1)" ;;
+    http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]*) return 0 ;;
+    *) ut_die "${2:-the address} must be https:// (got: $1)" ;;
+  esac
+}
+
+# ut_curl_proto <url>: curl's protocol options: HTTPS (TLS 1.2+) only, redirects included.
+ut_curl_proto() {
+  case "$1" in
+    https://*) printf '%s\n' --proto =https --proto-redir =https --tlsv1.2 ;;
+    file://*) printf '%s\n' --proto =file --proto-redir =https --tlsv1.2 ;;
+    *) printf '%s\n' --proto =http --proto-redir =http,https --tlsv1.2 ;;
+  esac
+}
+
 ut_get() {
-  if ut_have curl; then curl -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1"
+  ut_url_check "$1" "the download address"
+  # shellcheck disable=SC2046 # one option per line
+  if ut_have curl; then curl -fsSL $(ut_curl_proto "$1") --retry 3 --connect-timeout 20 -o "$2" "$1"
   elif ut_have wget; then wget -q -O "$2" "$1"
   else ut_die "curl or wget is needed"; fi
 }
@@ -354,6 +379,15 @@ ut_fetch() {
   ut_rel_get "$_src" "$_url" SHA256SUMS.sig "$_dl/SHA256SUMS.sig" || ut_die "release $_v has no signature file"
   ut_verify_sig "$_dl/SHA256SUMS" "$_dl/SHA256SUMS.sig" "$KEY" || ut_die "signature check FAILED: SHA256SUMS of $_v was not signed by the UserTasks release key. Nothing was installed."
   ut_ok "signature"
+  # The latest/download/release.json that chose this version must be this release's signed one.
+  _lj="$DIR/releases/.latest.json"
+  if [ -f "$_lj" ]; then
+    if [ "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$_lj" | head -n 1)" = "$_v" ]; then
+      _lw=$(awk '$2 == "release.json" || $2 == "*release.json" { print $1 }' "$_dl/SHA256SUMS")
+      if [ -n "$_lw" ] && [ "$(ut_sha256 "$_lj")" != "$_lw" ]; then rm -f "$_lj"; ut_die "latest/download/release.json is not the signed release.json of $_v: the download was changed. Nothing was installed."; fi
+    fi
+    rm -f "$_lj"
+  fi
   _want=$(awk -v f="$_b" '$2 == f || $2 == "*" f { print $1 }' "$_dl/SHA256SUMS")
   [ -n "$_want" ] || ut_die "SHA256SUMS does not list $_b"
   ut_rel_get "$_src" "$_url" "$_b" "$_dl/$_b" || ut_die "could not download $_b"
@@ -495,7 +529,7 @@ ut_bundle_resolve() {
 # signature and every part) into <folder> to carry to an offline host. Resumes: parts already
 # there and intact are kept, a part cut short is continued. Every part is checked.
 ut_parts_download() {
-  case "$1" in https://*.parts.json|http://*.parts.json|file://*.parts.json) : ;; *) ut_die "--from needs the address of a bundle's .parts.json file" ;; esac
+  case "$1" in https://*.parts.json|http://*.parts.json|file://*.parts.json) ut_url_check "$1" "--from" ;; *) ut_die "--from needs the address of a bundle's .parts.json file" ;; esac
   _pd_base=${1%/*}; _pd_m=${1##*/}
   mkdir -p "$2"; _pd_o=$(cd "$2" && pwd)
   ut_step "Downloading $_pd_m"
@@ -525,8 +559,10 @@ ut_parts_download() {
 }
 
 ut_get_resume() { # <url> <file>: continues a partial <file>
+  ut_url_check "$1" "the download address"
   if ut_have curl; then
-    if [ -t 2 ]; then curl -fL --retry 3 --connect-timeout 20 -C - -# -o "$2" "$1"; else curl -fsSL --retry 3 --connect-timeout 20 -C - -o "$2" "$1"; fi
+    # shellcheck disable=SC2046 # one option per line
+    if [ -t 2 ]; then curl -fL $(ut_curl_proto "$1") --retry 3 --connect-timeout 20 -C - -# -o "$2" "$1"; else curl -fsSL $(ut_curl_proto "$1") --retry 3 --connect-timeout 20 -C - -o "$2" "$1"; fi
   elif ut_have wget; then wget -q -c -O "$2" "$1"
   else ut_die "curl or wget is needed"; fi
 }

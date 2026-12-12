@@ -259,7 +259,7 @@ export class UsertasksClient {
     this.timeoutMs = Math.max(0, options.timeoutMs ?? 60_000)
     this.headers = {
       Accept: 'application/json',
-      'User-Agent': options.userAgent ?? 'usertasks-sdk/0.1.0',
+      'User-Agent': options.userAgent ?? 'usertasks-sdk/1.0.0',
       ...options.headers,
     }
     this.debug = options.debug

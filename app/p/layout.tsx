@@ -1,4 +1,5 @@
 import { PublicThemeReset } from '@/components/layout/public-theme-reset'
+import { FORM_PAGE_HOST_CLASS } from '@/lib/forms/form-theme'
 
 /**
  * Minimal public layout of anonymous form links (/p/<token>): no navigation,
@@ -7,7 +8,7 @@ import { PublicThemeReset } from '@/components/layout/public-theme-reset'
  */
 export default function PublicFormLayout({ children }: { children: React.ReactNode }) {
   return (
-    <main className="min-h-screen bg-bg px-4 py-8 text-fg sm:py-12" data-public-form-layout>
+    <main className={`min-h-screen bg-bg px-4 py-8 text-fg sm:py-12 ${FORM_PAGE_HOST_CLASS}`} data-public-form-layout>
       <PublicThemeReset />
       {children}
     </main>

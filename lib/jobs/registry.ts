@@ -17,6 +17,7 @@ import { cleanupExpiredLogs } from '@/lib/jobs/cleanup-logs'
 import { refreshExpiringConnectorTokens } from '@/lib/jobs/oauth-refresh'
 import { sweepCacheStore } from '@/lib/jobs/cache-sweep'
 import { runHousekeepingJob } from '@/lib/jobs/housekeeping'
+import { runDueWorkspacePurges } from '@/lib/services/instance-admin/deletion'
 import { runLicenceCheck } from '@/lib/jobs/licence-check'
 import { hasDueUserJobs, processUserJobs, purgeExpiredUserJobs } from '@/lib/user-jobs/runner'
 import { purgeStaleImportUploads } from '@/lib/services/import-uploads'
@@ -254,6 +255,18 @@ export const JOBS: JobDefinition[] = [
     isEnabled: probed('escalations'),
     run: (ctx) => processTaskEscalations({ supabase: ctx.supabase }),
   },
+  {
+    // Out of office / delegation (lib/jobs/delegations.ts): move open tasks when a delegation starts, return untouched ones when it ends.
+    name: 'process-delegations',
+    cadence: { every: 5 },
+    endpoint: '/api/cron/process-delegations',
+    budgetMs: 30_000,
+    isEnabled: always,
+    run: async (ctx) => {
+      const { processDelegations } = await import('@/lib/jobs/delegations')
+      return processDelegations({ supabase: ctx.supabase, deadline: ctx.deadline })
+    },
+  },
 
   // ── Every 10 minutes ────────────────────────────────────────────────────
   {
@@ -330,6 +343,17 @@ export const JOBS: JobDefinition[] = [
       ...(await purgeFormFiles({ supabase: ctx.supabase, deadline: ctx.deadline })),
       task_attachments: await purgeTaskAttachments({ supabase: ctx.supabase, deadline: ctx.deadline }),
     }),
+  },
+  {
+    // Workspaces scheduled for deletion whose grace period has passed
+    // (lib/services/instance-admin/deletion.ts): files, rows, sole members,
+    // the workspace. Resumable: a large workspace takes several runs.
+    name: 'workspace-purge',
+    cadence: { every: 15 },
+    endpoint: '/api/cron/workspace-purge',
+    budgetMs: 50_000,
+    isEnabled: always,
+    run: (ctx) => runDueWorkspacePurges({ deadline: ctx.deadline }),
   },
   {
     // System-table purge (lib/jobs/housekeeping.ts). The database decides

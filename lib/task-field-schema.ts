@@ -21,6 +21,8 @@ import { normalizeTextListConfig, textListConfigProblem, textListItems, textList
 import { isAllowedUrl, normalizeUrlConfig, urlConfigProblem, type UrlFieldConfig } from '@/lib/forms/link-field'
 import { isPeopleList, normalizePeopleValue, normalizeUserConfig, peopleValueError, type PersonRef, type UserFieldConfig } from '@/lib/forms/people-field'
 import { normalizeAutocomplete } from '@/lib/forms/autocomplete'
+import { addressConfigProblem, addressObjectKey, addressText, normalizeAddressConfig, storedAddressValues, type AddressFieldConfig } from '@/lib/forms/address-field'
+import { normalizeAddressValue } from '@/lib/address/types'
 import { normalizeFieldButton, type FieldButtonConfig } from '@/lib/forms/field-buttons'
 import { normalizeControlTextStyle, type ControlTextStyle } from '@/lib/forms/text-style'
 import { alwaysRuleEffects, readOnlyFieldKeys, layoutFormRules, ruleHiddenColumns, ruleClaimGate, ruleHiddenFieldKeys, ruleReadOnlyFieldKeys, ruleValidationErrors, ruleWrittenReadOnlyValues } from '@/lib/forms/form-rules'
@@ -73,6 +75,8 @@ export type TaskFieldType =
   | 'image' | 'signature' | 'display_image'
   /** Formatted text (lib/forms/rich-text.ts) and a list of text items (lib/forms/text-list.ts). */
   | 'rich_text' | 'text_list'
+  /** Address autocomplete backed by a map connector (lib/forms/address-field.ts). */
+  | 'address'
 
 export const TASK_FIELD_TYPES: TaskFieldType[] = [
   'text', 'textarea', 'number', 'currency', 'email', 'phone', 'url',
@@ -81,6 +85,7 @@ export const TASK_FIELD_TYPES: TaskFieldType[] = [
   ...SURVEY_FIELD_TYPES,
   'image', 'signature', 'display_image',
   'rich_text', 'text_list',
+  'address',
 ]
 
 /** Display-only elements: placed on the grid, never hold a value. */
@@ -116,6 +121,7 @@ export const TASK_FIELD_TYPE_LABELS: Record<TaskFieldType, string> = {
   display_image: 'Picture (display)',
   rich_text: 'Rich text',
   text_list: 'Text list',
+  address: 'Address autocomplete',
 }
 
 /**
@@ -266,6 +272,15 @@ export interface TaskFieldDef {
    * always); with either, an array of { kind: 'user' | 'team', id, name }.
    */
   user_config?: UserFieldConfig
+  /**
+   * address only: the map connector suggestions come from (resolved on the
+   * server from the saved form), countries, manual entry (default allowed),
+   * output (formatted text or the address object), parts copied into other
+   * fields, public-link suggestions. The value is the formatted address;
+   * the picked address is stored beside it as `<key>_address`
+   * (lib/forms/address-field.ts).
+   */
+  address?: AddressFieldConfig
 }
 
 export type TaskFieldValue = string | number | boolean | string[] | AttachmentFile | AttachmentFile[] | SignatureValue | PersonRef[] | null
@@ -455,18 +470,58 @@ export function reservedFieldKeyProblems(raw: unknown): Record<string, string> {
   return out
 }
 
-/** `base`, or `base_2`, `base_3`… — the first not in `taken` and not reserved. */
-export function uniqueFieldKey(base: string, taken: Iterable<string>): string {
-  const used = new Set(taken)
+function fieldKeyRoot(base: string): string {
   let root = fieldKeyFromLabel(base) || 'field'
   if (!/^[a-z0-9]/.test(root)) root = `field_${root}`
   if (RESERVED_FIELD_KEYS.has(root)) root = `${root}_field`
+  return root
+}
+
+/** `base`, or `base_2`, `base_3`… — the first not in `taken` and not reserved. A Set is used as is (not copied). */
+export function uniqueFieldKey(base: string, taken: Iterable<string>): string {
+  const used = taken instanceof Set ? taken : new Set(taken)
+  const root = fieldKeyRoot(base)
   if (!used.has(root)) return root
   for (let i = 2; i < 10_000; i++) {
     const candidate = `${root}_${i}`
     if (!used.has(candidate)) return candidate
   }
   return `${root}_${Date.now()}`
+}
+
+/**
+ * uniqueFieldKey for bulk work (importers): one persistent taken-set and a
+ * counter per root, so allocating n keys costs O(n) instead of O(n²) — the
+ * same names uniqueFieldKey would give, without re-copying the set or
+ * re-probing `root_2…root_k` every time (pen test 2026-12-09 IMP-3: an
+ * anonymous InfoPath preview took ~175 s on a 10 KB file).
+ */
+export class FieldKeyAllocator {
+  readonly taken: Set<string>
+  private readonly next = new Map<string, number>()
+  constructor(taken: Iterable<string> = []) {
+    this.taken = new Set(taken)
+  }
+  /** Mark a key used (without allocating it). */
+  add(key: string): void {
+    this.taken.add(key)
+  }
+  has(key: string): boolean {
+    return this.taken.has(key)
+  }
+  /** The first free `root`, `root_2`, `root_3`… (root as uniqueFieldKey derives it, or `raw` = used as given) and take it. */
+  allocate(base: string, options: { raw?: boolean; /** Start at `root_2` even when `root` is free. */ suffixed?: boolean } = {}): string {
+    const root = options.raw ? base : fieldKeyRoot(base)
+    let key = root
+    if (options.suffixed || this.taken.has(key)) {
+      let i = this.next.get(root) ?? 2
+      while (this.taken.has(`${root}_${i}`)) i++
+      key = `${root}_${i}`
+      this.next.set(root, i + 1)
+    }
+    this.taken.add(key)
+    return key
+  }
 }
 
 function finite(value: unknown): number | undefined {
@@ -681,6 +736,7 @@ function normalizeFieldsAt(raw: unknown, sectionDepth: number): TaskFieldDef[] {
       const config = normalizeUserConfig(entry.user_config)
       if (config) field.user_config = config
     }
+    if (type === 'address') field.address = normalizeAddressConfig(entry.address)
     if (type !== 'image' && type !== 'signature' && typeof entry.placeholder === 'string' && entry.placeholder.trim()) {
       field.placeholder = entry.placeholder
     }
@@ -754,6 +810,10 @@ export function fieldDefinitionProblems(fields: TaskFieldDef[]): Record<string, 
       problems[field.key] = attachmentsConfigProblem(field.attachments) ?? `Another field uses the key "${attachmentsCountKey(field.key)}" (this field stores its file count there)`
     } else if (field.type === 'display_image' && displayImageConfigProblem(field.display_image)) {
       problems[field.key] = displayImageConfigProblem(field.display_image)!
+    } else if (field.type === 'address' && addressConfigProblem(field.address, field.key, valueKeys.filter((k) => k !== field.key))) {
+      problems[field.key] = addressConfigProblem(field.address, field.key, valueKeys.filter((k) => k !== field.key))!
+    } else if (field.type === 'address' && keys.has(addressObjectKey(field.key))) {
+      problems[field.key] = `Another field uses the key "${addressObjectKey(field.key)}" (this field stores the picked address there)`
     } else if (field.type === 'rich_text' && keys.has(richTextTextKey(field.key))) {
       problems[field.key] = `Another field uses the key "${richTextTextKey(field.key)}" (this field stores its plain text there)`
     } else if (field.type === 'text_list' && textListConfigProblem(field.text_list)) {
@@ -1262,6 +1322,11 @@ function valueError(field: TaskFieldDef, value: unknown, looseOptions = false): 
     if (typeof value === 'object') return `${label} has an invalid value`
     return String(value).length > 1000 ? `${label} is too long` : null
   }
+  if (field.type === 'address') {
+    // The formatted text, or (a structured field opened again) the address object.
+    if (typeof value === 'object') return normalizeAddressValue(value) ? null : `${label} has an invalid value`
+    return String(value).length > 2000 ? `${label} is too long` : null
+  }
   if (field.type === 'multi_choice') {
     const list = toStringArray(value)
     const allowed = field.options ?? []
@@ -1363,6 +1428,7 @@ function coerceOne(field: TaskFieldDef, value: unknown): TaskFieldValue {
   if (field.type === 'text_list') return textListItems(value)
   if (isPeopleList(field)) return normalizePeopleValue(value)
   if (field.type === 'rich_text') return sanitizeRichText(value) || null
+  if (field.type === 'address') return addressText(value).trim().slice(0, 2000) || null
   if (isBlank(value) || value === INCOMPLETE_DATE_VALUE) return null
   if (field.type === 'number' || field.type === 'currency') return toNumber(value)
   if (field.type === 'datetime') {
@@ -1646,6 +1712,14 @@ export function mergeTaskFieldValues(
   for (const field of fields) {
     if (field.type !== 'rich_text' || !Object.prototype.hasOwnProperty.call(templateValues, field.key)) continue
     templateValues[richTextTextKey(field.key)] = richTextPlainText(templateValues[field.key])
+  }
+  // Address fields (lib/forms/address-field.ts): `<key>_address`, the picked address — kept only while
+  // the text is still its formatted address; the object itself as `<key>` with output "structured".
+  for (const field of editable) {
+    if (field.type !== 'address' || !Object.prototype.hasOwnProperty.call(submitted, field.key)) continue
+    const stored = storedAddressValues(field.key, field.address, submitted[field.key], values?.[addressObjectKey(field.key)])
+    Object.assign(templateValues, stored.values)
+    if (stored.error && !options.partial && !errors[field.key]) errors[field.key] = `${field.label}: ${stored.error}`
   }
   // List fields (lib/forms/list-field.ts): `<key>_count` and the totals, recomputed from the checked rows.
   for (const field of fields) {

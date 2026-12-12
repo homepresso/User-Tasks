@@ -76,7 +76,30 @@ function resolveProvider<A extends ProviderArea>(
   if (envId) return { area, id: envId, source: 'env', options }
   const stored = providerIdSchema(area).safeParse(settings.get(`providers.${area}`))
   if (stored.success) return { area, id: stored.data as unknown as ProviderId<A>, source: 'settings', options }
-  return { area, id: DEFAULT_PROVIDERS[area], source: 'default', options }
+  return { area, id: defaultProviderId(area), source: 'default', options }
+}
+
+/**
+ * The provider an area uses when neither CACHE_PROVIDER-style env nor an
+ * instance setting chooses one. The cache never defaults to `memory` in a
+ * deployment (pen test SC-F2): its rate limits, caps, SSE slots and
+ * invalidations would be per process, so N app replicas plus the worker
+ * would each allow the full limit. Instead: `redis` when CACHE_REDIS_URL is
+ * set, else `postgres` (the UNLOGGED app_cache table in the app database,
+ * migration 20261108000000; no extra service). Only a lone dev server or the
+ * test suite (NODE_ENV development / test) keeps the in-process `memory`
+ * store. Cloud mode (the online trial) always uses a shared store.
+ */
+export function defaultProviderId<A extends ProviderArea>(area: A): ProviderId<A> {
+  if (area === 'cache') return defaultCacheProvider() as ProviderId<A>
+  return DEFAULT_PROVIDERS[area]
+}
+
+function defaultCacheProvider(): ProviderId<'cache'> {
+  if (readEnv('CACHE_REDIS_URL')?.trim()) return 'redis'
+  if (getBootstrapConfig().deploymentMode === 'cloud') return 'postgres'
+  const nodeEnv = readEnv('NODE_ENV')
+  return nodeEnv === 'development' || nodeEnv === 'test' ? 'memory' : 'postgres'
 }
 
 /**

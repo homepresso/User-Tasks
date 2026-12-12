@@ -173,6 +173,15 @@ export async function cleanupExpiredLogs(options: { supabase?: SupabaseClient; d
     console.warn('[cleanup-logs] step effect purge failed:', err)
   }
 
+  // One-time run secrets already shown or past their expiry (lib/services/workflow-run-secrets.ts;
+  // migration 20270211100000 — skipped before it).
+  try {
+    const { purgeRunSecrets } = await import('@/lib/services/workflow-run-secrets')
+    totals['workflow_run_secrets'] = await purgeRunSecrets(supabase)
+  } catch (err) {
+    console.warn('[cleanup-logs] run secret purge failed:', err)
+  }
+
   // Form submissions past their form's submission_retention_days (forms
   // without one keep theirs), with the stored files only they hold. Forms on
   // legal hold and forms governed by a retention policy (lib/jobs/retention

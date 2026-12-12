@@ -12,8 +12,8 @@ import { uploadWorkspaceThemeFont } from "@/app/actions/workspace-theme"
 import { paletteContrastChecks, checkThemeContrast, type ContrastCheck } from "@/lib/theme/contrast"
 import { SYSTEM_FONT_STACKS, findThemeFont, type FontSlot } from "@/lib/theme/fonts"
 import { FontPicker as CatalogFontPicker } from "@/components/fonts/font-picker"
-import { THEME_TEMPLATES, WORKSPACE_SHADOW_PRESETS, presetToWorkspaceTheme } from "@/lib/theme/presets"
-import { isValidShadow, type FontRef, type ThemeMode, type ThemePalette, type WorkspaceTheme } from "@/lib/theme/schema"
+import { CANVAS_FADE_DEFAULT, CANVAS_GLOW_DEFAULTS, CANVAS_TEXTURE_DEFAULT, SIDEBAR_FADE_DEFAULT, SIDEBAR_GLOW_DEFAULTS, SIDEBAR_TEXTURE_DEFAULT, THEME_TEMPLATES, WORKSPACE_SHADOW_PRESETS, presetToWorkspaceTheme } from "@/lib/theme/presets"
+import { isValidShadow, type CanvasGlowValue, type FontRef, type ThemeMode, type ThemePalette, type WorkspaceTheme } from "@/lib/theme/schema"
 import { fontFamilyValue } from "@/lib/theme/to-css"
 import { legiblePalette } from "@/lib/theme/legibility"
 import type { ThemePath } from "@/lib/theme/designer-state"
@@ -445,9 +445,228 @@ function BackgroundEditor({ surface, theme, set }: { surface: Surface } & Sectio
       )}
       {chrome.style === "texture" && (
         <>
-          <ColorField label="Dot colour" value={texture.color} onChange={(v) => v && set([...root, "texture", "color"], v)} />
-          <RangeField label="Dot spacing" value={texture.size} min={8} max={64} onChange={(v) => set([...root, "texture", "size"], v)} />
-          <ToggleField label="Dots over a gradient" checked={Boolean(chrome.gradient)} onChange={(on) => set([...root, "gradient"], on ? gradient : undefined)} />
+          <TextureFields texture={texture} path={[...root, "texture"]} set={set} />
+          <ToggleField label="Pattern over a gradient" checked={Boolean(chrome.gradient)} onChange={(on) => set([...root, "gradient"], on ? gradient : undefined)} />
+        </>
+      )}
+    </div>
+  )
+}
+
+type Texture = NonNullable<WorkspaceTheme["chrome"]["sidebar"]["texture"]>
+type CanvasGlow = CanvasGlowValue
+
+const pct = (v: number) => `${Math.round(v * 100)}%`
+
+/** Pattern, colour, spacing and strength of a dots / grid texture (sidebar, top bar, page). */
+function TextureFields({ texture, path, set, choosePattern = true }: { texture: Texture; path: ThemePath; set: SetThemeField; choosePattern?: boolean }) {
+  const noun = texture.pattern === "dots" ? "Dot" : "Line"
+  return (
+    <>
+      {choosePattern && <SegmentedField label="Pattern" value={texture.pattern} options={[{ value: "dots", label: "Dots" }, { value: "grid", label: "Grid" }, { value: "diagonal", label: "Diagonal" }]}
+        onChange={(v) => set([...path, "pattern"], v)} />}
+      <ColorField label={`${noun} colour`} value={texture.color} onChange={(v) => v && set([...path, "color"], v)} />
+      <RangeField label={`${noun} spacing`} value={texture.size} min={8} max={96} onChange={(v) => set([...path, "size"], v)} />
+      <RangeField label="Strength" value={texture.opacity ?? 1} min={0.02} max={1} step={0.01} format={pct}
+        onChange={(v) => set([...path, "opacity"], v >= 1 ? undefined : v)} />
+    </>
+  )
+}
+
+/**
+ * Page background (chrome.canvas): a dots or grid texture, optionally faded
+ * out below the page header, and up to three soft glows near the top. All of
+ * it is one static background that scrolls with the page; the text colours
+ * are checked on the glows and grid lines (issues listed here).
+ */
+interface SplashConfig {
+  /** Where the texture / glows live in the theme. */
+  root: ThemePath
+  splash: { texture?: WorkspaceTheme["chrome"]["canvas"]["texture"]; glows?: CanvasGlow[] }
+  /** The whole splash is unset (rather than an empty object) when its last part is removed. */
+  clearRoot?: boolean
+  maxGlows: number
+  textureDefault: NonNullable<WorkspaceTheme["chrome"]["canvas"]["texture"]>
+  /** A new dots pattern. */
+  dotsDefault: NonNullable<WorkspaceTheme["chrome"]["canvas"]["texture"]>
+  glowDefaults: CanvasGlow[]
+  fadeDefault: { width: number; height: number }
+  fadeLabel: string
+  fadeDescription: string
+  glowsNote: string
+  /** Contrast issues shown under the fields (pair labels containing this). */
+  issuesMatch: string
+  issuesLabel: string
+  where: string
+  data: string
+}
+
+/**
+ * A pattern background (page or sidebar): a dots / grid / diagonal texture,
+ * optionally faded out from the top, and soft glows. The text colours are
+ * checked on the glows and pattern lines (issues listed here).
+ */
+function SplashFields({ theme, set, cfg }: Pick<SectionProps, "theme" | "set"> & { cfg: SplashConfig }) {
+  const { root, splash } = cfg
+  const texture = splash.texture
+  const glows = splash.glows ?? []
+  const issues = useMemo(() => checkThemeContrast(theme).filter((i) => i.pair.includes(cfg.issuesMatch)), [theme, cfg.issuesMatch])
+  // Sets one part; a splash object left with nothing in it is removed (sidebar), so the theme stays as it was.
+  const setPart = (key: "texture" | "glows", value: unknown) => {
+    if (!cfg.clearRoot) return set([...root, key], value)
+    const next: Record<string, unknown> = { ...splash, [key]: value }
+    for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k]
+    set(root, Object.keys(next).length ? next : undefined)
+  }
+  const setGlows = (next: CanvasGlow[]) => setPart("glows", next.length ? next : undefined)
+  return (
+    <div className="space-y-2" data-splash-fields={cfg.data}>
+      <SegmentedField
+        label="Pattern"
+        value={texture ? texture.pattern : "off"}
+        options={[{ value: "off", label: "Off" }, { value: "dots", label: "Dots" }, { value: "grid", label: "Grid" }, { value: "diagonal", label: "Diagonal" }]}
+        onChange={(v) => setPart("texture", v === "off" ? undefined
+          : texture ? { ...texture, pattern: v }
+          : v === "dots" ? { ...cfg.dotsDefault }
+          : { ...cfg.textureDefault, pattern: v, fade: { ...cfg.fadeDefault } })}
+      />
+      {texture && (
+        <>
+          <TextureFields texture={texture} path={[...root, "texture"]} set={set} choosePattern={false} />
+          <ToggleField
+            label={cfg.fadeLabel}
+            description={cfg.fadeDescription}
+            checked={Boolean(texture.fade)}
+            onChange={(on) => set([...root, "texture", "fade"], on ? { ...cfg.fadeDefault } : undefined)}
+          />
+          {texture.fade && (
+            <>
+              <RangeField label="Fade width" value={texture.fade.width} min={20} max={100} unit="%" onChange={(v) => set([...root, "texture", "fade", "width"], v)} />
+              <RangeField label="Fade depth" value={texture.fade.height} min={120} max={1600} step={10} onChange={(v) => set([...root, "texture", "fade", "height"], v)} />
+            </>
+          )}
+        </>
+      )}
+      <div className="space-y-2 pt-1">
+        <p className="text-xs text-fg-muted">{cfg.glowsNote}</p>
+        {glows.map((g, i) => (
+          <div key={i} className="space-y-1 rounded-md bg-subtle p-2" data-splash-glow={i}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-fg">Glow {i + 1}</span>
+              <IconButton size="sm" label={`Remove glow ${i + 1}`} icon={<Trash2 />} onClick={() => setGlows(glows.filter((_, n) => n !== i))} />
+            </div>
+            <ColorField label="Colour" value={g.color} onChange={(v) => v && set([...root, "glows", i, "color"], v)} />
+            <RangeField label="Strength" value={g.opacity} min={0.02} max={0.4} step={0.01} format={pct} onChange={(v) => set([...root, "glows", i, "opacity"], v)} />
+            <RangeField label="Across" value={g.x} min={0} max={100} unit="%" onChange={(v) => set([...root, "glows", i, "x"], v)} />
+            <RangeField label="From top" value={g.y} min={0} max={1200} step={4} onChange={(v) => set([...root, "glows", i, "y"], v)} />
+            <RangeField label="Width" value={g.width} min={80} max={1600} step={8} onChange={(v) => set([...root, "glows", i, "width"], v)} />
+            <RangeField label="Height" value={g.height} min={80} max={1200} step={8} onChange={(v) => set([...root, "glows", i, "height"], v)} />
+          </div>
+        ))}
+        <Button type="button" variant="secondary" size="sm" leadingIcon={<Plus />} disabled={glows.length >= cfg.maxGlows}
+          onClick={() => setGlows([...glows, { ...cfg.glowDefaults[glows.length] }])}>
+          Add glow
+        </Button>
+      </div>
+      {issues.length > 0 && (
+        <ul className="space-y-1 text-xs" aria-label={cfg.issuesLabel}>
+          {issues.map((i, n) => (
+            <li key={n} className="flex items-center gap-2">
+              <ContrastBadge check={{ pair: i.pair, ratio: i.ratio, required: i.required, level: i.level, ok: false }} />
+              <span className="text-fg">{i.pair.split("/")[0]} on {cfg.where} ({i.background}, {i.mode})</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function CanvasFields({ theme, set }: SectionProps) {
+  return (
+    <SplashFields theme={theme} set={set} cfg={{
+      root: ["chrome", "canvas"], splash: theme.chrome.canvas, maxGlows: 3,
+      textureDefault: CANVAS_TEXTURE_DEFAULT, dotsDefault: { pattern: "dots", color: "rgba(27,25,22,0.045)", size: 28 }, glowDefaults: CANVAS_GLOW_DEFAULTS, fadeDefault: CANVAS_FADE_DEFAULT,
+      fadeLabel: "Fade out below the page header", fadeDescription: "The pattern shows at the top of each page and fades into the page background.",
+      glowsNote: "Glows: soft colour behind the page header (up to three). They are drawn once and scroll with the page.",
+      issuesMatch: "canvas", issuesLabel: "Page background contrast", where: "the page background", data: "canvas",
+    }} />
+  )
+}
+
+/**
+ * Sidebar pattern background (chrome.sidebar.splash): the page background's
+ * pattern, fade and glows (up to two) on the sidebar, over its colour or
+ * gradient. Sidebar text, muted text and the active item are checked on it.
+ */
+function SidebarSplashFields({ theme, set }: SectionProps) {
+  return (
+    <SplashFields theme={theme} set={set} cfg={{
+      root: ["chrome", "sidebar", "splash"], splash: theme.chrome.sidebar.splash ?? {}, clearRoot: true, maxGlows: 2,
+      textureDefault: SIDEBAR_TEXTURE_DEFAULT, dotsDefault: { pattern: "dots", color: "rgba(255,255,255,0.10)", size: 20 }, glowDefaults: SIDEBAR_GLOW_DEFAULTS, fadeDefault: SIDEBAR_FADE_DEFAULT,
+      fadeLabel: "Fade out down the sidebar", fadeDescription: "The pattern is strongest at the top of the sidebar and fades out further down.",
+      glowsNote: "Glows: soft colour on the sidebar (up to two), positioned across and down from its top.",
+      issuesMatch: "sidebar pattern", issuesLabel: "Sidebar pattern contrast", where: "the sidebar pattern", data: "sidebar",
+    }} />
+  )
+}
+
+/**
+ * The top bar's colours (also under Colours → Navigation) and its text: font,
+ * size, weight (B4). Breadcrumbs, the search field and the buttons in the bar
+ * follow these colours; the contrast badge checks the text on the bar.
+ */
+function TopbarFields({ theme, set, mode }: SectionProps) {
+  const palette = theme.colors[mode]
+  const checks = useMemo(() => paletteContrastChecks(palette), [palette])
+  const text = theme.chrome.topbar.text ?? {}
+  const setText = (key: "font" | "size" | "weight", value: unknown) => {
+    const next = { ...text, [key]: value === "" ? undefined : value }
+    for (const k of Object.keys(next) as Array<keyof typeof next>) if (next[k] === undefined) delete next[k]
+    set(["chrome", "topbar", "text"], Object.keys(next).length ? next : undefined)
+  }
+  return (
+    <div className="space-y-2" data-topbar-fields>
+      <ColorField label={`Bar colour (${mode})`} value={palette.topbar} onChange={(v) => v && set(["colors", mode, "topbar"], v)} />
+      <ColorField label={`Text and icons (${mode})`} value={palette.topbarText} onChange={(v) => v && set(["colors", mode, "topbarText"], v)}
+        checks={checks.filter((c) => c.pair.startsWith("topbarText/"))} />
+      <SelectField label="Font" value={text.font ?? ""} onChange={(v) => setText("font", v)}
+        options={[{ value: "", label: "Default" }, { value: "sans", label: "Body font" }, { value: "display", label: "Display font" }]} />
+      <SelectField label="Text size" value={text.size ?? 0} onChange={(v) => setText("size", v || "")}
+        options={[{ value: 0, label: "Default (13 px)" }, ...[12, 13, 14, 15, 16, 17, 18].map((n) => ({ value: n, label: `${n} px` }))]} />
+      <SelectField label="Text weight" value={text.weight ?? 0} onChange={(v) => setText("weight", v || "")}
+        options={[{ value: 0, label: "Default" }, { value: 400, label: "Regular (400)" }, { value: 500, label: "Medium (500)" }, { value: 600, label: "Semibold (600)" }, { value: 700, label: "Bold (700)" }]} />
+      <p className="text-xs text-fg-muted">Breadcrumbs, the search field and the buttons in the top bar use these colours; menus opened from it keep the card colours.</p>
+    </div>
+  )
+}
+
+/** Default accent line when it is turned on: the theme's primary fading out at both ends. */
+function defaultEdge(theme: WorkspaceTheme): NonNullable<WorkspaceTheme["chrome"]["topbar"]["edge"]> {
+  return { color: theme.colors.light.primary, opacity: 0.7, fade: true }
+}
+
+/**
+ * The accent line along the top bar's bottom edge (chrome.topbar.edge, the
+ * website header's hairline): one or two colours, strength, thickness and a
+ * fade toward both ends. Decorative: no contrast target.
+ */
+function TopbarEdgeFields({ theme, set }: SectionProps) {
+  const edge = theme.chrome.topbar.edge
+  const patch = (next: Partial<NonNullable<typeof edge>>) => edge && set(["chrome", "topbar", "edge"], { ...edge, ...next })
+  return (
+    <div className="space-y-2" data-topbar-edge-fields>
+      <ToggleField label="Accent line along the bottom edge" checked={Boolean(edge)}
+        description="A thin coloured line under the top bar, like the UserTasks website header."
+        onChange={(on) => set(["chrome", "topbar", "edge"], on ? defaultEdge(theme) : undefined)} />
+      {edge && (
+        <>
+          <ColorField label="Line colour" value={edge.color} onChange={(v) => v && patch({ color: v })} />
+          <ColorField label="Second colour" value={edge.color2} optional placeholder="One colour"
+            onChange={(v) => { const { color2: _c, ...rest } = edge; set(["chrome", "topbar", "edge"], v ? { ...rest, color2: v } : rest) }} />
+          <RangeField label="Strength" value={Math.round(edge.opacity * 100)} min={10} max={100} unit="%" onChange={(v) => patch({ opacity: v / 100 })} />
+          <RangeField label="Thickness" value={edge.width ?? 1} min={1} max={3} onChange={(v) => patch({ width: v })} />
+          <ToggleField label="Fade out toward both ends" checked={edge.fade} onChange={(v) => patch({ fade: v })} />
         </>
       )}
     </div>
@@ -457,7 +676,6 @@ function BackgroundEditor({ surface, theme, set }: { surface: Surface } & Sectio
 export function ChromeSection({ theme, set, mode }: SectionProps) {
   const sidebar = theme.chrome.sidebar
   const gradientIssues = useMemo(() => checkThemeContrast(theme).filter((i) => i.pair.includes("gradient")), [theme])
-  const canvas = theme.chrome.canvas.texture
   return (
     <DesignerSection title="Sidebar & top bar" description="Backgrounds, glows, hover and decorations">
       <FieldGroup title="Sidebar">
@@ -486,22 +704,24 @@ export function ChromeSection({ theme, set, mode }: SectionProps) {
           <ColorField label="Decoration colour" value={sidebar.decorationColor} optional onChange={(v) => set(["chrome", "sidebar", "decorationColor"], v)} />
         )}
       </FieldGroup>
+      <FieldGroup title="Sidebar pattern & glows">
+        <SidebarSplashFields theme={theme} set={set} mode={mode} />
+      </FieldGroup>
       <FieldGroup title="Top bar">
+        <TopbarFields theme={theme} set={set} mode={mode} />
         <BackgroundEditor surface="topbar" theme={theme} set={set} mode={mode} />
+        <TopbarEdgeFields theme={theme} set={set} mode={mode} />
       </FieldGroup>
-      <FieldGroup title="Page background">
-        <ToggleField
-          label="Dot texture"
-          checked={Boolean(canvas)}
-          onChange={(on) => set(["chrome", "canvas", "texture"], on ? { pattern: "dots", color: "rgba(27,25,22,0.045)", size: 28 } : undefined)}
-        />
-        {canvas && (
-          <>
-            <ColorField label="Dot colour" value={canvas.color} onChange={(v) => v && set(["chrome", "canvas", "texture", "color"], v)} />
-            <RangeField label="Dot spacing" value={canvas.size} min={8} max={64} onChange={(v) => set(["chrome", "canvas", "texture", "size"], v)} />
-          </>
-        )}
-      </FieldGroup>
+    </DesignerSection>
+  )
+}
+
+// ── Page background ─────────────────────────────────────────────────────────
+
+export function PageBackgroundSection({ theme, set, mode }: SectionProps) {
+  return (
+    <DesignerSection title="Page background" description="Texture (dots or grid), fade and glows behind the page header">
+      <CanvasFields theme={theme} set={set} mode={mode} />
     </DesignerSection>
   )
 }

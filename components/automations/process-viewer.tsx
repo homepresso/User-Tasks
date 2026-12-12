@@ -1,5 +1,6 @@
 'use client'
 
+import { ResultView } from '@/components/integrations/result-view'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Copy, ClipboardCheck, Crosshair } from 'lucide-react'
 import Link from 'next/link'
@@ -580,6 +581,10 @@ function VariablesTab({ workflow, run }: { workflow: any; run: any }) {
       serialized = JSON.stringify(val, null, 2)
     } catch {
       serialized = '[Unserializable value — contains circular refs or non-JSON data]'
+    }
+    if (!serialized.startsWith('[Unserializable')) {
+      // Lists and records as a compact table (Table | JSON, remembered).
+      return <ResultView value={val} title={null} compact maxRows={10} maxHeightClass="max-h-56" data-testid="run-variable-value" />
     }
     return (
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-subtle p-2 font-mono text-2xs text-fg">

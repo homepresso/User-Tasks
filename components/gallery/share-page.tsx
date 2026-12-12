@@ -48,7 +48,7 @@ export function SharePage({ user, submissions, enabled }: { user: { name: string
   const repo = repositoryUrl()
   return (
     <UseCaseShell>
-      <main>
+      <main id="main">
         <section className="relative overflow-hidden border-b border-(color:--mkt-ink)/[0.06]">
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_90%_at_30%_0%,rgba(107,78,142,0.12),transparent_70%)]" />
           <div aria-hidden="true" className="mkt-grid pointer-events-none absolute inset-0" />

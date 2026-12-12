@@ -1,0 +1,213 @@
+{
+  "$comment": "Third-party images pinned by digest (scripts/image-pins.ts; checked by __tests__/image-pins.test.ts). ref: the multi-arch index digest; platforms: the image manifest and config digests each platform loads as. Update: npx tsx scripts/image-pins.ts update [name].",
+  "images": {
+    "postgres": {
+      "ref": "postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf",
+      "env": "POSTGRES_IMAGE",
+      "use": "the bundled database (standalone profile, Helm postgresql)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:5d522d0586817f1c679d9ae2c1952fc2989fefe65d48738982b48501c558f6ee",
+          "config": "sha256:1041b4d17c2e92c48f1a882907c9a8adc558a9662addf35f351b22e4f629d3ab"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:5b14fc9616acf889e2ed93fb21c5c74a2dbc905ee73950a5bae31a0f6c81f5ce",
+          "config": "sha256:5810fae7469b1a5c6d9e3f232867d048f4d2351aea660569793f05c952fbf7da"
+        }
+      }
+    },
+    "pg-client": {
+      "ref": "postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0",
+      "use": "pg_dump / pg_restore of an external database (usertasks backup / restore)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:a47ffc115cc828d446c940effea9911ff81d845434449b821e260fbeab6bbf11",
+          "config": "sha256:7ca836c067afa3803fd1bdfe759372265d0b1918a1cae475a16f4490034b3408"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:f1f9df4c9786240d91260ddd903d97f1886782bb61d93ac5d73efbb57efddc3c",
+          "config": "sha256:f7eed64d09d052b05ec1e4b04c1553753a035b5d37d5b6617b464fe43320c5b0"
+        }
+      }
+    },
+    "pgbouncer": {
+      "ref": "edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e",
+      "env": "PGBOUNCER_IMAGE",
+      "use": "the pgbouncer profile",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:027f7d14132166813b442ae6be1c6ed7327085e40287979fac5d8b463df13ce3",
+          "config": "sha256:7a0508f095963b05b024466e6f650803bc06127ad427c514ef191b011f9a66fd"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:00c53dc298f41c8e825fca2b0247509e3fcdfd4163a28689a59e9f057686c939",
+          "config": "sha256:8f444f71b9989ebabebc9caab863225500bbd0788ca0e46b903f10c96be48112"
+        }
+      }
+    },
+    "minio": {
+      "ref": "pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372",
+      "env": "MINIO_IMAGE",
+      "use": "S3 file storage (standalone profile, Helm minio); a community build of MinIO (upstream stopped publishing images)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:2b36182f3479c58b5cba920f20479738ee85ce218de0596a244f9a1368268db9",
+          "config": "sha256:025934b6646a7b6d87cccc894df7310a7eaa57e69e4804a5248fbe8f1fe3c03a"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:1026039cd0771ff3bece8559c0f880a38a2ba4f4e7f8d1d506187a1daf809f17",
+          "config": "sha256:919a89f4c86f1674c129eeb380226b3d05409cfd9f0ac09ecbe007e5313cc973"
+        }
+      }
+    },
+    "valkey": {
+      "ref": "valkey/valkey:8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f",
+      "env": "VALKEY_IMAGE",
+      "use": "the shared cache (standalone profile, Helm valkey)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:5867261b1e1422bb42bbb264e01e3808ef1da82597447cba336aeb6670c0b895",
+          "config": "sha256:9691d2ab6f4349ff47a87c83aad4037d7f5f3a4900a43c4fcd206bffe33a9825"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:9855a67839f205200ab24c5de869876b18adea30d9c33e59e137c14a8e5fbb8d",
+          "config": "sha256:f6ac728d08e50f8ebd2bb11c2dff2a59332aac671dfcf3adae509c7c4f172864"
+        }
+      }
+    },
+    "mailpit": {
+      "ref": "axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68",
+      "env": "MAILPIT_IMAGE",
+      "use": "the test inbox (standalone profile, Helm mailpit)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:895d2bb4e0ff1df1ed3560a100ed689cbf4efa78773adb5132adaaef7dc9aa52",
+          "config": "sha256:d3238814e371a990ab3d08a8e9b13936953e448590a6648233270a2e3e8fcf75"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:571ffefa9c05022f9c8363be9abd3ca01630340f13a6b0e2707a0a86aae7140a",
+          "config": "sha256:32a9262f9b8b7cc97130cddf9d17fb3f467cafa622e4427fb2159fe7282b3cad"
+        }
+      }
+    },
+    "node": {
+      "ref": "node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498",
+      "env": "NODE_IMAGE",
+      "use": "the smoke test and the cloud reference profiles' helpers",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:ffa7e4953a77541cb9a9fc153ef4a55087b4d2c6af82fe8395b95beff5465f91",
+          "config": "sha256:8438e8b5ab615d591194c9d3d821b136841b6708c10827e867c06f2ca2e4d383"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:8b726aa24bfd0598cbb8a4eef9c84528202a3a0958fda4599093a32ee1631589",
+          "config": "sha256:7a9fe4a162f6fda96744b54d0fd05b36832dfe424b8f417fdc044e7fc881ce9c"
+        }
+      }
+    },
+    "openbao": {
+      "ref": "openbao/openbao:2.3.1@sha256:41dc3e47da01575e1ffea70aa635180b57ff999264398313334c259a697bf7a2",
+      "env": "OPENBAO_IMAGE",
+      "use": "KMS (deploy/compose/kms.yml, the air-gapped bundle)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:2f0c914d160a138b26bfbfff0bde495f9b6cb87bfe1991c911a6bf497bf70d42",
+          "config": "sha256:dd0b00d3c45485fb206aa12821febb73d1f55e8d45e8668f9d78a994170b59a7"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:53902d4f205eea71e29340152d98e74bd9090eec982b1bb56236d1c91ec2bfd8",
+          "config": "sha256:490d4ccb196b563ba2a78d4f94f1d9bec9405a46d78b6c4c1ec294beda801247"
+        }
+      }
+    },
+    "keycloak": {
+      "ref": "quay.io/keycloak/keycloak:26.0@sha256:09a381c715ab0b111835b70f2905955274843a219c6f27efb348e4d9f4086858",
+      "env": "KEYCLOAK_IMAGE",
+      "use": "SSO test identity provider (deploy/compose/onprem.yml)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:ecd43971114b0c764f8a3288dddab73f98cb473daccc4feaffe4dc14adeaf866",
+          "config": "sha256:e447933b6a5015646c24a1b927a40202ce07adbadac839e7a1f99c463d68a224"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:6ef47aef4e2b282b51af60d8ed1df52b8e461c0cc7a0d4250278a5540b6d0cc1",
+          "config": "sha256:8a973e37ca613e3e333768d8a0b6c4e8ba1e420df8a20d49b25f8d0d98d51e42"
+        }
+      }
+    },
+    "local-kms": {
+      "ref": "nsmithuk/local-kms:3.12.0@sha256:7c987f75e10d775630117293f86d09666169d0416e442244e55f816a002e0e77",
+      "env": "LOCAL_KMS_IMAGE",
+      "use": "AWS KMS emulator (deploy/compose/kms.yml)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:2552df7e32dc22a97fa2e800b3e5c0e39acc7a17ab9568b3c04c7db60b057a9f",
+          "config": "sha256:56d4c461682c28558633ee96f4b8cab13beb4566c17eed774ec466e80f8a7813"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:2d99356922f405823ee661a24ba6db934d9f5ad22ab329b65a7e05b349f8b0eb",
+          "config": "sha256:bad67ac72d3b9df2c46b0dc592da035ddab9d4315889d3f87599bd765b2852d6"
+        }
+      }
+    },
+    "localstack": {
+      "ref": "localstack/localstack:4.9@sha256:59373b4a27dba3ec15c4db0b7455f0cb68c8a42300e2cbbe362b440f9a131697",
+      "env": "LOCALSTACK_IMAGE",
+      "use": "AWS emulator (deploy/compose/aws.yml)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:8a2a5b507ae0aae700e4f3ef8527cbbe8af8f14a19a003bd64ed8291a347e33c",
+          "config": "sha256:a4c1aa01c819d51ba3c096e37db2abc240973177a282b600edf45f2627bb01fb"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:a9a2a9127db9de62267c4c0e9af72f28a28ff39299ded43f6696d1e4f3531edb",
+          "config": "sha256:c64ba991804ae6df265557e341040aa9f20f50a983a508aa2e80b2af8a6c51f4"
+        }
+      }
+    },
+    "azurite": {
+      "ref": "mcr.microsoft.com/azure-storage/azurite:latest@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec",
+      "env": "AZURITE_IMAGE",
+      "use": "Azure Storage emulator (deploy/compose/azure.yml)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:a60e44b56e24a6fdd7c13c3e05c2009fa1e6111f0092fdf92f8793b2dda0bfe5",
+          "config": "sha256:320f10993178adb139482d407a4004e659ad8ccac740a084525c11099549cd7b"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:13e1b2df884dbd433748472ee8feb65f9a1a2bd79fa8e22d353de4e14a0942cb",
+          "config": "sha256:0e096e979be84891be11d4d3632da7cdb9ada2ba935d283f84cb9fa51bcb2510"
+        }
+      }
+    },
+    "fake-gcs": {
+      "ref": "fsouza/fake-gcs-server:latest@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef",
+      "env": "FAKE_GCS_IMAGE",
+      "use": "Google Cloud Storage emulator (deploy/compose/gcp.yml)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:af5fcc12a29db42953c9659dc44b478c164b78f6303390cf25fc93037d78522b",
+          "config": "sha256:9b8977671831f74a9f15b2b2ebf40bd6a027f51f45d3b67899bfbafc58d5a164"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:d018b5cd630d9a213df9c8608ebb81c9f1087cecdefe1eacc79ff79a24bdc43a",
+          "config": "sha256:fbde59b33add96cc17663e0232b259e226c94d3515560dd2439e991c5b10a25e"
+        }
+      }
+    },
+    "syft": {
+      "ref": "anchore/syft:v1.33.0@sha256:f94e5d9fce1f2278491a8e3a63bd5f6ddb81fdfdbb8bf7a1637565c1d5344357",
+      "use": "SBOMs of the air-gapped bundle's images (npm run bundle)",
+      "platforms": {
+        "linux/amd64": {
+          "manifest": "sha256:cefadcf11bd9cce9e3ec5248bb1538a84e33d519486c1b4523ac155c9b5f5033",
+          "config": "sha256:66cabeb43fed983ac677effe29209733abc60af2f27489378218b05f7faf16d3"
+        },
+        "linux/arm64": {
+          "manifest": "sha256:25a18bc9c2bc07853d671e6995f1ee06b7a49937766863543c01e0eb6635c6f9",
+          "config": "sha256:f2f22dafdfa1c24064c1e2c084177e5b4f8f20d28c58524848969edbe8845198"
+        }
+      }
+    }
+  }
+}

@@ -56,6 +56,8 @@ export class GcpClient {
   readonly tenantId: string | null
   readonly universe: string
   readonly overrides: Record<string, URL>
+  /** Extra Google-owned host suffixes a token may go to (firebase: firebaseio.com, firebasedatabase.app). */
+  readonly extraHostSuffixes: string[]
   private token: GcpToken | null = null
   private readonly deadline: number
   private readonly fetchImpl?: typeof fetch
@@ -63,8 +65,9 @@ export class GcpClient {
   /** Last request, for the call log. */
   last: { method: string; url: string } | null = null
 
-  constructor(opts: { authCfg: Record<string, any>; tenantId: string | null; timeoutMs?: number; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void> }) {
+  constructor(opts: { authCfg: Record<string, any>; tenantId: string | null; timeoutMs?: number; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void>; extraHostSuffixes?: string[] }) {
     this.authCfg = opts.authCfg ?? {}
+    this.extraHostSuffixes = (opts.extraHostSuffixes ?? []).map((h) => h.toLowerCase().replace(/^\.+/, ''))
     this.tenantId = opts.tenantId
     this.universe = universeOf(this.authCfg)
     this.overrides = parseOverrides(this.authCfg.endpoint_overrides)
@@ -101,6 +104,7 @@ export class GcpClient {
     if (url.protocol !== 'https:' || url.username || url.password) return false
     const host = url.hostname.toLowerCase()
     if (host === this.universe || host.endsWith(`.${this.universe}`)) return true
+    if (this.extraHostSuffixes.some((suffix) => host.endsWith(`.${suffix}`))) return true
     return Object.values(this.overrides).some((o) => o.hostname.toLowerCase() === host)
   }
 
@@ -114,19 +118,30 @@ export class GcpClient {
     return this.deadline - Date.now()
   }
 
+  /** Mint (or reuse) the token now: connection tests name a key problem before any API call. */
+  async ensureToken(): Promise<void> {
+    await this.authHeader()
+  }
+
   private async authHeader(): Promise<string> {
     if (!this.token) this.token = await getGcpAccessToken(this.authCfg, this.tenantId, this.fetchImpl)
     return `Bearer ${this.token.token}`
   }
 
-  /** One API call. Returns any status; throws only on transport / auth / URL problems. */
-  async request(method: string, url: string, body?: unknown, opts: { headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<GcpResponse> {
+  /**
+   * One API call with the response unread (binary downloads). Same host
+   * allowlist, timeout budget and fresh-token retry after a 401 as request().
+   */
+  async requestRaw(method: string, url: string, body?: unknown, opts: { headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<Response> {
     this.assertAllowedUrl(url)
     const verb = method.toUpperCase()
     const send = async () => {
       const headers: Record<string, string> = { Accept: 'application/json', ...(opts.headers ?? {}), Authorization: await this.authHeader() }
-      let payload: string | undefined
-      if (body !== undefined && body !== null && body !== '' && !['GET', 'HEAD', 'DELETE'].includes(verb)) {
+      let payload: string | Uint8Array | undefined
+      if (body instanceof Uint8Array && !['GET', 'HEAD', 'DELETE'].includes(verb)) {
+        payload = body
+        if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/octet-stream'
+      } else if (body !== undefined && body !== null && body !== '' && !['GET', 'HEAD', 'DELETE'].includes(verb)) {
         payload = typeof body === 'string' ? body : JSON.stringify(body)
         if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
       } else if (verb === 'POST' && (body === undefined || body === null || body === '')) {
@@ -135,7 +150,7 @@ export class GcpClient {
       }
       const budget = Math.max(1_000, Math.min(opts.timeoutMs ?? PER_REQUEST_TIMEOUT_MS, this.remainingMs()))
       this.last = { method: verb, url }
-      return connectorFetch(url, { method: verb, headers, body: payload }, { timeoutMs: budget, fetchImpl: this.fetchImpl })
+      return connectorFetch(url, { method: verb, headers, body: payload as BodyInit | undefined }, { timeoutMs: budget, fetchImpl: this.fetchImpl })
     }
     let res = await send()
     if (res.status === 401 && this.token) {
@@ -144,6 +159,13 @@ export class GcpClient {
       this.token = null
       res = await send()
     }
+    return res
+  }
+
+  /** One API call. Returns any status; throws only on transport / auth / URL problems. */
+  async request(method: string, url: string, body?: unknown, opts: { headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<GcpResponse> {
+    const verb = method.toUpperCase()
+    const res = await this.requestRaw(verb, url, body, opts)
     const text = await readCappedText(res, MAX_STRUCTURED_RESPONSE_BYTES)
     let data: any = null
     if (text) {

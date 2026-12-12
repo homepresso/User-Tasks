@@ -498,7 +498,12 @@ export async function readScreenshot(target: { slug?: string; submissionId?: str
   }
   const shot = shots[index - 1]
   if (!shot) throw ServiceError.notFound('Screenshot not found')
-  return { bytes: await readStored(shot.path), type: shot.type }
+  // Re-checked at serve time, not only on upload (pen test 2026-12-09 V-2):
+  // SVGs stored before the sanitiser was tightened are sanitised again, and a
+  // stored file that no longer passes (or an unknown type) is refused.
+  const clean = cleanScreenshot({ name: 'screenshot', type: shot.type, bytes: await readStored(shot.path) })
+  if ('error' in clean) throw ServiceError.notFound('Screenshot not found')
+  return { bytes: clean.bytes, type: clean.type }
 }
 
 /* ── Abuse reports ───────────────────────────────────────────────────── */

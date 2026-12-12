@@ -211,11 +211,23 @@ describe('/files: SVG and the sandbox CSP (QA 2026-11-24)', () => {
 
   it('neither the proxy nor next.config puts the app CSP on /files (Next keeps the first CSP set, dropping the route sandbox)', async () => {
     const { readFileSync } = await import('node:fs')
+    // /files is a route-owned-CSP path (lib/csp.ts ROUTE_OWNED_CSP) ...
+    const { routeOwnsCsp } = await import('@/lib/csp')
+    expect(routeOwnsCsp('/files/tenant/x/report.html')).toBe(true)
+    expect(routeOwnsCsp('/files')).toBe(false)
+    expect(routeOwnsCsp('/tasks')).toBe(false)
+    // ... and the proxy returns for those before it sets the app policy.
     const proxy = readFileSync(path.join(process.cwd(), 'proxy.ts'), 'utf8')
-    const early = proxy.indexOf('startsWith("/files/")) return response')
+    const early = proxy.indexOf('if (routeOwnsCsp(request.nextUrl.pathname)) return response')
     expect(early).toBeGreaterThan(-1)
-    expect(early).toBeLessThan(proxy.indexOf('response.headers.set("Content-Security-Policy"'))
-    const config = readFileSync(path.join(process.cwd(), 'next.config.ts'), 'utf8')
-    expect(config).toContain('|embed/|files/).*)"')
+    const firstCsp = proxy.indexOf('"Content-Security-Policy"', proxy.indexOf('export'))
+    expect(firstCsp).toBeGreaterThan(-1)
+    expect(early).toBeLessThan(firstCsp)
+    expect(routeOwnsCsp('/files/task-files-private/data-tables/t/a.pdf')).toBe(true)
+    // next.config's general rule excludes it (lib/security-headers.ts builds the exclusion from ROUTE_OWNED_CSP).
+    const { securityHeaderRules } = await import('@/lib/security-headers')
+    const general = securityHeaderRules('x').find((r) => r.source.startsWith('/((?!'))!
+    expect(general.source).toContain('|embed/|files/|')
+    expect(readFileSync(path.join(process.cwd(), 'next.config.ts'), 'utf8')).toContain('securityHeaderRules(contentSecurityPolicy)')
   })
 })

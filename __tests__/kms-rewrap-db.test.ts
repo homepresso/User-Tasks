@@ -162,6 +162,7 @@ describe.skipIf(!DB_URL)('kms rewrap (local DB, scratch schema)', () => {
     expect(SECRET_COLUMNS.map((c) => `${c.table}.${c.column}`)).toEqual([
       'public.instance_settings.value', 'public.integrations.config', 'public.tenant_connectors.config', 'public.tenant_connectors.credentials',
       'public.log_destinations.credentials', 'public.oauth_connect_states.payload', 'public.package_signing_keys.private_key_encrypted',
+      'public.workflow_run_secrets.ciphertext',
     ])
   })
 })

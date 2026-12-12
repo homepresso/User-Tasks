@@ -527,7 +527,7 @@ export function WorkflowActivitiesView({ items }: WorkflowActivitiesViewProps) {
           />
         </Card>
       ) : layout === 'grid' ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {filtered.map((item) => {
             const manifest = normalizeWorkflowActivityManifest(item.manifest ?? {})
             const displayName = getWorkflowActivityDisplayName(item.manifest ?? {}, item.name) ?? item.name
@@ -660,7 +660,7 @@ export function WorkflowActivitiesView({ items }: WorkflowActivitiesViewProps) {
 
       <Dialog open={!!editor} onOpenChange={(open) => !open && !saving && setEditor(null)}>
         <DialogContent
-          size="xl"
+          size="wide"
           title={editor?.id ? 'Edit workflow activity' : 'Create workflow activity'}
           description="Write code that returns output values from mapped workflow inputs. The workflow engine executes this code as a reusable custom activity."
           className="max-h-[90vh]"

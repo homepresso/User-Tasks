@@ -125,6 +125,8 @@ vi.mock('@/lib/get-user-id', () => ({
 }))
 
 const invalidateQueries = vi.fn()
+// The workspace the hooks re-read their scope for (the signed-in profile).
+vi.mock('@/lib/dashboard-auth-context', () => ({ useWorkspaceId: () => currentTenant }))
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: undefined }),
   useQueryClient: () => ({ invalidateQueries }),
@@ -170,7 +172,7 @@ describe('task and notification hooks', () => {
     expect(active()).toEqual([])
   })
 
-  it('useTasks: scoped to the current workspace, unfiltered in the unified view', async () => {
+  it('useTasks: scoped to the current workspace; no workspace known: no subscription (never every workspace)', async () => {
     const { useTasks } = await import('@/hooks/use-tasks')
     const h = mount(() => useTasks({}))
     await flush()
@@ -184,7 +186,8 @@ describe('task and notification hooks', () => {
     subs.length = 0
     const h2 = mount(() => useTasks({}))
     await flush()
-    expect(describeSubs()).toEqual(['tasks:*=:*'])
+    // The combined "All organizations" view is retired (B3): no unfiltered subscription.
+    expect(describeSubs()).toEqual([])
     h2.unmount()
   })
 

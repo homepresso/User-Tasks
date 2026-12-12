@@ -22,6 +22,7 @@ import { enqueueAgentRun, getAgentQueueJob } from './agents'
 import { requireObjectAccess } from './object-access'
 import { widgetBindings } from '@/lib/apps/governance'
 import { gridViewSchema, readViews, upsertView, viewsKey, writeViews, type GridView } from '@/lib/apps/grid-views'
+import { toCsvText } from '@/lib/csv-writer'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows */
 
@@ -104,6 +105,122 @@ export async function deleteGridRows(ctx: ServiceContext, input: { app: string; 
   return deleteRows(ctx, tableId, ids)
 }
 
+/* ── Export a data grid's rows (CSV / Excel) ──────────────────────────── */
+
+/** Most rows one export writes (tables); reference grids: the rows one read keeps, or REFERENCE_EXPORT_PAGES pages. */
+export const GRID_EXPORT_MAX = 5000
+
+const cellOf = (v: unknown): string | number | boolean | null => {
+  if (v === null || v === undefined) return null
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v
+  if (Array.isArray(v)) return v.map((x) => cellOf(x)).filter((x) => x !== null && x !== '').join(', ')
+  if (typeof v === 'object') { const o = v as Record<string, unknown>; const s = o.label ?? o.name ?? o.display_name ?? o.title ?? o.email ?? o.value; return s === undefined ? JSON.stringify(v).slice(0, 2000) : cellOf(s) }
+  return String(v)
+}
+
+/** CSV with a BOM (Excel reads UTF-8); cells that would start a formula are prefixed with ' (CSV injection). */
+export function gridCsv(header: string[], rows: Array<Array<string | number | boolean | null>>): string {
+  return toCsvText([header, ...rows], { bom: true })
+}
+
+/**
+ * Every row a data grid shows the viewer — its search, filters, sort and
+ * columns, not just the page — as CSV or an Excel workbook (up to
+ * GRID_EXPORT_MAX rows; reference grids within their read limits). Read as
+ * the viewer through the same widget read (nothing they can't see), only
+ * when the grid allows export, and recorded in the audit log.
+ */
+export async function exportGridRows(ctx: ServiceContext, input: { app: string; page: string; widget_id: string; filters?: Record<string, unknown>; params?: { q?: string; sort?: string; dir?: 'asc' | 'desc'; cols?: string[]; eq?: Array<{ column: string; value: string }> }; format: 'csv' | 'xlsx' } & Preview) {
+  const widget = await widgetOnPage(ctx, input.app, input.page, input.widget_id, 'data_grid', input)
+  const c = widget.config as WidgetConfig<'data_grid'> & { export?: boolean }
+  if (!c.export) throw ServiceError.forbidden('This grid doesn’t offer export')
+  const { getWidgetData } = await import('./app-widgets')
+  const p = input.params ?? {}
+  const data = await getWidgetData(ctx, {
+    app: input.app, page: input.page, widget_id: input.widget_id, filters: (input.filters ?? {}) as never, draft: input.draft, as_role: input.as_role,
+    params: { ...(p.q ? { q: String(p.q).slice(0, 200) } : {}), ...(p.sort ? { sort: String(p.sort).slice(0, 80), dir: p.dir === 'desc' ? 'desc' : 'asc' } : {}), ...(Array.isArray(p.cols) ? { cols: p.cols.slice(0, 30).map(String) } : {}), ...(Array.isArray(p.eq) ? { eq: p.eq.slice(0, 5) } : {}), export: true } as never,
+  }) as any
+  if (data?.type !== 'data_grid') throw ServiceError.validation(data?.reason ?? 'Nothing to export')
+  // A column with a second line (formats.<col>.secondary) exports it as its own column right after.
+  const formats = (c.formats ?? {}) as Record<string, { secondary?: string | null; label?: string | null }>
+  const columns = ((data.columns ?? []) as Array<{ key: string; label: string; path?: string }>).flatMap((col) => {
+    const second = formats[col.key]?.secondary
+    return second ? [col, { key: second, label: formats[second]?.label || `${col.label || col.key} (${second})`, path: second }] : [col]
+  })
+  const header = columns.map((col) => col.label || col.key)
+  const valueAt = (d: any, key: string) => {
+    if (d && key in d) return d[key]
+    let v = d
+    for (const part of key.split('.')) { if (v === null || typeof v !== 'object' || part === '__proto__') return undefined; v = v[part] }
+    return v
+  }
+  const rows = (data.rows ?? []).slice(0, GRID_EXPORT_MAX).map((r: any) => columns.map((col) => cellOf(col.path ? valueAt(r.data, col.path) : r.data?.[col.key])))
+  const name = String(widget.title || data.table?.name || 'Export').replace(/[^\w .-]+/g, '').trim().slice(0, 60) || 'Export'
+  let file: { filename: string; mime: string; base64: string }
+  if (input.format === 'xlsx') {
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet(name.slice(0, 31) || 'Rows')
+    ws.addRow(header).font = { bold: true }
+    for (const r of rows) ws.addRow(r.map((v: unknown) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? `'${v}` : v)))
+    ws.views = [{ state: 'frozen', ySplit: 1 }]
+    const buf = await wb.xlsx.writeBuffer()
+    file = { filename: `${name}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: Buffer.from(buf as ArrayBuffer).toString('base64') }
+  } else {
+    file = { filename: `${name}.csv`, mime: 'text/csv;charset=utf-8', base64: Buffer.from(gridCsv(header, rows), 'utf8').toString('base64') }
+  }
+  const { audit } = await import('./_shared')
+  await audit(ctx, { objectType: 'app', objectId: input.app, action: 'export', summary: `Exported ${rows.length} rows from grid "${name}" (${input.format.toUpperCase()})`, metadata: { page: input.page, widget_id: input.widget_id, rows: rows.length, format: input.format, truncated: !!data.truncated } }).catch(() => {})
+  return { ...file, rows: rows.length, truncated: !!data.truncated || (data.rows ?? []).length > GRID_EXPORT_MAX }
+}
+
+/**
+ * Export a card view (config.export): every card it shows the viewer — search
+ * and filters applied — as CSV / Excel: id, title, subtitle, description,
+ * badge, each template field (as shown) and footer. Read through the widget
+ * data service (the viewer's own access), audited.
+ */
+export async function exportCardRows(ctx: ServiceContext, input: { app: string; page: string; widget_id: string; filters?: Record<string, unknown>; params?: { q?: string }; format: 'csv' | 'xlsx' } & Preview) {
+  const widget = await widgetOnPage(ctx, input.app, input.page, input.widget_id, 'card_view', input)
+  const c = widget.config as WidgetConfig<'card_view'>
+  if (!c.export) throw ServiceError.forbidden('This card view doesn’t offer export')
+  const { getWidgetData } = await import('./app-widgets')
+  const data = await getWidgetData(ctx, {
+    app: input.app, page: input.page, widget_id: input.widget_id, filters: (input.filters ?? {}) as never, draft: input.draft, as_role: input.as_role,
+    params: { ...(input.params?.q ? { q: String(input.params.q).slice(0, 200) } : {}), export: true } as never,
+  }) as any
+  if (data?.type !== 'card_view') throw ServiceError.validation(data?.reason ?? 'Nothing to export')
+  const t = c.template
+  const fieldHeads = (t.fields ?? []).map((f) => f.label || f.key)
+  const parts: Array<[string, (card: any) => unknown]> = [
+    ['Id', (k) => k.id], ['Title', (k) => k.title],
+    ...(t.subtitle ? [['Subtitle', (k: any) => k.subtitle] as [string, (k: any) => unknown]] : []),
+    ...(t.description ? [['Description', (k: any) => k.description] as [string, (k: any) => unknown]] : []),
+    ...(t.badge ? [['Badge', (k: any) => k.badge] as [string, (k: any) => unknown]] : []),
+    ...fieldHeads.map((h, i) => [h, (k: any) => k.fields?.[i]?.value] as [string, (k: any) => unknown]),
+    ...(t.footer ? [['Footer', (k: any) => k.footer] as [string, (k: any) => unknown]] : []),
+  ]
+  const header = parts.map(([h]) => h)
+  const rows = ((data.cards ?? []) as any[]).slice(0, GRID_EXPORT_MAX).map((k) => parts.map(([, get]) => cellOf(get(k) ?? null)))
+  const name = String(widget.title || 'Cards').replace(/[^\w .-]+/g, '').trim().slice(0, 60) || 'Cards'
+  let file: { filename: string; mime: string; base64: string }
+  if (input.format === 'xlsx') {
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet(name.slice(0, 31) || 'Cards')
+    ws.addRow(header).font = { bold: true }
+    for (const r of rows) ws.addRow(r.map((v: unknown) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? `'${v}` : v)))
+    ws.views = [{ state: 'frozen', ySplit: 1 }]
+    const buf = await wb.xlsx.writeBuffer()
+    file = { filename: `${name}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: Buffer.from(buf as ArrayBuffer).toString('base64') }
+  } else {
+    file = { filename: `${name}.csv`, mime: 'text/csv;charset=utf-8', base64: Buffer.from(gridCsv(header, rows), 'utf8').toString('base64') }
+  }
+  const { audit } = await import('./_shared')
+  await audit(ctx, { objectType: 'app', objectId: input.app, action: 'export', summary: `Exported ${rows.length} cards from "${name}" (${input.format.toUpperCase()})`, metadata: { page: input.page, widget_id: input.widget_id, rows: rows.length, format: input.format, truncated: !!data.truncated } }).catch(() => {})
+  return { ...file, rows: rows.length, truncated: !!data.truncated || (data.total ?? 0) > rows.length }
+}
+
 /* ── Personal saved views of a data grid (the person's own users.preferences; lib/apps/grid-views.ts) ── */
 
 type GridRef = { app: string; page: string; widget_id: string } & Preview
@@ -152,7 +269,7 @@ export async function deleteGridView(ctx: ServiceContext, input: GridRef & { id:
 }
 
 /** Send a message to the agent an "Ask an agent" widget is bound to; returns the queued job. */
-export async function askAgent(ctx: ServiceContext, input: { app: string; page: string; widget_id: string; message: string; history?: Array<{ role: 'user' | 'agent'; text: string }> } & Preview) {
+export async function askAgent(ctx: ServiceContext, input: { app: string; page: string; widget_id: string; message: string; history?: Array<{ role: 'user' | 'agent'; text: string }>; parameters?: Record<string, unknown> } & Preview) {
   const widget = await widgetOnPage(ctx, input.app, input.page, input.widget_id, 'agent_chat', input)
   const agentId = (widget.config as WidgetConfig<'agent_chat'>).agent_id
   if (typeof agentId !== 'string' || !UUID_RE.test(agentId)) throw ServiceError.validation('This widget has no agent')
@@ -160,7 +277,13 @@ export async function askAgent(ctx: ServiceContext, input: { app: string; page: 
   await requireObjectAccess(ctx, 'agent', agentId, 'execute')
   const history = (input.history ?? []).slice(-8).map((h) => `${h.role === 'user' ? 'User' : 'Agent'}: ${String(h.text).slice(0, 2000)}`).join('\n')
   const message = String(input.message ?? '').slice(0, 4000)
-  return enqueueAgentRun(ctx, agentId, { message: history ? `${history}\nUser: ${message}` : message })
+  // The widget's parameter mapping (value sources resolved in the viewer's page): only the names the widget maps are
+  // passed — values are hints the agent's declarations check, and references resolve with the viewer's own access.
+  const mapped = (widget.config as WidgetConfig<'agent_chat'>).params ?? {}
+  const parameters = input.parameters && typeof input.parameters === 'object' && !Array.isArray(input.parameters)
+    ? Object.fromEntries(Object.entries(input.parameters).filter(([k]) => Object.prototype.hasOwnProperty.call(mapped, k)))
+    : undefined
+  return enqueueAgentRun(ctx, agentId, { message: history ? `${history}\nUser: ${message}` : message, via: 'app_widget', ...(parameters && Object.keys(parameters).length ? { parameters } : {}) })
 }
 
 /** The state of an agent job the viewer started from a widget. */

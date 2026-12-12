@@ -10,6 +10,7 @@
  * files (people, lookups, attachments, data tables, custom controls, labels,
  * buttons, headings) or complex survey answers.
  */
+import { compileUserRegex, MAX_REGEX_INPUT_LENGTH } from '@/lib/safe-regex'
 import { isSensitiveKey } from '@/lib/secret-keys'
 import type { FormSnapshot, FormSnapshotField } from './types'
 
@@ -84,7 +85,10 @@ export function coerceProposedValue(field: FormSnapshotField, raw: unknown): Coe
       if (field.type === 'url' && !/^https?:\/\/\S+$/i.test(value)) return bad('must be a web address starting with http:// or https://')
       if (field.type === 'phone' && !/^[+()\d\s.-]{5,30}$/.test(value)) return bad('must be a phone number')
       if (field.pattern) {
-        try { if (field.pattern.length <= 500 && !new RegExp(`^(?:${field.pattern})$`).test(value)) return bad(field.pattern_message || 'does not match the required format') } catch { /* an invalid pattern is the form's problem, not the value's */ }
+        // ReDoS guard (pen test 2026-12-09 INJ-2): an unsafe / invalid pattern is the form's problem, not the value's.
+        let re: RegExp | null = null
+        try { re = compileUserRegex(`^(?:${field.pattern})$`) } catch { re = null }
+        if (re && (value.length > MAX_REGEX_INPUT_LENGTH || !re.test(value))) return bad(field.pattern_message || 'does not match the required format')
       }
       return { ok: true, value, display: value }
     }

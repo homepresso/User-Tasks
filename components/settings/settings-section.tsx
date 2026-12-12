@@ -28,6 +28,8 @@ export function SettingsSection({ title, description, children, className, id, a
       aria-labelledby={id ? `${id}-title` : undefined}
       className={cn(
         "grid gap-x-8 gap-y-4 border-b border-border-subtle py-6 first:pt-0 last:border-b-0 lg:grid-cols-[240px_minmax(0,1fr)]",
+        // Very wide screens: SettingsSections pairs the sections (the second one starts at the top too).
+        "min-[1800px]:[&:nth-child(2)]:pt-0",
         className,
       )}
     >
@@ -36,14 +38,15 @@ export function SettingsSection({ title, description, children, className, id, a
         {description != null && <p className="mt-1 text-ui text-fg-muted">{description}</p>}
         {aside != null && <div className="mt-3">{aside}</div>}
       </div>
-      <div className="min-w-0">{children}</div>
+      {/* Fields keep a readable width when the page is wide. */}
+      <div className="min-w-0 max-w-[56rem]">{children}</div>
     </section>
   )
 }
 
 /** A stack of SettingsSections (no card around them). */
 export function SettingsSections({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex flex-col", className)}>{children}</div>
+  return <div className={cn("grid grid-cols-1 min-[1800px]:grid-cols-2 min-[1800px]:gap-x-12", className)}>{children}</div>
 }
 
 /**

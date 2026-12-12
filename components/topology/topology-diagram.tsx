@@ -57,7 +57,7 @@ function Connector({ at }: { at: 'xl' | '5xl' }) {
 export function TopologyDiagram({ topology, caption = true, className = '' }: { topology: TopologyDef; caption?: boolean; className?: string }) {
   const descId = `topology-${topology.id}-desc`
   return (
-    <figure className={`topology-diagram @container ${DARK} ${className}`} style={TOKENS} role="group" aria-labelledby={`topology-${topology.id}-title`} aria-describedby={descId}>
+    <figure className={`topology-diagram @container ${DARK} ${className}`} style={TOKENS} aria-labelledby={`topology-${topology.id}-title`} aria-describedby={descId}>
       <div className="rounded-2xl border p-3 sm:p-4" style={{ borderColor: 'var(--topo-border)', background: 'var(--topo-surface)' }}>
         <p id={`topology-${topology.id}-title`} className="sr-only">{topology.name}</p>
         {/*
@@ -99,7 +99,7 @@ export function TopologyDiagram({ topology, caption = true, className = '' }: { 
           {/* Services by where they run */}
           <div className="grid min-w-0 flex-1 gap-2">
             {topology.zones.map((zone) => (
-              <section key={zone.label} className="rounded-xl border border-l-4 p-3" style={{ borderColor: 'var(--topo-border)', borderLeftColor: accent(zone.vendor), background: 'var(--topo-card)' }} aria-label={zone.label}>
+              <div role="group" key={zone.label} className="rounded-xl border border-l-4 p-3" style={{ borderColor: 'var(--topo-border)', borderLeftColor: accent(zone.vendor), background: 'var(--topo-card)' }} aria-label={zone.label}>
                 <p className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold" style={{ color: 'var(--topo-text)' }}>
                   {zone.label}
                   <span className="text-2xs font-semibold uppercase tracking-[0.14em]" style={{ color: accent(zone.vendor) }}>{VENDOR_LABEL[zone.vendor]}</span>
@@ -107,7 +107,7 @@ export function TopologyDiagram({ topology, caption = true, className = '' }: { 
                 <ul className="mt-2 grid gap-1.5 @md:grid-cols-2 @3xl:grid-cols-3 @5xl:grid-cols-2">
                   {zone.items.map((item) => <Chip key={item.area} item={item} vendor={zone.vendor} />)}
                 </ul>
-              </section>
+              </div>
             ))}
           </div>
         </div>

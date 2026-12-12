@@ -166,3 +166,17 @@ export async function managerOfInitiator(db: any, tenantId: string, userId: unkn
   const { data } = await db.from('user_memberships').select('manager_user_id').eq('tenant_id', tenantId).eq('user_id', id).maybeSingle()
   return typeof data?.manager_user_id === 'string' ? data.manager_user_id : null
 }
+
+/**
+ * The workspace manager of a member, from the workspace's reporting lines
+ * (user_memberships.manager_user_id, not the legacy global users.manager_id):
+ * null when the member has no manager there, or the manager is not an
+ * active member of that workspace.
+ */
+export async function workspaceManagerOf(db: any, tenantId: string | null | undefined, userId: unknown): Promise<string | null> {
+  if (!tenantId) return null
+  const managerId = await managerOfInitiator(db, tenantId, userId)
+  if (!managerId) return null
+  const { data } = await db.from('user_memberships').select('user_id').eq('tenant_id', tenantId).eq('user_id', managerId).eq('is_active', true).maybeSingle()
+  return data?.user_id ? managerId : null
+}

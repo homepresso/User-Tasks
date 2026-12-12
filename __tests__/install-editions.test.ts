@@ -36,10 +36,10 @@ printf '%s' "\${FAKE_STATUS:-200}"
 writeFileSync(path.join(BIN, 'docker'), `#!/bin/sh
 case "$1" in
   login) cat > "$FAKE_LOGIN"; echo "login $*" >> "$FAKE_LOG" ;;
-  image) for a; do ref=$a; done; grep -qxF "$ref" "$FAKE_IMAGES" 2>/dev/null || exit 1; printf '%s\\n' "$FAKE_IMAGE_ID" ;;
+  image) for a; do ref=$a; done; grep -qxF "$ref" "$FAKE_IMAGES" 2>/dev/null || exit 1; case "$ref" in postgres*|evil*) printf '%s\\n' "\${FAKE_DEP_ID:-$FAKE_IMAGE_ID}" ;; *) printf '%s\\n' "$FAKE_IMAGE_ID" ;; esac ;;
   pull) for a; do ref=$a; done; echo "$ref" >> "$FAKE_IMAGES"; echo "$*" >> "$FAKE_LOG" ;;
   tag) echo "$3" >> "$FAKE_IMAGES"; echo "$*" >> "$FAKE_LOG" ;;
-  load) echo "$FAKE_LOAD_TAG" >> "$FAKE_IMAGES"; echo "$*" >> "$FAKE_LOG" ;;
+  load) echo "$FAKE_LOAD_TAG" >> "$FAKE_IMAGES"; echo "Loaded image: $FAKE_LOAD_TAG"; for x in \${FAKE_LOAD_EXTRA:-}; do echo "$x" >> "$FAKE_IMAGES"; echo "Loaded image: $x"; done; echo "$*" >> "$FAKE_LOG" ;;
   *) echo "$*" >> "$FAKE_LOG" ;;
 esac
 `)
@@ -204,7 +204,7 @@ describe('installer: UserTasks Enterprise', () => {
 })
 
 describe('installer: offline bundles', () => {
-  function makeBundle(tamper = false) {
+  function makeBundle(tamper = false, verified = true) {
     const b = path.join(DIR, 'b', 'usertasks-edition-sharepoint-0.3.0-sp1.2.0-linux-amd64')
     mkdirSync(path.join(b, 'release'), { recursive: true })
     const manifest = editionJson()
@@ -217,6 +217,13 @@ describe('installer: offline bundles', () => {
     if (tamper) writeFileSync(path.join(b, 'images.tar'), 'swapped')
     mkdirSync(DIR, { recursive: true })
     writeFileSync(path.join(DIR, 'release-key.pub.pem'), readFileSync(PUB))
+    // The bundle's release, already verified (install.sh --bundle / fetch_release), pinning one dependency image.
+    if (verified) {
+      const rel = path.join(DIR, 'releases', '0.3.0')
+      mkdirSync(rel, { recursive: true })
+      writeFileSync(path.join(rel, 'manifest.json'), `${JSON.stringify({ version: '0.3.0', dependencyImages: [`POSTGRES_IMAGE=postgres:16-alpine@${dg('d')} linux/amd64=${dg('e')},${dg('f')}`] }, null, 2)}\n`)
+      writeFileSync(path.join(rel, '.verified'), '')
+    }
     return b
   }
 
@@ -238,6 +245,37 @@ describe('installer: offline bundles', () => {
     const r2 = wrapper(`bundle_check "${b}" && bundle_load "${b}"`, { FAKE_IMAGE_ID: dg('7') })
     expect(r2.status).toBe(1)
     expect(r2.stderr).toContain('is not the one the signed edition manifest names')
+  })
+
+  it('needs the release verified first, and checks every dependency image against the signed digests (INST-5)', () => {
+    const unverified = makeBundle(false, false)
+    const r0 = wrapper(`bundle_check "${unverified}" && bundle_load "${unverified}"`)
+    expect(r0.status).toBe(1)
+    expect(r0.stderr).toContain('was not verified first')
+    expect(readFileSync(files.log, 'utf8')).not.toContain('load -i')
+
+    const b = makeBundle()
+    for (const id of ['d', 'e', 'f']) {
+      const ok = wrapper(`bundle_check "${b}" && bundle_load "${b}" && echo LOADED`, { FAKE_LOAD_EXTRA: 'postgres:16-alpine', FAKE_DEP_ID: dg(id) })
+      expect(ok.stderr).toBe('')
+      expect(ok.stdout).toContain('image postgres:16-alpine verified against the signed release')
+      expect(ok.stdout).toContain('LOADED')
+    }
+    const wrong = wrapper(`bundle_check "${b}" && bundle_load "${b}"`, { FAKE_LOAD_EXTRA: 'postgres:16-alpine', FAKE_DEP_ID: dg('9') })
+    expect(wrong.status).toBe(1)
+    expect(wrong.stderr).toContain('is not the one the signed release pins')
+    const foreign = wrapper(`bundle_check "${b}" && bundle_load "${b}"`, { FAKE_LOAD_EXTRA: 'evil/image:1' })
+    expect(foreign.status).toBe(1)
+    expect(foreign.stderr).toContain('evil/image:1, which the signed release does not list')
+  })
+
+  it('runs a loaded dependency image by its verified tag only (dep_images_env)', () => {
+    makeBundle()
+    writeFileSync(files.images, 'postgres:16-alpine\n')
+    const rel = path.join(DIR, 'releases', '0.3.0')
+    expect(wrapper(`dep_images_env "${rel}"`, { FAKE_DEP_ID: dg('f') }).stdout).toBe('POSTGRES_IMAGE=postgres:16-alpine\n')
+    expect(wrapper(`dep_images_env "${rel}"`, { FAKE_DEP_ID: dg('9') }).stdout).toBe('')
+    expect(wrapper(`dep_images_env "${rel}"`, { FAKE_DEP_ID: dg('f'), POSTGRES_IMAGE: 'mirror/postgres:16' }).stdout).toBe('')
   })
 })
 

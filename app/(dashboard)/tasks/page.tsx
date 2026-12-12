@@ -55,7 +55,7 @@ import { explicitStatusList, explicitStatusView } from "@/lib/tasks/status-filte
 import type { TaskSortKey } from "@/lib/tasks/list-sort"
 import { PageSkeleton } from "@/components/ui/page-skeleton"
 import { taskDescriptionExcerpt } from "@/components/tasks/task-description"
-import { QueuedTaskActions, TaskStatusPill, TeamTaskBadge } from "@/components/tasks/queued-task-actions"
+import { QueuedTaskActions, TaskListStatus, TeamTaskBadge } from "@/components/tasks/queued-task-actions"
 import { ProcessViewIconLink, TaskQuickActions, TaskQuickActionsToggle } from "@/components/tasks/task-quick-actions"
 import { TimelineIconButton } from "@/components/timeline/timeline-sheet"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -67,13 +67,17 @@ import { showsUnread } from "@/lib/tasks/unread"
 import { ListRefreshButton } from "@/components/tasks/list-refresh-button"
 import { TASK_SEARCH_STATUS_OPTIONS, TaskSearchList, type TaskSearchStatus } from "@/components/tasks/task-search-list"
 import { QueueRulesButton } from "@/components/tasks/queue-rules-button"
+import { OutOfOfficeBanner, OutOfOfficeButton } from "@/components/out-of-office/out-of-office-button"
 import { QUEUED_STATUS, type QueueAction } from "@/lib/tasks/unified-list"
 import { DEFAULT_TASK_STATUS_FILTER } from "@/stores/app-store"
 import { myTaskCardMeta } from "@/lib/mobile/task-card"
 import { usePermissions } from "@/lib/permissions-context"
-import { useDashboardAuth } from "@/lib/dashboard-auth-context"
 
-/** The Status menu: Queued and the open statuses ("Show completed" brings the closed ones back). */
+/**
+ * The Status menu: Queued (everything waiting for me: to accept, or my teams'
+ * unclaimed tasks to claim) and the open statuses ("Show completed" brings the
+ * closed ones back). Tasks waiting for my acceptance also match their own status.
+ */
 const STATUS_OPTIONS = [
   { value: QUEUED_STATUS, label: "Queued" },
   { value: "todo", label: "To do" },
@@ -90,7 +94,7 @@ const PRIORITY_OPTIONS = [
   { value: "low", label: "Low" },
 ]
 
-/** The store's default status filter (queued + open work); anything else counts as a filter for the empty state. */
+/** The store's default status filter (open work, mine awaiting acceptance included); anything else counts as a filter for the empty state. */
 const DEFAULT_STATUS: string[] = [...DEFAULT_TASK_STATUS_FILTER]
 const STATUS_VALUES = new Set(STATUS_OPTIONS.map((o) => o.value))
 
@@ -170,7 +174,7 @@ export default function TasksPage() {
     priority: taskFilters.priority,
     sortBy: taskFilters.sortBy,
     search: debouncedSearch || undefined,
-    // The unified list: my tasks plus the ones queued for me (status Queued).
+    // The unified list: my tasks (awaiting my acceptance included); the Queued filter adds my teams' queue.
     mine: true,
   })
 
@@ -297,10 +301,12 @@ export default function TasksPage() {
         <div className="order-2 flex shrink-0 items-center gap-1 sm:order-3 sm:gap-2">
           <MarkAllReadButton unreadCount={unreadCount} onDone={setQuickNotice} />
           <QueueRulesButton />
+          <OutOfOfficeButton />
           <ListRefreshButton queryKeys={TASK_LIST_REFRESH_KEYS} className="max-sm:[&>[role=status]]:hidden" />
         </div>
       </div>
 
+      <OutOfOfficeBanner />
       {statusMode !== "open" && <TaskSearchList tab="mine" status={statusMode} search={debouncedSearch} />}
       {statusMode === "open" && <>
       {quickNotice && layout === "list" && <InlineNotice tone="success" onDismiss={() => setQuickNotice(null)}>{quickNotice}</InlineNotice>}
@@ -495,18 +501,18 @@ function SortableTaskRow({ task, onNotice }: { task: any; onNotice: (message: st
               <UnreadDot unread={unread} />
               <span className={cn("truncate font-medium text-fg", unreadTitleClass(unread), isDone && "text-fg-muted line-through")} title={task.title}>{task.title}</span>
             </span>
-            {(task.tenant || task.assignee || hasChildren || task.tags?.length > 0) && (
+            {(task.assignee || hasChildren || task.tags?.length > 0) && (
               <span className="flex w-full min-w-0 items-center gap-1.5 pl-[22px] text-xs text-fg-muted">
                 <TaskTags tags={task.tags} max={3} />
                 <span className="truncate">
-                  {[task.tenant?.name, task.assignee?.display_name].filter(Boolean).join(" · ")}
-                  {hasChildren && <>{task.tenant || task.assignee ? " · " : ""}<span className="num">{task.completed_child_count ?? 0}/{task.child_count ?? 0}</span> subtasks</>}
+                  {task.assignee?.display_name ?? ""}
+                  {hasChildren && <>{task.assignee ? " · " : ""}<span className="num">{task.completed_child_count ?? 0}/{task.child_count ?? 0}</span> subtasks</>}
                 </span>
               </span>
             )}
           </button>
         </TD>
-        <TD className="whitespace-nowrap"><TaskStatusPill status={task.display_status ?? task.status} /></TD>
+        <TD className="whitespace-nowrap"><TaskListStatus status={task.display_status ?? task.status} action={queueAction} /></TD>
         <TD className="whitespace-nowrap"><PriorityBadge priority={task.priority} /></TD>
         <TD numeric><DueCell task={task} /></TD>
         {queueAction ? (
@@ -577,10 +583,10 @@ function TaskCard({ task, onNotice }: { task: any; onNotice: (message: string) =
   const hasChildren = (task.child_count ?? 0) > 0
   const queueAction = (task.queue_action ?? null) as QueueAction | null
   const { userId } = usePermissions()
-  const { profile } = useDashboardAuth()
   const meta = myTaskCardMeta(
     { tenantName: task.tenant?.name, assigneeId: task.assignee_id ?? task.assignee?.id, assigneeName: task.assignee?.display_name },
-    { userId, unifiedView: !profile?.current_tenant_id },
+    // Every row is in the current workspace (the combined view is retired), so no workspace name.
+    { userId, unifiedView: false },
   )
 
   return (
@@ -600,7 +606,7 @@ function TaskCard({ task, onNotice }: { task: any; onNotice: (message: string) =
         ) : undefined}
         // Phones: one action control per card (process view and timeline are a tap away on the task page).
         actions={<TaskQuickActionsToggle open={actionsOpen} onToggle={() => setActionsOpen((v) => !v)} controls={actionsId} title={task.title} />}
-        status={<TaskStatusPill status={task.display_status ?? task.status} />}
+        status={<TaskListStatus status={task.display_status ?? task.status} action={queueAction} />}
         priority={<PriorityBadge priority={task.priority} />}
         progress={!queueAction && progress > 0 ? (
           <span className="flex items-center gap-1.5">

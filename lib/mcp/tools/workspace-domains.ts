@@ -25,7 +25,7 @@ export function registerWorkspaceDomainTools(server: McpToolServer, ctx: McpCont
   server.tool('workspace_domains_list', 'List the workspace\'s email domains: status (pending / verified), the DNS TXT record to publish for a pending one, and the last check\'s error. A verified domain lets the workspace\'s directory (SCIM, directory sync) add existing accounts of that domain from other workspaces without an invitation.', {},
     async () => run(async () => ({ domains: await domains.listWorkspaceDomains(svc()) })))
 
-  server.tool('workspace_domains_add', 'Claim an email domain for the workspace (settings.edit): returns the TXT record to publish at _usertasks-verification.<domain>, then call workspace_domains_verify. Public mail domains can\'t be claimed in the cloud edition. Audited.', {
+  server.tool('workspace_domains_add', 'Claim an email domain for the workspace (settings.edit): returns the TXT record to publish at _usertasks-verification.<domain>, then call workspace_domains_verify. Public mail domains can\'t be claimed in the hosted sandbox. Audited.', {
     domain: z.string().min(3).max(253).describe('e.g. acme.com'),
   }, async (args) => run(async () => ({ domain: await domains.addWorkspaceDomain(svc(), args) })))
 

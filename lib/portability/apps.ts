@@ -5,13 +5,15 @@
 //   { id, name, slug (a suggestion: installs de-duplicate it), subtitle,
 //     description, icon, color, menu, settings (nav, theme accent and — with
 //     app Phase 3 — params / variables / rules), pages: [{ id, slug, title,
-//     icon, position, layout, filters }], icons: [{ id, name, tint, svg }] }
+//     icon, position, layout, filters }], icons: [{ id, name, tint, svg }
+//     | { id, name, tint: false, fill, format: png | webp, data: <base64> }] }
 //
 // Never exported: the audience and editors (the installer chooses who can use
 // it and becomes its editor), the workspace embed allow-list (an install
 // lists the origins as a requirement), usage data and the cached access-issue
-// count. Uploaded SVG icons the app uses travel as their (sanitised) markup
-// and are sanitised again on import (lib/services/app-packages.ts).
+// count. Uploaded icons the app uses travel with it: SVGs as their (sanitised)
+// markup, PNG / WebP as base64; both are checked and cleaned again on import
+// (lib/apps/media.ts, lib/services/app-packages.ts).
 //
 // References (forms, workflows, tables, reports, API references, agents,
 // people, pages, other apps, icons) are found and remapped by the one app
@@ -21,14 +23,39 @@
 
 import { selectWithTags } from '@/lib/services/tags-column'
 import { collectAppReferences, rewriteAppReferences, type AppDocument, type AppRef } from '@/lib/apps/references'
-import { cleanAppIconSvg } from '@/lib/apps/icon-svg'
+import { APP_ICON_MAX_BYTES } from '@/lib/apps/icon-svg'
+import { fromBase64, toBase64, validateAppMedia } from '@/lib/apps/media'
 import type { AssetIdMaps } from './id-maps'
 import { readSnapshot, type AppSnapshot } from '@/lib/apps/versions'
 
 /** Settings keys that are per workspace (never exported or compared). */
 export const VOLATILE_APP_SETTINGS = ['access_issues', 'access_checked_at', 'package'] as const
 
-export interface AppIconAsset { id: string; name: string; tint: boolean; svg: string }
+export interface AppIconAsset {
+  id: string; name: string; tint: boolean
+  /** SVG icons: the markup. */
+  svg?: string
+  /** PNG / WebP icons: the format and the image, base64. */
+  format?: 'png' | 'webp'
+  data?: string
+  /** Fills the app tile (logos). */
+  fill?: boolean
+}
+
+/**
+ * An icon asset checked and cleaned as an install stores it (lib/apps/media.ts:
+ * SVG sanitised, raster square / ≤ 512 KB / metadata stripped), or null when
+ * it can't be used (the install falls back to the default icon).
+ */
+export function cleanIconAsset(icon: Partial<AppIconAsset> | null | undefined): { format: 'svg' | 'png' | 'webp'; bytes: Uint8Array; contentType: string; ext: string } | null {
+  if (!icon || typeof icon !== 'object') return null
+  const bytes = typeof icon.data === 'string' && icon.data ? fromBase64(icon.data) : typeof icon.svg === 'string' && icon.svg ? new TextEncoder().encode(icon.svg) : null
+  if (!bytes) return null
+  // Not re-checked for squareness: icons uploaded before that rule still travel.
+  const checked = validateAppMedia('icon', { bytes }, { square: false })
+  if (!checked.ok || checked.format === 'jpeg') return null
+  return { format: checked.format, bytes: checked.bytes, contentType: checked.contentType, ext: checked.ext }
+}
 
 /** The retired (pre strip-back) apps section carried asset links, not pages. */
 export function isRetiredAppAsset(asset: unknown): boolean {
@@ -86,8 +113,8 @@ export function comparableAppAsset(asset: Record<string, any>): Record<string, a
   // The markup as an install stores it (sanitised again), so a file with the raw upload doesn't drift.
   // An icon that fails sanitising is dropped by the install (null), as here.
   const icons = new Map<string, string | null>((Array.isArray(asset.icons) ? asset.icons : []).map((i: any) => {
-    const clean = cleanAppIconSvg(String(i?.svg ?? ''))
-    return [String(i?.id ?? '').toLowerCase(), clean ? hashText(clean) : null]
+    const clean = cleanIconAsset(i)
+    return [String(i?.id ?? '').toLowerCase(), clean ? hashText(clean.format === 'svg' ? new TextDecoder().decode(clean.bytes) : toBase64(clean.bytes)) : null]
   }))
   const swapped = rewriteAppReferences(asset as AppDocument, (ref) => (ref.kind === 'icon' ? (icons.has(ref.id) ? icons.get(ref.id) : 'missing') : undefined))
   const { icons: _icons, slug: _slug, ...rest } = swapped as Record<string, any>
@@ -105,7 +132,7 @@ export function appIconIds(asset: AppDocument): string[] {
   return [...new Set(collectAppReferences(asset).filter((r) => r.kind === 'icon').map((r) => r.id))]
 }
 
-const MAX_ICON_BYTES = 100 * 1024
+const MAX_ICON_BYTES = APP_ICON_MAX_BYTES
 
 /**
  * Export rows of the `apps` section (tenant-pinned). Pages in menu order;
@@ -170,12 +197,14 @@ export async function exportApps(supabase: any, tenantId: string, ids: string[],
       const storage = await getStorageProvider()
       for (const id of wantedIcons) {
         const entry = library.find((i) => String(i?.id ?? '').toLowerCase() === id)
+        const format: 'svg' | 'png' | 'webp' = entry?.format === 'png' || entry?.format === 'webp' ? entry.format : 'svg'
         try {
-          const object = await storage.get('task-files', `app-icons/${tenantId}/${id}.svg`)
+          const object = await storage.get('task-files', `app-icons/${tenantId}/${id}.${format}`)
           if (!object) continue
           const bytes = new Uint8Array(await new Response(object.body).arrayBuffer())
           if (bytes.byteLength > MAX_ICON_BYTES) continue
-          svgs.set(id, { id, name: String(entry?.name ?? 'Icon'), tint: Boolean(entry?.tint), svg: new TextDecoder().decode(bytes) })
+          const base = { id, name: String(entry?.name ?? 'Icon'), tint: format === 'svg' ? Boolean(entry?.tint) : false, ...(entry?.fill ? { fill: true } : {}) }
+          svgs.set(id, format === 'svg' ? { ...base, svg: new TextDecoder().decode(bytes) } : { ...base, format, data: toBase64(bytes) })
         } catch { /* unreadable: left out */ }
       }
     } catch { /* no storage: icons left out */ }

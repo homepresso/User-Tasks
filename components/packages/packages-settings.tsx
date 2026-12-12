@@ -190,7 +190,7 @@ export function PackagesSettings() {
   const newPackage = () => { switchTab('authored'); setEditor({ open: true, pkg: null }) }
 
   return (
-    <div className="max-w-6xl">
+    <div>
       <PageHeader
         title="Packages"
         description={<>Import a process — a workflow and everything it uses — as one signed package, keep it up to date, and remove it with all its artifacts. Credentials never travel: imports ask for them, or stay incomplete until you add them. <Link href="/docs/packages" className="text-primary-text underline underline-offset-2">Read the docs</Link></>}

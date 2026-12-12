@@ -14,6 +14,9 @@ import { normalizeTaskFields } from '@/lib/task-field-schema'
 import { normalizeFormHeader } from '@/lib/forms/header'
 import * as colors from '@/lib/theme/colors'
 import { defaultWorkspaceTheme } from '@/lib/theme/presets'
+import { renderedColours } from '@/lib/forms/accessibility/contrast'
+import { checkThemeContrast } from '@/lib/theme/contrast'
+import { DEFAULT_THEME_PRESET_ID, USERTASKS_SITE_PRESET_ID, presetToWorkspaceTheme } from '@/lib/theme/presets'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- loose fixtures */
 
@@ -309,18 +312,43 @@ describe('colour contrast (reusing lib/theme)', () => {
     expect(colors.contrastRatio('#767676', '#FFFFFF')!).toBeGreaterThan(4.5)
   })
 
+  it('the default is the UserTasks preset, and it passes the theme and form contrast checks in light and dark', () => {
+    expect(DEFAULT_THEME_PRESET_ID).toBe(USERTASKS_SITE_PRESET_ID)
+    const theme = presetToWorkspaceTheme(USERTASKS_SITE_PRESET_ID)!
+    expect(defaultWorkspaceTheme()).toEqual(theme)
+    // lib/theme/contrast.ts, both palettes (incl. the canvas splash and the coloured top bar), warnings included.
+    expect(checkThemeContrast({ ...theme, meta: { ...theme.meta, mode: 'auto' } })).toEqual([])
+    // lib/forms/accessibility: a clean form, and one with multi-select chips (the selected state).
+    const withChips = form([...GOOD, { key: 'tags', label: 'Tags', type: 'multi_choice', options: ['a', 'b'] }])
+    for (const mode of ['light', 'dark'] as const) {
+      const opts = { theme: { light: theme.colors.light, dark: theme.colors.dark }, modes: [mode] }
+      expect(rules(form(GOOD), opts), mode).toEqual([])
+      expect(rules(withChips, opts).filter((r) => r.startsWith('contrast') || r === 'color-only-state'), mode).toEqual([])
+    }
+  })
+
   it('the default workspace theme passes in light and dark', () => {
     const theme = defaultWorkspaceTheme()
     expect(rules(form(GOOD), { theme: { light: theme.colors.light, dark: theme.colors.dark } }).filter((r) => r.startsWith('contrast'))).toEqual([])
   })
 
-  it('a low-contrast mini theme: raw colours (theme), the focus ring and the selected state fail; Auto-fix contrast fixes them', () => {
+  it('a low-contrast mini theme: raw colours (theme) fail; the drawn focus ring and selected outline are raised; Auto-fix contrast fixes them', () => {
     const def = form([...GOOD, { key: 'tags', label: 'Tags', type: 'multi_choice', options: ['a', 'b'] }], { theme: lowTheme })
     const result = checkFormAccessibility(def, { modes: ['light'] })
     const found = result.findings.map((f) => f.id)
     expect(found).toEqual(expect.arrayContaining([
-      'contrast-theme:light:text/background', 'contrast-theme:light:accent/background', 'contrast-focus:light:focus ring/background', 'color-only-state:light',
+      'contrast-theme:light:text/background', 'contrast-theme:light:accent/background',
     ]))
+    // Controls draw focus with the theme's focus ring and mark selected chips with the accent as text
+    // (lib/forms/selected-style.ts); the renderer holds both to their targets, so only the authored
+    // accent is reported (contrast-theme), not what is drawn.
+    expect(found).not.toContain('contrast-focus:light:focus ring/background')
+    expect(found).not.toContain('color-only-state:light')
+    const drawn = renderedColours(lowTheme.overrides as any, defaultWorkspaceTheme().colors.light, 'light').vars
+    expect(colors.contrastRatio(drawn['--theme-focus-ring'], drawn['--theme-card-bg'])!).toBeGreaterThanOrEqual(3)
+    expect(colors.contrastRatio(drawn['--theme-primary-text'], drawn['--theme-card-bg'])!).toBeGreaterThanOrEqual(3)
+    // The light accent itself is still a faint fill: the outline is what tells the state apart.
+    expect(colors.contrastRatio(drawn['--theme-primary'], drawn['--theme-card-bg'])!).toBeLessThan(3)
     const text = result.findings.find((f) => f.id === 'contrast-theme:light:text/background')!
     expect(text).toMatchObject({ severity: 'serious', wcag: ['1.4.3'], mode: 'light', fix: { kind: 'theme', label: 'Auto-fix contrast' } })
     const fixed = applyAccessibilityFix(def, text.fix!)

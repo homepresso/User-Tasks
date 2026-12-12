@@ -2,6 +2,7 @@ import { existsSync } from "fs";
 import path from "path";
 import type { NextConfig } from "next";
 import { contentSecurityPolicy as currentContentSecurityPolicy } from "./lib/csp";
+import { securityHeaderRules } from "./lib/security-headers";
 import { LEGACY_DOC_REDIRECTS } from "./lib/docs/redirects";
 import { OUTPUT_FILE_TRACING_INCLUDES, TESSERACT_WORKER_FILES } from "./lib/function-tracing";
 import { missingStubPath, optionalPackageNames } from "./lib/optional-drivers";
@@ -9,26 +10,11 @@ import { USE_CASE_REDIRECTS } from "./lib/use-cases";
 import { TASK_QUEUE_REDIRECT } from "./lib/tasks/unified-list";
 import { generateExtensionRegistry, watchLinkedExtensions } from "./lib/extensions/build/codegen";
 
-// Defense-in-depth headers (see lib/csp.ts for the policy and why). The CSP
-// here is evaluated when the server starts / the build runs; proxy.ts
-// replaces it per request from the runtime config on every proxied path.
+// Defense-in-depth headers (lib/security-headers.ts; see lib/csp.ts for the
+// policy and why). The CSP here is evaluated when the server starts / the
+// build runs; proxy.ts replaces it per request from the runtime config on
+// every proxied path. Routes that own their CSP never get it from here.
 const contentSecurityPolicy = currentContentSecurityPolicy();
-
-const securityHeaders = [
-  { key: "Content-Security-Policy", value: contentSecurityPolicy },
-  { key: "X-Frame-Options", value: "DENY" },
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
-  // The app's own pages may use the microphone (the Agent's dictation,
-  // components/assistants/dictation) — on our origin only, never a frame.
-  { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=(), payment=()" },
-];
-
-// Pages other sites embed and custom control frames: no microphone at all.
-const embedSecurityHeaders = securityHeaders.map((h) =>
-  h.key === "Permissions-Policy" ? { ...h, value: "camera=(), microphone=(), geolocation=(), payment=()" } : h,
-);
 
 // The optionalDependencies (Snowflake, Oracle and MongoDB drivers; storage,
 // email, secrets and KMS provider SDKs; the SAML library; tesseract.js for OCR) are listed in
@@ -115,7 +101,9 @@ const nextConfig: NextConfig = {
     // the streamed path (local-disk storage) takes bodies up to
     // FORM_UPLOAD_MAX_BODY_MB (default 50, read at build time; Vercel caps
     // function bodies at ~4.5 MB whatever this says). The upload route
-    // refuses a body shorter than the size the browser declared.
+    // refuses a body shorter than the size the browser declared. This is the
+    // ceiling: proxy.ts refuses larger declared bodies per route first
+    // (lib/request-body-guard.ts: 5 MB outside upload routes, REQUEST_MAX_BODY_MB).
     proxyClientMaxBodySize: `${Math.max(1, Math.min(Number(process.env.FORM_UPLOAD_MAX_BODY_MB) || 50, 1024))}mb`,
     // Next's default loads every page and route module when the server
     // starts. Here that is ~3,900 modules (the gallery catalogue, the docs
@@ -191,40 +179,12 @@ const nextConfig: NextConfig = {
       ...Object.entries(USE_CASE_REDIRECTS).map(([source, destination]) => ({ source, destination, permanent: true })),
       // Docs pages that moved when /docs was restructured.
       ...Object.entries(LEGACY_DOC_REDIRECTS).map(([slug, destination]) => ({ source: `/docs/${slug}`, destination, permanent: true })),
+      // Try UserTasks replaced the cloud beta sign-up: /start keeps its query (?ref=, UTM, ?redirect=, ?next=).
+      { source: "/start", destination: "/try", statusCode: 301 },
     ]
   },
   async headers() {
-    return [
-      // Custom form control frames (app/form-controls/frame) set their own
-      // CSP (sandboxed, framed by the app only): no DENY framing, no app CSP.
-      {
-        source: "/((?!form-controls/frame/|f/|form/|form-login|p/|embed/|files/).*)",
-        headers: securityHeaders,
-      },
-      // Stored files (lib/storage/serve.ts) set their own sandboxing CSP; a
-      // config header would win over the route's and allow inline script.
-      {
-        source: "/files/:path*",
-        headers: securityHeaders.filter((h) => h.key !== "Content-Security-Policy"),
-      },
-      // Trusted-embedding routes (lib/embedding.ts): no static
-      // X-Frame-Options; proxy.ts sets frame-ancestors per request ('self' +
-      // the approved sites, or 'none' with DENY when none are configured).
-      {
-        source: "/embed/:path*",
-        headers: embedSecurityHeaders.filter((h) => h.key !== "X-Frame-Options"),
-      },
-      // Form link pages other sites may embed (lib/forms/embed.ts): no
-      // X-Frame-Options; proxy.ts sets their CSP with `frame-ancestors *`.
-      ...["/f/:path*", "/form/:path*", "/p/:path*", "/form-login"].map((source) => ({
-        source,
-        headers: embedSecurityHeaders.filter((h) => h.key !== "X-Frame-Options"),
-      })),
-      {
-        source: "/form-controls/frame/:path*",
-        headers: embedSecurityHeaders.filter((h) => h.key !== "Content-Security-Policy" && h.key !== "X-Frame-Options"),
-      },
-    ];
+    return securityHeaderRules(contentSecurityPolicy);
   },
 };
 

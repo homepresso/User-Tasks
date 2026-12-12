@@ -44,9 +44,9 @@ const TOKEN_SOURCES: Partial<Record<ThemeToken, string[]>> = {
   'ut-surface': ['--theme-surface'],
   'ut-card': ['--theme-card-bg'],
   'ut-border': ['--theme-input-border', '--theme-surface-border'],
-  'ut-input-bg': ['--theme-input-bg', '--theme-topbar'],
-  'ut-input-text': ['--theme-topbar-text', '--theme-card-text'],
-  'ut-focus-ring': ['--theme-primary'],
+  'ut-input-bg': ['--theme-input-bg', '--theme-card-bg'],
+  'ut-input-text': ['--form-input-text', '--theme-card-text'],
+  'ut-focus-ring': ['--theme-focus-ring', '--theme-primary'],
   'ut-error': ['--status-blocked'],
   'ut-success': ['--status-done'],
   'ut-radius': ['--theme-input-radius', '--theme-border-radius'],
@@ -103,6 +103,8 @@ export interface CustomControlFieldProps {
   error?: string | null
   disabled?: boolean
   readOnly?: boolean
+  /** Library previews (Extensibility → Try): load whatever the manifest's targets (forms pass `for=form`). */
+  anyTarget?: boolean
 }
 
 export function CustomControlField(props: CustomControlFieldProps) {
@@ -325,7 +327,8 @@ function FramedControl(props: CustomControlFieldProps) {
     if (remembered !== null) setHeight(reservedHeight(config.size, remembered))
     setSrcMode((prev) => prev ?? readTheme(anchor.current).mode)
   }, [config.tag, config.version, config.size, field.key])
-  const src = srcMode ? `${frameUrl(config.tag, config.version, { task: source?.kind === 'task' ? source.taskId : null, anonymous: source?.kind === 'form' ? source.anonymous?.token ?? null : null })}#c=${channel}&m=${srcMode}` : null
+  // `for=form`: an app-only component (saved before forms refused them) gets the server's "not available" document.
+  const src = srcMode ? `${frameUrl(config.tag, config.version, { task: source?.kind === 'task' ? source.taskId : null, anonymous: source?.kind === 'form' ? source.anonymous?.token ?? null : null, target: props.anyTarget ? null : 'form' })}#c=${channel}&m=${srcMode}` : null
 
   const post = useCallback((message: Parameters<typeof hostMessage>[1]) => {
     // Opaque-origin frame: the target origin can only be '*'; the frame checks the source and channel.
@@ -543,3 +546,6 @@ function InlineControl(props: CustomControlFieldProps) {
     </div>
   )
 }
+
+/** The same theme reading for other hosts of custom components (the app Custom component widget). */
+export { readTheme as readControlTheme, useTheme as useControlTheme }

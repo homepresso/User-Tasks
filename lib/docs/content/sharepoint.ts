@@ -36,7 +36,7 @@ The **SharePoint extension** connects UserTasks to SharePoint Server farms. It r
 | Farm services | App Management Service and Microsoft SharePoint Foundation Subscription Settings Service, both running |
 | Add-ins | An app domain for the farm and a farm App Catalog |
 | Sign-in | The identity provider the farm uses, such as AD FS or Windows sign-in, configured as single sign-on in UserTasks |
-| UserTasks | Self-hosted in your network, or UserTasks Cloud through the [on-premises gateway](/docs/integrations/gateways), served over HTTPS |
+| UserTasks | Self-hosted in your network, or in another network through the [on-premises gateway](/docs/integrations/gateways), served over HTTPS |
 | Licence | A SharePoint licence, per farm, checked offline from a signed licence file |
 
 ## Install
@@ -59,7 +59,7 @@ The installer sends the licence file to usertasks.com, which checks its signatur
 2. In **Settings › Integrations › SharePoint add-in**, enter a client ID and an issuer ID (two new GUIDs) and an RSA certificate with its private key (self-signed is fine). The key is stored encrypted and never leaves UserTasks; **Test high-trust access** checks it against each connected site.
 3. Download the add-in package and its generated PowerShell install script.
 4. The farm administrator runs the script in the SharePoint Management Shell with the site URLs. It trusts the certificate, registers UserTasks as a **high-trust, provider-hosted add-in**, allows SharePoint's calls to UserTasks, grants the add-in its permissions per site collection, and installs it on each site from the farm's own App Catalog. Run it again with -Upgrade after a new package, or -Uninstall to remove it. No SharePoint Store is involved.
-5. Add the farm's addresses to **Settings › Trusted embedding** so forms, designers and web parts can open inside SharePoint pages. With UserTasks Cloud, SharePoint's callbacks go through the on-premises gateway's relay, so no inbound firewall rule is needed.
+5. Add the farm's addresses to **Settings › Trusted embedding** so forms, designers and web parts can open inside SharePoint pages. When UserTasks runs in another network, SharePoint's callbacks go through the on-premises gateway's relay, so no inbound firewall rule is needed.
 
 ## No sign-in screen
 

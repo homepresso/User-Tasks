@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { sanitizeRedirect } from '@/lib/safe-redirect'
-import { completeBetaSignup, loginHref, postSignupDestination, safeReturnPath, signupHref } from '@/lib/signup-link'
+import { checkEmailHref, completeBetaSignup, ORG_SLUG_RE, loginHref, postSignupDestination, safeReturnPath, signupHref } from '@/lib/signup-link'
 
 // The login page's server dependencies (host lookup, auth options) and the
 // client form's router hooks, so the page renders outside Next.
@@ -97,40 +97,40 @@ describe('safe redirect (sanitizeRedirect, shared by login and sign-up)', () => 
 })
 
 describe('sign-up ↔ sign-in links keep the redirect', () => {
-  it('passes a safe redirect through to /start and back to /login', () => {
-    expect(signupHref(AUTHORIZE)).toBe(`/start?redirect=${encodeURIComponent(AUTHORIZE)}`)
+  it('passes a safe redirect through to /try and back to /login', () => {
+    expect(signupHref(AUTHORIZE)).toBe(`/try?redirect=${encodeURIComponent(AUTHORIZE)}`)
     expect(new URL(signupHref(AUTHORIZE), 'https://usertasks.com').searchParams.get('redirect')).toBe(AUTHORIZE)
     expect(loginHref(AUTHORIZE)).toBe(`/login?redirect=${encodeURIComponent(AUTHORIZE)}`)
   })
 
   it('drops an unsafe or missing redirect', () => {
-    expect(signupHref('//evil.com')).toBe('/start')
-    expect(signupHref(undefined)).toBe('/start')
+    expect(signupHref('//evil.com')).toBe('/try')
+    expect(signupHref(undefined)).toBe('/try')
     expect(loginHref('https://evil.com')).toBe('/login')
     expect(loginHref(null)).toBe('/login')
   })
 })
 
 describe('login page sign-up link', () => {
-  it('cloud: shows "Create a free workspace" linking to /start with the redirect', async () => {
+  it('cloud: shows "Create a free sandbox workspace" linking to /try with the redirect', async () => {
     vi.stubEnv('DEPLOYMENT_MODE', 'cloud')
     const html = await renderLogin({ redirect: AUTHORIZE })
-    expect(html).toContain('Create a free workspace')
-    const href = html.match(/href="(\/start[^"]*)"/)![1].replace(/&amp;/g, '&')
+    expect(html).toContain('Create a free sandbox workspace')
+    const href = html.match(/href="(\/try[^"]*)"/)![1].replace(/&amp;/g, '&')
     expect(new URL(href, 'https://usertasks.com').searchParams.get('redirect')).toBe(AUTHORIZE)
   })
 
-  it('cloud: plain /start when there is no (safe) redirect', async () => {
+  it('cloud: plain /try when there is no (safe) redirect', async () => {
     vi.stubEnv('DEPLOYMENT_MODE', 'cloud')
-    expect(await renderLogin({})).toContain('href="/start"')
-    expect(await renderLogin({ redirect: '//evil.com' })).toContain('href="/start"')
+    expect(await renderLogin({})).toContain('href="/try"')
+    expect(await renderLogin({ redirect: '//evil.com' })).toContain('href="/try"')
   })
 
   it('self-hosted: no sign-up link (invite-only), the page as before', async () => {
     vi.stubEnv('DEPLOYMENT_MODE', 'self_hosted')
     const html = await renderLogin({ redirect: AUTHORIZE })
-    expect(html).not.toContain('Create a free workspace')
-    expect(html).not.toContain('/start')
+    expect(html).not.toContain('Create a free sandbox workspace')
+    expect(html).not.toContain('/try')
     expect(html).toContain('If you have an invitation, your account is created automatically.')
   })
 
@@ -138,16 +138,16 @@ describe('login page sign-up link', () => {
     vi.stubEnv('DEPLOYMENT_MODE', 'cloud')
     host.value = { kind: 'workspace', tenant: { slug: 'acme' } }
     const html = await renderLogin({})
-    expect(html).not.toContain('Create a free workspace')
+    expect(html).not.toContain('Create a free sandbox workspace')
   })
 })
 
-describe('/start keeps the redirect', () => {
+describe('/try keeps the redirect', () => {
   it('the sign-in link on the sign-up page carries it', async () => {
-    const { StartPage } = await import('@/components/marketing/start-page')
-    const html = renderToStaticMarkup(createElement(StartPage, { email: '', redirect: AUTHORIZE }))
+    const { TryPage } = await import('@/components/site/try-page')
+    const html = renderToStaticMarkup(createElement(TryPage, { email: '', redirect: AUTHORIZE }))
     expect(html).toContain(`href="/login?redirect=${encodeURIComponent(AUTHORIZE)}"`)
-    expect(renderToStaticMarkup(createElement(StartPage, { email: '' }))).toContain('href="/login"')
+    expect(renderToStaticMarkup(createElement(TryPage, { email: '' }))).toContain('href="/login"')
   })
 })
 
@@ -195,14 +195,31 @@ describe('authorization-server metadata advertises self-signup (CLI hint)', () =
     return (await GET(new NextRequest('http://localhost:3000/.well-known/oauth-authorization-server'))).json()
   }
 
-  it('cloud: usertasks_signup_url is <base>/start', async () => {
+  it('cloud: usertasks_signup_url is <base>/try', async () => {
     vi.stubEnv('DEPLOYMENT_MODE', 'cloud')
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://usertasks.com')
-    expect((await metadata()).usertasks_signup_url).toBe('https://usertasks.com/start')
+    expect((await metadata()).usertasks_signup_url).toBe('https://usertasks.com/try')
   })
 
   it('self-hosted: no usertasks_signup_url', async () => {
     vi.stubEnv('DEPLOYMENT_MODE', 'self_hosted')
     expect(await metadata()).not.toHaveProperty('usertasks_signup_url')
+  })
+})
+
+describe('check-email link after a sign-up that needs confirming', () => {
+  it('carries the address and the new workspace’s organisation name', async () => {
+    const outcome = await completeBetaSignup({ email: ' riley@example.com ', password: 'x' }, {}, {
+      signup: async () => ({ ok: true, confirmEmail: true, slug: 'harbor-lane' }),
+      signIn: async () => ({ ok: true }),
+    })
+    expect(outcome).toEqual({ kind: 'confirm_email', href: '/check-email?email=riley%40example.com&org=harbor-lane' })
+  })
+
+  it('drops anything that is not a workspace slug', () => {
+    expect(checkEmailHref('a@b.test', 'Not A Slug/../x')).toBe('/check-email?email=a%40b.test')
+    expect(checkEmailHref('a@b.test', null)).toBe('/check-email?email=a%40b.test')
+    expect(ORG_SLUG_RE.test('acme-co')).toBe(true)
+    expect(ORG_SLUG_RE.test('-acme')).toBe(false)
   })
 })

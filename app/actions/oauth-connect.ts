@@ -2,6 +2,7 @@
 
 import { randomBytes } from 'crypto'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { getServiceDb } from '@/lib/providers/db'
 import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
 import { getCurrentTenantId, getOwnedIntegration } from '@/lib/integrations/auth'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
@@ -102,7 +103,9 @@ export async function startConnectorOAuth(integrationId: string): Promise<string
       .eq('id', connectorId)
       .eq('tenant_id', tenantId)
     if (clientSecret) {
-      await (supabase as any).rpc('merge_tenant_connector_credentials', {
+      // Service role (credentials are not granted to end users); connectorId was
+      // found above with the caller's client in their workspace.
+      await (getServiceDb() as any).rpc('merge_tenant_connector_credentials', {
         p_connector_id: connectorId,
         p_patch: connectorCredentials,
       })

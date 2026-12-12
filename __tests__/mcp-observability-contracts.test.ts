@@ -327,7 +327,7 @@ describe('MCP observability contracts', () => {
 
   it('returns object audit history with range filtering', async () => {
     const supabase = createObservabilitySupabaseMock({
-      users: [{ id: 'user_1', tenant_id: 'test-tenant', display_name: 'Andy Hayes', email: 'andy@example.com' }],
+      users: [{ id: 'user_1', tenant_id: 'test-tenant', display_name: 'Sam Taylor', email: 'sam@example.com' }],
       object_audit_log: [
         {
           id: 'audit_1',
@@ -340,7 +340,7 @@ describe('MCP observability contracts', () => {
           diff: { is_active: [false, true] },
           metadata: { source: 'builder' },
           created_at: '2026-04-14T07:00:00.000Z',
-          actor: { id: 'user_1', display_name: 'Andy Hayes', email: 'andy@example.com' },
+          actor: { id: 'user_1', display_name: 'Sam Taylor', email: 'sam@example.com' },
         },
         {
           id: 'audit_2',
@@ -353,7 +353,7 @@ describe('MCP observability contracts', () => {
           diff: { name: ['Old', 'New'] },
           metadata: { source: 'mcp' },
           created_at: '2026-04-14T09:00:00.000Z',
-          actor: { id: 'user_1', display_name: 'Andy Hayes', email: 'andy@example.com' },
+          actor: { id: 'user_1', display_name: 'Sam Taylor', email: 'sam@example.com' },
         },
       ],
     })
@@ -382,7 +382,7 @@ describe('MCP observability contracts', () => {
         expect.objectContaining({
           id: 'audit_2',
           action: 'update',
-          actor: expect.objectContaining({ display_name: 'Andy Hayes' }),
+          actor: expect.objectContaining({ display_name: 'Sam Taylor' }),
         }),
       ],
     })

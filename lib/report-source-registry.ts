@@ -42,7 +42,7 @@ async function loadCustomTableSource(supabase: SupabaseClient, tenantId: string,
 
   const { data } = await (supabase as any)
     .from('custom_tables')
-    .select('id, name, columns, tenant_id')
+    .select('id, name, columns, views, tenant_id')
     .eq('id', candidateTableId)
     .eq('tenant_id', tenantId)
     .single()
@@ -74,7 +74,7 @@ export async function listTenantReportSources(supabase: SupabaseClient, tenantId
   const [customTablesResult, referenceResult] = await Promise.all([
     (supabase as any)
       .from('custom_tables')
-      .select('id, name, columns')
+      .select('id, name, columns, views')
       .eq('tenant_id', tenantId)
       .order('name'),
     (supabase as any)

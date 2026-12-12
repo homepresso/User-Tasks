@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped widget configs */
 import { displayActionLabel, isPlaceholderLabel, resolveMenuLabels, type LabelContext } from './labels'
+import { widgetReference } from './reference-source'
 import type { ParamMap } from './params'
-import type { AppMenuItem, AppMenuLeaf, AppRole, AppWidget, ButtonAction, PageLayout, TabTarget, Visibility, WidgetConfig } from './schema'
+import type { ActionButton, AppMenuItem, AppMenuLeaf, AppRole, AppWidget, ButtonAction, PageLayout, TabTarget, Visibility, WidgetConfig } from './schema'
 import { isFilterRef } from './widgets'
 import { WRITE_ACTIONS, ruleActions, type AppRule, type RuleAction } from './rules'
+import { replyVariants } from './conversation-reply'
+import type { ConversationReply, ReplyAction } from './schema'
 
 /**
  * Apps and permissions (pure; __tests__/apps-governance.test.ts). An app
@@ -102,6 +105,12 @@ export function widgetBindings(widget: AppWidget, where = widget.title || widget
     const id = literalId(c.workflow_id)
     if (id) objects.push({ kind: 'workflow', id, need: 'view', action: false, where })
   }
+  // An API reference (data grid, table, list, record card, metric, chart…; card view below).
+  const refBinding = widget.type !== 'card_view' ? widgetReference(widget) : null
+  if (refBinding) {
+    const id = literalId(refBinding.reference_id)
+    if (id) objects.push({ kind: 'reference', id, need: 'view', action: false, where, viewersAllowed: refBinding.allow_viewers })
+  }
   if (METRIC_LIKE.has(widget.type)) {
     if (c.source === 'tasks' || (widget.type === 'heatmap' && !c.source)) sources.push({ source: 'tasks', where })
     if (c.source === 'submissions') sources.push({ source: 'submissions', where })
@@ -118,9 +127,15 @@ export function widgetBindings(widget: AppWidget, where = widget.title || widget
       for (const t of (widget.config as WidgetConfig<'tiles'>).tiles) addAction(t.action, t.label)
       break
     case 'table_view': {
+      if (c.kind === 'reference') break
       const kind = c.kind === 'report' ? 'report' : 'data_table'
       const id = literalId(kind === 'report' ? c.report_id : c.table_id)
       if (id) objects.push({ kind, id, need: 'view', action: false, where })
+      break
+    }
+    case 'report_widget': {
+      const id = literalId(c.report_id)
+      if (id) objects.push({ kind: 'report', id, need: 'view', action: false, where })
       break
     }
     case 'recent':
@@ -144,6 +159,7 @@ export function widgetBindings(widget: AppWidget, where = widget.title || widget
     case 'data_grid':
     case 'record_card':
     case 'filtered_list': {
+      if (c.source === 'reference' || c.source === 'instance') break
       const id = literalId(c.table_id)
       if (id) {
         objects.push({ kind: 'data_table', id, need: 'view', action: false, where })
@@ -182,7 +198,58 @@ export function widgetBindings(widget: AppWidget, where = widget.title || widget
       break
     }
   }
+  // A composer's preview reference (read with the viewer's access; the widget stays without it).
+  const previewRef = (c.preview as { reference_id?: unknown; allow_viewers?: boolean } | null | undefined)
+  if (widget.type === 'composer' && previewRef) {
+    const id = literalId(previewRef.reference_id as never)
+    if (id) objects.push({ kind: 'reference', id, need: 'view', action: false, where: `${where} (preview)`, viewersAllowed: !!previewRef.allow_viewers, optional: true })
+  }
+  // A merged timeline's sources: each API reference is read with the viewer's access.
+  for (const src of (Array.isArray(c.sources) ? c.sources : []) as Array<{ reference_id?: unknown; allow_viewers?: boolean }>) {
+    const id = literalId(src.reference_id as never)
+    if (id) objects.push({ kind: 'reference', id, need: 'view', action: false, where: `${where} (timeline source)`, viewersAllowed: !!src.allow_viewers, optional: true })
+  }
+  // A conversation's reply box: each way to send is an action (contributors; the box or that variant is dropped when it isn't allowed).
+  const reply = widget.type === 'conversation' ? (c.reply as ConversationReply | null | undefined) : null
+  if (reply && reply.enabled !== false && reply.action) {
+    for (const v of replyVariants(reply)) { const b = replyBinding(v.action, `${where}: ${v.label} (reply box)`); if (b) objects.push(b) }
+  }
+  // The empty state's button: optional (the widget stays; the button is dropped when it isn't allowed).
+  const emptyAction = (c.empty as { action?: { label: string; action: AnyAction } | null } | null | undefined)?.action
+  if (emptyAction?.action) {
+    const b = actionBinding(emptyAction.action, `${where}: ${emptyAction.label} (empty state)`)
+    if (b.object) objects.push({ ...b.object, optional: true })
+  }
   return { objects, sources }
+}
+
+/** What a reply box's Send / extra action uses: starting its workflow, or adding a row to its table (optional: the thread stays without it). */
+export function replyBinding(a: ReplyAction, where: string): BoundObject | null {
+  const id = literalId(a.kind === 'start_workflow' ? a.workflow_id : a.table_id)
+  if (!id || /^0{8}-/.test(id)) return null
+  return a.kind === 'start_workflow' ? { kind: 'workflow', id, need: 'start', action: true, where, optional: true } : { kind: 'data_table', id, need: 'edit', action: true, where, optional: true }
+}
+
+/**
+ * A reply box as this viewer may use it: none when Send isn't allowed
+ * (viewers, no right to start the workflow / write the table); an extra
+ * action they may not use is turned off in place (the others keep their
+ * index, and so their rule ids).
+ */
+export function presentReply(r: ConversationReply, ok: (o: BoundObject) => boolean): ConversationReply | null {
+  const allowed = (a: ReplyAction) => { const b = replyBinding(a, ''); return !!b && ok(b) }
+  if (r.enabled === false || !allowed(r.action)) return null
+  if (!r.extra_actions?.length) return r
+  return { ...r, extra_actions: r.extra_actions.map((x) => (x.enabled === false || allowed(x.action) ? x : { ...x, enabled: false })) }
+}
+
+/** A widget config with its empty state's button removed when this viewer may not see or use it. */
+function presentEmptyAction(config: unknown, facts: ObjectFacts, role: 'editor' | AppRole, who?: Who): unknown {
+  const c = config as { empty?: { action?: (ActionButton & { action: AnyAction }) | null } | null }
+  const a = c?.empty?.action
+  if (!a) return config
+  if (visibleTo(a.visibility, role, who) && actionAllowed(a.action, facts, role)) return config
+  return { ...c, empty: { ...c.empty, action: null } }
 }
 
 /** The object a tab's direct target uses (optional: only that tab is hidden). */
@@ -401,11 +468,75 @@ export function visibleTo(v: Visibility | null | undefined, role: 'editor' | App
 /** May this viewer use this action (button / tile)? Viewers never get actions that submit, start, claim or create. */
 export function actionAllowed(a: AnyAction, facts: ObjectFacts, role: 'editor' | AppRole): boolean {
   const acts = role !== 'viewer'
+  // A workflow task action: contributors who may complete tasks (the task's own authorisation decides on the server).
+  if (a.kind === 'task_action') return acts && facts.can('tasks.complete')
   const b = actionBinding(a, '')
   if (b.source && (!acts || !sourceAllowed(facts, b.source.source).allowed)) return false
   if (!b.object) return true
   if (b.object.action && !acts) return false
   return objectAllowed(facts, b.object.kind, b.object.id, b.object.need).allowed
+}
+
+/**
+ * A "Run its rules" button (lib/apps/button-rule-links.ts): kept only when
+ * the viewer may use what the page rules for exactly this button do — a
+ * rule that starts, submits or writes something they can't is hidden like
+ * a "Start a workflow" button would be (viewers never get those). A button
+ * with no rule of its own on the page (app rules, any-button rules) stays.
+ */
+export function buttonRulesAllowed(rules: readonly AppRule[] | undefined, widgetId: string, index: number, facts: ObjectFacts, role: 'editor' | AppRole): boolean {
+  for (const r of rules ?? []) {
+    if (!r.enabled || r.when.type !== 'button_click' || r.when.widget !== widgetId || r.when.button !== index) continue
+    for (const { action } of ruleActions(r)) {
+      const acting = WRITE_ACTIONS.has(action.type) || !!ruleActionBinding(action, '')?.action
+      if (acting && !ruleActionAllowed(action, facts, role)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * A button / tile this viewer may not see or use, as sent to them: no label,
+ * target, inputs or anything else of the real one — only its place, so the
+ * buttons after it keep their positions (When button clicked rules, the
+ * rules a button's own steps imply). Never drawn (hidden_now).
+ */
+export const HIDDEN_BUTTON = Object.freeze({ label: '', style: 'ghost', color: 'theme', size: 'sm', shape: 'rounded', icon_position: 'left', full_width: false, action: Object.freeze({ kind: 'run_rules' }), hidden_now: true }) as unknown as ActionButton
+export const HIDDEN_TILE = Object.freeze({ label: '', action: Object.freeze({ kind: 'run_rules' }), hidden_now: true }) as unknown as WidgetConfig<'tiles'>['tiles'][number]
+export const isHiddenButton = (b: unknown): boolean => !!b && (b as { hidden_now?: unknown }).hidden_now === true && (b as { label?: unknown }).label === ''
+
+/**
+ * Does this viewer get button `index` of Buttons / Tiles widget `widgetId`
+ * (its visibility, its own action's object, and — for "Run its rules" —
+ * what its page rules start or write)? The page shown to them and the
+ * actions endpoint (lib/services/app-rule-actions.ts) both use it, so a
+ * click can only ever run what that button does for this viewer.
+ */
+export function buttonShown(layout: Pick<PageLayout, 'widgets' | 'rules'>, widgetId: string, index: number, facts: ObjectFacts, role: 'editor' | AppRole, who?: Who): boolean {
+  const w = layout.widgets.find((x) => x.id === widgetId)
+  if (!w) return false
+  const c = w.config as any
+  if (w.type === 'actions') {
+    const b = (c.buttons ?? [])[index] as ActionButton | undefined
+    if (!b) return false
+    return visibleTo(b.visibility, role, who) && actionAllowed(b.action, facts, role) && (b.action.kind !== 'run_rules' || buttonRulesAllowed(layout.rules, widgetId, index, facts, role))
+  }
+  if (w.type === 'tiles') {
+    const t = (c.tiles ?? [])[index] as { action: ButtonAction } | undefined
+    if (!t) return false
+    return actionAllowed(t.action, facts, role) && (t.action.kind !== 'run_rules' || buttonRulesAllowed(layout.rules, widgetId, index, facts, role))
+  }
+  return true
+}
+
+/** The objects a button and the page rules for exactly it use (for the facts of buttonShown). */
+export function buttonObjects(layout: Pick<PageLayout, 'widgets' | 'rules'>, widgetId: string, index: number): BoundObject[] {
+  const w = layout.widgets.find((x) => x.id === widgetId)
+  const c = (w?.config ?? {}) as any
+  const b = w?.type === 'actions' ? c.buttons?.[index] : w?.type === 'tiles' ? c.tiles?.[index] : null
+  const own = b?.action ? actionBinding(b.action, '').object : undefined
+  const rules = (layout.rules ?? []).filter((r) => r.when.type === 'button_click' && r.when.widget === widgetId && r.when.button === index)
+  return [...(own ? [own] : []), ...ruleBindings(rules, '')]
 }
 
 /**
@@ -421,9 +552,11 @@ export function presentLayout(layout: PageLayout, facts: ObjectFacts, role: 'edi
   for (const widget of layout.widgets) {
     if (widget.type === 'actions') {
       const config = widget.config as WidgetConfig<'actions'>
-      const buttons = config.buttons.filter((b) => visibleTo(b.visibility, role, who) && actionAllowed(b.action, facts, role))
-        .map((b) => (isPlaceholderLabel(b.label) ? { ...b, label: displayActionLabel(b.label, b.action, labelContext(facts)) } : b))
-      if (buttons.length) widgets.push({ ...widget, config: { ...config, buttons } })
+      // Hidden buttons stay as inert placeholders, so every button keeps its position (rules name buttons by position).
+      const buttons = config.buttons.map((b, i) => (buttonShown(layout, widget.id, i, facts, role, who)
+        ? (isPlaceholderLabel(b.label) ? { ...b, label: displayActionLabel(b.label, b.action, labelContext(facts)) } : b)
+        : HIDDEN_BUTTON))
+      if (buttons.some((b) => !isHiddenButton(b))) widgets.push({ ...widget, config: { ...config, buttons } })
       continue
     }
     if (widget.type === 'nav_bar') {
@@ -433,9 +566,10 @@ export function presentLayout(layout: PageLayout, facts: ObjectFacts, role: 'edi
     }
     if (widget.type === 'tiles') {
       const config = widget.config as WidgetConfig<'tiles'>
-      const tiles = config.tiles.filter((t) => actionAllowed(t.action, facts, role))
-        .map((t) => (isPlaceholderLabel(t.label) ? { ...t, label: displayActionLabel(t.label, t.action, labelContext(facts)) } : t))
-      if (tiles.length) widgets.push({ ...widget, config: { ...config, tiles } })
+      const tiles = config.tiles.map((t, i) => (buttonShown(layout, widget.id, i, facts, role, who)
+        ? (isPlaceholderLabel(t.label) ? { ...t, label: displayActionLabel(t.label, t.action, labelContext(facts)) } : t)
+        : HIDDEN_TILE))
+      if (tiles.some((t) => !isHiddenButton(t))) widgets.push({ ...widget, config: { ...config, tiles } })
       continue
     }
     const { objects, sources } = widgetBindings(widget)
@@ -477,6 +611,11 @@ export function presentLayout(layout: PageLayout, facts: ObjectFacts, role: 'edi
         if (tabs.length) widgets.push({ ...widget, config: { ...c, tabs } })
         continue
       }
+      case 'conversation': {
+        const c = widget.config as WidgetConfig<'conversation'>
+        widgets.push(c.reply ? { ...widget, config: { ...c, reply: presentReply(c.reply, optionalOk) } } : widget)
+        continue
+      }
       case 'card_view': {
         const c = widget.config as WidgetConfig<'card_view'>
         const actions = c.actions.filter((a) => {
@@ -497,7 +636,8 @@ export function presentLayout(layout: PageLayout, facts: ObjectFacts, role: 'edi
     ...(layout.params ? { params: layout.params } : {}),
     ...(layout.variables ? { variables: layout.variables } : {}),
     ...(layout.rules ? { rules: presentRules(layout.rules, facts, role) } : {}),
-    widgets: widgets.map((w) => {
+    widgets: widgets.map((w0) => {
+      const w = (w0.config as { empty?: { action?: unknown } } | undefined)?.empty?.action ? { ...w0, config: presentEmptyAction(w0.config, facts, role, who) } as AppWidget : w0
       if (w.type === 'tabs') {
         const c = w.config as WidgetConfig<'tabs'>
         return { ...w, config: { ...c, tabs: c.tabs.map((t) => ({ ...t, widgets: t.widgets.filter((id) => kept.has(id)) })) } }

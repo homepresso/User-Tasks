@@ -1,29 +1,38 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { ArrowRight, KeyRound } from "lucide-react"
+import { ArrowRight, KeyRound, Mail, MailCheck } from "lucide-react"
 import { Field } from "@/components/ui/field"
 import { InlineNotice } from "@/components/ui/inline-notice"
 import { BusyBar } from "@/components/ui/busy-bar"
+import { SegmentedControl } from "@/components/ui/segmented-control"
 import { PERMISSION_PAYLOAD_VERSION } from "@/lib/permissions"
 import { getMySession } from "@/app/actions/session"
-import { signInAction, startSsoAction } from "@/app/actions/auth"
+import { requestMagicLinkAction, signInAction, startSsoAction } from "@/app/actions/auth"
 import type { LoginOptions, SsoOption } from "@/lib/providers/auth/types"
 import { sanitizeRedirect } from "@/lib/safe-redirect"
+import { AuthHeading } from "../auth-heading"
 
 /** Fixed messages for the `?error=` codes the auth routes redirect with (never reflected text). */
 const ERROR_MESSAGES: Record<string, string> = {
   no_invite: "You don't have an invitation to this organisation. Ask an admin to invite you.",
   invite_link_required: "Your account was set up by another organisation's directory. Open the invitation link from your email to join this organisation.",
   auth_callback_error: "Sign-in could not be completed. Please try again.",
+  confirm_link_invalid: "This confirmation link has expired or was already used. Sign in, or ask for a new link from the sign-in page.",
   sso_failed: "Single sign-on failed. Please try again, or contact your administrator.",
   sso_unavailable: "That sign-in option is not available.",
   no_profile: "Your account has no profile here yet. Ask an admin to invite you.",
 }
+
+/** Seconds before "Send the link again" works (Supabase also allows one email per address a minute). */
+const RESEND_COOLDOWN_S = 60
+const LOOKS_LIKE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+type Method = "password" | "link"
 
 /**
  * Sign-in form. Every step runs server side (app/actions/auth.ts): the
@@ -36,7 +45,7 @@ export function LoginForm({ options, defaultOrg = "", singleOrg = null, signupHr
   defaultOrg?: string
   /** Self-hosted with one organisation: shown by name instead of the organisation field (which "Change" brings back). */
   singleOrg?: { slug: string; name: string } | null
-  /** Cloud edition: the self-signup link (`/start`, carrying `?redirect=`). Null on self-hosted, where sign-in is invite-only. */
+  /** Hosted Try UserTasks site: the sandbox sign-up link (`/try`, carrying `?redirect=`). Null on self-hosted, where sign-in is invite-only. */
   signupHref?: string | null
 }) {
   const searchParams = useSearchParams()
@@ -46,19 +55,69 @@ export function LoginForm({ options, defaultOrg = "", singleOrg = null, signupHr
 
   const [tenant, setTenant] = useState(orgParam)
   const [editOrg, setEditOrg] = useState(false)
-  const [email, setEmail] = useState("")
+  // Prefilled after a confirmation link (/auth/callback): never trusted, only shown.
+  const [email, setEmail] = useState((searchParams.get("email") ?? "").slice(0, 254))
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(ERROR_MESSAGES[searchParams.get("error") ?? ""] ?? null)
+  const confirmed = searchParams.get("confirmed") === "1"
   const [loading, setLoading] = useState(false)
   const [step, setStep] = useState("")
   // LDAP / Active Directory bind login: jdoe, CONTOSO\jdoe or jdoe@corp.example.
   const directoryLogin = options.directoryLogin === true
+  // "Email me a sign-in link": offered only when the server says so (AUTH_MAGIC_LINK and working email).
+  const linkAvailable = options.magicLink === true && options.password
+  const [method, setMethod] = useState<Method>(linkAvailable && searchParams.get("method") === "link" ? "link" : "password")
+  const [linkSentTo, setLinkSentTo] = useState<string | null>(null)
+  const [cooldown, setCooldown] = useState(0)
+  const [resendNotice, setResendNotice] = useState<string | null>(null)
+  // A user name (directory login) can't receive a link: the option waits for an email address.
+  const userNameOnly = directoryLogin && email.trim() !== "" && !email.includes("@")
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = window.setTimeout(() => setCooldown((s) => s - 1), 1000)
+    return () => window.clearTimeout(timer)
+  }, [cooldown])
+
+  function chooseMethod(next: Method) {
+    setError(null)
+    setLinkSentTo(null)
+    setResendNotice(null)
+    setMethod(next)
+  }
+
+  async function sendLink(address: string): Promise<boolean> {
+    const result = await requestMagicLinkAction({ email: address, org: tenant.trim().toLowerCase() || null, inviteToken: inviteToken || null, redirect: redirectTo })
+    if (!result.ok) { setError(result.error); return false }
+    setCooldown(RESEND_COOLDOWN_S)
+    return true
+  }
+
+  async function handleLinkSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    const address = email.trim()
+    if (!LOOKS_LIKE_EMAIL.test(address)) { setError("Enter your email address. Sign-in links need an email address, not a user name."); return }
+    setLoading(true)
+    setStep("Sending your link…")
+    const sent = await sendLink(address)
+    setLoading(false)
+    setStep("")
+    if (sent) setLinkSentTo(address)
+  }
+
+  async function handleResend() {
+    if (!linkSentTo || cooldown > 0) return
+    setError(null)
+    setResendNotice(null)
+    if (await sendLink(linkSentTo)) setResendNotice("We sent another link. Use the newest one.")
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
 
-    if (!tenant.trim()) { setError("Organisation is required."); return }
+    // The organisation may be left blank: the server opens the one workspace an account belongs to.
     if (!email.trim() || !password) { setError(directoryLogin ? "User name and password are required." : "Email and password are required."); return }
 
     setLoading(true)
@@ -68,6 +127,11 @@ export function LoginForm({ options, defaultOrg = "", singleOrg = null, signupHr
     const result = await signInAction({ org: slug, email, password, inviteToken: inviteToken || null, redirect: redirectTo })
 
     if (!result.ok) {
+      if (result.code === "email_not_confirmed") {
+        // Confirm the address first: the "check your email" screen can send the link again.
+        window.location.assign(`/check-email?email=${encodeURIComponent(email.trim())}`)
+        return
+      }
       setError(result.error)
       setLoading(false)
       setStep("")
@@ -123,15 +187,45 @@ export function LoginForm({ options, defaultOrg = "", singleOrg = null, signupHr
   ) : (
     <Field
       label="Organisation"
-      optional={!showPassword}
-      description={showPassword ? "The organisation name provided by your administrator." : undefined}
+      optional
+      description={showPassword ? "The organisation name from your administrator or your welcome email. Leave it blank if you belong to one organisation." : undefined}
     >
       <Input id="tenant" size="lg" value={tenant} onChange={e => setTenant(e.target.value)} placeholder="your-organisation"
-        required={showPassword} readOnly={!!orgParam && !!inviteToken} autoComplete="organization"
+        readOnly={!!orgParam && !!inviteToken} autoComplete="organization"
         // Phones: an organisation's sign-in name is lower case; don't let the keyboard capitalise or "correct" it.
         autoCapitalize="none" autoCorrect="off" spellCheck={false} />
     </Field>
   )
+
+  if (linkSentTo) {
+    return (
+      <div data-testid="login-link-sent">
+        <div className="mb-4 inline-flex size-10 items-center justify-center rounded-lg border border-border bg-subtle text-fg-muted">
+          <MailCheck className="size-5" aria-hidden />
+        </div>
+        <AuthHeading
+          title="Check your email"
+          description={<>If <strong className="font-medium text-fg">{linkSentTo}</strong> can sign in here, a sign-in link is on its way. Open it on any device to sign in. It works once and expires soon.</>}
+        />
+        {error && <InlineNotice tone="danger" className="mb-4" message={error} />}
+        {resendNotice && !error && <InlineNotice tone="success" className="mb-4" message={resendNotice} />}
+        <div className="space-y-2">
+          <Button variant="secondary" size="lg" className="w-full" disabled={cooldown > 0} onClick={handleResend}>
+            {cooldown > 0 ? `Send the link again in ${cooldown}s` : "Send the link again"}
+          </Button>
+          <Button variant="ghost" size="lg" className="w-full" leadingIcon={<KeyRound />} onClick={() => chooseMethod("password")}>
+            Use my password instead
+          </Button>
+        </div>
+        <p className="mt-6 text-center text-xs text-fg-muted">
+          Nothing arrived? Check your spam folder, or{" "}
+          <button type="button" className="font-medium text-primary-text hover:underline" onClick={() => { setLinkSentTo(null); setResendNotice(null) }}>use a different email</button>.
+        </p>
+      </div>
+    )
+  }
+
+  const linkMode = linkAvailable && method === "link"
 
   return (
     <div>
@@ -139,25 +233,62 @@ export function LoginForm({ options, defaultOrg = "", singleOrg = null, signupHr
         <InlineNotice tone="info" className="mb-6" message={<>You&apos;ve been invited to join <strong>{orgParam}</strong>.</>} />
       )}
 
-      <div className="mb-8">
-        <h1 className="font-display text-2xl font-semibold text-fg">Sign in</h1>
-        <p className="mt-1 text-sm text-fg-muted">
+      <AuthHeading
+        title="Sign in"
+        description={linkMode ? <>
+          {orgFixed ? "Enter your email" : "Enter your organisation and email"} and we&apos;ll send you a link that signs you in. No password needed.
+        </> : <>
           {orgFixed
             ? (directoryLogin ? "Enter your email or user name and password." : "Enter your email and password.")
             : (directoryLogin ? "Enter your organisation, email or user name and password." : "Enter your organisation, email and password.")} New users with an invitation are set up automatically.
-        </p>
-      </div>
+        </>}
+      />
 
+      {confirmed && !error && <InlineNotice tone="success" className="mb-5" message="Your email address is confirmed. Sign in to continue." />}
       {error && <InlineNotice tone="danger" className="mb-5" message={error} />}
 
       {loading ? (
         <div className="space-y-3 rounded-lg border border-border bg-panel p-5" role="status" aria-live="polite">
-          <p className="text-sm font-medium text-fg">{step || "Signing in…"}</p>
+          <p className="text-sm font-medium text-fg">{step || (linkMode ? "Sending your link…" : "Signing in…")}</p>
           <BusyBar />
         </div>
       ) : (
         <>
-          {showPassword ? (
+          {linkAvailable && (
+            <div className="mb-5">
+              <SegmentedControl<Method>
+                aria-label="How to sign in"
+                className="flex w-full [&>button]:flex-1"
+                value={method}
+                onValueChange={chooseMethod}
+                options={[
+                  { value: "password", text: "Password", icon: <KeyRound /> },
+                  { value: "link", text: "Email me a link", icon: <Mail />, disabled: userNameOnly },
+                ]}
+              />
+              {userNameOnly && method === "password" && (
+                <p className="mt-2 text-xs text-fg-muted">Sign-in links need an email address. User names sign in with a password.</p>
+              )}
+            </div>
+          )}
+          {linkMode ? (
+            <form onSubmit={handleLinkSubmit} className="space-y-4" data-testid="login-link-form">
+              {orgField}
+              <Field label="Email address">
+                <Input id="email" type="email" size="lg" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@company.com" required autoComplete="email" />
+              </Field>
+              <Button type="submit" size="lg" className="mt-2 w-full" trailingIcon={<ArrowRight />}>
+                Email me a sign-in link
+              </Button>
+              {inviteToken && (
+                <p className="text-xs text-fg-muted">New to UserTasks? Choose Password to set up your account first: sign-in links are for existing accounts.</p>
+              )}
+              <p className="text-center text-xs text-fg-muted">
+                We&apos;ll email you a link that works once. Prefer your password?{" "}
+                <button type="button" className="font-medium text-primary-text hover:underline" onClick={() => chooseMethod("password")}>Use password instead</button>
+              </p>
+            </form>
+          ) : showPassword ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {orgField}
               <Field label={directoryLogin ? "Email or user name" : "Email address"}>
@@ -199,13 +330,13 @@ export function LoginForm({ options, defaultOrg = "", singleOrg = null, signupHr
             <div className="mt-8 space-y-2 border-t border-border-subtle pt-6 text-center" data-testid="login-signup">
               <p className="text-sm text-fg-muted">
                 No account?{" "}
-                <Link href={signupHref} className="font-semibold text-primary-text hover:underline">Create a free workspace</Link>
+                <Link href={signupHref} className="font-semibold text-primary-text hover:underline">Create a free sandbox workspace</Link>
               </p>
-              {showPassword && (
+              {showPassword && !linkMode && (
                 <p className="text-xs text-fg-muted">Invited to an organisation? Enter your details above and your account is created automatically.</p>
               )}
             </div>
-          ) : showPassword && (
+          ) : showPassword && !linkMode && (
             <p className="mt-8 text-center text-xs text-fg-muted">
               New here? Enter your details above. If you have an invitation, your account is created automatically.
             </p>

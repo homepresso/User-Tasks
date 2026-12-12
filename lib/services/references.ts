@@ -11,12 +11,13 @@ import { isWriteReference } from '@/lib/custom-references/types'
 import { getConnectorDefinition } from '@/lib/connectors/registry'
 import { DESTRUCTIVE_CONFIRM_MESSAGE, referenceRisk, riskRequiresConfirmation } from '@/lib/connectors/reference-risk'
 import { executeReference as runReference } from '@/lib/reference-executor'
+import { ReadOnlyReferenceError, staticReferenceReadVerdict } from '@/lib/integrations/read-only-reference'
 import { captureResponseSample, normalizeResponseSchema, referenceResponseSchema } from '@/lib/response-schema'
 import { EgressBlockedError } from '@/lib/egress-guard'
 import { unwrapExecutorResult } from '@/lib/response-collections'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, audit, dbError, ilikeTerm, maskSecrets, syncChange, type Page } from './_shared'
-import { canAccessObject, deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
+import { canAccessObject, deniedObjectIds, requireObjectAccess, type ObjectCapability, applyIdFilter } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- reference inputs/outputs/request_config are free-form JSON */
 
@@ -158,7 +159,7 @@ export async function listReferences(
   if (filters.integrationId) query = query.eq('integration_id', filters.integrationId)
   // Security trimming: references of restricted integrations the caller has no grant on are not listed (nor counted).
   const denied = await deniedObjectIds(ctx, 'integration', 'view')
-  if (denied.size) query = query.not('integration_id', 'in', `(${[...denied].join(',')})`)
+  query = applyIdFilter(query, denied, 'integration_id')
   if (filters.search?.trim()) {
     const term = ilikeTerm(filters.search)
     query = query.or(`name.ilike.%${term}%,description.ilike.%${term}%`)
@@ -328,6 +329,37 @@ export async function bulkDeleteReferences(ctx: ServiceContext, referenceIds: st
 }
 
 /** Run a reference against its integration (egress guard + call log live in the executor). */
+/** The shaping stats a reference execute returns (`stats`): row counts and why a read stopped. */
+export interface ReferenceReadStats {
+  /** The read stopped at its row limit (rows were, or may have been, left behind). */
+  truncated: boolean
+  /** The row limit the read was held to. */
+  limit?: number
+  /** Why paging stopped early: rows (the limit), pages (max_pages), time, bytes (read size), error. */
+  stopped_by?: string
+  /** The source said more pages were left when paging stopped. */
+  more_pages?: boolean
+  /** Pages read (follow_pages). */
+  pages?: number
+  /** Rows fetched from the source / returned after shaping. */
+  fetched?: number
+  returned?: number
+  /** Rows the source matched in all (when it says). */
+  matched?: number
+}
+
+/** Pick the documented row-limit stats from a custom reference's shaping.stats (null: none). */
+export function referenceReadStats(raw: unknown): ReferenceReadStats | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const s = raw as Record<string, unknown>
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+  const out: ReferenceReadStats = { truncated: s.truncated === true }
+  for (const k of ['limit', 'pages', 'fetched', 'returned', 'matched'] as const) { const n = num(s[k]); if (n !== undefined) out[k] = n }
+  if (typeof s.stopped_by === 'string' && s.stopped_by) out.stopped_by = s.stopped_by
+  if (s.more_pages === true) out.more_pages = true
+  return out
+}
+
 export async function executeReference(
   ctx: ServiceContext,
   referenceId: string,
@@ -340,10 +372,21 @@ export async function executeReference(
      */
     requireConfirmationForDestructive?: boolean
     confirm?: boolean
+    /**
+     * Read-only call (lib/integrations/read-only-reference, the executor's
+     * rule for every executor): a connector template declared 'read' runs;
+     * 'write' / 'destructive' never do; a hand-built reference runs only when
+     * what it sends can only read (GET / HEAD / OPTIONS, one SELECT, …).
+     * Refused calls throw a 403 ServiceError (code forbidden) before anything
+     * is sent. The in-app Agent's read tool uses it.
+     */
+    readOnly?: boolean
   } = {},
 ) {
+  if (options.readOnly && options.captureSchema) throw ServiceError.validation('capture_schema changes the reference: not with a read-only call')
   requirePerm(ctx, 'integrations.test')
   if (options.captureSchema) requirePerm(ctx, 'integrations.manage_references')
+  // The integration's Execute grant (object grants: lib/services/object-access) — for every caller: REST, MCP, the Agent, the UI.
   const owned = await requireOwnedReference(ctx, referenceId, 'id, request_config, integration_id, integration:integrations(type)', 'execute')
   // Saving the captured model changes the reference: the Edit grant too (checked before the call runs).
   if (options.captureSchema) await requireObjectAccess(ctx, 'integration', owned.integration_id ? String(owned.integration_id) : null, 'edit')
@@ -360,11 +403,20 @@ export async function executeReference(
       referenceId,
       inputValues: inputs as Record<string, string>,
       timeout: 30000,
-      caller: { traceId: '', callerType: ctx.source === 'ui' || ctx.source === 'job' ? 'manual_test' : ctx.source === 'anonymous' ? 'form_submit' : ctx.source, callerId: ctx.actorId },
+      caller: { traceId: '', callerType: ctx.via === 'agent' ? 'agent_tool' : ctx.source === 'ui' || ctx.source === 'job' ? 'manual_test' : ctx.source === 'anonymous' ? 'form_submit' : ctx.source, callerId: ctx.actorId },
       expectedTenantId: ctx.tenantId,
+      ...(options.readOnly ? { readOnly: true } : {}),
+      // The person calling (Firebase "Act as: signed-in person"); none for a tenant API key.
+      actor: ctx.actorId ? { userId: ctx.actorId } : null,
+      // as_uid / as_user only from people who can edit the reference or its connector — never
+      // from the in-app Agent (inputs a model wrote).
+      ...((await mayChooseIdentity(ctx, owned.integration_id ? String(owned.integration_id) : null)) ? {} : { inputTrust: { fixed: [] } }),
     })
     const status = result.status ?? 200
-    const response = { status, data: result.data ?? null, headers: result.headers ?? {} }
+    // A custom reference's row-limit stats (truncated, limit, stopped_by, more_pages …) beside the data —
+    // only when the reference has them, so other callers see the same response as before.
+    const stats = referenceReadStats((result as { shaping?: { stats?: unknown } }).shaping?.stats)
+    const response = { status, data: result.data ?? null, headers: result.headers ?? {}, ...(stats ? { stats } : {}) }
     if (options.captureSchema && status < 400 && result.data !== undefined && result.data !== null) {
       const captured = await captureReferenceSchema(ctx, referenceId, result.data)
       return { ...response, response_schema: captured }
@@ -372,9 +424,76 @@ export async function executeReference(
     return response
   } catch (error: any) {
     if (error instanceof EgressBlockedError) throw ServiceError.validation(error.message)
+    if (error instanceof ReadOnlyReferenceError) throw new ServiceError('forbidden', error.message, { details: { code: 'read_only' } })
     if (error instanceof ServiceError) throw error
     throw new ServiceError('internal', `Execution failed: ${error?.message ?? 'unknown error'}`, { status: 502 })
   }
+}
+
+/** May this caller choose who a reference call acts as (Firebase as_uid / as_user / auth)? Editors of the reference / connector only. */
+export async function mayChooseIdentity(ctx: ServiceContext, integrationId: string | null): Promise<boolean> {
+  if (ctx.via === 'agent') return false
+  if (!hasPerm(ctx, 'integrations.manage_references')) return false
+  return integrationId ? canAccessObject(ctx, 'integration', integrationId, 'edit') : true
+}
+
+/** A reference's risk as a caller can rely on it: the connector template's declared risk, else what it sends (read / write / depends on its inputs). */
+export type EffectiveReferenceRisk = 'read' | 'write' | 'destructive' | 'depends'
+
+export function effectiveReferenceRisk(ref: { request_config?: any } | null | undefined, integrationType: string | null | undefined): EffectiveReferenceRisk {
+  const definition = integrationType ? getConnectorDefinition(String(integrationType)) : null
+  const declared = ref?.request_config?.connector_template ? referenceRisk(ref, definition) : null
+  if (declared === 'destructive') return 'destructive'
+  return staticReferenceReadVerdict(ref, integrationType ?? null, declared)
+}
+
+/** One reference the caller may RUN (integrations.test + Execute access), as listExecutableReferences shows it; 404 otherwise. */
+export async function getExecutableReference(ctx: ServiceContext, referenceId: string) {
+  requirePerm(ctx, 'integrations.test')
+  const r = await requireOwnedReference(ctx, referenceId, 'id, name, description, inputs, request_config, integration_id, integration:integrations(id, name, type, is_active)', 'execute')
+  return {
+    id: String(r.id),
+    name: String(r.name ?? ''),
+    description: r.description ?? null,
+    integration: r.integration ? { id: String(r.integration.id), name: String(r.integration.name ?? ''), type: String(r.integration.type ?? ''), is_active: r.integration.is_active !== false } : null,
+    method: typeof r.request_config?.method === 'string' ? String(r.request_config.method).toUpperCase() : null,
+    path: typeof r.request_config?.path_template === 'string' ? String(r.request_config.path_template).slice(0, 300) : null,
+    risk: effectiveReferenceRisk(r, r.integration?.type ?? null),
+  }
+}
+
+/**
+ * The references the caller may RUN (integrations.test, and the
+ * integration's Execute access — object grants), with their inputs and
+ * effective risk (effectiveReferenceRisk). Active integrations only.
+ */
+export async function listExecutableReferences(ctx: ServiceContext, filters: { search?: string | null; limit?: number } = {}) {
+  requirePerm(ctx, 'integrations.test')
+  let query = ctx.supabase.from('integration_references')
+    .select('id, name, description, inputs, request_config, integration_id, integration:integrations(id, name, type, is_active)')
+    .eq('tenant_id', ctx.tenantId)
+    .order('name')
+    .limit(Math.min(Math.max(filters.limit ?? 200, 1), 500))
+  const denied = await deniedObjectIds(ctx, 'integration', 'execute')
+  query = applyIdFilter(query, denied, 'integration_id')
+  if (filters.search?.trim()) {
+    const term = ilikeTerm(filters.search)
+    query = query.or(`name.ilike.%${term}%,description.ilike.%${term}%`)
+  }
+  const { data, error } = await query
+  if (error) throw dbError(error)
+  return ((data ?? []) as any[])
+    // Belt and braces: a restricted integration is never listed (the query filter above, and here).
+    .filter((r) => !denied.has(String(r.integration_id ?? '')) && r.integration?.is_active !== false)
+    .map((r) => ({
+      id: String(r.id),
+      name: String(r.name ?? ''),
+      description: r.description ?? null,
+      integration: r.integration ? { id: String(r.integration.id), name: String(r.integration.name ?? ''), type: String(r.integration.type ?? '') } : null,
+      inputs: (Array.isArray(r.inputs) ? r.inputs : []).filter((i: any) => i && typeof i === 'object' && i.name).map((i: any) => ({ name: String(i.name), type: i.type ? String(i.type) : 'string', required: i.required === true, ...(i.description ? { description: String(i.description).slice(0, 300) } : {}) })),
+      method: typeof r.request_config?.method === 'string' ? String(r.request_config.method).toUpperCase() : null,
+      risk: effectiveReferenceRisk(r, r.integration?.type ?? null),
+    }))
 }
 
 /** Add one tag to many references (bulk "Add tag"); ids outside the tenant are ignored. */
@@ -444,6 +563,10 @@ export async function loadReferenceSample(ctx: ServiceContext, referenceId: stri
   const existing = await requireOwnedReference(ctx, referenceId, 'id, name, request_config, outputs', 'execute')
   // A sample would run the write for real: write references keep the model built from their columns.
   if (isWriteReference(existing as any)) throw ServiceError.validation('This reference writes data — its model comes from its columns; there is no sample to load')
+  // A connector reference that changes data (Set / Delete Document…) is never run to get a sample: use its Test (confirmed) instead.
+  const { referenceChangesData, changesDataMessage } = await import('@/lib/integrations/reference-changes')
+  const changes = referenceChangesData(existing as any)
+  if (changes) throw ServiceError.validation(changesDataMessage(changes, 'there is no sample to load (run its Test and confirm to call it for real)'))
   const cleanInputs: Record<string, string> = {}
   for (const [name, value] of Object.entries(inputs ?? {}).slice(0, 50)) {
     if (!/^[A-Za-z0-9_.$-]{1,100}$/.test(name) || value === undefined || value === null) continue
@@ -458,9 +581,12 @@ export async function loadReferenceSample(ctx: ServiceContext, referenceId: stri
       timeout: 30000,
       caller: { traceId: '', callerType: 'manual_test', callerId: ctx.actorId },
       expectedTenantId: ctx.tenantId,
+      // Silent: a sample never changes data (the executor refuses a write by method / operation / statement too).
+      readOnly: true,
     })
   } catch (error: any) {
     if (error instanceof EgressBlockedError) throw ServiceError.validation(error.message)
+    if (error instanceof ReadOnlyReferenceError) throw ServiceError.validation(`${error.message} — a sample only reads; run its Test and confirm to call it for real`)
     if (error instanceof ServiceError) throw error
     throw new ServiceError('internal', `The call failed: ${String(error?.message ?? 'unknown error').slice(0, 300)}`, { status: 502 })
   }

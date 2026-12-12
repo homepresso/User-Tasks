@@ -1,9 +1,10 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
+import { getUserPermissions } from '@/lib/permissions-server'
 import { fromSession } from '@/lib/services/context'
 import * as service from '@/lib/services/object-permissions'
+import { canAccessObject, type AccessObjectType } from '@/lib/services/object-access'
 
 export interface ObjectPermission {
   id: string
@@ -18,6 +19,8 @@ export interface ObjectPermission {
   can_execute: boolean
   granted_by: string | null
   created_at: string
+  /** Shared by the object's creator (Personal builder): gives access, never restricts. */
+  scope_share?: boolean
   role?: { id: string; name: string; slug: string } | null
   user?: { id: string; display_name: string; email: string } | null
   team?: { id: string; name: string } | null
@@ -30,11 +33,15 @@ const GRANT_READ_PERMISSION: Record<string, string> = {
 }
 
 export async function getObjectPermissions(objectType: string, objectId: string): Promise<ObjectPermission[]> {
-  // Grantees' names and emails: the people who manage grants (Manage roles)
-  // or can edit the object (its Access panel / availability hint).
+  // Grantees' names and emails: the people who manage grants (Manage roles,
+  // or the creator sharing as a Personal builder) or can edit the object (its
+  // Access panel / availability hint).
   const perms = await getUserPermissions()
   const editPerm = GRANT_READ_PERMISSION[objectType]
   if (!perms.has('team.change_roles') && !(editPerm && perms.has(editPerm))) throw new Error('Forbidden')
+  // A Personal builder sees the grants of the objects in their scope only.
+  const ctx = await fromSession()
+  if (!(await canAccessObject(ctx, objectType as AccessObjectType, objectId, 'view').catch(() => false))) throw new Error('Forbidden')
   const supabase = await createClient()
   const { data, error } = await (supabase as any)
     .from('object_permissions')
@@ -56,13 +63,26 @@ function toGrant(params: { objectType: string; objectId: string; roleId?: string
 
 /** Service errors become plain Errors with their message (the panel shows it). */
 async function withService<T>(fn: (ctx: Awaited<ReturnType<typeof fromSession>>) => Promise<T>): Promise<T> {
-  await requirePermission('team.change_roles')
+  // team.change_roles, or the creator sharing as a Personal builder: the service decides (requireGrantManager).
   const ctx = await fromSession()
   try {
     return await fn(ctx)
   } catch (error) {
     throw new Error(error instanceof Error ? error.message : 'Could not update the permissions')
   }
+}
+
+/**
+ * May the signed-in person manage this object's grants? Owners / admins
+ * always; a Personal builder whose role may share, on objects they created
+ * (people and teams only, no Delete).
+ */
+export async function getObjectSharing(objectType: string, objectId: string): Promise<{ canManage: boolean; asOwner: boolean }> {
+  const perms = await getUserPermissions()
+  if (perms.has('team.change_roles')) return { canManage: true, asOwner: false }
+  const ctx = await fromSession()
+  const ok = await service.canManageObjectPermissions(ctx, objectType, objectId)
+  return { canManage: ok, asOwner: ok }
 }
 
 /** Add or change one grantee's grant (lib/services/object-permissions: checks and audit). */

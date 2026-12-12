@@ -34,4 +34,7 @@ export function groupColors(keys: readonly string[], byStatus: boolean, valueCol
 
 export const ACCENTS = ['blue', 'violet', 'teal', 'amber', 'rose', 'green'] as const
 export type Accent = (typeof ACCENTS)[number]
-export const ACCENT_VAR: Record<Accent, string> = { blue: 'var(--app-chart-1)', violet: 'var(--app-chart-2)', teal: 'var(--app-chart-3)', amber: 'var(--app-chart-4)', rose: 'var(--app-chart-5)', green: 'var(--app-chart-6)' }
+/** Named accents are fixed hues (apps.css --app-tone-*), so a brand palette (lib/apps/brand.ts) never repaints "teal" as another colour. */
+export const ACCENT_VAR: Record<Accent, string> = { blue: 'var(--app-tone-blue)', violet: 'var(--app-tone-violet)', teal: 'var(--app-tone-teal)', amber: 'var(--app-tone-amber)', rose: 'var(--app-tone-rose)', green: 'var(--app-tone-green)' }
+/** A tile's accent when it names none: the app's brand mark (mode-safe accent), else the first chart colour. */
+export const DEFAULT_ACCENT = 'var(--app-c-kpi_icon, var(--app-mark, var(--app-chart-1)))'

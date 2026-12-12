@@ -82,6 +82,8 @@ export interface AppRef {
   path: Array<string | number>
   /** Human-readable place ("Page Home › Actions", "Menu", "App icon"). */
   where: string
+  /** Page links: the other app the page is in (an `app` slug beside page_slug), else this app. */
+  app?: string
 }
 
 /** The parts of an app the walker reads (an exported app asset, or app + pages rows). */
@@ -171,8 +173,16 @@ function walk(state: WalkState, value: unknown, path: Array<string | number>, wh
       continue
     }
     if (PAGE_REF_KEYS.includes(key) && typeof child === 'string' && child) {
+      // A page of ANOTHER app (open_page { app, page_slug }): a cross-app link, checked against that app.
+      const other = typeof value.app === 'string' && value.app ? value.app : null
       hit(state, 'page', child, childPath, where, child)
+      if (other) state.out[state.out.length - 1].app = other
       out[key] = child
+      continue
+    }
+    if (key === 'app' && typeof child === 'string' && child && PAGE_REF_KEYS.some((k) => typeof value[k] === 'string')) {
+      // The other app itself (dependency discovery, packaging), remapped like an /apps/<slug> link.
+      out[key] = hit(state, 'app', child, childPath, where, child)
       continue
     }
     if (LINK_KEYS.includes(key) && typeof child === 'string') {
@@ -246,9 +256,19 @@ export function appReferenceIds(doc: AppDocument): Record<AppRefKind, string[]> 
 }
 
 /** Links to pages that are not in the app (by slug), with where they are. */
-export function brokenPageLinks(doc: AppDocument): AppRef[] {
+export function brokenPageLinks(doc: AppDocument, selfSlug?: string | null): AppRef[] {
   const slugs = new Set((doc.pages ?? []).map((p) => String(p?.slug ?? '')))
-  return collectAppReferences(doc).filter((r) => r.kind === 'page' && !slugs.has(r.id))
+  return collectAppReferences(doc).filter((r) => r.kind === 'page' && (!r.app || r.app === selfSlug) && !slugs.has(r.id))
+}
+
+/** Links to pages of OTHER apps ({ app, page_slug }), checked against those apps (lib/services/app-spec.ts crossAppLinkProblems). */
+export function crossAppPageLinks(doc: AppDocument, selfSlug?: string | null): AppRef[] {
+  return collectAppReferences(doc).filter((r) => r.kind === 'page' && !!r.app && r.app !== selfSlug)
+}
+
+/** Tabs show a page INSIDE this app's page: one of another app can't be shown there. */
+export function crossAppTabTargets(doc: AppDocument): AppRef[] {
+  return crossAppPageLinks(doc).filter((r) => r.path.includes('tabs'))
 }
 
 /**

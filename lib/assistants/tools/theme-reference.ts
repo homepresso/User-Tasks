@@ -61,6 +61,7 @@ export function themeCheckError(tool: string, args: Record<string, any>, attempt
 export function themeReferenceTool(): AssistantToolDef {
   return {
     name: THEME_REFERENCE_TOOL,
+    requires: { none: 'a static reference of the theme settings' },
     description: 'Every accepted look-and-feel setting for a scope — form (a form\'s theme: colours for light and dark, body and heading fonts, button shape, shadow, field style, appearance, radius, header…), workspace (the workspace theme) or sign_in (the form sign-in page): key, type, allowed values or range, default, what it affects, presets, fonts and valid examples. Call it before changing a theme; use only the listed settings.',
     parameters: {
       type: 'object',

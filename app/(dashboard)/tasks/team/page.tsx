@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, ChevronDown, ChevronRight, Clock, ExternalLink, Loader2, UserCheck, Users } from "lucide-react"
 import { serverQuery } from "@/lib/server-read"
@@ -48,6 +49,7 @@ import { rowProgress, type TaskSortKey } from "@/lib/tasks/list-sort"
  * report or to yourself. Rows open the shared task detail panel (progress,
  * effort, subtasks — what a manager may change, the server decides) and
  * the quick actions. Phones get reassign / act on behalf hidden.
+ * ?person=<id> (&indirect=1 for an indirect report) opens on one person.
  */
 
 const STATUS_OPTIONS = [
@@ -81,8 +83,10 @@ export default function MyTeamPage() {
   const { can } = usePermissions()
   const isMobile = useIsMobile()
   const queryClient = useQueryClient()
-  const [indirect, setIndirect] = useState(false)
-  const [person, setPerson] = useState<string>("")
+  // ?person=<id>[&indirect=1]: opened from a person on the org chart (their panel's View tasks); the server still checks they report to you.
+  const params = useSearchParams()
+  const [indirect, setIndirect] = useState(() => params.get("indirect") === "1")
+  const [person, setPerson] = useState<string>(() => params.get("person") ?? "")
   const statusFilter = useStatusFilter("team", OPEN_STATUSES)
   const { sort, toggle: toggleSort, sorted } = useListSort("team", SORT_KEYS)
   const [priority, setPriority] = useState<string[]>([])

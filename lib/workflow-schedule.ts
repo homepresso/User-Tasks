@@ -49,8 +49,51 @@ function validTimezone(raw: unknown): string {
   }
 }
 
+/**
+ * A 5-field cron expression ("minute hour day-of-month month day-of-week")
+ * as the schedule fields it means, for the forms a schedule can repeat on:
+ *   *\/N * * * *   every N minutes        M * * * *   hourly at minute M
+ *   M H * * *     daily at H:M           M H * * D   weekly on day D (0-7, 0/7 = Sunday)
+ *   M H D * *     monthly on day D
+ * Anything else (lists, ranges, steps on other fields, a month) → null.
+ */
+export function scheduleFieldsFromCron(cron: unknown): Partial<ScheduleConfig> | null {
+  if (typeof cron !== 'string') return null
+  const f = cron.trim().split(/\s+/)
+  if (f.length !== 5) return null
+  const [min, hour, dom, month, dow] = f
+  const num = (v: string, lo: number, hi: number) => (/^\d{1,2}$/.test(v) && Number(v) >= lo && Number(v) <= hi ? Number(v) : null)
+  if (month !== '*') return null
+  const step = /^\*\/(\d+)$/.exec(min)
+  if ((min === '*' || step) && hour === '*' && dom === '*' && dow === '*') {
+    const n = step ? Number(step[1]) : 1
+    return n >= 1 ? { schedule_mode: 'every_minutes', interval_minutes: n } : null
+  }
+  const m = num(min, 0, 59)
+  if (m === null) return null
+  if (hour === '*' && dom === '*' && dow === '*') return { schedule_mode: 'hourly', minute_of_hour: m }
+  const h = num(hour, 0, 23)
+  if (h === null) return null
+  const time_of_day = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+  if (dom === '*' && dow === '*') return { schedule_mode: 'daily', time_of_day }
+  if (dom === '*') { const d = num(dow, 0, 7); return d === null ? null : { schedule_mode: 'weekly', time_of_day, day_of_week: d % 7 } }
+  if (dow === '*') { const d = num(dom, 1, 31); return d === null ? null : { schedule_mode: 'monthly', time_of_day, day_of_month: d } }
+  return null
+}
+
+export const CRON_SCHEDULE_HELP = 'cron supports "*/N * * * *", "M * * * *", "M H * * *", "M H * * D" and "M H D * *"; or set schedule_mode (every_minutes | hourly | daily | weekly | monthly | once) with its fields'
+
+/** A schedule config written with `cron` (and no schedule_mode): the explicit fields added, so the designer shows it. Unchanged otherwise. */
+export function expandCronSchedule<T extends Record<string, any>>(config: T): T {
+  if (!isObjectLike(config) || config.schedule_mode || !config.cron) return config
+  const fields = scheduleFieldsFromCron(config.cron)
+  return fields ? { ...config, ...fields } : config
+}
+
 /** Parses/validates a raw trigger-node config into a ScheduleConfig, or null. */
 export function normalizeScheduleConfig(raw: unknown): ScheduleConfig | null {
+  if (!isObjectLike(raw)) return null
+  if (!raw.schedule_mode && raw.cron) raw = expandCronSchedule(raw as Record<string, any>)
   if (!isObjectLike(raw)) return null
   const mode = String(raw.schedule_mode ?? '') as ScheduleMode
   if (!['every_minutes', 'hourly', 'daily', 'weekly', 'monthly', 'once'].includes(mode)) return null

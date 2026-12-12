@@ -19,10 +19,21 @@ export type SwitcherLabel =
   | { kind: 'all' }
   | { kind: 'unavailable' }
 
-/** What the switcher trigger shows for the active workspace (null = unified view). */
+/**
+ * The workspace a session is in: the current one, else the home workspace
+ * (a NULL current workspace is a legacy state — the combined "All
+ * organizations" view is retired — and the server resolves it the same way).
+ */
+export function resolvedWorkspaceId(memberships: ReadonlyArray<MembershipWithTenant | null | undefined> | null | undefined, currentTenantId: string | null): string | null {
+  if (currentTenantId) return currentTenantId
+  return usableMemberships(memberships).find((m) => m.is_home)?.tenant.id ?? null
+}
+
+/** What the switcher trigger shows for the active workspace (kind 'all': not known yet, neutral label). */
 export function switcherLabel(memberships: MembershipWithTenant[] | undefined, currentTenantId: string | null): SwitcherLabel {
-  if (!currentTenantId) return { kind: 'all' }
-  const membership = memberships?.find((m) => m.tenant?.id === currentTenantId)
+  const resolved = resolvedWorkspaceId(memberships, currentTenantId)
+  if (!resolved) return memberships && currentTenantId === null && usableMemberships(memberships).length ? { kind: 'unavailable' } : { kind: 'all' }
+  const membership = memberships?.find((m) => m.tenant?.id === resolved)
   if (membership) return { kind: 'workspace', membership }
   // Still loading: keep the previous neutral label rather than flashing a warning.
   return memberships ? { kind: 'unavailable' } : { kind: 'all' }
@@ -35,8 +46,7 @@ export function workspaceInitials(name: string | null | undefined): string {
 }
 
 export interface WorkspaceMenuEntry {
-  /** null = the unified "All organizations" view. */
-  tenantId: string | null
+  tenantId: string
   name: string
   initials: string | null
   color: string | null
@@ -45,21 +55,20 @@ export interface WorkspaceMenuEntry {
 }
 
 /**
- * The workspace switcher's entries (the avatar menu in the top bar): "All
- * organizations", then every usable membership, with the active one marked.
+ * The workspace switcher's entries (the avatar menu in the top bar): every
+ * usable membership, with the active one marked. There is no combined
+ * "All organizations" entry any more (B3: lists are per workspace).
  */
 export function workspaceMenuEntries(memberships: ReadonlyArray<MembershipWithTenant | null | undefined> | null | undefined, currentTenantId: string | null): WorkspaceMenuEntry[] {
-  return [
-    { tenantId: null, name: 'All organizations', initials: null, color: null, isHome: false, current: !currentTenantId },
-    ...usableMemberships(memberships).map((m) => ({
-      tenantId: m.tenant.id,
-      name: m.tenant.name,
-      initials: workspaceInitials(m.tenant.name),
-      color: ((m.tenant.branding as { primary_color?: string } | null)?.primary_color) ?? null,
-      isHome: Boolean(m.is_home),
-      current: currentTenantId === m.tenant.id,
-    })),
-  ]
+  const active = resolvedWorkspaceId(memberships, currentTenantId)
+  return usableMemberships(memberships).map((m) => ({
+    tenantId: m.tenant.id,
+    name: m.tenant.name,
+    initials: workspaceInitials(m.tenant.name),
+    color: ((m.tenant.branding as { primary_color?: string } | null)?.primary_color) ?? null,
+    isHome: Boolean(m.is_home),
+    current: active === m.tenant.id,
+  }))
 }
 
 /**

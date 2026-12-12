@@ -165,6 +165,7 @@ export async function processContext(deps: ProcessDeps, target: ProcessTarget): 
 export function processTool(deps: ProcessDeps, target: ProcessTarget): AssistantToolDef {
   return {
     name: 'get_process_context',
+    requires: { anyOf: ['tasks.view_own', 'tasks.view_all', 'forms.submit', 'workflows.view', 'workflows.view_runs'] },
     description: 'Describe the process behind this screen from the workflow itself: where the person is now, what happens after each outcome of the current step (next steps and who they go to, conditions and rules, emails, data writes, waits, parallel branches) and the history so far. Call it for "what happens next", "who approves after me", "what if I decline" questions and answer concretely from it.',
     parameters: { type: 'object', properties: {}, required: [] },
     mode: 'read',

@@ -1,4 +1,5 @@
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { sessionTenantId } from '@/lib/acting-tenant'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUserPermissions } from '@/lib/permissions-server'
 import { agentExecutionRateLimit } from '@/lib/rate-limit'
@@ -10,6 +11,8 @@ import { coalescedAgentEvents } from '@/lib/agents/stream'
 import { forViewer } from '@/lib/agents/errors'
 import { isServiceError, type ServiceContext } from '@/lib/services/context'
 import { requireObjectAccess } from '@/lib/services/object-access'
+import { AgentParameterError } from '@/lib/agents/parameters'
+import { prepareParametersForAgent, type PreparedAgentParameters } from '@/lib/agents/parameter-resolve'
 
 // Vercel's default function timeout (10-15s) is far shorter than an agent run
 // can take. 60 is the Hobby-plan ceiling; raise to 300 once on a Pro+ plan.
@@ -28,9 +31,7 @@ export async function POST(request: NextRequest) {
   const user = await getCachedUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { data: profile, error: profileError } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  if (profileError || !profile) return NextResponse.json({ error: 'User profile not found' }, { status: 400 })
-  const tenantId = String(profile.current_tenant_id ?? profile.tenant_id ?? '')
+  const tenantId = await sessionTenantId(supabase)
   if (!tenantId) return NextResponse.json({ error: 'No tenant' }, { status: 400 })
 
   // Running an agent is a privileged action (spends tokens, invokes tools).
@@ -67,6 +68,14 @@ export async function POST(request: NextRequest) {
     if (isServiceError(error)) return NextResponse.json({ error: error.message }, { status: error.status })
     throw error
   }
+  // Typed parameters (the console's test form): checked and resolved as the signed-in person before the run starts.
+  let parameters: PreparedAgentParameters | null = null
+  try {
+    parameters = await prepareParametersForAgent(db, tenantId, agentId, body?.parameters, { ctx: grantCtx, source: 'external' })
+  } catch (error) {
+    if (error instanceof AgentParameterError) return NextResponse.json({ error: error.message, parameter_errors: error.errors }, { status: error.status })
+    throw error
+  }
   const encoder = new TextEncoder()
   const abort = new AbortController()
   request.signal?.addEventListener('abort', () => abort.abort())
@@ -79,7 +88,7 @@ export async function POST(request: NextRequest) {
       const relay = coalescedAgentEvents<any>(send, () => (controller.desiredSize ?? 1) > 0)
       try {
         const outcome = await loadAndRunAgent({
-          db, tenantId, agentId, message, history, actingUserId: user.id,
+          db, tenantId, agentId, message, history, actingUserId: user.id, parameters,
           callerType: 'manual', traceId: newTraceId(), signal: abort.signal,
           stream: body?.stream !== false,
           // The run's error is sent once, below (with its friendly view and run id). Automatic retries are

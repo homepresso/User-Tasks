@@ -122,7 +122,7 @@ function panelVars(colors: SignInColors, tone: PanelTone): CSSProperties {
 }
 
 /** The theme's canvas image (a workspace theme's gradient / texture; none in the UserTasks look). */
-const CANVAS: CSSProperties = { backgroundImage: 'var(--theme-canvas-image, none)', backgroundSize: 'var(--theme-canvas-image-size, auto)' }
+const CANVAS: CSSProperties = { backgroundImage: 'var(--theme-canvas-image, none)', backgroundSize: 'var(--theme-canvas-image-size, auto)', backgroundAttachment: 'var(--theme-canvas-attachment, scroll)' }
 
 const CARD = 'fsi-enter w-full rounded-2xl border border-border bg-panel text-fg'
 

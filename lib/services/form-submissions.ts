@@ -49,6 +49,7 @@ import { valueFields, type TaskFieldDef } from '@/lib/task-field-schema'
 import { isPlainObject } from '@/lib/utils/guards'
 import { hasPerm, isAnonymous, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { applyPage, audit, dbError, serviceRoleClient, type Page } from './_shared'
+import { scopeAllowedIdsWith } from './object-access'
 import { redirectPolicy, resolveThemeOverrides } from './forms'
 import { withQueuedInitiator } from '@/lib/workflow-initiator'
 import type { TableChangesSummary } from '@/lib/forms/table-changes'
@@ -57,6 +58,7 @@ import { holdsNestedSignatures, mapNestedSignatures } from '@/lib/forms/signatur
 import { customOutputSiblingKeys } from '@/lib/forms/custom-controls/output'
 import { chunked, keysetAll } from '@/lib/jobs/keyset-pages'
 import { limitValue } from '@/lib/limits/state'
+import { csvCell as writeCsvCell } from '@/lib/csv-writer'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tables are not in the generated Database types */
 
@@ -167,7 +169,8 @@ export async function runButtonActions(
   // Form rules on "After submit" (this button or any) add their actions after the button's own (lib/forms/form-rules.ts).
   input = { ...input, button: withAfterSubmitRules(input.button, input.layout, input.values) }
   // Anonymous submissions: server steps run only when the author ticked "Allow for anonymous".
-  if (isAnonymous(ctx)) input = { ...input, button: { ...input.button, actions: (input.button.actions ?? []).filter((a) => (a.type !== 'start_workflow' && a.type !== 'apply_table_changes') || a.allow_anonymous === true) } }
+  // Workflow task actions never run for anonymous visitors (a task is actioned by a person).
+  if (isAnonymous(ctx)) input = { ...input, button: { ...input.button, actions: (input.button.actions ?? []).filter((a) => a.type !== 'task_action' && ((a.type !== 'start_workflow' && a.type !== 'apply_table_changes') || a.allow_anonymous === true)) } }
   const runs: StartedRun[] = []
   const tableChanges: TableChangesSummary[] = []
   const actions = input.button.actions ?? []
@@ -241,6 +244,8 @@ export async function runButtonActions(
       }
     }
   }
+  // Workflow task actions (lib/tasks/task-action-config.ts): act on the record's open task as the submitter.
+  const taskNotes = await runFormTaskActions(ctx, actions, { values: input.values, extras: { submission_id: input.submissionId, task_id: input.taskId ?? null, table_changes_summary: tableSummary, target: input.targetContext ?? {} } }, input.form)
   const queued = runs.filter((r) => r.job_id).map((r) => r.job_id!.slice(0, 8))
   const shownScope = {
     values: { ...input.values, ...(input.context ?? {}) },
@@ -258,9 +263,35 @@ export async function runButtonActions(
     if (summary && a.table_changes?.show_summary !== false && (summary.total || summary.failed)) effects.messages.unshift({ text: summary.text, tone: summary.failed ? 'info' : 'success' })
   })
   for (const r of ruleSteps.filter((x) => x.error)) effects.messages.push({ text: `Your answers were saved, but "${r.rule_name}" could not write everything: ${r.error}`, tone: 'info' })
+  effects.messages.push(...taskNotes)
   const failed = runs.filter((r) => r.status === 'failed')
   if (failed.length) effects.messages.push({ text: `${failed.length === 1 ? 'A follow-up workflow' : `${failed.length} follow-up workflows`} could not be started: ${failed.map((r) => r.error).join('; ')}`, tone: 'info' })
   return { runs, effects, table_changes: tableChanges, rule_steps: ruleSteps }
+}
+
+/**
+ * A form button's "Act on a workflow task" actions, after the submission is
+ * stored, as the person who submits (lib/services/workflow-task-actions.ts —
+ * the task screen's authorisation). Never fails the submission: what could
+ * not be done (and "no open task" when set to show a message) becomes a note.
+ */
+export async function runFormTaskActions(ctx: ServiceContext, actions: readonly FormAction[], scope: Parameters<typeof resolveInputTemplate>[1], form: { id: string; name: string }): Promise<Array<{ text: string; tone: 'success' | 'info' }>> {
+  const list = actions.filter((a) => a.type === 'task_action' && a.task_action)
+  if (!list.length || isAnonymous(ctx) || ctx.authKind === 'anonymous' || !ctx.actorId) return []
+  const { resolveTaskAction } = await import('@/lib/tasks/task-action-config')
+  const { runWorkflowTaskAction } = await import('./workflow-task-actions')
+  const notes: Array<{ text: string; tone: 'success' | 'info' }> = []
+  for (const action of list) {
+    const config = action.task_action!
+    try {
+      const result = await runWorkflowTaskAction(ctx, config, resolveTaskAction(config, (t) => resolveInputTemplate(t, scope)), { kind: 'form', id: form.id, name: form.name })
+      if (result.message) notes.push({ text: result.message, tone: 'info' })
+    } catch (error) {
+      const message = error instanceof ServiceError ? error.message : 'The workflow task could not be updated'
+      notes.push({ text: `Your answers were saved, but the workflow task was not updated: ${message}`, tone: 'info' })
+    }
+  }
+  return notes
 }
 
 /** The button with the After-submit rules' actions appended (conditions judged on the stored values). */
@@ -635,6 +666,9 @@ export async function planTestSubmission(ctx: ServiceContext, formId: string, in
       logs.push(url ? { level: 'info', message: `Would redirect to ${url}` } : { level: 'warn', message: `Would not redirect: "${action.url ?? ''}" is not an allowed address` })
     } else if (action.type === 'close') {
       logs.push({ level: 'info', message: 'Would close the form' })
+    } else if (action.type === 'task_action' && action.task_action) {
+      const { describeTaskAction } = await import('@/lib/tasks/task-action-config')
+      logs.push({ level: 'info', message: `Would ${describeTaskAction(action.task_action).replace(/^./, (c) => c.toLowerCase())} (not done in a test)` })
     } else if (action.type === 'apply_table_changes' && action.table_changes) {
       const { previewTableChanges } = await import('./form-table-changes')
       const { describePlannedOp } = await import('@/lib/forms/table-changes')
@@ -741,14 +775,34 @@ function dateFilter(name: string, value: string): string {
   return text
 }
 
-/** Everyone sees their own; forms.edit sees the workspace's (as the RLS policy). */
-function scopedQuery(ctx: ServiceContext, db: AnySupabaseClient, columns: string, filters: SubmissionFilters, count = true) {
+/**
+ * A Personal builder (lib/asset-scope.ts) with forms.edit sees their own
+ * submissions plus those of the forms they own or hold a View grant on: a PostgREST `or` filter. null = no extra filter. Resolved before the
+ * query is built (an async function must not return the thenable builder).
+ */
+async function submissionScope(ctx: ServiceContext): Promise<string | null> {
+  if (!hasPerm(ctx, 'forms.edit')) return null
+  // View (not Submit alone) on a form reads other people's submissions to it.
+  const readable = await scopeAllowedIdsWith(ctx, 'form', ['can_view', 'can_edit', 'can_delete'])
+  if (!readable) return null
+  const allowed = [...readable].filter((id) => UUID_RE.test(id))
+  const parts = [
+    ...(ctx.actorId && UUID_RE.test(ctx.actorId) ? [`submitted_by.eq.${ctx.actorId}`] : []),
+    ...(allowed.length ? [`form_id.in.(${allowed.join(',')})`] : []),
+  ]
+  return parts.length ? parts.join(',') : 'id.eq.00000000-0000-0000-0000-000000000000'
+}
+
+/** Everyone sees their own; forms.edit sees the workspace's (as the RLS policy), within `scope` (submissionScope). */
+function scopedQuery(ctx: ServiceContext, db: AnySupabaseClient, columns: string, filters: SubmissionFilters, scope: string | null, count = true) {
   requirePerm(ctx, 'forms.submit')
   let query = (db as any).from('form_submissions').select(columns, count ? { count: 'exact' } : undefined).eq('tenant_id', ctx.tenantId).order('created_at', { ascending: false })
   const seeAll = hasPerm(ctx, 'forms.edit')
   if (!seeAll) {
     if (!ctx.actorId) throw ServiceError.forbidden("Forbidden: listing other people's submissions needs the 'forms.edit' permission")
     query = query.eq('submitted_by', ctx.actorId)
+  } else if (scope) {
+    query = query.or(scope)
   }
   if (filters.form_id) {
     if (!UUID_RE.test(filters.form_id)) throw ServiceError.validation('form_id must be a uuid')
@@ -767,7 +821,7 @@ function scopedQuery(ctx: ServiceContext, db: AnySupabaseClient, columns: string
 
 export async function listFormSubmissions(ctx: ServiceContext, filters: SubmissionFilters, page: Page) {
   const db = await serviceRoleClient(ctx)
-  const { data, count, error } = await applyPage(scopedQuery(ctx, db, SUBMISSION_COLUMNS, filters), page)
+  const { data, count, error } = await applyPage(scopedQuery(ctx, db, SUBMISSION_COLUMNS, filters, await submissionScope(ctx)), page)
   if (error) throw dbError(error)
   const rows = (data ?? []) as any[]
   const people = await userProfiles(db, rows.map((r) => r.submitted_by))
@@ -778,7 +832,7 @@ export async function listFormSubmissions(ctx: ServiceContext, filters: Submissi
 export async function getFormSubmission(ctx: ServiceContext, submissionId: string) {
   if (!UUID_RE.test(submissionId)) throw ServiceError.notFound('Submission not found')
   const db = await serviceRoleClient(ctx)
-  const { data, error } = await scopedQuery(ctx, db, SUBMISSION_COLUMNS, {}, false).eq('id', submissionId).maybeSingle()
+  const { data, error } = await scopedQuery(ctx, db, SUBMISSION_COLUMNS, {}, await submissionScope(ctx), false).eq('id', submissionId).maybeSingle()
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Submission not found')
   return presentStored(data, await userProfiles(db, [data.submitted_by]))
@@ -803,11 +857,9 @@ async function userProfiles(db: AnySupabaseClient, ids: Array<string | null>): P
 }
 
 
+/** One cell through the guarded CSV writer (lib/csv-writer.ts). */
 function csvCell(value: unknown): string {
-  let s = value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
-  // Spreadsheet formula injection: a leading = + - @ (or tab / CR) is quoted as text.
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  return writeCsvCell(value)
 }
 
 /** Submissions as CSV (one column per field of the form; background job). */
@@ -819,8 +871,9 @@ export async function formSubmissionsCsv(ctx: ServiceContext, filters: Submissio
   const rows: any[] = []
   // Instance limit reports.submissions_csv_max_rows (default 50,000).
   const maxRows = limitValue('reports.submissions_csv_max_rows')
+  const scope = await submissionScope(ctx)
   for (let offset = 0; offset < maxRows; offset += 1000) {
-    const { data, error } = await scopedQuery(ctx, db, SUBMISSION_COLUMNS, filters, false).range(offset, offset + 999)
+    const { data, error } = await scopedQuery(ctx, db, SUBMISSION_COLUMNS, filters, scope, false).range(offset, offset + 999)
     if (error) throw dbError(error)
     rows.push(...(data ?? []))
     if ((data ?? []).length < 1000) break

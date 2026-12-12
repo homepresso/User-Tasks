@@ -18,6 +18,7 @@ import { registerProfileCommands } from './commands/profiles'
 import { registerResourceCommands } from './commands/resources'
 import { registerTaskCommands } from './commands/tasks'
 import { registerWorkflowCommands } from './commands/workflows'
+import { registerAgentRunCommand } from './commands/agent-run'
 import { CliExit, EXIT, exitCodeFor } from './exit-codes'
 import { COMMAND_SPECS } from './generated/commands'
 import type { Io } from './io'
@@ -59,6 +60,7 @@ export function buildProgram(runtime: Runtime, specs: readonly CommandSpec[] = C
   registerFileCommands(program, runtime)
   registerTaskAttachCommand(program, runtime)
   registerWorkflowCommands(program, runtime)
+  registerAgentRunCommand(program, runtime)
   registerLogCommands(program, runtime)
   registerPackageCommands(program, runtime)
   registerJobCommands(program, runtime)

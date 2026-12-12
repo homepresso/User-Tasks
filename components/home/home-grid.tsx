@@ -47,6 +47,8 @@ export interface HomeGridProps<Id extends string = HomeWidgetId> {
   selectedId?: string | null
   /** Edit mode: room above uncarded widgets too, so the handle bar never covers them (app pages). */
   padEditing?: boolean
+  /** False for widgets that can't be hidden (a locked workspace widget on Home); default: every widget. */
+  canHide?: (id: Id) => boolean
 }
 
 /** Items the grid works on internally (ids widened to string). */
@@ -68,6 +70,7 @@ export function HomeGrid<Id extends string = HomeWidgetId>(props: HomeGridProps<
   const onItemsChange = props.onItemsChange as (items: Item[]) => void
   const onHide = props.onHide as (id: string) => void
   const toolbar = props.toolbar as ((id: string) => ReactNode) | undefined
+  const canHide = props.canHide as ((id: string) => boolean) | undefined
   const instructionsId = useId()
   const outerRef = useRef<HTMLDivElement>(null)
   const [cols, setCols] = useState<1 | 6 | 12>(12)
@@ -116,7 +119,7 @@ export function HomeGrid<Id extends string = HomeWidgetId>(props: HomeGridProps<
   const frames = items.map((item) => {
     const frame: FrameProps = {
       item, cols, editing, steps, onKey, onResize, onResizeEnd: (it) => announce(sizeMessage(it, cols, defs)), onHide, children: render(item.id),
-      defs, instructionsId, hideLabel, hideIcon, toolbar: toolbar?.(item.id), selected: selectedId === item.id, padEditing,
+      defs, instructionsId, hideLabel, hideIcon, toolbar: toolbar?.(item.id), selected: selectedId === item.id, padEditing, hideable: canHide ? canHide(item.id) : true,
     }
     return editing ? <SortableFrame key={item.id} {...frame} /> : <WidgetFrame key={item.id} {...frame} />
   })
@@ -217,6 +220,8 @@ interface FrameProps {
   toolbar?: ReactNode
   selected?: boolean
   padEditing?: boolean
+  /** Show the hide button (false: a locked widget). */
+  hideable?: boolean
 }
 
 function SortableFrame(props: FrameProps) {
@@ -228,7 +233,7 @@ const WidgetFrame = forwardRef<HTMLDivElement, FrameProps & {
   handleRef?: (el: HTMLElement | null) => void
   handleListeners?: Record<string, unknown>
   dragging?: boolean
-}>(function WidgetFrame({ item, cols, editing, steps, onKey, onResize, onResizeEnd, onHide, children, handleRef, handleListeners, dragging, defs, instructionsId, hideLabel, hideIcon, toolbar, selected, padEditing }, ref) {
+}>(function WidgetFrame({ item, cols, editing, steps, onKey, onResize, onResizeEnd, onHide, children, handleRef, handleListeners, dragging, defs, instructionsId, hideLabel, hideIcon, toolbar, selected, padEditing, hideable = true }, ref) {
   const def: { title: string; group: string; compact?: boolean; bleed?: boolean; cardStyle?: Record<string, string>; cardFlags?: string } = defs(item.id) ?? { title: "Widget", group: "list", compact: false }
   const carded = def.group === "list" || def.group === "forms"
   const style = {
@@ -251,13 +256,14 @@ const WidgetFrame = forwardRef<HTMLDivElement, FrameProps & {
       </div>
       {editing && (
         <EditChrome item={item} cols={cols} title={def.title} steps={steps} onKey={onKey} onResize={onResize} onResizeEnd={onResizeEnd} onHide={onHide}
-          handleRef={handleRef} handleListeners={handleListeners} defs={defs} instructionsId={instructionsId} hideLabel={hideLabel} hideIcon={hideIcon} toolbar={toolbar} selected={selected} bleed={def.bleed} />
+          handleRef={handleRef} handleListeners={handleListeners} defs={defs} instructionsId={instructionsId} hideLabel={hideLabel} hideIcon={hideIcon} toolbar={toolbar} selected={selected} bleed={def.bleed} hideable={hideable} />
       )}
     </div>
   )
 })
 
-function EditChrome({ item, cols, title, steps, onKey, onResize, onResizeEnd, onHide, handleRef, handleListeners, defs, instructionsId, hideLabel, hideIcon, toolbar, selected, bleed }: {
+function EditChrome({ item, cols, title, steps, onKey, onResize, onResizeEnd, onHide, handleRef, handleListeners, defs, instructionsId, hideLabel, hideIcon, toolbar, selected, bleed, hideable = true }: {
+  hideable?: boolean
   bleed?: boolean
   item: Item
   defs: GridDefLookup
@@ -324,7 +330,7 @@ function EditChrome({ item, cols, title, steps, onKey, onResize, onResizeEnd, on
           {resizable && <span className="num ml-auto shrink-0 pl-1 text-2xs font-normal text-fg-muted" aria-hidden>{spanFor(item, cols, defs)}×{item.h}</span>}
         </button>
         {toolbar}
-        <IconButton size="sm" onClick={() => onHide(item.id)} label={hideLabel ? hideLabel(title) : `Hide ${title}`} icon={hideIcon ?? <EyeOff />} className="shrink-0" data-widget-hide={item.id} />
+        {hideable && <IconButton size="sm" onClick={() => onHide(item.id)} label={hideLabel ? hideLabel(title) : `Hide ${title}`} icon={hideIcon ?? <EyeOff />} className="shrink-0" data-widget-hide={item.id} />}
       </div>
       {resizable && (
         <>

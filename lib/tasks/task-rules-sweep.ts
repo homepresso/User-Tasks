@@ -4,6 +4,7 @@ import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { enqueueResume } from '@/lib/workflow-resume-queue'
 import { firstResponses, recordRuleDecision, ruleDecisionRecord, ruleExpression, type ResumePayload } from '@/lib/task-completion'
 import { decideAcceptanceForAssignees } from './queue-rules-server'
+import { blockedFromTask, recordDelegatedAssignments, routeAssignees } from './delegation-server'
 import { queueFactsFromTask } from './queue-rules'
 import { insertInBatches } from './multi-assignee-runtime'
 import {
@@ -149,7 +150,14 @@ async function escalate(db: SupabaseClient, task: Record<string, any>, rules: Ta
   const tenantId = String(task.tenant_id)
   const logs: Array<{ level: string; message: string }> = []
   const starter = task.metadata?.rule_context?.starter_id ?? null
-  const people = await escalationPeople(db, tenantId, rules, { resolveValue: () => null, startedBy: starter, logs: logs as any })
+  const resolved = await escalationPeople(db, tenantId, rules, { resolveValue: () => null, startedBy: starter, logs: logs as any })
+  // Out of office / delegation: an escalation person who delegated sends it to their delegate.
+  const routed = await routeAssignees(db, {
+    tenantId, userIds: resolved,
+    facts: { ...queueFactsFromTask(task, { assignedBy: null, origins: ['workflow', 'escalation'] }), assignment: 'collaborative' },
+    allowDelegate: task.allow_delegate !== false, blockedIds: blockedFromTask(task),
+  })
+  const people = routed.ids
   if (!people.length) {
     await writeLifecycleEvent({ supabase: db, tenantId, taskId, eventType: 'task_rule_deadline', actorId: null, metadata: { action: 'escalate', escalated: 0, warnings: logs.map((l) => l.message).slice(0, 10) } })
     return 'nobody'
@@ -180,6 +188,9 @@ async function escalate(db: SupabaseClient, task: Record<string, any>, rules: Ta
   const now = new Date().toISOString()
   await insertInBatches(db, 'task_assignees', add.map((id) => ({ tenant_id: tenantId, task_id: taskId, user_id: id, role: 'collaborator', acceptance_status: 'accepted', accepted_at: now })))
   await insertInBatches(db, 'notifications', add.map((id) => ({ user_id: id, tenant_id: tenantId, type: 'task_assigned', title: `Escalated to you: ${String(task.title ?? 'a task')}`.slice(0, 500), body: 'This task was not decided by its due date and was escalated to you.', task_id: taskId })))
+  const addedSet = new Set(add)
+  const moves = routed.moves.filter((m) => addedSet.has(m.to))
+  if (moves.length) await recordDelegatedAssignments(db, { tenantId, taskId, title: task.title ?? null, moves, actorId: null, kind: 'routed' })
   // The escalation decision goes first: any escalation person's response decides.
   const meta = (task.metadata ?? {}) as Record<string, any>
   if (decides) {

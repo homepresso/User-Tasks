@@ -90,6 +90,7 @@ export function actionTargetLabel(action: ButtonAction, ctx: LabelContext = {}):
     case 'copy_link': return 'Copy link'
     case 'set_filter': return null
     case 'run_rules': return null
+    case 'task_action': return action.operation === 'claim' ? 'Claim task' : action.operation === 'reassign' ? 'Reassign task' : action.outcome && !action.outcome.includes('{{') ? action.outcome : 'Complete task'
   }
 }
 

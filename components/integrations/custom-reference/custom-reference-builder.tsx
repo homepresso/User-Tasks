@@ -19,9 +19,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Sheet, SheetContent } from '@/components/ui/sheet'
-import { DialogFooter } from '@/components/ui/dialog'
-import { JsonViewer } from '@/components/integrations/json-viewer'
+import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
+import { ResultView } from '@/components/integrations/result-view'
 import { cn } from '@/lib/utils'
 import { ResponseCollectionPicker } from '@/components/integrations/response-collection-picker'
 import { createCustomReference, updateCustomReference } from '@/app/actions/integration-references'
@@ -32,6 +31,9 @@ import { describeShaping } from '@/lib/custom-references/shaping'
 import { columnName, isWriteKind, type CustomColumn, type CustomInput, type CustomKind, type CustomReferenceConfig, type FilterGroup, type SortSpec, type SourceInputDef, type SourceParam, type WriteConfig } from '@/lib/custom-references/types'
 import { defaultMethodFor } from '@/lib/custom-references/write'
 import { ColumnsEditor, FilterEditor, InputsEditor, OptionalSelect, ParamsEditor, Section, SortEditor, border, fieldCls, fieldStyle, muted } from './sections'
+import { RowLimitControl } from '@/components/integrations/row-limit-control'
+import { DEFAULT_ROW_LIMIT, DEFAULT_ROW_LIMIT_CEILING } from '@/lib/custom-references/row-limit-constants'
+import { clientLimitValue } from '@/lib/limits/state'
 import { DbWriteEditor, ExecuteEditor, KindPicker, RequestPreview, RestWriteEditor, WriteTestButtonLabel, WriteTestResult, WritesDataBadge } from './write-sections'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- draft JSON and API responses */
@@ -89,6 +91,9 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
   const [distinct, setDistinct] = useState(Boolean(stored.distinct))
   const [pageSize, setPageSize] = useState(String(stored.page_size ?? ''))
   const [maxRows, setMaxRows] = useState(String(stored.max_rows ?? ''))
+  // Follow pages (link or the connector's cursor) — kept when the reference is saved again.
+  const [follow, setFollow] = useState<{ next_path: string; cursor_param?: string; max_pages?: number } | null>(stored.follow_pages ?? null)
+  const rowCeiling = clientLimitValue('references.max_rows_ceiling') ?? DEFAULT_ROW_LIMIT_CEILING
   const [pagingInputs, setPagingInputs] = useState(Boolean(stored.paging_inputs))
   const [includeTotal, setIncludeTotal] = useState(Boolean(stored.include_total))
   const [api, setApi] = useState<Record<string, string | undefined>>((stored.api as any) ?? {})
@@ -195,6 +200,8 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
     ...(maxRows ? { max_rows: Number(maxRows) } : {}),
     ...(pagingInputs ? { paging_inputs: true } : {}),
     ...(includeTotal ? { include_total: true } : {}),
+    ...(follow?.next_path ? { follow_pages: follow } : {}),
+    ...(stored.paging_meta?.length ? { paging_meta: stored.paging_meta } : {}),
     ...(Object.values(api).some(Boolean) ? { api } : {}),
     ...(kind === 'read' ? { read } : {}),
     ...(writes ? { write: cleanWrite(write, isTable) } : {}),
@@ -212,7 +219,7 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
       return { config: null, stages: null, error: String(error?.message ?? error) }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed from the draft state
-  }, [kind, choice, table, inputs, params, rowsPath, columns, filter, sort, distinct, pageSize, maxRows, pagingInputs, includeTotal, api, read, sourceInputs, endpoint, write])
+  }, [kind, choice, table, inputs, params, rowsPath, columns, filter, sort, distinct, pageSize, maxRows, pagingInputs, includeTotal, follow, api, read, sourceInputs, endpoint, write])
 
   async function runPreview(stage: 'source' | 'shaped', send = false) {
     setBusy(stage === 'source' ? 'sample' : 'test')
@@ -254,11 +261,10 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
   for (const [k, v] of Object.entries(api)) if (v) apiTaken.set(v, k.replace('_param', '').replace('_', ' '))
 
   return (
-    <Sheet open onOpenChange={(open) => { if (!open) onClose() }}>
-      <SheetContent
-        size="lg"
-        // The builder keeps its test column beside the form: wider than a plain lg sheet.
-        className="w-[min(1040px,100vw)]"
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent
+        // A configuration screen: the wide dialog, the test column beside the form.
+        size="wide"
         title={
           <span className="inline-flex items-center gap-2">
             {reference ? 'Edit custom reference' : 'New custom reference'}
@@ -270,7 +276,7 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
         aria-label="Custom reference builder"
         data-testid="custom-reference-builder"
       >
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto px-6 py-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto px-6 py-4 lg:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]">
           <div className="min-w-0 space-y-3">
             <Section title="Name and kind" testId="cr-basics">
               <Field label="Name">
@@ -413,10 +419,35 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
               </label>
               {kind === 'list' && (
                 <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <label className="flex items-center gap-1">Page size <input className={`${fieldCls} w-20`} inputMode="numeric" value={pageSize} placeholder="100" onChange={(e) => setPageSize(e.target.value.replace(/\D/g, ''))} /></label>
-                  <label className="flex items-center gap-1">Max rows <input className={`${fieldCls} w-20`} inputMode="numeric" value={maxRows} placeholder="1000" onChange={(e) => setMaxRows(e.target.value.replace(/\D/g, ''))} /></label>
+                  <label className="flex items-center gap-1">Page size <input className={`${fieldCls} w-24`} inputMode="numeric" value={pageSize} placeholder="100" onChange={(e) => setPageSize(e.target.value.replace(/\D/g, ''))} /></label>
                   <label className="flex items-center gap-1"><input type="checkbox" checked={pagingInputs} onChange={(e) => setPagingInputs(e.target.checked)} /> Expose page / limit inputs</label>
                   <label className="flex items-center gap-1"><input type="checkbox" checked={includeTotal} onChange={(e) => setIncludeTotal(e.target.checked)} /> Return {'{ rows, total }'}</label>
+                </div>
+              )}
+              {kind === 'list' && (
+                <div className="space-y-1" data-testid="cr-row-limit">
+                  <RowLimitControl testId="cr-row-limit-control" value={maxRows ? Number(maxRows) : null} max={rowCeiling} defaultLabel={`${DEFAULT_ROW_LIMIT.toLocaleString('en-US')} rows`}
+                    onChange={(n) => {
+                      // A page that was "everything" (blank, or the old limit) follows the new limit.
+                      if (!pagingInputs && !follow && (!pageSize || pageSize === maxRows || Number(pageSize) === DEFAULT_ROW_LIMIT)) setPageSize(n ? String(n) : '')
+                      setMaxRows(n ? String(n) : '')
+                    }} />
+                  <p className="text-2xs" style={muted}>
+                    The most rows a read returns (widgets, reports, workflows, agents). {follow?.next_path
+                      ? 'Pages are followed until the limit is reached or the source has no more.'
+                      : 'Without following pages, a read returns one page (Page size, at most the row limit).'} A read that stops at the limit is marked truncated, and widgets and reports say so. Up to {rowCeiling.toLocaleString('en-US')} (the workspace ceiling).
+                  </p>
+                  {!isTable && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="cr-follow-pages">
+                      <label className="flex items-center gap-1"><input type="checkbox" checked={!!follow} onChange={(e) => setFollow(e.target.checked ? { next_path: '' } : null)} /> Follow pages</label>
+                      {follow && <>
+                        <label className="flex items-center gap-1">Next page at <input className={`${fieldCls} w-40`} value={follow.next_path} placeholder="next_cursor, @odata.nextLink" onChange={(e) => setFollow({ ...follow, next_path: e.target.value.trim() })} /></label>
+                        <OptionalSelect label="Cursor parameter" value={follow.cursor_param} options={apiParamNames} onChange={(v) => setFollow({ ...follow, cursor_param: v || undefined })} />
+                        <span className="text-2xs" style={muted}>Cursor parameter: where the value goes back (Firestore start_after, page_token); none: the value is a next-page link.</span>
+                        <label className="flex items-center gap-1">Most pages <input className={`${fieldCls} w-16`} inputMode="numeric" value={follow.max_pages ? String(follow.max_pages) : ''} placeholder="5" onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '')); setFollow({ ...follow, max_pages: n > 0 ? n : undefined }) }} /></label>
+                      </>}
+                    </div>
+                  )}
                 </div>
               )}
               {!isTable && apiParamNames.length > 0 && (
@@ -502,7 +533,7 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
                     {preview.shaping?.stats && ` · ${preview.shaping.stats.fetched} fetched → ${preview.shaping.stats.matched} matched → ${preview.shaping.stats.returned} returned${preview.shaping.stats.truncated ? ' (source cut at 1,000)' : ''}`}
                   </p>
                   {preview.error && <p className="text-xs text-danger">{preview.error}</p>}
-                  <JsonViewer value={preview.data} title="Response" maxHeightClass="max-h-72" />
+                  <ResultView value={preview.data} title="Result" maxHeightClass="max-h-72" compact />
                   {Array.isArray(preview.outputs) && (
                     <p className="text-xs text-fg-muted">Outputs: {preview.outputs.map((o: any) => `${o.name} (${o.type})`).join(', ') || '—'}</p>
                   )}
@@ -519,7 +550,7 @@ export function CustomReferenceBuilder({ integrationId, reference, initialSource
             Save reference
           </Button>
         </DialogFooter>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }

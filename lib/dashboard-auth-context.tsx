@@ -289,3 +289,13 @@ export function DashboardAuthProvider({ children, currentTenantId }: {
 export function useDashboardAuth() {
   return useContext(DashboardAuthContext)
 }
+
+/**
+ * The signed-in person's workspace id: the current one, else the home
+ * workspace (as the server resolves it). null while unknown. Browser-stored
+ * per-workspace lists (side-menu "Open tasks", recent apps) key on it.
+ */
+export function useWorkspaceId(): string | null {
+  const { profile } = useContext(DashboardAuthContext)
+  return (profile?.current_tenant_id ?? profile?.tenant_id ?? null) as string | null
+}

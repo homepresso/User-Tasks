@@ -10,8 +10,8 @@ import {
   Workflow,
   Bot,
   Network,
-  Star,
-  StarOff,
+  Pin,
+  PinOff,
   Share2,
   Trash2,
   Copy,
@@ -51,6 +51,13 @@ import {
   addAiUsageReport,
 } from "@/app/actions/reports";
 import { AI_USAGE_REPORTS } from "@/lib/reports/ai-usage-reports";
+import { FavoriteReportMenuItem, FavoriteReportStar } from "@/components/reports/favorite-reports";
+import type { FavoriteReportSummary } from "@/lib/favorites/menu";
+
+/** What the favourite star needs of a saved report. */
+function favoriteSummary(report: any): FavoriteReportSummary {
+  return { id: String(report.id), name: String(report.name ?? "Report"), visualization: typeof report.config?.visualization === "string" ? report.config.visualization : null };
+}
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ExportAssetDialog } from "@/components/shared/config-transfer";
@@ -320,7 +327,8 @@ export function ReportHub({
           <IconButton size="sm" label={`Actions for ${report.name ?? "report"}`} icon={<MoreHorizontal />} loading={actionLoading === report.id} onClick={(e) => e.stopPropagation()} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-          <DropdownMenuItem icon={report.is_favorite ? <StarOff /> : <Star />} onSelect={() => safeAction(report.id, () => toggleFavorite(report.id))}>
+          <FavoriteReportMenuItem report={favoriteSummary(report)} />
+          <DropdownMenuItem icon={report.is_favorite ? <PinOff /> : <Pin />} onSelect={() => safeAction(report.id, () => toggleFavorite(report.id))}>
             {report.is_favorite ? "Unpin" : "Pin"}
           </DropdownMenuItem>
           <DropdownMenuItem icon={<Share2 />} onSelect={() => safeAction(report.id, () => toggleShare(report.id))}>
@@ -356,7 +364,7 @@ export function ReportHub({
       {/* Pre-built analytics */}
       {analytics.length > 0 && <section className="space-y-3" aria-labelledby="reports-analytics">
         <h2 id="reports-analytics" className="text-base font-semibold text-fg">Analytics</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {analytics.map((r) => (
             <Link key={r.href} href={r.href} className="block rounded-lg">
               <Card variant="interactive" padding="md" className="flex h-full items-start gap-3">
@@ -378,7 +386,7 @@ export function ReportHub({
           <h2 id="reports-ai-usage" className="text-base font-semibold text-fg">AI usage reports</h2>
           <p className="mt-0.5 text-xs text-fg-muted">Ready-made reports on the Agents &amp; AI usage source. Adding one saves it to your reports — edit, share, export or show it in an app like any other.</p>
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {aiReports.map((r) => {
             const existing = localReports.find((s) => s.name === r.name && s.config?.data_source === "ai_usage" && s.created_by === userId);
             return (
@@ -518,7 +526,7 @@ export function ReportHub({
             />
           )
         ) : viewMode === "grid" ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
             {pageRows.map((report) => {
               const Icon = CATEGORY_ICONS[report.category] ?? FileBarChart;
               const isSelected = selected.has(report.id);
@@ -552,11 +560,12 @@ export function ReportHub({
                         </span>
                       )}
                     </div>
+                    <FavoriteReportStar report={favoriteSummary(report)} size={16} className="relative z-10" />
                     <RowMenu report={report} />
                   </div>
                   <div className="mt-auto flex items-center gap-2 pt-3 text-xs text-fg-muted">
                     <Tag className="capitalize">{String(report.category ?? "custom").replace(/_/g, " ")}</Tag>
-                    {report.is_favorite && <Star className="size-3.5 fill-current text-warning" aria-label="Pinned" />}
+                    {report.is_favorite && <Pin className="size-3.5" aria-label="Pinned" />}
                     {report.is_shared && <Share2 className="size-3.5" aria-label="Shared" />}
                     <span className="num ml-auto">{formatRelative(report.updated_at)}</span>
                   </div>
@@ -598,14 +607,14 @@ export function ReportHub({
                       <Link href={`/reports/${report.id}`} className="flex min-w-0 items-center gap-2">
                         <Icon className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
                         <span className="truncate font-medium text-fg hover:underline" title={report.name ?? undefined}>{report.name}</span>
-                        {report.is_favorite && <Star className="size-3.5 shrink-0 fill-current text-warning" aria-label="Pinned" />}
+                        {report.is_favorite && <Pin className="size-3.5 shrink-0 text-fg-muted" aria-label="Pinned" />}
                       </Link>
                     </TD>
                     <TD className="whitespace-nowrap capitalize text-fg-muted">{String(report.category ?? "—").replace(/_/g, " ")}</TD>
                     <TD className="max-w-56"><TagsCell tags={report.tags} selected={tagFilter.selected} onToggle={tagFilter.toggle} /></TD>
                     <TD className="whitespace-nowrap text-fg-muted">{report.is_shared ? "Shared" : "Private"}</TD>
                     <TD className="num whitespace-nowrap text-fg-muted">{formatRelative(report.updated_at)}</TD>
-                    <TDActions><RowMenu report={report} /></TDActions>
+                    <TDActions><span className="inline-flex items-center gap-1"><FavoriteReportStar report={favoriteSummary(report)} /><RowMenu report={report} /></span></TDActions>
                   </TR>
                 );
               })}

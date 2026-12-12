@@ -4,6 +4,7 @@
  * Supports inline functions: {{=FUNCTION_NAME(arg1, arg2)}}
  */
 
+import { revealValue, revealingView } from './workflow-secrets'
 import { evaluateFunction } from "./expression-functions"
 
 export interface ExpressionContext {
@@ -116,7 +117,22 @@ export function extractFunctionExpressions(str: string): { start: number; end: n
  * argument parsing; arrays/objects are not substituted (text substitution
  * can't carry them — use the {{var}} whole-expression form for those).
  */
-function substituteBareIdentifiers(fnExpr: string, ctx: ExpressionContext): string {
+/**
+ * Text that can't ride a quoted literal unchanged (quotes, backslashes,
+ * control characters — e.g. a JSON document a step built): handed to the
+ * function as a private scope name instead, so FROM_JSON(payload) gets the
+ * exact text.
+ */
+const NEEDS_SCOPE_VALUE = /["'\\\u0000-\u001f]/
+let scopeValueSeq = 0
+function scopeValue(value: string, extras: Record<string, unknown> | undefined): string | null {
+  if (!extras || !NEEDS_SCOPE_VALUE.test(value)) return null
+  const name = `__ut_value_${(scopeValueSeq = (scopeValueSeq + 1) % 1_000_000)}`
+  extras[name] = value
+  return name
+}
+
+function substituteBareIdentifiers(fnExpr: string, ctx: ExpressionContext, extras?: Record<string, unknown>): string {
   const pattern = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])*(?:\.[A-Za-z0-9_]+(?:\[\d+\])*)*)/g
   return fnExpr.replace(pattern, (match: string, quoted: string, identifier: string, offset: number) => {
     if (quoted) return match
@@ -132,12 +148,12 @@ function substituteBareIdentifiers(fnExpr: string, ctx: ExpressionContext): stri
     if (value === null) return 'null'
     if (typeof value === 'number' || typeof value === 'boolean') return String(value)
     if (typeof value === 'object') return match
-    return JSON.stringify(String(value))
+    return scopeValue(String(value), extras) ?? JSON.stringify(String(value))
   })
 }
 
 /** Resolve {{var}} references and bare identifiers inside a function body. */
-function resolveFunctionArgs(fnExpr: string, ctx: ExpressionContext): string {
+function resolveFunctionArgs(fnExpr: string, ctx: ExpressionContext, extras?: Record<string, unknown>): string {
   const withBraced = fnExpr.replace(/\{\{\s*([\w.\-[\]]+)\s*\}\}/g, (match: string, path: string) => {
     const value = resolveVariable(path, ctx)
     if (value === undefined) return match
@@ -146,10 +162,19 @@ function resolveFunctionArgs(fnExpr: string, ctx: ExpressionContext): string {
     // Arrays/objects can't ride text substitution — strip to a bare identifier so
     // the scope-aware arg resolver hands the function the REAL value.
     if (typeof value === 'object') return path
-    // Quote strings so commas/parens inside them can't corrupt argument parsing.
-    return JSON.stringify(String(value))
+    // Quote strings so commas/parens inside them can't corrupt argument parsing
+    // (text with quotes / backslashes goes by scope name, exactly as it is).
+    return scopeValue(String(value), extras) ?? JSON.stringify(String(value))
   })
-  return substituteBareIdentifiers(withBraced, ctx)
+  return substituteBareIdentifiers(withBraced, ctx, extras)
+}
+
+/** `base` plus the private scope values of one evaluation. */
+function withScopeValues(base: Record<string, any>, extras: Record<string, unknown>): Record<string, any> {
+  return new Proxy(base, {
+    has: (target, key) => key in extras || key in target,
+    get: (target, key) => (typeof key === 'string' && key in extras ? extras[key] : target[key as string]),
+  })
 }
 
 /**
@@ -159,7 +184,9 @@ function resolveFunctionArgs(fnExpr: string, ctx: ExpressionContext): string {
  * view — so a call no longer spreads hundreds of variables per expression.
  */
 function buildFunctionScope(ctx: ExpressionContext): Record<string, any> {
-  const { variables, task } = ctx
+  const { task } = ctx
+  // Sensitive variables (lib/workflow-secrets.ts): functions see the real value, never the marker.
+  const variables = revealingView(ctx.variables)
   if (!task) return variables
   return new Proxy(variables, {
     has: (target, key) => key in target || key === 'task',
@@ -250,21 +277,34 @@ export function resolveExpression(expr: any, ctx: ExpressionContext): any {
     return escape ? escape(text) : text
   }
   let fnScope: ReturnType<typeof buildFunctionScope> | undefined
-  const evaluate = (fnExpr: string) =>
-    evaluateFunction(resolveFunctionArgs(fnExpr, ctx), (fnScope ??= buildFunctionScope(ctx)))
+  const evaluate = (fnExpr: string) => {
+    const extras: Record<string, unknown> = {}
+    const text = resolveFunctionArgs(fnExpr, ctx, extras)
+    const scope = (fnScope ??= buildFunctionScope(ctx))
+    return evaluateFunction(text, Object.keys(extras).length ? withScopeValues(scope, extras) : scope)
+  }
 
   // The entire string is a single function expression → its raw value. Evaluated
   // exactly once, so non-deterministic functions (GUID, NOW, RANDOM) return the
   // value that was computed, not a second evaluation.
   if (wholeFn) return escape ? interpolate(evaluate(fnMatches[0].expr)) : evaluate(fnMatches[0].expr)
 
-  // Step 1: Resolve {{=FUNCTION(...)}} expressions (reverse order keeps indices valid)
+  // Step 1: Evaluate {{=FUNCTION(...)}} expressions (reverse order keeps indices
+  // valid). Their results go in as placeholders and are put back after the
+  // variables resolve: a function's output is a value, never re-scanned, so
+  // text it returns (e.g. a merge tag "{{firstName}}" inside TO_JSON(body))
+  // stays as written. The per-call nonce keeps a value from forging one.
   let resolved = expr
+  const fnResults: string[] = []
+  const fnNonce = fnMatches.length ? Math.random().toString(36).slice(2, 10) : ""
   for (let i = fnMatches.length - 1; i >= 0; i--) {
     const m = fnMatches[i]
-    const replacement = interpolate(evaluate(m.expr))
-    resolved = resolved.slice(0, m.start) + replacement + resolved.slice(m.end)
+    fnResults[i] = interpolate(evaluate(m.expr))
+    resolved = resolved.slice(0, m.start) + `\u0001${fnNonce}:${i}\u0001` + resolved.slice(m.end)
   }
+  const restoreFns = (text: string) => fnResults.length
+    ? text.replace(new RegExp(`\u0001${fnNonce}:(\\d+)\u0001`, "g"), (_: string, i: string) => fnResults[Number(i)] ?? "")
+    : text
 
   // If the entire string was a single variable expression, return the raw value (not string)
   const rawFor = escape && ctx.raw && ctx.rawVariable ? ctx.rawVariable : null
@@ -280,10 +320,10 @@ export function resolveExpression(expr: any, ctx: ExpressionContext): any {
     return ""
   }
 
-  // Step 2: Resolve remaining {{variable}} patterns
-  return resolved.replace(/\{\{([\w.\-[\]]+)\}\}/g, (_: string, path: string) => {
+  // Step 2: Resolve remaining {{variable}} patterns, then put the function results back
+  return restoreFns(resolved.replace(/\{\{([\w.\-[\]]+)\}\}/g, (_: string, path: string) => {
     return interpolateVar(path, resolveVariable(path, ctx))
-  })
+  }))
 }
 
 /**
@@ -320,12 +360,18 @@ export function resolveExpressionValues(expr: any, scope: Record<string, any>): 
   if (wholeVar) return path(wholeVar[1])
 
   // Mixed string: stringify each function result (right-to-left), then variables.
+  // Function results are values: put back after the variables resolve, never re-scanned.
   let out = expr
+  const results: string[] = []
+  const nonce = Math.random().toString(36).slice(2, 10)
   for (let i = fnMatches.length - 1; i >= 0; i--) {
     const m = fnMatches[i]
-    out = out.slice(0, m.start) + str(evaluateFunction(stripInner(m.expr), scope)) + out.slice(m.end)
+    results[i] = str(evaluateFunction(stripInner(m.expr), scope))
+    out = out.slice(0, m.start) + `\u0001${nonce}:${i}\u0001` + out.slice(m.end)
   }
-  return out.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_: string, p: string) => str(path(p)))
+  return out
+    .replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_: string, p: string) => str(path(p)))
+    .replace(new RegExp(`\u0001${nonce}:(\\d+)\u0001`, 'g'), (_: string, i: string) => results[Number(i)] ?? '')
 }
 
 // Case-insensitive variable lookup: lower-cased key → first matching key.
@@ -374,7 +420,7 @@ function walkPath(value: any, parts: string[], from: number, parent: any): any {
 function resolveVariable(path: string, ctx: ExpressionContext): any {
   // Flat dotted keys first (e.g. a variable literally named 'user.email') —
   // mirrors the form-rules resolver so mappings created there read back here.
-  if (path in ctx.variables) return ctx.variables[path]
+  if (path in ctx.variables) return revealValue(ctx.variables, path, ctx.variables[path])
 
   // Index paths: `data[0].name` reads like `data.0.name`.
   const parts = (path.includes("[") ? normalizeIndexPath(path) : path).split(".")
@@ -385,7 +431,7 @@ function resolveVariable(path: string, ctx: ExpressionContext): any {
     const match = lowerCaseKeys(ctx.variables).get(rootKey.toLowerCase())
     if (match) rootKey = match
   }
-  if (ctx.variables[rootKey] !== undefined) return walkPath(ctx.variables[rootKey], [rootKey, ...parts.slice(1)], 1, ctx.variables)
+  if (ctx.variables[rootKey] !== undefined) return walkPath(revealValue(ctx.variables, rootKey, ctx.variables[rootKey]), [rootKey, ...parts.slice(1)], 1, ctx.variables)
   // Then check task data
   if (parts[0] === "task" && ctx.task) return walkPath(ctx.task, parts, 1, null)
   // Direct task field reference

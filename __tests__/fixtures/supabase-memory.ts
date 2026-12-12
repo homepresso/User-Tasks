@@ -1,13 +1,15 @@
 /**
  * Minimal in-memory Supabase/PostgREST stand-in for service tests.
  * Supports the builder calls the integration services use: select (with
- * count), eq (also `col->>key`) / neq / gt / gte / lt / lte / is / not / in (also `col->>key`) / contains / overlaps (arrays) / like / filter('a->>b','eq',v) / ilike / or (ignored),
+ * count), eq (also `col->>key`) / neq / gt / gte / lt / lte / is / not / in (also `col->>key`) / contains / overlaps (arrays) / like / filter('a->>b','eq',v) / ilike / or (only lists of `col.cs.<json>` clauses are applied; others are ignored),
  * order (stable, nulls last), limit, range, single, maybeSingle, insert / update / delete with
  * a trailing select. Embedded selects (`x:table(...)`) are not joined.
  * Every mutation is recorded in `calls` for assertions.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped table rows */
+
+import { actingTenantRpcs } from '../helpers/acting-tenant-rpc'
 
 type Row = Record<string, any>
 type Filter = (row: Row) => boolean
@@ -20,9 +22,36 @@ function jsonContains(have: unknown, want: unknown): boolean {
   return have === want
 }
 
+/** Split a PostgREST `or` list at top-level commas, unquoting `"…"` values. */
+function splitOrClauses(list: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quoted = false
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i]
+    if (quoted && ch === '\\') { cur += list[++i] ?? ''; continue }
+    if (ch === '"') { quoted = !quoted; continue }
+    if (!quoted && ch === ',') { out.push(cur); cur = ''; continue }
+    cur += ch
+  }
+  out.push(cur)
+  return out
+}
+
+/** `col.cs.<json>` clauses of an `or` list, or null when any clause is something else. */
+function containsClauses(list: string): Array<[string, unknown]> | null {
+  const parsed: Array<[string, unknown]> = []
+  for (const clause of splitOrClauses(list)) {
+    const m = /^(\w+)\.cs\.([\s\S]*)$/.exec(clause)
+    if (!m) return null
+    try { parsed.push([m[1], JSON.parse(m[2])]) } catch { return null }
+  }
+  return parsed
+}
+
 export interface MemoryCall { table: string; op: string; payload?: unknown }
 
-export function createMemorySupabase(seed: Record<string, Row[]> = {}, options: { uuids?: boolean } = {}) {
+export function createMemorySupabase(seed: Record<string, Row[]> = {}, options: { uuids?: boolean; authUserId?: string } = {}) {
   const tables: Record<string, Row[]> = JSON.parse(JSON.stringify(seed))
   const calls: MemoryCall[] = []
   let nextId = 1
@@ -174,7 +203,11 @@ export function createMemorySupabase(seed: Record<string, Row[]> = {}, options: 
         state.filters.push((row) => values.includes(String(row[field] ?? '').toLowerCase()))
         return api
       },
-      or() { return api },
+      or(list: string) {
+        const clauses = typeof list === 'string' ? containsClauses(list) : null
+        if (clauses) state.filters.push((row) => clauses.some(([col, want]) => jsonContains(row[col], want)))
+        return api
+      },
       order(field: string, opts?: { ascending?: boolean }) { state.order.push({ field, ascending: opts?.ascending ?? true }); return api },
       limit(n: number) { state.limit = n; return api },
       range(from: number, to: number) { state.range = [from, to]; return api },
@@ -187,5 +220,9 @@ export function createMemorySupabase(seed: Record<string, Row[]> = {}, options: 
     return api
   }
 
-  return { from: (table: string) => builder(table), tables, calls }
+  // The acting-tenant RPCs (lib/acting-tenant.ts) over these tables.
+  const rpcs = actingTenantRpcs(tables, options.authUserId)
+  const rpc = async (name: string, args: Record<string, unknown> = {}) =>
+    rpcs[name] ? { data: rpcs[name](args).data, error: null } : { data: null, error: { message: `Could not find the function public.${name}`, code: 'PGRST202' } }
+  return { from: (table: string) => builder(table), rpc, tables, calls }
 }

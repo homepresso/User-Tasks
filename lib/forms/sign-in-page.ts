@@ -101,8 +101,12 @@ export const DEFAULT_SIGN_IN_SETTINGS: FormSignInSettings = Object.freeze({
   use_app_color: false,
 }) as FormSignInSettings
 
-/** The UserTasks accent (the brand ink, the default theme's primary) when the setting gives none. */
-export const PLATFORM_ACCENT = '#17150f'
+/**
+ * The UserTasks accent when the setting gives none: the default theme's
+ * primary (the website's amber, usertasks-site). signInColors puts ink text
+ * on it and darkens it for links on white panels.
+ */
+export const PLATFORM_ACCENT = '#e8b266'
 
 const HEX_RE = /^#[0-9a-f]{6}$/i
 

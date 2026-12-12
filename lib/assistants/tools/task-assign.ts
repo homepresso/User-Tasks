@@ -18,6 +18,7 @@
  * Completing, approving, declining and responding are separate confirmed
  * tools (./task-actions.ts).
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AssistantToolDef } from '../engine'
 import type { ServiceContext } from '@/lib/services/context'
 import { serviceRoleClient } from '@/lib/services/_shared'
@@ -25,6 +26,8 @@ import { authorizeTaskAssignment, canViewTask } from '@/lib/task-authz'
 import { assignTask, takeTaskOwnership } from '@/lib/services/task-ownership'
 import { listActiveTasks } from '@/lib/services/active-tasks'
 import { claimTask } from '@/lib/services/home'
+import { assignableDirectory } from '../assignment'
+import { reassignTargetScope, requireReassignTarget } from '@/lib/services/task-reassign-targets'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- tool arguments are JSON */
 
@@ -37,6 +40,8 @@ export interface TaskAssignDeps {
   ctx: ServiceContext
   /** The task on screen (task help): the default task_id. */
   taskId?: string | null
+  /** The client for the people / team look-up (lib/assistants/tool-db.ts agentReadDb); default the service client. */
+  readDb?: SupabaseClient
 }
 
 interface TaskFacts { id: string; title: string; who: string; status: string }
@@ -82,7 +87,7 @@ async function precheck(ctx: ServiceContext, taskId: string, action: 'take' | 'a
   }
 }
 
-export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): AssistantToolDef[] {
+export function taskAssignTools({ ctx, taskId = null, readDb }: TaskAssignDeps): AssistantToolDef[] {
   const agentCtx: ServiceContext = { ...ctx, via: 'agent' }
   const taskIdOf = (args: Record<string, any>): string => {
     const id = typeof args.task_id === 'string' && args.task_id.trim() ? args.task_id.trim() : taskId
@@ -95,6 +100,7 @@ export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): Assista
   return [
     {
       name: 'find_active_tasks',
+      requires: { anyOf: ['tasks.view_own', 'tasks.view_all'] },
       description: 'List open tasks waiting for people that the person can see (is_mine marks the signed-in person\'s own; mine_only lists just theirs) (their own, their reports\', workflows they manage; everything for admins), with who has each, how long it has waited, and whether the person may take ownership or reassign it. Use it to find a task id by title.',
       parameters: { type: 'object', properties: { query: { type: 'string', description: 'Part of the task title' }, unassigned_only: { type: 'boolean' }, mine_only: { type: 'boolean', description: 'Only tasks assigned to the signed-in person' } }, required: [] },
       mode: 'read',
@@ -117,30 +123,43 @@ export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): Assista
     },
     {
       name: 'task_assign_targets',
-      description: 'People (workspace members) and teams a task can be assigned to, with their ids. Use it before task_assign, and offer the likely choices to the person as ask_user buttons when it is unclear who should get the task.',
-      parameters: { type: 'object', properties: { query: { type: 'string', description: 'Part of a name or email' } }, required: [] },
+      requires: { anyOf: ['tasks.complete'] },
+      description: 'People (active members of this workspace) and teams a task can be assigned to, with their ids — only who the person may pick (without "View members": themselves, their own teams, and for a task the people already on it and their reports). Use it before task_assign, and offer the likely choices to the person as ask_user buttons when it is unclear who should get the task.',
+      parameters: { type: 'object', properties: { query: { type: 'string', description: 'Part of a name or email' }, task_id: { type: 'string', description: taskId ? 'The task being reassigned (default: the task on screen)' : 'The task being reassigned (adds the people already on it)' } }, required: [] },
       mode: 'read',
       label: () => 'Looking up people and teams',
       run: async (args) => {
-              const db = await serviceRoleClient(ctx) as any
-        const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
-        const [members, teams] = await Promise.all([
-          db.from('user_memberships').select('user_id').eq('tenant_id', ctx.tenantId).eq('is_active', true).limit(2000),
-          db.from('teams').select('id, name').eq('tenant_id', ctx.tenantId).limit(500),
-        ])
-        const ids = ((members.data ?? []) as any[]).map((m) => String(m.user_id))
-        const { data: users } = ids.length ? await db.from('users').select('id, display_name, email').in('id', ids) : { data: [] }
-        const match = (s: unknown) => !q || String(s ?? '').toLowerCase().includes(q)
+        // Only who the person may see (the app's people pickers): team.view_members, else themselves and their own teams.
+        const query = typeof args.query === 'string' ? args.query : ''
+        const dir = await assignableDirectory(readDb ?? await serviceRoleClient(ctx) as any, { tenantId: ctx.tenantId, meId: ctx.actorId ?? '', permissions: ctx.permissions, query })
+        // For a task, the same list as the app's Reassign dialog (lib/services/task-reassign-targets.ts): also the people on it and the person's reports.
+        const forTask = typeof args.task_id === 'string' && UUID.test(args.task_id.trim()) ? args.task_id.trim() : taskId
+        let people = dir.people
+        if (!dir.all_members && forTask && UUID.test(forTask)) {
+          const db = await serviceRoleClient(ctx)
+          const visible = await canViewTask(db, { tenantId: ctx.tenantId, taskId: forTask, actorId: ctx.actorId ?? null, permissions: ctx.permissions })
+          const scope = visible ? await reassignTargetScope(ctx, db, { id: forTask }) : null
+          const extra = scope && !scope.all ? [...scope.userIds].filter((id) => !people.some((p) => p.id === id)) : []
+          if (extra.length) {
+            const { data } = await (db as any).from('users').select('id, display_name').in('id', extra.slice(0, 200)).is('deleted_at', null)
+            const q = query.trim().toLowerCase()
+            const more = ((data ?? []) as any[]).map((u) => ({ id: String(u.id), name: String(u.display_name || 'Someone'), email: null as string | null }))
+              .filter((u) => !q || u.name.toLowerCase().includes(q))
+            people = [...people, ...more].sort((a, b) => a.name.localeCompare(b.name))
+          }
+        }
         return {
           result: {
-            people: ((users ?? []) as any[]).filter((u) => match(u.display_name) || match(u.email)).slice(0, 15).map((u) => ({ id: String(u.id), name: String(u.display_name || u.email), email: u.email ?? null, is_you: u.id === ctx.actorId })),
-            teams: ((teams.data ?? []) as any[]).filter((t) => match(t.name)).slice(0, 15).map((t) => ({ id: String(t.id), name: String(t.name) })),
+            people: people.slice(0, 15).map((u) => ({ ...u, is_you: u.id === ctx.actorId })),
+            teams: dir.teams.slice(0, 15),
+            ...(dir.all_members ? {} : { note: forTask ? 'Only the person, their own teams, the people already on this task and their reports can be picked (no "View members" permission): ask them who should get it by name.' : 'Only the person and their own teams are listed (no "View members" permission): ask them who should get it by name.' }),
           },
         }
       },
     },
     {
       name: 'task_take_ownership',
+      requires: { anyOf: ['tasks.complete'] },
       description: 'Assign a task to the person themselves ("assign it to me", "take this task"). Allowed for an unassigned task when they are an admin or a manager of its workflow, and for a task of someone in their reporting chain. Shown as a confirmation card first.',
       parameters: { type: 'object', properties: { task_id: taskIdProp, reason: { type: 'string', description: 'Why (recorded in the history)' } }, required: [] },
       mode: 'write',
@@ -165,6 +184,7 @@ export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): Assista
     },
     {
       name: 'task_assign',
+      requires: { anyOf: ['tasks.complete'] },
       description: 'Assign or reassign a task to a person or a team, with a reason. Allowed for the assignee when the task allows redirecting, anyone in the assignee\'s manager chain, a manager of the workflow, and admins; unassigned tasks for admins and workflow managers. Give assignee_user_id OR team_id (ids from task_assign_targets). If it is unclear who should get it, ask first with ask_user (buttons for the likely people / teams, allow_other) — never guess. Shown as a confirmation card first.',
       parameters: {
         type: 'object',
@@ -185,6 +205,10 @@ export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): Assista
         if (!userId && !teamId) throw new Error('Give assignee_user_id or team_id (look them up with task_assign_targets; ask the person with ask_user if unclear)')
         const selfAssign = userId === ctx.actorId
         const [facts, access, to] = await Promise.all([loadFacts(ctx, id), precheck(ctx, id, selfAssign ? 'take' : 'assign'), nameOf(ctx, userId ? 'user' : 'team', (userId ?? teamId)!)])
+        // Who may be picked (the same narrowing the service applies on run).
+        if (!selfAssign) {
+          try { await requireReassignTarget(ctx, await serviceRoleClient(ctx), { id }, { userId, teamId }) } catch (error) { throw new Error((error as Error)?.message || 'Not allowed') }
+        }
         const reason = reasonOf(args)
         return {
           title: `Reassign “${facts.title}”`,
@@ -204,6 +228,7 @@ export function taskAssignTools({ ctx, taskId = null }: TaskAssignDeps): Assista
     },
     {
       name: 'task_claim',
+      requires: { anyOf: ['tasks.complete'] },
       description: 'Claim a queued team or directory-group task for the person (they must be in that team / group). Shown as a confirmation card first.',
       parameters: { type: 'object', properties: { task_id: taskIdProp }, required: [] },
       mode: 'write',

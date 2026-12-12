@@ -1,6 +1,8 @@
 "use client"
 
-import { use } from 'react'
+import { use, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { isObjectsIntegration } from '@/lib/objects/model'
 import { serverRead } from '@/lib/server-read'
 import { useQuery } from '@tanstack/react-query'
 import { IntegrationWizard } from '@/components/integrations/integration-wizard'
@@ -28,6 +30,12 @@ export default function IntegrationDetailPage({ params }: { params: Promise<{ id
     queryFn: async () => (await serverRead('integrations.referencesFor', { integrationId: id })).data ?? [],
   })
 
+  // The internal integration that holds object references has nothing to set up: objects live on their own tab.
+  const router = useRouter()
+  const objectsHolder = isObjectsIntegration(integration as { name?: string | null; config?: unknown } | null)
+  useEffect(() => { if (objectsHolder) router.replace('/integrations?tab=objects') }, [objectsHolder, router])
+  if (objectsHolder) return <PageSkeleton variant="detail" />
+
   if (!integration) {
     if (isLoading) return <PageSkeleton variant="detail" />
     return (
@@ -41,7 +49,7 @@ export default function IntegrationDetailPage({ params }: { params: Promise<{ id
   }
 
   return (
-    <div className="max-w-3xl">
+    <div>
       <PageHeader
         breadcrumbs={[{ label: 'Integrations', href: '/integrations' }, { label: integration.name }]}
         icon={<Plug />}

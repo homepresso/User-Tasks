@@ -61,7 +61,7 @@ function ctxFor(userId: string | null, perms: string[], extra: Partial<ServiceCo
       : fn === 'report_rollup_tenant_freshness' ? { data: { installed: true, done: true, dirty_ranges: 0 }, error: null }
       : { data: { idle: true }, error: null }),
   }
-  return { supabase, tenantId: TENANT, actorId: userId, permissions: new Set(perms), authKind: 'api_key', keyType: 'user', source: 'api', ...extra } as unknown as ServiceContext
+  return { supabase, tenantId: TENANT, actorId: userId, permissions: new Set(perms), authKind: 'api_key', keyType: 'user', source: 'api', capabilities: ['instance.admin'], ...extra } as unknown as ServiceContext
 }
 
 beforeEach(() => {
@@ -118,6 +118,9 @@ describe('access', () => {
     expect(store.sets).toEqual([])
     // Tenant-wide API keys (no person) are never instance admins.
     await expect(query.getQueryStatus(ctxFor(ADMIN, ['settings.view'], { keyType: 'tenant' }))).rejects.toMatchObject({ status: 404 })
+    // Pen test F-6: an instance admin's ordinary key (no instance.admin capability) and the in-app Agent are out too.
+    await expect(query.getQueryStatus(ctxFor(ADMIN, ['settings.view'], { capabilities: [] }))).rejects.toMatchObject({ status: 404 })
+    await expect(query.getQueryStatus(ctxFor(ADMIN, ['settings.view'], { via: 'agent' }))).rejects.toMatchObject({ status: 404 })
   })
 
   it('cloud: the page 404s for everyone but instance admins', async () => {

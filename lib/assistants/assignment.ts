@@ -29,6 +29,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AssistantToolDef } from './engine'
+import { holdsPermission } from '@/lib/permissions'
 import { userTaskIsUnassigned } from '@/lib/workflow-wiring'
 import { assigneeTargetsOf, describeAssigneeTarget, joinList, mayResolveToSeveral, usesAssigneeList } from '@/lib/tasks/multi-assignee'
 
@@ -246,15 +247,69 @@ export function workflowNodeIds(db: SupabaseClient, tenantId: string): (workflow
 }
 
 /**
- * assignees_lookup (read): people and teams a User Task can be assigned to,
- * for the "A team…" / "A specific person…" follow-up buttons. Workspace
- * members and teams only (names and ids; emails for telling people apart).
+ * Who the person may see to assign work to — the same rule as the app's
+ * people pickers (lib/services/ui-reads/apps.ts filterOptions): with "View
+ * members" (team.view_members) this workspace's ACTIVE members and its
+ * teams (emails to tell people apart); without it, only themselves and the
+ * teams of this workspace they are in. Read on the client given (the
+ * service client, or the person's session client with AGENT_TOOLS_USER_CLIENT:
+ * lib/assistants/tool-db.ts), always tenant-filtered.
  */
-export function assigneesLookupTool(params: { db: SupabaseClient; tenantId: string; meId: string }): AssistantToolDef {
+export async function assignableDirectory(db: SupabaseClient, params: { tenantId: string; meId: string; permissions: ReadonlySet<string> | null; query?: string; maxPeople?: number }): Promise<{
+  people: Array<{ id: string; name: string; email: string | null }>
+  teams: Array<{ id: string; name: string }>
+  all_members: boolean
+}> {
+  const { tenantId, meId } = params
+  const all = params.permissions === null || holdsPermission(params.permissions, 'team.view_members')
+  const q = (params.query ?? '').trim().toLowerCase().slice(0, 100)
+  const match = (...xs: Array<string | null>) => !q || xs.some((x) => (x ?? '').toLowerCase().includes(q))
+  const d = db as any
+  // People: active members of THIS workspace (all of them — ids chunked, deleted users left out — or just the person).
+  let users: any[] = []
+  if (all) {
+    const { activeMemberUsers } = await import('@/lib/services/ui-reads/define')
+    users = await activeMemberUsers(d, tenantId)
+  } else if (meId) {
+    const { data: member } = await d.from('user_memberships').select('user_id').eq('tenant_id', tenantId).eq('user_id', meId).eq('is_active', true).maybeSingle()
+    if (member) {
+      const { data } = await d.from('users').select('id, display_name, email').eq('id', meId).maybeSingle()
+      if (data) users = [data]
+    }
+  }
+  const people = users
+    .map((u) => { const shown = all || String(u.id) === meId; return { id: String(u.id), name: String(u.display_name || (shown ? u.email : null) || 'Someone'), email: shown && u.email ? String(u.email) : null } })
+    .filter((u) => match(u.name, u.email))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  // Teams of this workspace: all of them, or the person's own.
+  let teamRows: any[] = []
+  if (all) {
+    const { data } = await d.from('teams').select('id, name').eq('tenant_id', tenantId).order('name').limit(500)
+    teamRows = (data ?? []) as any[]
+  } else {
+    const { data: mine } = await d.from('user_teams').select('team_id').eq('user_id', meId)
+    const teamIds = ((mine ?? []) as any[]).map((t) => String(t.team_id)).filter(Boolean)
+    if (teamIds.length) {
+      const { data } = await d.from('teams').select('id, name').eq('tenant_id', tenantId).in('id', teamIds)
+      teamRows = (data ?? []) as any[]
+    }
+  }
+  const teams = teamRows.map((t) => ({ id: String(t.id), name: String(t.name ?? 'Team') })).filter((t) => match(t.name))
+  return { people, teams, all_members: all }
+}
+
+/**
+ * assignees_lookup (read): people and teams a User Task can be assigned to,
+ * for the "A team…" / "A specific person…" follow-up buttons — only who the
+ * person may see (assignableDirectory: team.view_members, else themselves
+ * and their own teams). Names and ids; emails for telling people apart.
+ */
+export function assigneesLookupTool(params: { db: SupabaseClient; tenantId: string; meId: string; permissions?: ReadonlySet<string> | null }): AssistantToolDef {
   const { db, tenantId, meId } = params
   return {
     name: 'assignees_lookup',
-    description: 'Look up who a User Task can be assigned to: people in the workspace and teams (id, name), optionally filtered by name. Use it to offer team or person buttons with ask_user, and to get the id for assignee_id / team_id. "me" is the person you are helping (assign with assignee_id "@me").',
+    requires: { anyOf: ['workflows.create', 'workflows.edit'], grant: 'workflow' },
+    description: 'Look up who a User Task can be assigned to: people in the workspace and teams (id, name), optionally filtered by name. Use it to offer team or person buttons with ask_user, and to get the id for assignee_id / team_id. "me" is the person you are helping (assign with assignee_id "@me"). Without the "View members" permission only the person and their own teams are listed: for anyone else, ask the person for the name and use the "role" or "manager" assignee types instead.',
     parameters: {
       type: 'object',
       properties: {
@@ -266,25 +321,17 @@ export function assigneesLookupTool(params: { db: SupabaseClient; tenantId: stri
     mode: 'read',
     label: (args) => (args.kind === 'teams' ? 'Looking up teams' : args.kind === 'people' ? 'Looking up people' : 'Looking up people and teams'),
     run: async (args) => {
-      const q = typeof args.query === 'string' ? args.query.trim().toLowerCase().slice(0, 100) : ''
       const kind = args.kind === 'people' || args.kind === 'teams' ? args.kind : 'all'
+      const dir = await assignableDirectory(db, { tenantId, meId, permissions: params.permissions ?? null, query: typeof args.query === 'string' ? args.query : '' })
       const out: Record<string, unknown> = { me: { id: meId, assign_with: ME_ASSIGNEE } }
+      if (!dir.all_members) out.note = 'Only you and your own teams are listed: you don\'t have the "View members" permission.'
       if (kind !== 'teams') {
-        const { data: members } = await (db as any).from('user_memberships').select('user_id').eq('tenant_id', tenantId).eq('is_active', true).limit(1000)
-        const ids = ((members ?? []) as any[]).map((m) => String(m.user_id))
-        const { data: users } = ids.length ? await (db as any).from('users').select('id, display_name, email').in('id', ids.slice(0, 1000)) : { data: [] }
-        const list = ((users ?? []) as any[])
-          .map((u) => ({ id: String(u.id), name: String(u.display_name || u.email || 'Someone'), email: u.email ? String(u.email) : null, ...(String(u.id) === meId ? { is_me: true } : {}) }))
-          .filter((u) => !q || u.name.toLowerCase().includes(q) || (u.email ?? '').toLowerCase().includes(q))
-          .sort((a, b) => a.name.localeCompare(b.name))
-        out.people = list.slice(0, 20)
-        if (list.length > 20) out.more_people = list.length - 20
+        out.people = dir.people.slice(0, 20).map((u) => ({ ...u, ...(u.id === meId ? { is_me: true } : {}) }))
+        if (dir.people.length > 20) out.more_people = dir.people.length - 20
       }
       if (kind !== 'people') {
-        const { data: teams } = await (db as any).from('teams').select('id, name').eq('tenant_id', tenantId).order('name').limit(500)
-        const list = ((teams ?? []) as any[]).map((t) => ({ id: String(t.id), name: String(t.name ?? 'Team') })).filter((t) => !q || t.name.toLowerCase().includes(q))
-        out.teams = list.slice(0, 20)
-        if (list.length > 20) out.more_teams = list.length - 20
+        out.teams = dir.teams.slice(0, 20)
+        if (dir.teams.length > 20) out.more_teams = dir.teams.length - 20
       }
       return { result: out }
     },
@@ -296,7 +343,7 @@ export function assigneesLookupTool(params: { db: SupabaseClient; tenantId: stri
  * tools, "@me" is resolved and assignees shown on workflow write cards, and
  * assignees_lookup is offered.
  */
-export function withAssignmentTools(tools: AssistantToolDef[], params: { db: SupabaseClient; tenantId: string; meId: string }): AssistantToolDef[] {
+export function withAssignmentTools(tools: AssistantToolDef[], params: { db: SupabaseClient; tenantId: string; meId: string; permissions?: ReadonlySet<string> | null }): AssistantToolDef[] {
   if (!tools.some((t) => t.mode === 'write' && ASSIGNMENT_TOOLS.has(t.name))) return tools
   const deps: AssignmentDeps = { meId: params.meId, names: assigneeNameLookup(params.db, params.tenantId), existingNodeIds: workflowNodeIds(params.db, params.tenantId) }
   const out = tools.map((t) => withAssignmentHelp(t, deps))

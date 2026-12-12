@@ -1,14 +1,18 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { conditionsHold } from "@/lib/apps/field-format"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import type { PickerKind } from "@/lib/services/app-search"
 import { ObjectPicker, usePickerLabels, type PickerToken } from "./object-picker"
-import { X } from "lucide-react"
+import { cn } from "@/lib/utils"
+import { Switch } from "@/components/ui/switch"
+import { CustomRangeFields, DateRangePill, FilterChip, FilterChipGroup, FilterSearch, FilterSegmented, FilterSelect, FilterToolbar, defaultCustomRange } from "./filter-bar"
 import { DATE_PRESETS, type DateRangeValue, type FilterKind, type FilterRef, type PageFilter } from "@/lib/apps/schema"
-import { DATE_PRESET_LABELS, isFilterRef, type FilterValues } from "@/lib/apps/widgets"
+import { DATE_PRESET_LABELS, datePresetLabel, datePresetShort, isFilterRef, type FilterValues } from "@/lib/apps/widgets"
 import { useAppDecls } from "./value-source"
+import { Popover } from "@/components/ui/popover"
+import { ReferencePicker } from "./prompt-dialog"
 
 /**
  * Inputs shared by the page filter bar and the widget settings: a person,
@@ -97,87 +101,116 @@ function rawValue(v: FilterValues[string]): string {
 }
 
 /**
- * The page filter bar: one compact control per filter (values in the URL,
- * ?f.<id>=…; pickers list what the viewer may see), aligned with the grid,
- * then a chip for each filter changed from its default (× resets it) and
- * "Reset filters".
+ * The page filter bar: one pill per filter (values in the URL, ?f.<id>=…;
+ * pickers list what the viewer may see) — choices and date ranges as
+ * "Label: value ▾" pills, text as a search box with an icon, people / teams /
+ * objects as a labelled picker — then "Reset" when any filter differs from
+ * its default. Built on the shared kit (./filter-bar), which widgets use too.
  */
-export function FilterBar({ filters, values, onChange, app, defaults }: {
+export function FilterBar({ filters, values, onChange, app, page, defaults }: {
   filters: readonly PageFilter[]
   values: FilterValues
   onChange: (id: string, value: FilterValues[string]) => void
   app: string
-  /** The filters' defaults (enables the changed-filter chips and Reset). */
+  /** The page (slug) — reference-picker filters read their choices for the saved page. */
+  page?: string
+  /** The filters' defaults (enables Reset and the changed state). */
   defaults?: readonly PageFilter[]
 }) {
+  // Hidden filters (a record page's id) are set by navigation / rules, not shown; show_if hides a filter until other filters hold (it keeps its value).
+  const scopeRec = { filter: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, rawValue(v)])) }
+  filters = filters.filter((f) => !f.hidden && (!f.show_if?.conditions?.length || conditionsHold(f.show_if, scopeRec)))
   if (!filters.length) return null
   const changed = defaults ? filters.filter((f) => rawValue(values[f.id]) !== rawValue(f.default ?? null)) : []
   return (
-    <div className="flex flex-wrap items-end gap-x-3 gap-y-2" role="group" aria-label="Page filters" data-app-filters>
+    <FilterToolbar label="Page filters" className="app-page-filters"
+      actions={changed.length > 0 ? (
+        <button type="button" className="app-filter-clear" onClick={() => { for (const f of changed) onChange(f.id, f.default ?? null) }} data-app-filters-reset>
+          {changed.length > 1 ? "Reset filters" : "Reset"}
+        </button>
+      ) : null}>
       {filters.map((f) => {
         const raw = rawValue(values[f.id])
         const picker = PICKER_KIND_OF[f.kind]
         return (
-          <div key={f.id} className="w-48 min-w-0 space-y-1 max-sm:w-full" data-app-filter={f.id}>
-            <span className="block text-xs font-medium text-fg-muted">{f.label}</span>
-            {picker ? (
-              <ObjectPicker app={app} kind={picker} mode="filter" label={f.label} value={raw || null} tokens={viewerTokens(f.kind)} clearLabel="Any"
-                onChange={(next) => onChange(f.id, next || null)} />
+          <div key={f.id} className="contents" data-app-filter={f.id}>
+            {f.kind === "text" && f.options_reference?.reference_id && page ? (
+              <ReferenceFilterPill filter={f} value={raw} source={{ app, page, filters: values as Record<string, unknown> }} onChange={(v) => onChange(f.id, v || null)} />
+            ) : f.kind === "text" && f.options?.length && f.display === "switch" ? (
+              <Switch checked={raw === f.options[0]} onCheckedChange={(on) => onChange(f.id, on ? f.options![0] : null)} label={f.option_labels?.[f.options[0]] ?? f.label} data-switch-filter={f.id} />
+            ) : f.kind === "text" && f.options?.length && f.display === "segmented" && !f.multiple ? (
+              <FilterSegmented label={f.label} options={f.options} labels={f.option_labels} value={raw} allLabel={f.all_label ?? "All"} onChange={(v) => onChange(f.id, v)} />
+            ) : f.kind === "text" && f.options?.length && (f.multiple || f.display === "chips") ? (
+              <FilterChipGroup label={f.label} options={f.options} tones={f.colors} labels={f.option_labels} single={!f.multiple} allLabel={f.display === "chips" ? f.all_label ?? "All" : f.all_label} value={raw.split(",").map((v) => v.trim()).filter(Boolean)} onChange={(v) => onChange(f.id, v.join(",") || null)} />
+            ) : picker ? (
+              <div className={cn("app-filter-pill app-filter-picker", raw && "is-set")}>
+                <span className="shrink-0 text-fg-muted">{f.label}</span>
+                <ObjectPicker app={app} kind={picker} mode="filter" label={f.label} value={raw || null} tokens={viewerTokens(f.kind)} clearLabel="Any" className="min-w-28 flex-1"
+                  onChange={(next) => onChange(f.id, next || null)} />
+              </div>
             ) : f.kind === "text" && f.options?.length ? (
-              <Select size="sm" value={raw} aria-label={f.label} options={[{ value: "", label: "Any" }, ...(raw && !f.options.includes(raw) ? [raw] : []), ...f.options].map((o) => (typeof o === "string" ? { value: o, label: o } : o))}
-                onChange={(e) => onChange(f.id, e.target.value || null)} />
+              <FilterSelect label={f.label} value={raw} options={f.options.map((o) => ({ value: o, label: f.option_labels?.[o] ?? o }))} onChange={(v) => onChange(f.id, v || null)} />
             ) : f.kind === "text" ? (
-              <TextFilter value={raw} label={f.label} onChange={(v) => onChange(f.id, v || null)} />
+              <FilterSearch value={raw} label={f.label} placeholder={`${f.label}…`} debounce={350} onChange={(v) => onChange(f.id, v || null)} />
+            ) : f.kind === "date_range" && f.presets?.length && f.display === "segmented" ? (
+              (() => {
+                const cur = values[f.id] as { preset?: string; from?: string | null; to?: string | null } | null
+                const isCustom = !!cur && !cur.preset && (cur.from !== undefined || cur.to !== undefined)
+                return (
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <FilterSegmented label={f.label} options={f.custom_range ? [...f.presets, "__custom"] : f.presets} labels={{ ...Object.fromEntries(f.presets.map((p) => [p, datePresetShort(p)])), __custom: "Custom range" }}
+                      value={isCustom ? "__custom" : cur?.preset ?? ""} allLabel={f.all_label}
+                      onChange={(v) => onChange(f.id, (v === "__custom" ? (isCustom ? cur : defaultCustomRange()) : v ? { preset: v } : null) as never)} />
+                    {f.custom_range && isCustom && <CustomRangeFields label={f.label} value={cur!} onChange={(r) => onChange(f.id, r as never)} />}
+                  </span>
+                )
+              })()
+            ) : f.kind === "date_range" ? (
+              <DateRangePill label={f.label} value={(values[f.id] as never) ?? null} onChange={(v) => onChange(f.id, v as never)} customRange={!!f.custom_range} {...(f.presets?.length ? { presets: f.presets.map((p) => ({ value: p, label: datePresetLabel(p) })) } : {})} />
             ) : (
-              <Select size="sm" value={raw} aria-label={f.label} options={smallOptions(f.kind, f.kind !== "status")}
-                onChange={(e) => {
-                  const next = e.target.value
-                  onChange(f.id, !next ? null : next.startsWith("preset:") ? { preset: next.slice(7) as never } : next)
-                }} />
+              <FilterSelect label={f.label} value={raw} allowAny={false} options={smallOptions(f.kind, false)} onChange={(v) => onChange(f.id, v || null)} />
             )}
           </div>
         )
       })}
-      {changed.length > 0 && (
-        <div className="flex min-h-8 flex-wrap items-center gap-1.5" data-app-filter-chips>
-          {changed.map((f) => <FilterChip key={f.id} app={app} filter={f} value={values[f.id]} onReset={() => onChange(f.id, f.default ?? null)} />)}
-          {changed.length > 1 && (
-            <button type="button" className="h-7 rounded-md px-1.5 text-xs font-medium text-primary-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
-              onClick={() => { for (const f of changed) onChange(f.id, f.default ?? null) }} data-app-filters-reset>Reset filters</button>
-          )}
-        </div>
-      )}
-    </div>
+    </FilterToolbar>
   )
 }
 
-/** One changed filter as a chip: "Team: Facilities ×" (× puts its default back). */
-function FilterChip({ app, filter, value, onReset }: { app: string; filter: PageFilter; value: FilterValues[string]; onReset: () => void }) {
+/** One changed filter as a chip: "Team: Facilities ×" (× puts its default back) — for widgets that list their applied filters. */
+export function PageFilterChip({ app, filter, value, onReset }: { app: string; filter: PageFilter; value: FilterValues[string]; onReset: () => void }) {
   const raw = rawValue(value)
   const picker = PICKER_KIND_OF[filter.kind]
   const tokens = viewerTokens(filter.kind)
   const labels = usePickerLabels(app, picker ?? "user", picker && raw && !tokens.some((t) => t.value === raw) ? [raw] : [], { mode: "filter" })
   const text = !raw ? "Any"
     : tokens.find((t) => t.value === raw)?.label.replace(/ \(.*\)$/, "")
-      ?? (picker ? labels.data?.items?.find((i) => i.id === raw)?.name ?? "…" : raw.startsWith("preset:") ? DATE_PRESET_LABELS[raw.slice(7) as keyof typeof DATE_PRESET_LABELS] ?? raw : STATUS_LABELS[raw] ?? raw.replace("..", " – "))
-  return (
-    <span className="inline-flex h-7 max-w-64 items-center gap-1 rounded-full border border-border bg-subtle pl-2.5 pr-1 text-xs text-fg" data-app-filter-chip={filter.id}>
-      <span className="truncate"><span className="text-fg-muted">{filter.label}:</span> {text}</span>
-      <button type="button" onClick={onReset} aria-label={`Reset ${filter.label}`} className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-panel hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]">
-        <X className="size-3" aria-hidden />
-      </button>
-    </span>
-  )
+      ?? (picker ? labels.data?.items?.find((i) => i.id === raw)?.name ?? "…" : raw.startsWith("preset:") ? datePresetLabel(raw.slice(7)) : STATUS_LABELS[raw] ?? raw.replace("..", " – "))
+  return <FilterChip label={filter.label} value={text} onRemove={onReset} removeLabel={`Reset ${filter.label}`} />
 }
 
-/** A text filter: applied as you type (debounced). */
-function TextFilter({ value, label, onChange }: { value: string; label: string; onChange: (v: string) => void }) {
-  const [text, setText] = useState(value)
-  useEffect(() => { setText(value) }, [value])
-  useEffect(() => {
-    if (text === value) return
-    const t = setTimeout(() => onChange(text), 350)
-    return () => clearTimeout(t)
-  }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
-  return <Input size="sm" value={text} maxLength={200} aria-label={label} placeholder="Any" onChange={(e) => setText(e.target.value)} />
+/**
+ * A text filter whose choices come from an API reference (options_reference):
+ * a pill showing the picked label(s) — "3 selected" for several — that opens
+ * the searchable picker (the prompt picker, read on the server for the saved
+ * page's filter), with Clear.
+ */
+export function ReferenceFilterPill({ filter: f, value, source, onChange }: { filter: PageFilter; value: string; source: { app: string; page: string; filters?: Record<string, unknown> }; onChange: (v: string) => void }) {
+  const picked = value ? value.split(",").map((x) => x.trim()).filter(Boolean) : []
+  const text = !picked.length ? (f.all_label ?? "Any") : picked.length === 1 ? picked[0] : `${picked.length} selected`
+  return (
+    <Popover width={320} aria-label={f.label}
+      trigger={(t) => (
+        <button type="button" {...t} className={cn("app-filter-pill", picked.length > 0 && "is-set")} data-reference-filter={f.id}>
+          <span className="shrink-0 text-fg-muted">{f.label}</span><span className="max-w-40 truncate font-medium">{text}</span>
+        </button>
+      )}>
+      {(close: () => void) => (
+        <div className="space-y-2">
+          <ReferencePicker id={`filter-${f.id}`} field={{ name: f.id, label: f.label, kind: "reference", multiple: f.multiple, options_reference: f.options_reference } as never} value={value} set={(v) => { onChange(v); if (!f.multiple) close() }} source={source} />
+          {picked.length > 0 && <button type="button" className="app-filter-clear" onClick={() => { onChange(""); close() }} data-reference-filter-clear>Clear</button>}
+        </div>
+      )}
+    </Popover>
+  )
 }

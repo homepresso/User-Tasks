@@ -31,7 +31,8 @@ WRAPPER_MARK="usertasks-host-wrapper"
 DEFAULT_RELEASE_BASE="https://github.com/homepresso/User-Tasks/releases"
 # Pinned by digest: verifies signatures where neither OpenSSL 3 nor Node.js is on the host.
 VERIFY_IMAGE="node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"
-PG_CLIENT_IMAGE="postgres:17-alpine"
+# pg_dump / pg_restore for an external database: pinned by digest (deploy/images.lock.json, pg-client).
+PG_CLIENT_IMAGE="postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0"
 
 # ── output and prompts ──────────────────────────────────────────────────────
 
@@ -82,6 +83,19 @@ confirm() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Memory sizing for docker-compose.yml (lib/install/sizing.ts hostSizeFor):
+# small under 6 GB of Docker memory, large from 14 GB, standard otherwise.
+# USERTASKS_HOST_SIZE=small|standard|large overrides the measurement.
+host_size() {
+  case "${USERTASKS_HOST_SIZE:-}" in small|standard|large) echo "$USERTASKS_HOST_SIZE"; return ;; esac
+  _hs_m=$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)
+  case "$_hs_m" in ''|*[!0-9]*) _hs_m=0 ;; esac
+  if [ "$_hs_m" -le 0 ]; then echo standard
+  elif [ "$_hs_m" -lt 6442450944 ]; then echo small
+  elif [ "$_hs_m" -ge 15032385536 ]; then echo large
+  else echo standard; fi
+}
+
 rand_hex() {
   if have openssl; then openssl rand -hex "$1"; else od -An -tx1 -N "$1" /dev/urandom | tr -d ' \n'; fi
 }
@@ -100,13 +114,35 @@ sha256_of() {
   else openssl dgst -sha256 -r "$1" | cut -d' ' -f1; fi
 }
 
+# url_check <url> <what>: downloads are HTTPS only. Plain http:// is refused, except to
+# this machine (127.0.0.1, localhost, [::1]: local test servers), and file:// (a local copy).
+url_check() {
+  case "$1" in
+    https://*|file://*) return 0 ;;
+    http://*@*) die "${2:-address} must be https:// (got: $1)" ;;
+    http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]*) return 0 ;;
+    *) die "${2:-address} must be https:// (got: $1)" ;;
+  esac
+}
+
+# curl_proto <url>: curl's protocol options for <url>: HTTPS (TLS 1.2+) only, redirects included.
+curl_proto() {
+  case "$1" in
+    https://*) printf '%s\n' --proto =https --proto-redir =https --tlsv1.2 ;;
+    file://*) printf '%s\n' --proto =file --proto-redir =https --tlsv1.2 ;;
+    *) printf '%s\n' --proto =http --proto-redir =http,https --tlsv1.2 ;;
+  esac
+}
+
 http_get() { # <url> <file>
-  if have curl; then curl -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1"
+  url_check "$1" "the download address"
+  # shellcheck disable=SC2046 # one option per line
+  if have curl; then curl -fsSL $(curl_proto "$1") --retry 3 --connect-timeout 20 -o "$2" "$1"
   elif have wget; then wget -q -O "$2" "$1"
   else die "curl or wget is needed to download releases"; fi
 }
 
-http_ok() { # <url>: true on a 2xx answer
+http_ok() { # <url>: true on a 2xx answer (the local health check: http://127.0.0.1)
   if have curl; then curl -fsS -o /dev/null --max-time 5 "$1" 2>/dev/null
   else wget -q -T 5 -O /dev/null "$1" 2>/dev/null; fi
 }
@@ -181,6 +217,7 @@ load_state() {
   EDITION=$(env_get USERTASKS_EDITION "$STATE"); EDITION_VERSION=$(env_get USERTASKS_EDITION_VERSION "$STATE")
   RELEASE_BASE=${USERTASKS_RELEASE_BASE:-$(env_get USERTASKS_RELEASE_BASE "$STATE")}
   RELEASE_BASE=${RELEASE_BASE:-$DEFAULT_RELEASE_BASE}
+  url_check "$RELEASE_BASE" "USERTASKS_RELEASE_BASE"
   REL="$DIR/releases/$VERSION"
   PORT=$(env_get APP_PORT "$ENV_FILE"); PORT=${PORT:-3000}
   APP_URL=$(env_get APP_URL "$ENV_FILE"); APP_URL=${APP_URL:-http://localhost:$PORT}
@@ -210,7 +247,63 @@ dc_for() {
   _rel=$1; _img=$2; shift 2
   set -- --project-directory "$_rel" -f "$_rel/docker-compose.yml" --env-file "$ENV_FILE" "$@"
   for _p in $(printf '%s' "$PROFILES" | tr ',' ' '); do set -- --profile "$_p" "$@"; done
-  USERTASKS_ENV_FILE="$ENV_FILE" USERTASKS_IMAGE="$_img" docker compose -p "$PROJECT" "$@"
+  # shellcheck disable=SC2046 # VAR=value words (no spaces in either)
+  env $(dep_images_env "$_rel") USERTASKS_ENV_FILE="$ENV_FILE" USERTASKS_IMAGE="$_img" docker compose -p "$PROJECT" "$@"
+}
+
+# ── dependency images (pinned by digest in the signed release) ─────────────
+# The release manifest lists the third-party images docker-compose.yml runs, one line each:
+#   "<ENV>=<name:tag@sha256:index> linux/amd64=<manifest>,<config> linux/arm64=<manifest>,<config>"
+# Online, Compose pulls them by digest. An offline bundle carries them tagged
+# name:tag (docker load drops digests on Docker's classic image store): each is
+# checked against the signed digests after loading, and only then run by tag.
+
+dep_images() { # <release dir>: the signed lines
+  [ -f "$1/manifest.json" ] || return 0
+  sed -n 's/^ *"\([A-Z][A-Z0-9_]*_IMAGE=[^" ]*@sha256:[0-9a-f]\{64\}\( linux\/[a-z0-9]*=sha256:[0-9a-f]\{64\},sha256:[0-9a-f]\{64\}\)\{1,\}\)",\{0,1\}$/\1/p' "$1/manifest.json"
+}
+dep_env() { printf '%s' "${1%%=*}"; }
+dep_ref() { _dr=${1%% *}; printf '%s' "${_dr#*=}"; }
+dep_tag() { _dt=$(dep_ref "$1"); printf '%s' "${_dt%@sha256:*}"; }
+# dep_id_allowed <line> <image id>: the id (after docker load: the config digest on the classic
+# store, the index or platform manifest digest on containerd) is one the signed line names.
+dep_id_allowed() {
+  case "$2" in sha256:*) : ;; *) return 1 ;; esac
+  case " ${1#* } " in *"=$2,"*|*",$2 "*) return 0 ;; esac
+  _da=$(dep_ref "$1"); [ "$2" = "${_da##*@}" ]
+}
+
+# dep_images_env <release dir>: VAR=name:tag for each dependency image that is here only by
+# tag (loaded from an offline bundle) and matches its signed digests. Variables set in .env
+# or the environment are left alone.
+dep_images_env() {
+  dep_images "$1" | while IFS= read -r _de_l; do
+    _de_v=$(dep_env "$_de_l")
+    eval "_de_set=\${$_de_v:-}"
+    [ -z "$_de_set" ] || continue
+    env_has "$_de_v" "${ENV_FILE:-/nonexistent}" && continue
+    docker image inspect "$(dep_ref "$_de_l")" >/dev/null 2>&1 && continue
+    _de_t=$(dep_tag "$_de_l")
+    _de_id=$(docker image inspect --format '{{.Id}}' "$_de_t" 2>/dev/null) || continue
+    dep_id_allowed "$_de_l" "$_de_id" && printf '%s=%s\n' "$_de_v" "$_de_t"
+  done
+  return 0
+}
+
+# dep_images_check_loaded <release dir> <docker load output> <edition image>: every image the
+# bundle loaded is the edition image or a dependency image of the signed release, with its digest.
+dep_images_check_loaded() {
+  _dc_ids=$(printf '%s\n' "$2" | sed -n 's/^Loaded image ID: //p')
+  [ -z "$_dc_ids" ] || die "the bundle loaded an untagged image ($_dc_ids): not a UserTasks bundle. Nothing was started."
+  _dc_list=$(dep_images "$1")
+  printf '%s\n' "$2" | sed -n 's/^Loaded image: //p' | while IFS= read -r _dc_i; do
+    [ "$_dc_i" = "$3" ] && continue
+    _dc_l=$(printf '%s\n' "$_dc_list" | while IFS= read -r _l; do [ -n "$_l" ] || continue; if [ "$(dep_tag "$_l")" = "$_dc_i" ] || [ "$(dep_ref "$_l")" = "$_dc_i" ]; then printf '%s\n' "$_l"; fi; done | head -n 1)
+    [ -n "$_dc_l" ] || die "the bundle loaded $_dc_i, which the signed release does not list. Nothing was started."
+    _dc_id=$(docker image inspect --format '{{.Id}}' "$_dc_i" 2>/dev/null) || die "could not inspect $_dc_i after loading it"
+    dep_id_allowed "$_dc_l" "$_dc_id" || die "the loaded image $_dc_i ($_dc_id) is not the one the signed release pins. Nothing was started."
+    ok "image $_dc_i verified against the signed release"
+  done || exit 1
 }
 dc() { dc_for "$REL" "$IMAGE" "$@"; }
 
@@ -257,9 +350,17 @@ build_image_from_source() { # <version>: sets BUILT_IMAGE
   fi
   _src="$DIR/build/usertasks-$1"; rm -rf "$_src"; mkdir -p "$DIR/build"
   step "Building UserTasks $1 from source (10 to 20 minutes)"
-  git clone --depth 1 --branch "v$1" "${USERTASKS_SOURCE_REPO:-https://github.com/homepresso/User-Tasks.git}" "$_src"
+  # The commit the signed release names (manifest.json gitCommit): a moved tag is refused.
+  _want_commit=$(manifest_get "$DIR/releases/$1" gitCommit)
+  printf '%s' "$_want_commit" | grep -Eq '^[0-9a-f]{40}$' || die "release $1 names no source commit (manifest.json gitCommit): can't build it from source safely"
+  _repo=${USERTASKS_SOURCE_REPO:-https://github.com/homepresso/User-Tasks.git}
+  url_check "$_repo" "USERTASKS_SOURCE_REPO"
+  git clone --depth 1 --branch "v$1" "$_repo" "$_src"
+  _have_commit=$(git -C "$_src" rev-parse HEAD)
+  if [ "$_have_commit" != "$_want_commit" ]; then rm -rf "$_src"; die "tag v$1 of $_repo is commit $_have_commit, but the signed release was built from $_want_commit: not building it"; fi
+  ok "source v$1 is the signed release's commit ($_want_commit)"
   BUILT_IMAGE="usertasks:$1-local"
-  docker build -t "$BUILT_IMAGE" --build-arg GIT_COMMIT="$(git -C "$_src" rev-parse HEAD)" "$_src"
+  docker build -t "$BUILT_IMAGE" --build-arg GIT_COMMIT="$_have_commit" "$_src"
   rm -rf "$_src"
 }
 
@@ -282,11 +383,14 @@ verify_sig() {
   rm -rf "$_vd"; return $_rc
 }
 
+# latest_version: the newest release's version from latest/download/release.json. That file
+# is kept (releases/.latest.json) and checked by fetch_release against the signed SHA256SUMS
+# of the version it names, so a changed release.json can't pick an unsigned version.
 latest_version() {
-  _f="$DIR/.latest.json"
+  _f="$DIR/releases/.latest.json"; mkdir -p "$DIR/releases"
   http_get "$RELEASE_BASE/latest/download/release.json" "$_f" || die "could not read the latest release from $RELEASE_BASE"
-  _v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$_f" | head -n 1); rm -f "$_f"
-  valid_version "$_v" || die "the latest release has no valid version"
+  _v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$_f" | head -n 1)
+  valid_version "$_v" || { rm -f "$_f"; die "the latest release has no valid version"; }
   printf '%s' "$_v"
 }
 
@@ -305,6 +409,7 @@ fetch_release() {
   rel_get "$_src" "$_url" SHA256SUMS.sig "$_dl/SHA256SUMS.sig" || die "release v$_v has no SHA256SUMS.sig"
   verify_sig "$_dl/SHA256SUMS" "$_dl/SHA256SUMS.sig" "$_key" || die "signature check FAILED for v$_v: SHA256SUMS was not signed by the UserTasks release key. Nothing was changed."
   ok "signature of SHA256SUMS"
+  latest_json_check "$_dl/SHA256SUMS" "$_v"
   _want=$(awk -v f="$_bundle" '$2 == f || $2 == "*" f { print $1 }' "$_dl/SHA256SUMS")
   [ -n "$_want" ] || die "SHA256SUMS does not list $_bundle"
   rel_get "$_src" "$_url" "$_bundle" "$_dl/$_bundle" || die "could not download $_bundle"
@@ -317,6 +422,19 @@ fetch_release() {
   cp "$_dl/SHA256SUMS" "$_dl/SHA256SUMS.sig" "$_dl/x/usertasks-$_v/"
   : > "$_dl/x/usertasks-$_v/.verified"
   rm -rf "$_dest"; mv "$_dl/x/usertasks-$_v" "$_dest"; rm -rf "$_dl"
+}
+
+# latest_json_check <SHA256SUMS> <version>: the release.json latest_version read (if it named
+# <version>) is that release's signed release.json.
+latest_json_check() {
+  _lj="$DIR/releases/.latest.json"
+  [ -f "$_lj" ] || return 0
+  if [ "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$_lj" | head -n 1)" = "$2" ]; then
+    _lw=$(awk '$2 == "release.json" || $2 == "*release.json" { print $1 }' "$1")
+    if [ -n "$_lw" ] && [ "$(sha256_of "$_lj")" != "$_lw" ]; then rm -f "$_lj"; die "latest/download/release.json is not the signed release.json of $2: the download was changed. Nothing was changed."; fi
+    [ -z "$_lw" ] || ok "latest release.json (signed in SHA256SUMS)"
+  fi
+  rm -f "$_lj"
 }
 
 # rel_get <local folder or ""> <release url> <file> <dest>
@@ -348,6 +466,7 @@ release_image() {
 # (docker login, pull, docker logout) and never written to the install folder.
 
 EDITION_API=${USERTASKS_EDITION_API:-https://usertasks.com/api/public/extensions}
+case "$EDITION_API" in https://*|http://127.0.0.1[:/]*|http://localhost[:/]*) : ;; *) printf 'usertasks: USERTASKS_EDITION_API must be https:// (got: %s)\n' "$EDITION_API" >&2; exit 1 ;; esac
 
 EDITIONS_LIST="enterprise, sharepoint"
 valid_edition() { case "$1" in enterprise|sharepoint) return 0 ;; *) return 1 ;; esac; }
@@ -372,7 +491,8 @@ b64_decode() { # <in> <out>
 
 http_post_json() { # <url> <body file> <out file>: prints the HTTP status (000: not reached)
   if have curl; then
-    _hc=$(curl -sS --retry 2 --connect-timeout 20 --max-time 120 -o "$3" -w '%{http_code}' -A "usertasks-installer/sh" \
+    # shellcheck disable=SC2046 # one option per line
+    _hc=$(curl -sS $(curl_proto "$1") --retry 2 --connect-timeout 20 --max-time 120 -o "$3" -w '%{http_code}' -A "usertasks-installer/sh" \
       -H 'Content-Type: application/json' --data-binary "@$2" "$1" 2>/dev/null) || true
     printf '%s' "${_hc:-000}"
   elif wget -q --content-on-error -O "$3" -U "usertasks-installer/sh" --header='Content-Type: application/json' --post-file="$2" "$1" 2>/dev/null; then printf 200
@@ -673,10 +793,13 @@ bundle_load() {
     die "bundle.json does not match the signed edition manifest"
   fi
   case "$BUNDLE_IMAGE" in *:"$BUNDLE_EDITION_VERSION") : ;; *) die "bundle.json names an unexpected image: $BUNDLE_IMAGE" ;; esac
+  _bl_rel="$DIR/releases/$BUNDLE_VERSION"
+  [ -f "$_bl_rel/.verified" ] || die "release $BUNDLE_VERSION from the bundle was not verified first"
   step "Loading the images (docker load)"
-  docker load -i "$1/images.tar" >/dev/null || die "docker load failed"
+  _bl_out=$(docker load -i "$1/images.tar") || die "docker load failed"
   edition_image_ok "$BUNDLE_IMAGE" "$1/edition.json" || die "the loaded image $BUNDLE_IMAGE is not the one the signed edition manifest names. Nothing was started."
   ok "image $BUNDLE_IMAGE verified against the signed manifest"
+  dep_images_check_loaded "$_bl_rel" "$_bl_out" "$BUNDLE_IMAGE"
   ED_EDITION=$BUNDLE_EDITION; ED_VERSION=$BUNDLE_EDITION_VERSION; ED_CORE=$BUNDLE_VERSION
   _bk="$DIR/editions/$ED_VERSION"; rm -rf "$_bk"; mkdir -p "$_bk"; cp "$1/edition.json" "$1/edition.json.sig" "$_bk/"; ED_WORK=$_bk
   IMAGE=$BUNDLE_IMAGE
@@ -733,12 +856,18 @@ cmd_bundle_download() {
   _bd_imgs=$EDITION_IMAGE
   if [ "$_bd_deps" = 1 ]; then
     mkdir -p "$_bd_stage/x"; tar -xzf "$_bd_s/release/usertasks-$ED_CORE.tar.gz" -C "$_bd_stage/x"
+    # The signed release's own image pins (not overrides from this shell).
+    unset POSTGRES_IMAGE PGBOUNCER_IMAGE MINIO_IMAGE VALKEY_IMAGE MAILPIT_IMAGE NODE_IMAGE
     _bd_rel="$_bd_stage/x/usertasks-$ED_CORE"
     for _bd_i in $(USERTASKS_IMAGE="$EDITION_IMAGE" docker compose -f "$_bd_rel/docker-compose.yml" --env-file "$_bd_rel/env.template" --profile standalone config --images 2>/dev/null | sort -u); do
       [ "$_bd_i" = "$EDITION_IMAGE" ] && continue
       step "Pulling $_bd_i ($_bd_plat)"
       docker pull --platform "$_bd_plat" "$_bd_i" >/dev/null || die "could not pull $_bd_i"
-      _bd_imgs="$_bd_imgs $_bd_i"
+      # Saved by tag (docker load keeps tags, not digests); the offline host checks the
+      # loaded image against the digests the signed release pins.
+      _bd_t=${_bd_i%@sha256:*}
+      [ "$_bd_t" = "$_bd_i" ] || docker tag "$_bd_i" "$_bd_t" || die "could not tag $_bd_i"
+      _bd_imgs="$_bd_imgs $_bd_t"
     done
     rm -rf "$_bd_stage/x"
   fi
@@ -873,6 +1002,7 @@ write_profile_json() {
   "version": 1,
   "placement": "env",
   "app": { "url": $(json_str "$(env_get APP_URL "$ENV_FILE")"), "port": $(env_get APP_PORT "$ENV_FILE") },
+  "sizing": { "host": "$(host_size)" },
   "database": $_db,
   "auth": $_auth,
   "storage": $_st,
@@ -981,6 +1111,7 @@ write_env() { # <release dir> <port> <app url>
   done > "$ENV_FILE.tmp"
   mv "$ENV_FILE.tmp" "$ENV_FILE"
   env_set APP_URL "$3" "$ENV_FILE"; env_set NEXT_PUBLIC_APP_URL "$3" "$ENV_FILE"; env_set APP_PORT "$2" "$ENV_FILE"
+  env_set TRUSTED_PROXY_HOPS "$(ask_proxy_hops "$3")" "$ENV_FILE"
   env_set USERTASKS_SETUP_CODE "$(gen_setup_code)" "$ENV_FILE"
   env_set MAILPIT_PORT "$(free_port "${USERTASKS_MAILPIT_PORT:-8025}")" "$ENV_FILE"
   env_set MINIO_CONSOLE_PORT "$(free_port "${USERTASKS_MINIO_CONSOLE_PORT:-9001}")" "$ENV_FILE"
@@ -992,6 +1123,32 @@ fill_missing_env() {
   grep '=<generate>$' "$1/env.template" | cut -d= -f1 | while IFS= read -r _k; do
     env_has "$_k" "$ENV_FILE" || { env_set "$_k" "$(rand_hex 32)" "$ENV_FILE"; ok "added a new secret: $_k"; }
   done
+  # Installs from before TRUSTED_PROXY_HOPS defaulted to 0: keep a proxy in
+  # front working (an https address means one terminates TLS).
+  if ! env_has TRUSTED_PROXY_HOPS "$ENV_FILE"; then
+    _hops=$(proxy_hops_default "$(env_get APP_URL "$ENV_FILE")")
+    env_set TRUSTED_PROXY_HOPS "$_hops" "$ENV_FILE"
+    ok "TRUSTED_PROXY_HOPS=$_hops (client addresses for rate limits; 1 = behind a reverse proxy, 0 = exposed directly). Change it in $ENV_FILE if that is wrong."
+  fi
+}
+
+# Client addresses for per-IP rate limits and audit (lib/client-ip.ts,
+# TRUSTED_PROXY_HOPS): 1 per reverse proxy / load balancer in front that
+# appends X-Forwarded-For; 0 = exposed directly (the socket address: a
+# client-sent X-Forwarded-For is ignored).
+proxy_hops_default() { case "$1" in https://*) echo 1 ;; *) echo 0 ;; esac; }
+
+# ask_proxy_hops <app url>: USERTASKS_BEHIND_PROXY (yes | no | a hop count) answers it unattended.
+ask_proxy_hops() {
+  case "${USERTASKS_BEHIND_PROXY:-}" in
+    [Yy]*|true) echo 1; return ;;
+    [Nn]*|false) echo 0; return ;;
+    [0-9]) echo "$USERTASKS_BEHIND_PROXY"; return ;;
+  esac
+  _hd=$(proxy_hops_default "$1")
+  if [ "${ASSUME_YES:-0}" = 1 ] || ! interactive; then echo "$_hd"; return; fi
+  _hdyn=$( [ "$_hd" = 1 ] && echo y || echo n )
+  if confirm "Is UserTasks behind a reverse proxy or load balancer (nginx, Caddy, Traefik, IIS, a cloud load balancer)?" "$_hdyn"; then echo 1; else echo 0; fi
 }
 
 free_port() { _p=$1; while port_busy "$_p"; do _p=$((_p + 1)); done; printf '%s' "$_p"; }
@@ -1224,8 +1381,12 @@ db_url() {
   _u=$(env_get MIGRATION_DATABASE_URL "$ENV_FILE"); [ -n "$_u" ] || _u=$(env_get DATABASE_URL "$ENV_FILE"); printf '%s' "$_u"
 }
 
-pg_client() { # pg_dump/pg_restore/psql against an external database, on the stack's network
-  docker run --rm -i --network "${PROJECT}_default" "$PG_CLIENT_IMAGE" "$@"
+# pg_client <pg_dump|pg_restore> <args…>: against the external database (db_url), on the
+# stack's network. The connection string (it holds the password) goes in through the
+# environment (docker run -e UT_DB_URL), never on a command line.
+pg_client() {
+  # shellcheck disable=SC2016 # expanded inside the container
+  UT_DB_URL=$(db_url) docker run --rm -i --network "${PROJECT}_default" -e UT_DB_URL "$PG_CLIENT_IMAGE" sh -c 'exec "$@" "$UT_DB_URL"' pg_client "$@"
 }
 
 bundled_db() {
@@ -1255,7 +1416,7 @@ do_backup() { # <dir>: sets BACKUP_DIR
     # shellcheck disable=SC2016 # expanded inside the container
     dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP_DIR/database.dump" || { rm -f "$BACKUP_DIR/database.dump"; die "database dump failed (is the postgres container running? usertasks start)"; }
   elif [ -n "$(db_url)" ]; then
-    pg_client pg_dump -Fc "$(db_url)" > "$BACKUP_DIR/database.dump" || { rm -f "$BACKUP_DIR/database.dump"; die "database dump failed"; }
+    pg_client pg_dump -Fc > "$BACKUP_DIR/database.dump" || { rm -f "$BACKUP_DIR/database.dump"; die "database dump failed"; }
   else
     die "no database connection string in .env (MIGRATION_DATABASE_URL): back up the database with your provider's tools"
   fi
@@ -1303,7 +1464,7 @@ cmd_restore() {
     # shellcheck disable=SC2016 # expanded inside the container
     dc exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < "$_b/database.dump"
   else
-    pg_client pg_restore --clean --if-exists --no-owner -d "$(db_url)" < "$_b/database.dump"
+    pg_client pg_restore --clean --if-exists --no-owner -d < "$_b/database.dump"
   fi
   ok "database restored"
   _vol=$(file_volume)
@@ -1312,7 +1473,7 @@ cmd_restore() {
     vol_tar "$_vol" "$(cd "$_b" && pwd)" files.tar.gz extract; ok "files restored"
   fi
   if [ -f "$_b/env" ] && ! cmp -s "$_b/env" "$ENV_FILE"; then
-    cp "$ENV_FILE" "$DIR/backups/env.before-restore-$(now_stamp)"
+    (umask 077; cp "$ENV_FILE" "$DIR/backups/env.before-restore-$(now_stamp)")
     (umask 077; cp "$_b/env" "$ENV_FILE"); ok ".env restored (the previous one is in backups/)"
   fi
   start_stack "$IMAGE" 600 || die "UserTasks did not become healthy after the restore: usertasks logs"

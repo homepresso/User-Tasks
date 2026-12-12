@@ -37,6 +37,7 @@ import type { AssistantConnection } from './settings'
 import { ATTACHMENT_LIMITS, SCANNED_PDF_UNREADABLE, attachmentBlock, sanitizeAttachments, type PdfDelivery } from './attachments-core'
 import type { AssistantEvent, ChatAttachment, ChatMessage, ChatToolCall, ConfirmCard } from './types'
 import { bindCardTicket, checkCardTicket, CARD_MISMATCH_MESSAGE } from './card-binding'
+import { holdsPermission } from '@/lib/permissions'
 
 export interface ToolEnv {
   emit: (event: AssistantEvent) => void
@@ -62,8 +63,47 @@ export interface ToolOutcome {
   activateGroups?: string[]
 }
 
+/**
+ * What a tool needs from the person — declared on EVERY Agent tool and checked
+ * centrally (toolRequirementProblem): prepareAssistantTurn leaves out a tool
+ * the person may not use (and any tool with no declaration: fail closed), and
+ * the engine checks again before a confirmation card and before a run. The
+ * services and the MCP gate still check everything themselves.
+ *
+ *  - anyOf: the person holds at least one of these role permissions (the
+ *    MCP-backed tools: the MCP tool's own mapping, lib/mcp/authz) —
+ *    `grant`: or they edit an item of this kind through a grant alone (an
+ *    Edit grant on a workflow / form, an app's editors: the service checks
+ *    the one item the call names);
+ *  - none: no role permission is needed — say why (a question with buttons,
+ *    a static reference, the form on screen that availability already
+ *    allowed). Never for a tool that changes something.
+ */
+export type ToolRequirement =
+  | { anyOf: readonly string[]; grant?: 'workflow' | 'form' | 'app' }
+  | { none: string }
+
+/** Who the tools run for: the person's permissions and the kinds of item they edit through grants. */
+export interface ToolAccess {
+  permissions: ReadonlySet<string>
+  grants?: ReadonlySet<string>
+}
+
+/** Why the person may not use this tool (null: they may). A tool with no declaration is refused. */
+export function toolRequirementProblem(tool: Pick<AssistantToolDef, 'name' | 'mode' | 'requires'>, access: ToolAccess): string | null {
+  const r = tool.requires
+  if (!r) return `${tool.name} declares no permission requirement`
+  if ('none' in r) return tool.mode === 'write' ? `${tool.name} changes something but declares no permission` : null
+  if (!r.anyOf.length) return `${tool.name} declares no permission`
+  if (r.anyOf.some((p) => holdsPermission(access.permissions, p))) return null
+  if (r.grant && access.grants?.has(r.grant)) return null
+  return `you lack the '${r.anyOf[0]}' permission`
+}
+
 export interface AssistantToolDef {
   name: string
+  /** What the person needs to use it (checked centrally — see ToolRequirement). */
+  requires?: ToolRequirement
   description: string
   /** JSON Schema of the arguments (an object schema). */
   parameters: Record<string, unknown>
@@ -163,6 +203,11 @@ export interface TurnInput {
    * turn with its message: credit used, call limits).
    */
   meter?: ModelCallMeter | null
+  /**
+   * The person the tools act for: every tool's `requires` is checked against
+   * it before a card and before a run (absent: tests driving the engine alone).
+   */
+  access?: ToolAccess | null
 }
 
 export interface TurnResult {
@@ -544,7 +589,9 @@ export async function runAssistantTurn(input: TurnInput): Promise<TurnResult> {
       const decided = i === 0 && decision && decision.tool_call_id === call.id ? decision : null
 
       let content: unknown
+      const refused = tool && input.access ? toolRequirementProblem(tool, input.access) : null
       if (!tool) content = { error: `Unknown tool: ${call.function.name}` }
+      else if (refused) content = { error: `Not allowed: ${refused}. Nothing was changed. Tell the person who can do this (someone with that permission, or an admin).` }
       else if (argError) content = { error: argError }
       else if (tool.mode === 'write' && !decided && stopAfter) {
         // A question was just put to the person in this step: no change is offered before their answer.

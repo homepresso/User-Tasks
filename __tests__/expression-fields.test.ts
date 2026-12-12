@@ -12,6 +12,8 @@ const read = (f: string) => readFileSync(path.join(process.cwd(), f), 'utf8')
 const panel = read('components/automations/node-config-panel.tsx') + read('components/automations/user-task-config.tsx')
 const engine = read('lib/workflow-engine.ts')
 const handlers = read('lib/workflow-node-handlers.ts')
+// The send_email step renders through renderSendEmailStep (shared with its previews).
+const emailRender = read('lib/email-editor/render.ts')
 
 /**
  * Settings fields converted from plain text inputs to the expression input
@@ -60,10 +62,10 @@ const CONVERTED: Array<{ node: string; key: string; bind: RegExp; resolved: stri
   { node: 'collection_get', key: 'index', bind: /updateConfig\("index", value\)/, resolved: 'resolveExpression(config.index' },
   { node: 'collection_get', key: 'key', bind: /updateConfig\("key", value\)/, resolved: 'resolveExpression(config.key' },
   { node: 'collection_filter', key: 'value', bind: /updateConfig\("value", value\)/, resolved: 'resolveExpression(config.value' },
-  { node: 'send_email', key: 'to', bind: /updateConfig\("to", value\)/, resolved: /resolveExpression\(\s*config\.to\b|config\.to[\s\S]{0,80}resolveExpression/ },
-  { node: 'send_email', key: 'subject', bind: /updateConfig\("subject", value\)/, resolved: /renderEmailTemplate\(emailTemplate, ctx, config\.template_variables\)[\s\S]{0,200}resolveExpression\(config\.subject, ctx\)/ },
-  { node: 'send_email', key: 'from', bind: /updateConfig\("from", value\)/, resolved: 'resolveExpression(config.from' },
-  { node: 'send_email', key: 'reply_to', bind: /updateConfig\("reply_to", value\)/, resolved: 'resolveExpression(config.reply_to' },
+  { node: 'send_email', key: 'to', bind: /updateConfig\("to", value\)/, resolved: /resolveExpression\(asText\(config\.to\), ctx\)/ },
+  { node: 'send_email', key: 'subject', bind: /updateConfig\("subject", value\)/, resolved: /renderEmailTemplate\(template, ctx, config\.template_variables\)[\s\S]{0,200}resolveExpression\(asText\(config\.subject\), ctx\)/ },
+  { node: 'send_email', key: 'from', bind: /updateConfig\("from", value\)/, resolved: 'resolveExpression(asText(config.from)' },
+  { node: 'send_email', key: 'reply_to', bind: /updateConfig\("reply_to", value\)/, resolved: 'resolveExpression(asText(config.reply_to)' },
   { node: 'server_event', key: 'event_name', bind: /updateConfig\("event_name", value\)/, resolved: 'resolveExpression(config.event_name' },
   { node: 'server_event', key: 'custom_payload', bind: /updateConfig\('custom_payload', value\)/, resolved: 'config.custom_payload' },
   { node: 'base64_to_file', key: 'base64_data', bind: /updateConfig\("base64_data", value\)/, resolved: 'resolveExpression(config.base64_data' },
@@ -77,7 +79,7 @@ describe('converted settings fields use the expression input and resolve at runt
     // Bound through VariableInput (its onChange hands the value, not an event).
     expect(panel).toMatch(c.bind)
     // Resolved with resolveExpression (or the task description template) at runtime.
-    const runtime = engine + handlers
+    const runtime = engine + handlers + emailRender
     if (typeof c.resolved === 'string') expect(runtime).toContain(c.resolved)
     else expect(runtime).toMatch(c.resolved)
   })

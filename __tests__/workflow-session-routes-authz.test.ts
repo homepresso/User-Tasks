@@ -75,7 +75,7 @@ beforeEach(() => {
     workflows: [{ id: 'wf-a', tenant_id: 'tenant-a', name: 'A', is_active: false, created_by: 'owner' }],
     users: [{ id: 'user-1', tenant_id: 'tenant-a', current_tenant_id: 'tenant-a' }],
     agents: [{ id: 'agent-a', tenant_id: 'tenant-a', output_config: { workflow_access: true, workflow_scope: { mode: 'all' } } }],
-  })
+  }, { authUserId: 'user-1' })
   vi.mocked(createServiceClient).mockImplementation(() => admin as any)
   vi.mocked(createClient).mockImplementation(async () => session as any)
 })

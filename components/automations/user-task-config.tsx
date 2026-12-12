@@ -83,7 +83,7 @@ function formSummary(config: Record<string, any>): string {
  * Form · Notifications · Advanced (lib/workflow-engine.ts "user_task"). Every
  * config key is written exactly as before; only the layout changed.
  */
-export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, emailTemplates, templateCandidates = [], formSection }: {
+export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables, emailTemplates, templateCandidates = [], formSection, workflowId, emailSampleVariables }: {
   /** The Form section (designer, saved forms) — components/forms/node-form-section. */
   formSection: ReactNode
   config: Record<string, any>
@@ -92,6 +92,9 @@ export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables
   extraVariables: { name: string; group: string }[]
   emailTemplates: Array<{ id: string; name: string; subject: string }>
   templateCandidates?: string[]
+  /** The notification template preview: this workflow's recent runs and sample values. */
+  workflowId?: string | null
+  emailSampleVariables?: Record<string, unknown>
 }) {
   const { data: users } = useUserOptions('all-users')
   const { data: teams } = useTeamOptions('all-teams')
@@ -118,7 +121,7 @@ export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables
     <div className="space-y-4" onPointerDown={(e) => e.stopPropagation()} data-user-task-config="">
       {/* ─── Task ─── */}
       <ConfigSection id="task" scope={scope} title="Task" icon={<ClipboardList />}
-        summary={joinSummary(config.task_title || 'No title', `${PRIORITY_LABELS[config.task_priority ?? 'medium'] ?? 'Medium'} priority`, dueSummary(config))}>
+        summary={joinSummary(config.task_title || 'No title', `${PRIORITY_LABELS[config.task_priority ?? 'medium'] ?? (String(config.task_priority ?? '').includes('{{') ? 'Variable' : 'Medium')} priority`, dueSummary(config))}>
         <ConfigField label="Task title" bind="aria">
           <VariableInput value={config.task_title ?? ''} onChange={v => onUpdate('task_title', v)}
             placeholder="e.g. Review {{task.title}}" extraVariables={extraVariables} />
@@ -127,12 +130,21 @@ export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables
         <TaskInstructionsInput value={config.task_description ?? ''} onChange={(value) => onUpdate('task_description', value)} extraVariables={extraVariables} />
 
         <ConfigField label="Priority">
-          <Select value={config.task_priority ?? 'medium'} onChange={e => onUpdate('task_priority', e.target.value)}>
+          {/* A {{variable}} priority (e.g. a decision table output) is resolved at run time; see lib/task-fields normalizeTaskPriority. */}
+          <Select value={PRIORITY_LABELS[config.task_priority ?? 'medium'] ? (config.task_priority ?? 'medium') : '__variable'}
+            onChange={e => onUpdate('task_priority', e.target.value === '__variable' ? '{{priority}}' : e.target.value)}>
             <option value="low">Low</option>
             <option value="medium">Medium</option>
             <option value="high">High</option>
             <option value="critical">Critical</option>
+            <option value="__variable">From a variable…</option>
           </Select>
+          {!PRIORITY_LABELS[config.task_priority ?? 'medium'] && (
+            <div className="mt-2">
+              <VariableInput value={config.task_priority ?? ''} onChange={v => onUpdate('task_priority', v)} ariaLabel="Priority variable"
+                placeholder="{{priority}}: low, medium, high or critical" extraVariables={extraVariables} />
+            </div>
+          )}
         </ConfigField>
 
         <ConfigField label="Due date" bind="group">
@@ -317,6 +329,8 @@ export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables
             onChange={({ mappings, snapshot }) => onBatchUpdate({ ...(mappings !== undefined ? { notification_template_variables: Object.keys(mappings).length ? mappings : undefined } : {}), ...(snapshot !== undefined ? { _notification_template_variables: snapshot } : {}) })}
             candidates={templateCandidates}
             extraVariables={extraVariables}
+            workflowId={workflowId}
+            sampleVariables={emailSampleVariables}
           />
         )}
 
@@ -388,8 +402,21 @@ export function UserTaskConfig({ config, onUpdate, onBatchUpdate, extraVariables
 
       {/* ─── Advanced: redirect / invite ─── */}
       <ConfigSection id="advanced" scope={scope} title="Advanced" icon={<SlidersHorizontal />} defaultOpen={false}
-        summary={config.allow_redirect ? joinSummary(config.redirect_assignment_mode === 'many' ? 'Can redirect to many people' : 'Can redirect to 1 person', config.allow_invite_on_redirect ? 'invite by email' : '') : 'No redirect'}>
+        summary={joinSummary(config.allow_redirect ? joinSummary(config.redirect_assignment_mode === 'many' ? 'Can redirect to many people' : 'Can redirect to 1 person', config.allow_invite_on_redirect ? 'invite by email' : '') : 'No redirect', config.allow_delegate === false ? 'no delegation' : '')}>
         <div className="space-y-3" role="group" aria-label="Task routing">
+          <label className="flex cursor-pointer items-start gap-2">
+            <Checkbox
+              checked={config.allow_delegate !== false}
+              onChange={e => onUpdate('allow_delegate', e.target.checked ? undefined : false)}
+              className="mt-0.5"
+              data-allow-delegate
+            />
+            <span>
+              <span className="block text-xs font-medium text-fg">Follow the assignee's out of office / delegation</span>
+              <span className="block text-2xs text-fg-muted">When the assignee is away and has delegated their tasks, the task goes to their delegate (never to the person who started the run). Turn off for steps only this person may do.</span>
+            </span>
+          </label>
+
           <label className="flex cursor-pointer items-start gap-2">
             <Checkbox
               checked={!!config.allow_redirect}

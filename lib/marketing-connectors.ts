@@ -13,17 +13,23 @@ export type ConnectorGroup = { id: string; title: string; note: string; connecto
 
 const GROUPS: Array<{ id: string; title: string; note: string; keys: string[] }> = [
   { id: 'business', title: 'CRM, ERP, HR and IT service management', note: 'Read and update the systems of record your processes run through.', keys: ['salesforce', 'sap_odata', 'workday', 'ukg_pro', 'servicenow', 'ms_dataverse', 'jira'] },
-  { id: 'databases', title: 'Databases', note: 'Query, insert, update and delete with typed parameters — no SQL pasted into workflows.', keys: ['postgres', 'mssql', 'mysql', 'oracle', 'snowflake', 'mongodb', 'firebase'] },
+  { id: 'databases', title: 'Databases', note: 'Query, insert, update and delete with typed parameters, with no SQL pasted into workflows.', keys: ['postgres', 'mssql', 'mysql', 'oracle', 'snowflake', 'mongodb', 'firebase'] },
   { id: 'storage', title: 'Files and storage', note: 'Upload, download and move the documents a process produces.', keys: ['aws_s3', 'azure_blob', 'google_drive', 'onedrive_business', 'sharepoint', 'box', 'dropbox', 'sftp'] },
   { id: 'messaging', title: 'Email and messaging', note: 'Notify people where they already work.', keys: ['gmail', 'exchange_online', 'sendgrid', 'slack', 'ms_teams', 'twilio'] },
-  { id: 'esign', title: 'E-signature', note: 'Send documents or templates for signature, wait for the signature and keep the signed PDF — the same actions for every provider.', keys: ['docusign', 'adobe_sign', 'dropbox_sign', 'pandadoc', 'signnow', 'boldsign'] },
+  { id: 'esign', title: 'E-signature', note: 'Send documents or templates for signature, wait for the signature and keep the signed PDF, with the same actions for every provider.', keys: ['docusign', 'adobe_sign', 'dropbox_sign', 'pandadoc', 'signnow', 'boldsign'] },
   { id: 'productivity', title: 'Documents and automation', note: 'Shared documents, task lists and other automation tools.', keys: ['google_docs', 'google_tasks', 'n8n'] },
+  { id: 'maps', title: 'Maps and addresses', note: 'Address autocomplete on forms and apps, and geocoding in workflows.', keys: ['google_maps', 'azure_maps'] },
   { id: 'devops', title: 'Developer and cloud operations', note: 'Repositories, pipelines and cloud resources, changed through approval workflows and agents.', keys: ['github', 'aws', 'azure', 'gcp'] },
   { id: 'payments', title: 'Payments and banking', note: 'Charge, pay out and reconcile.', keys: ['stripe', 'mercury'] },
 ]
 
 function entry(connector: ConnectorDefinition) {
-  return { key: connector.key, name: connector.name, description: connector.description, references: connector.referenceTemplates.length }
+  return { key: connector.key, name: connector.name, description: siteText(connector.description), references: connector.referenceTemplates.length }
+}
+
+/** The public site's copy rules: the registry's em dashes read as a colon on the marketing pages. */
+function siteText(text: string): string {
+  return text.replace(/\s*\u2014\s*/g, ': ')
 }
 
 /** Non-AI connectors in reading groups (AI providers are listed separately). */

@@ -25,17 +25,17 @@ export const DOCS_UPDATED = '2026-11-16'
 
 /**
  * Edition status, stated the same way everywhere (pages, docs, llms.txt):
- * UserTasks Cloud is in beta; self-hosted UserTasks is production-ready.
+ * UserTasks is self-hosted; usertasks.com is a free sandbox for evaluation.
  * Never a schema field: structured data mentions it in description text only.
  */
 export const EDITION_STATUS = {
-  cloud: 'UserTasks Cloud is in beta and free during the beta.',
-  selfHosted: 'Self-hosted UserTasks is production-ready: install it on your own servers with Docker, Kubernetes or air-gapped today.',
-  short: 'UserTasks Cloud is in beta; self-hosted UserTasks is production-ready.',
+  cloud: 'Try UserTasks is a free hosted sandbox for evaluation, not for production data.',
+  selfHosted: 'UserTasks is self-hosted: install it on your own servers with Docker, Kubernetes or air-gapped.',
+  short: 'UserTasks is self-hosted; Try UserTasks is a free sandbox for evaluation.',
 } as const
 
 /** The one-sentence definition used across the site, llms.txt and structured data. */
-export const PRODUCT_DEFINITION = 'UserTasks is an open-source (Apache-2.0) workflow, forms and tasks platform: a visual workflow designer, a grid form designer, one task list for approvals, data tables and reports, integrations with any system and an optional AI Agent, driven by a REST API, an MCP server and a CLI. It runs in the UserTasks cloud, on Docker, on Kubernetes or air-gapped on your own servers.'
+export const PRODUCT_DEFINITION = 'UserTasks is an open source (Apache-2.0) platform for business apps: a grid form designer, a visual workflow designer, one task list for approvals, data tables and reports, integrations with any system and optional AI agents, driven by a REST API, an MCP server and a CLI. It is self-hosted: on-premises, in your own cloud account or fully air-gapped, on Docker or Kubernetes.'
 
 export function isoDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`)
@@ -102,8 +102,8 @@ export function siteGraph(baseUrl: string, { description, repoUrl, featureList }
       operatingSystem: 'Web browser; self-hosted on Linux with Docker or Kubernetes',
       license: 'https://www.apache.org/licenses/LICENSE-2.0',
       isAccessibleForFree: true,
-      // True today: self-hosting is free under Apache-2.0 and production-ready; the cloud edition is in beta and free during it. Status in text only.
-      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', description: 'Open source (Apache-2.0). Self-hosted UserTasks is production-ready and free to run. UserTasks Cloud is in beta and free during the beta.' },
+      // UserTasks is self-hosted and free under Apache-2.0; usertasks.com is a free sandbox for evaluation. Paid extensions are not part of this offer.
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', description: 'Open source (Apache-2.0) and free to self-host. Try UserTasks online in a free sandbox for evaluation.' },
       ...(featureList?.length ? { featureList } : {}),
       publisher: { '@id': `${baseUrl}/#organization` },
       ...(repoUrl ? { sameAs: [repoUrl] } : {}),

@@ -157,7 +157,7 @@ export function RepeatingSectionProperties({ state, field, onPatch }: {
 
       {rulesOpen && view && (
         <Dialog open onOpenChange={(open) => { if (!open) setRulesOpen(false) }}>
-          <DialogContent size="xl" title={`Rules for each ${singular.toLowerCase()}`} description={`They run in every item of ${field.label || field.key}, with {{item.<key>}} the item.`}>
+          <DialogContent size="wide" title={`Rules for each ${singular.toLowerCase()}`} description={`They run in every item of ${field.label || field.key}, with {{item.<key>}} the item.`}>
             <DialogBody className="max-h-[70vh] overflow-y-auto">
               <RulesPanel
                 state={view}

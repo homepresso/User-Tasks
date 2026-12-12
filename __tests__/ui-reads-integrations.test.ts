@@ -8,6 +8,12 @@ import { runUiRead } from '@/lib/services/ui-reads'
 import type { ServiceContext } from '@/lib/services/context'
 import { createMemorySupabase } from './fixtures/supabase-memory'
 
+// Connector credentials are read with the service role (lib/connectors/secrets.ts): an empty store here.
+vi.mock('@/lib/cron-auth', async () => {
+  const { createMemorySupabase: memory } = await import('./fixtures/supabase-memory')
+  return { createServiceClient: () => memory({ tenant_connectors: [] }) }
+})
+
 /* eslint-disable @typescript-eslint/no-explicit-any -- memory rows */
 
 function ctx(db: any, permissions: string[]): ServiceContext {

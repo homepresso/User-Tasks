@@ -24,6 +24,18 @@ type Worksheet = ExcelJS.Worksheet
 export async function loadWorkbook(data: ArrayBuffer | Uint8Array): Promise<Workbook> {
   const wb = new ExcelJS.Workbook()
   const buf = data instanceof Uint8Array ? data : new Uint8Array(data)
+  // ExcelJS builds an object per cell of the whole workbook: check the
+  // unpacked size, cells and shared strings first, here, so no caller can
+  // skip it (pen test 2026-12-09 IMP-5). Rows are bounded through cells.
+  const { assertXlsxWithinLimits, XLSX_GUARD_LIMITS } = await import('./data-import/xlsx-guard')
+  const maxCells = XLSX_GUARD_LIMITS.maxCells
+  try {
+    await assertXlsxWithinLimits(buf, { maxCells, maxSheetRows: maxCells, maxInflatedBytes: XLSX_GUARD_LIMITS.maxInflatedBytes })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    if (/not a readable/i.test(msg)) throw new Error(`Not a readable .xlsx workbook (only .xlsx is supported): ${msg}`)
+    throw e
+  }
   try {
     // ExcelJS's typings want a Node Buffer; a Uint8Array view works the same.
     await wb.xlsx.load(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength) as unknown as ArrayBuffer)

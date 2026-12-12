@@ -33,8 +33,8 @@ const email = (u: string) => { const who = u === CEO ? 'ceo' : u === CTO ? 'cto'
 describe.skipIf(!DB_URL)('org CSV import (local stack)', () => {
   const pg = new Client({ connectionString: DB_URL })
   const admin = createClient(API_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
-  const ctx = (perms: string[]): ServiceContext => ({
-    db: admin as any, supabase: admin as any, tenantId: TENANT, actorId: CEO, permissions: new Set(perms), authKind: 'api_key', source: 'api',
+  const ctx = (perms: string[], actorId = CEO): ServiceContext => ({
+    db: admin as any, supabase: admin as any, tenantId: TENANT, actorId, permissions: new Set(perms), authKind: 'api_key', source: 'api',
   })
 
   async function cleanup() {
@@ -83,7 +83,9 @@ describe.skipIf(!DB_URL)('org CSV import (local stack)', () => {
     const { rows: before } = await pg.query('SELECT count(*)::int AS n FROM public.org_units WHERE tenant_id = $1', [TENANT])
     expect(before[0].n).toBe(0)
 
-    const result = await applyOrgCsvImport(ctx(['org.manage', 'org.view']), { csv: csv() })
+    // The CSV puts the importer (CEO) in Leadership: adding yourself to a team needs team.change_roles
+    // (pen test F-10), which an admin running the import holds. The refusal is covered below.
+    const result = await applyOrgCsvImport(ctx(['org.manage', 'org.view', 'team.change_roles']), { csv: csv() })
     expect(result.summary.errors).toBe(1)
     expect(result).toMatchObject({ people_updated: 3, managers_changed: 3, units_created: 2, teams_created: 2, team_memberships_added: 4 })
 
@@ -113,5 +115,16 @@ describe.skipIf(!DB_URL)('org CSV import (local stack)', () => {
     expect(exported.filename).toMatch(/^org-structure-org-import-/)
     const roundTrip = await planOrgCsvImport(ctx(['org.manage', 'org.view']), { csv: exported.csv })
     expect(roundTrip.summary).toMatchObject({ total: 3, unchanged: 3 })
+  })
+
+  it('an importer without team.change_roles cannot put themselves in a team (pen test F-10); others are added', async () => {
+    const { applyOrgCsvImport } = await import('@/lib/services/org-import')
+    const sheet = ['Email,Manager,Title,Dept,Division,Team', `${email(DEV)},${email(CTO)},Engineer,Engineering,Product,Platform; Ops`, `${email(CTO)},-,CTO,Engineering,Product,Leadership; Platform; Ops`].join('\n')
+    const result = await applyOrgCsvImport(ctx(['org.manage', 'org.view'], DEV), { csv: sheet })
+    expect(result.summary.errors).toBe(1)
+    expect(result.rows.find((r: any) => r.action === 'error')?.errors?.join(' ') ?? JSON.stringify(result.rows)).toMatch(/add yourself to a team/)
+    const { rows } = await pg.query(
+      `SELECT ut.user_id FROM public.user_teams ut JOIN public.teams t ON t.id = ut.team_id WHERE t.tenant_id = $1 AND t.name = 'Ops' ORDER BY ut.user_id`, [TENANT])
+    expect(rows.map((r: any) => r.user_id)).toEqual([CTO])
   })
 })

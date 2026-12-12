@@ -31,8 +31,8 @@ import { CliAuthError } from './exit-codes'
 export const LOGIN_TIMEOUT_MS = 5 * 60_000
 const CALLBACK_PATH = '/callback'
 
-/** Never requested unless asked for: `admin`/`mcp` are not CLI scopes, `keys:write` mints API keys. */
-const OPT_IN_SCOPES = new Set(['admin', 'mcp', 'keys:write'])
+/** Never requested unless asked for: `admin`/`mcp` are not CLI scopes, `keys:write` mints API keys, `instance:admin` reaches the instance admin API. */
+const OPT_IN_SCOPES = new Set(['admin', 'mcp', 'keys:write', 'instance:admin'])
 
 /** Scopes to request: `--scopes` (comma/space separated) or everything the server offers minus opt-ins. */
 export function chooseScopes(requested: string | undefined, meta: AuthorizationServerMetadata): string[] {
@@ -68,9 +68,9 @@ export function signupUrl(serverUrl: string, meta?: object | null): string | nul
     } catch { /* ignore a malformed value */ }
   }
   const host = server.hostname.toLowerCase()
-  if (server.protocol === 'https:' && host === CLOUD_APEX) return `${server.origin}/start`
-  if (server.protocol === 'https:' && host.endsWith(`.${CLOUD_APEX}`)) return `https://${CLOUD_APEX}/start`
-  return advertised ? `${server.origin}/start` : null
+  if (server.protocol === 'https:' && host === CLOUD_APEX) return `${server.origin}/try`
+  if (server.protocol === 'https:' && host.endsWith(`.${CLOUD_APEX}`)) return `https://${CLOUD_APEX}/try`
+  return advertised ? `${server.origin}/try` : null
 }
 
 /** The one-line hint `usertasks login` prints while it waits for the browser, or null. */

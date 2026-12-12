@@ -19,7 +19,7 @@ export const ACTIONS_DESCRIPTION = "Official custom workflow actions for UserTas
 
 function capabilityText(action: GalleryAction): string {
   const c = action.capabilities
-  if (!c.capabilities.length) return "None — pure computation"
+  if (!c.capabilities.length) return "None: pure computation"
   return c.capabilities.map((x) => (x === "secrets" ? `secrets (${c.secrets.join(", ")})` : x === "http" ? `HTTP (${c.hosts.join(", ")})` : x)).join(", ")
 }
 
@@ -50,7 +50,7 @@ export function ActionsTeaser({ limit = 6 }: { limit?: number }) {
 }
 
 const SECURITY = [
-  { icon: Cpu, title: "A separate JavaScript engine", body: "Each run gets a fresh QuickJS engine compiled to WebAssembly: no Node APIs, no process, environment, files, sockets, timers or database — only what the action is handed. Not node:vm, not new Function." },
+  { icon: Cpu, title: "A separate JavaScript engine", body: "Each run gets a fresh QuickJS engine compiled to WebAssembly: no Node APIs, no process, environment, files, sockets, timers or database: only what the action is handed. Not node:vm, not new Function." },
   { icon: Timer, title: "Hard limits", body: "Memory and stack are capped per run, CPU is interrupted at the deadline (an endless loop stops), and every value crossing the boundary is JSON with a size limit." },
   { icon: KeyRound, title: "Capabilities by approval", body: "HTTP only to hosts the manifest declares and an administrator approves, through the egress guard. Data tables only as granted. Files only when given as inputs. Secrets only by declared name, encrypted at rest." },
   { icon: Fingerprint, title: "Versioned and signed", body: "Every version is immutable with a SHA-256; gallery packages are signed with the UserTasks Gallery key. A kill switch turns an action off everywhere at once, and deleting one a workflow uses is refused." },
@@ -83,7 +83,7 @@ export function ActionsIndexPage() {
   return (
     <UseCaseShell>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
+      <main id="main">
         <GalleryBrowser
           items={items}
           cards={renderBrowseCards(items, reference)}
@@ -97,7 +97,7 @@ export function ActionsIndexPage() {
               <GalleryTabs active="actions" />
               <h1 className="mt-6 max-w-4xl font-[family-name:var(--font-display)] text-4xl font-bold leading-[1.06] tracking-tight sm:text-6xl">The steps you keep rebuilding, ready to drop in.</h1>
               <p className="mkt-body mt-5 max-w-3xl text-(color:--mkt-text)">
-                {GALLERY_ACTIONS.length} official actions with {functions} functions — loan schedules and percentiles, slugs and fuzzy matching, business-day SLAs and fiscal periods, group-by and joins, IBAN and national ID checks, UUIDs and signed tokens. Install one and it appears in the workflow designer&apos;s <strong>Custom actions</strong> palette with a typed input panel, and its outputs show up in the data picker with their types.
+                {GALLERY_ACTIONS.length} official actions with {functions} functions: loan schedules and percentiles, slugs and fuzzy matching, business-day SLAs and fiscal periods, group-by and joins, IBAN and national ID checks, UUIDs and signed tokens. Install one and it appears in the workflow designer&apos;s <strong>Custom actions</strong> palette with a typed input panel, and its outputs show up in the data picker with their types.
               </p>
             </>
           )}
@@ -153,7 +153,7 @@ function FieldList({ fields }: { fields: ActionField[] }) {
         <li key={f.name} className="leading-6">
           <code className="font-mono text-ui text-(color:--mkt-ink-soft)">{f.name}</code>{" "}
           <span className="text-xs text-(color:--mkt-subtle)">{actionFieldTypeLabel(f)}{f.required ? " · required" : ""}{f.type === "select" && f.options?.length ? ` · ${f.options.map((o) => o.value).slice(0, 6).join(" / ")}${f.options.length > 6 ? " / …" : ""}` : ""}</span>
-          {f.description && <span className="text-(color:--mkt-text)"> — {f.description}</span>}
+          {f.description && <span className="text-(color:--mkt-text)">: {f.description}</span>}
           {f.type === "array" && f.items?.fields?.length ? <span className="block pl-4 text-xs text-(color:--mkt-muted)">each: {f.items.fields.map((x) => `${x.name} (${actionFieldTypeLabel(x)})`).join(", ")}</span> : null}
         </li>
       ))}
@@ -212,7 +212,7 @@ export function ActionDetailPage({ action }: { action: GalleryAction }) {
   return (
     <UseCaseShell>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <main>
+      <main id="main">
         <DetailHero
           breadcrumbs={<GalleryBreadcrumbs trail={[{ label: "Gallery", href: "/gallery" }, { label: "Workflow actions", href: "/gallery/actions" }, { label: action.title }]} />}
           icon={<PackageIcon icon={action.icon} category="workflow-actions" size={30} />}
@@ -268,9 +268,9 @@ export function ActionDetailPage({ action }: { action: GalleryAction }) {
                     <p className="font-semibold">{ex.title} <span className="font-mono text-xs font-normal text-(color:--mkt-subtle)">{ex.operation}</span></p>
                     {ex.note && <p className="mt-1 text-sm text-(color:--mkt-text)">{ex.note}</p>}
                     <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-(color:--mkt-subtle)">Inputs</p>
-                    <pre className="mt-1 max-h-56 overflow-auto rounded-lg bg-(color:--mkt-canvas) p-3 font-mono text-xs leading-5 text-(color:--mkt-ink-soft)">{json(ex.inputs)}</pre>
+                    <pre tabIndex={0} className="mt-1 max-h-56 overflow-auto rounded-lg bg-(color:--mkt-canvas) p-3 font-mono text-xs leading-5 text-(color:--mkt-ink-soft)">{json(ex.inputs)}</pre>
                     <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-(color:--mkt-subtle)">Outputs</p>
-                    <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-(color:--mkt-code-bg) p-3 font-mono text-xs leading-5 text-(color:--mkt-code-text)">{ex.varies ? "Different on every run (random or time based)." : json(ex.outputs)}</pre>
+                    <pre tabIndex={0} className="mt-1 max-h-72 overflow-auto rounded-lg bg-(color:--mkt-code-bg) p-3 font-mono text-xs leading-5 text-(color:--mkt-code-text)">{ex.varies ? "Different on every run (random or time based)." : json(ex.outputs)}</pre>
                   </div>
                 ))}
               </div>
@@ -312,14 +312,14 @@ export function ActionDetailPage({ action }: { action: GalleryAction }) {
             <div className="grid gap-3 text-sm md:grid-cols-3">
               <div className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-4"><p className="flex items-center gap-2 font-semibold"><Globe size={14} aria-hidden="true" /> Network</p><p className="mt-1 break-words text-(color:--mkt-text)">{caps.hosts.length ? `Only ${caps.hosts.join(", ")}, once an administrator approves.` : "None. The action cannot make requests."}</p></div>
               <div className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-4"><p className="flex items-center gap-2 font-semibold"><Database size={14} aria-hidden="true" /> Data and files</p><p className="mt-1 text-(color:--mkt-text)">{caps.capabilities.includes("data") || caps.capabilities.includes("files") ? "Only tables an administrator grants and files given as inputs." : "None. It only sees its inputs."}</p></div>
-              <div className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-4"><p className="flex items-center gap-2 font-semibold"><FileText size={14} aria-hidden="true" /> Secrets</p><p className="mt-1 text-(color:--mkt-text)">{caps.secrets.length ? <>Declared: {caps.secrets.map((x) => <code key={x} className="mr-1 font-mono text-xs">secret://{x}</code>)}— set once in Extensibility, stored encrypted, never shown again.</> : "None."}</p></div>
+              <div className="rounded-xl border border-(color:--mkt-ink)/[0.08] bg-(color:--mkt-white) p-4"><p className="flex items-center gap-2 font-semibold"><FileText size={14} aria-hidden="true" /> Secrets</p><p className="mt-1 text-(color:--mkt-text)">{caps.secrets.length ? <>Declared: {caps.secrets.map((x) => <code key={x} className="mr-1 font-mono text-xs">secret://{x}</code>)}, set once in Extensibility, stored encrypted, never shown again.</> : "None."}</p></div>
             </div>
             <p className="mt-4 text-sm text-(color:--mkt-muted)">Capabilities: {capabilityText(action)}. Limits: {action.limits.timeout_ms / 1000} s and {action.limits.memory_mb} MB per run.</p>
             <h3 className="mt-8 font-semibold">After installing</h3>
             <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-6 text-(color:--mkt-text)">{action.setup.map((step) => <li key={step}>{step}</li>)}</ol>
           </DetailSection>
 
-          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on UserTasks cloud and any self-hosted instance. The action lands in Extensibility → Workflow actions, enabled, with its sample workflow.">
+          <DetailSection id="install" eyebrow="Install" title="Install it in your workspace" intro="Works on any UserTasks instance. The action lands in Extensibility → Workflow actions, enabled, with its sample workflow.">
             <div className="grid gap-5 xl:grid-cols-2">
               <div className="rounded-2xl border border-(color:--mkt-ink)/[0.09] bg-(color:--mkt-white) p-6">
                 <h3 className="flex items-center gap-2 font-semibold"><FileCheck2 size={16} className="text-(color:--mkt-bronze)" aria-hidden="true" /> In the app</h3>
@@ -343,7 +343,7 @@ usertasks activities test ${action.key} -f '{"operation":"${action.operations[0]
                     <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">File SHA-256</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{action.file.sha256}</dd></div>
                     <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Package checksum (what is signed)</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{action.file.checksum}</dd></div>
                     <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Module SHA-256</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{caps.sha256}</dd></div>
-                    <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Signer</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{signed ? `${GALLERY_SIGNING.key_name} · ${action.file.fingerprint}` : "Unsigned preview build — compare the SHA-256 above"}</dd></div>
+                    <div className="grid gap-0.5"><dt className="text-(color:--mkt-muted)">Signer</dt><dd className="break-all font-mono text-2xs text-(color:--mkt-ink-soft)">{signed ? `${GALLERY_SIGNING.key_name} · ${action.file.fingerprint}` : "Unsigned preview build: compare the SHA-256 above"}</dd></div>
                   </dl>
                 </div>
               </div>

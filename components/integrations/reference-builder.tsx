@@ -11,6 +11,7 @@ import { InlineNotice } from '@/components/ui/inline-notice'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { resolveStorageUrl } from "@/lib/storage/refs"
+import { ResultView } from '@/components/integrations/result-view'
 import { captureResponseSample, referenceResponseSchema, schemaAtPath, schemaFromOutputs, type ResponseSchema } from '@/lib/response-schema'
 import { ResponseModelTree, describeModel, outputNameFor } from '@/components/automations/response-model-editor'
 
@@ -487,27 +488,14 @@ export function ReferenceBuilder({ reference, integrationBaseUrl }: ReferenceBui
 
       {/* Test result */}
       {testResult && !testResult.loading && (
-        <div className="rounded-lg border p-3 text-xs font-mono overflow-auto max-h-48 border-border bg-bg">
-          {testResult.error ? (
-            <span className="text-red-500">Error: {testResult.error}</span>
-          ) : (
-            <>
-              <div className="flex items-center gap-2">
-                <span className={testResult.status < 400 ? 'text-green-600' : 'text-red-500'}>
-                  Status: {testResult.status}
-                </span>
-                {testResult.status < 400 && testResult.data != null && (
-                  <Button size="sm" variant="outline" className="!h-6 !text-2xs ml-auto font-sans" onClick={captureFromTest}>
-                    Capture from test response
-                  </Button>
-                )}
-              </div>
-              <pre className="mt-2 whitespace-pre-wrap text-fg">
-                {JSON.stringify(testResult.data, null, 2)}
-              </pre>
-            </>
-          )}
-        </div>
+        testResult.error ? (
+          <InlineNotice tone="danger" title={testResult.status ? `HTTP ${testResult.status}` : 'The test failed'} message={String(testResult.error)} />
+        ) : (
+          <ResultView value={testResult.data} status={testResult.status ?? null} maxHeightClass="max-h-72" data-testid="ref-builder-test-result"
+            actions={() => testResult.status < 400 && testResult.data != null ? (
+              <Button size="sm" variant="outline" className="!h-6 !text-2xs" onClick={captureFromTest}>Capture from test response</Button>
+            ) : null} />
+        )
       )}
 
       <ConfirmDialog

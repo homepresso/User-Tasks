@@ -136,7 +136,9 @@ describe('global search and the command palette', () => {
   it('hits map onto the object grants decide (rows → table, references → integration)', async () => {
     expect(grantObjectOfHit({ kind: 'row', id: 'r1' }, { table_id: PAYROLL })).toEqual({ type: 'data_table', id: PAYROLL })
     expect(grantObjectOfHit({ kind: 'reference', id: BANK_REF }, { integration_id: BANK })).toEqual({ type: 'integration', id: BANK })
-    expect(grantObjectOfHit({ kind: 'workflow', id: 'w' }, {})).toBeNull()
+    // Workflows and forms map too (only a Personal builder's scope trims them); tasks never.
+    expect(grantObjectOfHit({ kind: 'workflow', id: 'w' }, {})).toEqual({ type: 'workflow', id: 'w' })
+    expect(grantObjectOfHit({ kind: 'task', id: 't' }, {})).toBeNull()
     const hits = [{ kind: 'table', id: PAYROLL, title: 'P', href: '' }, { kind: 'task', id: 't', title: 'T', href: '' }] as any[]
     expect((await trimHitsByGrants(ctxFor(seed().client, OUTSIDER), hits, new Map())).map((h) => h.id)).toEqual(['t'])
   })

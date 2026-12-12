@@ -97,6 +97,8 @@ export interface BuiltinContext {
   signal?: AbortSignal
   /** Epoch ms the agent run must finish by (bounds wait_for_shared_fact). */
   deadline?: number
+  /** The run's typed parameters (read_parameter). */
+  parameters?: { specs: import('../parameters').AgentParameterSpec[]; values: Record<string, unknown> }
 }
 
 /** wait_for_shared_fact: default / longest wait and poll interval. */
@@ -171,6 +173,11 @@ export async function runPureBuiltin(name: string, args: Record<string, any>, co
         }
         await new Promise((resolve) => setTimeout(resolve, Math.min(FACT_WAIT.pollMs, left)))
       }
+    }
+    case 'read_parameter': {
+      if (!context.parameters) return { error: 'No parameters were passed to this run' }
+      const { readParameterPage } = await import('../parameters')
+      return readParameterPage(context.parameters.specs, context.parameters.values, args)
     }
     case 'read_attached_file': {
       const key = String(args.file_id ?? args.name ?? '').trim()
@@ -304,6 +311,10 @@ export async function executeAgentTool(tool: AgentTool, args: Record<string, any
       const result = await executeReference({
         supabase: db, referenceId: tool.referenceId, inputValues: inputs, timeout: 30_000, expectedTenantId: runtime.tenantId,
         caller: { traceId: runtime.traceId ?? '', callerType: 'agent_tool', callerId: runtime.agentId },
+        // The person the agent acts for (Firebase "Act as: signed-in person"); none for person-less runs.
+        actor: runtime.actingUserId ? { userId: runtime.actingUserId } : null,
+        // The model wrote these inputs: they never choose who the call acts as (as_uid …).
+        inputTrust: { fixed: [] },
       })
       return result as unknown as ToolResult
     }

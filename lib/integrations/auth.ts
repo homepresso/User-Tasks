@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingTenantIdForUser } from '@/lib/acting-tenant'
 import { decryptSensitiveFields } from '@/lib/secret-fields'
 import type { ServiceContext } from '@/lib/services/context'
 import { canAccessObject, type ObjectCapability } from '@/lib/services/object-access'
@@ -21,18 +22,11 @@ async function grantAllows(supabase: SupabaseClient, tenantId: string, integrati
   return canAccessObject(ctx, 'integration', String(integrationId), grant.capability)
 }
 
+/** The user's acting workspace (lib/acting-tenant.ts); throws 'No tenant' when there is none. */
 export async function getCurrentTenantId(supabase: SupabaseClient, userId: string) {
-  const { data: profile, error } = await supabase
-    .from('users')
-    .select('current_tenant_id, tenant_id')
-    .eq('id', userId)
-    .single()
-
-  if (error) throw new Error(error.message)
-
-  const tenantId = (profile as any)?.current_tenant_id ?? (profile as any)?.tenant_id
+  const tenantId = await actingTenantIdForUser(supabase, userId)
   if (!tenantId) throw new Error('No tenant')
-  return String(tenantId)
+  return tenantId
 }
 
 export async function getOwnedIntegration(

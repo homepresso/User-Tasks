@@ -17,6 +17,7 @@ import { sanitizeTaskDescription } from '@/lib/html-sanitize'
 import { withDescriptionText } from '@/lib/task-description-format'
 import { fromMcpContext } from '@/lib/services/context'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
+import { blockedFromTask, recordDelegatedAssignments, routeAssignee, runStarterOf } from '@/lib/tasks/delegation-server'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
 import { invalidTaskStatusMessage } from '@/lib/tasks/status-filter'
 
@@ -64,6 +65,26 @@ async function acceptanceOnReassign(supabase: any, tenantId: string, taskId: str
   return acceptanceForAssignee(supabase, targetUserId, queueFactsFromTask(task, { assignedBy: actingUserId ?? null, origins: ['mcp', kind] }), undefined, { tenantId })
 }
 
+/**
+ * Out of office / delegation (lib/tasks/delegation-server.ts): who gets a task
+ * this tool gives to `userId` (null task: a new task). Giving it to yourself is
+ * never re-routed; never to the run's starter / requester or when the step
+ * disallows delegation.
+ */
+async function routeMcpAssignee(supabase: any, tenantId: string, taskId: string | null, userId: string, actingUserId: string | null | undefined, origins: string[], fresh?: { title?: string; priority?: string | null; due_date?: string | null }) {
+  const { data: task } = taskId
+    ? await supabase.from('tasks').select(`${QUEUE_TASK_COLUMNS}, allow_delegate, workflow_run_id`).eq('id', taskId).eq('tenant_id', tenantId).maybeSingle()
+    : { data: null }
+  const facts = task
+    ? queueFactsFromTask(task, { assignedBy: actingUserId ?? null, origins: ['mcp', ...origins] })
+    : { source: 'manual' as const, origins: ['mcp', ...origins], assigned_by_user_id: actingUserId ?? null, title: fresh?.title ?? null, priority: fresh?.priority ?? null, due_date: fresh?.due_date ?? null, assignment: 'individual' as const, is_subtask: false, tags: [] }
+  return routeAssignee(supabase, {
+    tenantId, userId, facts, actorId: actingUserId ?? null,
+    allowDelegate: task ? task.allow_delegate !== false : true,
+    blockedIds: task ? blockedFromTask(task, [await runStarterOf(supabase, task)]) : [actingUserId ?? null],
+  })
+}
+
 export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
   registerTaskAttachmentTools(server, ctx)
   registerTaskFollowTools(server, ctx)
@@ -97,7 +118,7 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     }
   }
 
-  server.tool('tasks_list', 'List tasks with optional filters and pagination. Tasks can be created by workflow `create_subtask` and `user_task` nodes, linked to workflow runs, and completed with an outcome (approved/rejected/completed) that workflow condition nodes can branch on. Use `tasks_respond` to accept/hold/reject tasks in the queue, and `tasks_complete_workflow` to complete workflow-assigned tasks with outcomes.', {
+  server.tool('tasks_list', 'List tasks with optional filters and pagination. Tasks can be created by workflow `create_subtask` and `user_task` nodes, linked to workflow runs, and completed with an outcome (approved/rejected/completed) that workflow condition nodes can branch on. Use `tasks_respond` to accept/hold/reject tasks in the queue, and `tasks_complete_workflow` to complete workflow-assigned tasks with outcomes. Tasks waiting for their assignee\'s acceptance are included (acceptance_status "pending"; the app shows them as "Waiting for you to accept").', {
     status: z.string().optional().describe('Filter: todo, in_progress, blocked, completed, cancelled'),
     priority: z.string().optional().describe('Filter: critical, high, medium, low'),
     assignee_id: z.string().optional().describe('Filter by assignee user ID'),
@@ -125,7 +146,7 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     if (badStatus) return mcpErr(badStatus)
 
     let query = supabase.from('tasks')
-      .select('id, title, status, priority, due_date, created_at, completed_at, assignee_id, progress_pct, is_workflow_task')
+      .select('id, title, status, priority, due_date, created_at, completed_at, assignee_id, acceptance_status, progress_pct, is_workflow_task')
       .is('deleted_at', null)
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: false })
@@ -216,18 +237,20 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     status: z.enum(['todo', 'in_progress', 'blocked']).optional().describe('Initial status'),
   }, async (args) => {
     if (args.assignee_id && !(await isWorkspacePerson(supabase, tenantId, args.assignee_id))) return mcpErr(NOT_A_MEMBER)
+    const routed = args.assignee_id ? await routeMcpAssignee(supabase, tenantId, null, args.assignee_id, actingUserId, ['manual'], { title: args.title, priority: args.priority ?? 'medium', due_date: args.due_date ?? null }) : null
     const { data, error } = await supabase.from('tasks').insert({
       tenant_id: tenantId,
       title: args.title,
       description: sanitizeTaskDescription(args.description ?? null),
       priority: args.priority ?? 'medium',
       due_date: args.due_date ?? null,
-      assignee_id: args.assignee_id ?? null,
+      assignee_id: routed?.userId ?? args.assignee_id ?? null,
       status: args.status ?? 'todo',
       assigner_id: actingUserId,
     }).select('id, title, status').single()
     if (error) return mcpErr(error.message)
-    return mcpOk({ created: true, task: data })
+    if (routed?.move && data?.id) await recordDelegatedAssignments(supabase, { tenantId, taskId: String(data.id), title: args.title, moves: [routed.move], actorId: actingUserId })
+    return mcpOk({ created: true, task: data, ...(routed?.move ? { delegated: { from: routed.move.from, to: routed.move.to } } : {}) })
   })
 
   server.tool('tasks_update', 'Update task fields. Tasks can be created by workflow `create_subtask` and `user_task` nodes. Task completion outcomes drive workflow branching via condition nodes.', {
@@ -251,9 +274,12 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     }
     if (typeof filtered.description === 'string') filtered.description = sanitizeTaskDescription(filtered.description)
     if (Object.keys(filtered).length === 0) return mcpErr('No fields to update')
+    const routed = typeof filtered.assignee_id === 'string' && filtered.assignee_id ? await routeMcpAssignee(supabase, tenantId, task_id, filtered.assignee_id, actingUserId, ['reassign']) : null
+    if (routed?.move && routed.userId) filtered.assignee_id = routed.userId
     const { error } = await supabase.from('tasks').update(filtered).eq('id', task_id).eq('tenant_id', tenantId)
     if (error) return mcpErr(error.message)
-    return mcpOk({ updated: true, task_id })
+    if (routed?.move) await recordDelegatedAssignments(supabase, { tenantId, taskId: task_id, moves: [routed.move], actorId: actingUserId })
+    return mcpOk({ updated: true, task_id, ...(routed?.move ? { delegated: { from: routed.move.from, to: routed.move.to } } : {}) })
   })
 
   server.tool('tasks_complete', 'Complete a task with an outcome. Tasks can be created by workflow `create_subtask` and `user_task` nodes. The outcome value (e.g. approved, rejected, completed) can be referenced by workflow condition nodes via {{nodes.wait_node.output.outcome}}. For workflow-assigned tasks, prefer `tasks_complete_workflow` which also resumes the paused workflow.', {
@@ -300,12 +326,15 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     const escalateRefused = await rerouteRefusal(supabase, tenantId, args.task_id, 'escalate')
     if (escalateRefused) return mcpErr(escalateRefused)
     if (!(await isWorkspacePerson(supabase, tenantId, args.escalate_to))) return mcpErr(NOT_A_MEMBER)
+    const routed = await routeMcpAssignee(supabase, tenantId, args.task_id, args.escalate_to, actingUserId, ['escalation'])
+    const target = routed.userId ?? args.escalate_to
     const { error } = await supabase.from('tasks').update({
-      assignee_id: args.escalate_to,
-      acceptance_status: await acceptanceOnReassign(supabase, tenantId, args.task_id, args.escalate_to, actingUserId, 'escalation'),
+      assignee_id: target,
+      acceptance_status: await acceptanceOnReassign(supabase, tenantId, args.task_id, target, actingUserId, 'escalation'),
     }).eq('id', args.task_id).eq('tenant_id', tenantId)
     if (error) return mcpErr(error.message)
-    return mcpOk({ escalated: true, task_id: args.task_id, escalated_to: args.escalate_to })
+    if (routed.move) await recordDelegatedAssignments(supabase, { tenantId, taskId: args.task_id, moves: [routed.move], actorId: actingUserId })
+    return mcpOk({ escalated: true, task_id: args.task_id, escalated_to: target, ...(routed.move ? { delegated: { from: routed.move.from, to: routed.move.to } } : {}) })
   })
 
   server.tool('tasks_redirect', 'Redirect a task to another user. Tasks can be created by workflow `create_subtask` and `user_task` nodes. Task completion outcomes drive workflow branching via condition nodes.', {
@@ -319,12 +348,15 @@ export function registerTaskTools(server: McpToolServer, ctx: McpContext) {
     const redirectRefused = await rerouteRefusal(supabase, tenantId, args.task_id, 'redirect')
     if (redirectRefused) return mcpErr(redirectRefused)
     if (!(await isWorkspacePerson(supabase, tenantId, args.redirect_to))) return mcpErr(NOT_A_MEMBER)
+    const routed = await routeMcpAssignee(supabase, tenantId, args.task_id, args.redirect_to, actingUserId, ['redirect'])
+    const target = routed.userId ?? args.redirect_to
     const { error } = await supabase.from('tasks').update({
-      assignee_id: args.redirect_to,
-      acceptance_status: await acceptanceOnReassign(supabase, tenantId, args.task_id, args.redirect_to, actingUserId, 'redirect'),
+      assignee_id: target,
+      acceptance_status: await acceptanceOnReassign(supabase, tenantId, args.task_id, target, actingUserId, 'redirect'),
     }).eq('id', args.task_id).eq('tenant_id', tenantId)
     if (error) return mcpErr(error.message)
-    return mcpOk({ redirected: true, task_id: args.task_id, redirected_to: args.redirect_to })
+    if (routed.move) await recordDelegatedAssignments(supabase, { tenantId, taskId: args.task_id, moves: [routed.move], actorId: actingUserId })
+    return mcpOk({ redirected: true, task_id: args.task_id, redirected_to: target, ...(routed.move ? { delegated: { from: routed.move.from, to: routed.move.to } } : {}) })
   })
 
   server.tool('tasks_respond', 'Accept, hold, or reject a task in the queue. Use this for task queue management — accepting assigns the task to you, holding keeps it in queue for later, rejecting removes it from your queue. Tasks can be created by workflow `create_subtask` and `user_task` nodes. Task completion outcomes drive workflow branching via condition nodes.', {

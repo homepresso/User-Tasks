@@ -21,6 +21,7 @@
  */
 
 import { hasPerm, ServiceError, type ServiceContext } from './context'
+import { requireObjectAccess } from './object-access'
 import { dbError } from './_shared'
 import { authorizeWorkflowAccess } from './workflow-designer-runs'
 import { resolveThemeOverrides } from './forms'
@@ -39,6 +40,8 @@ import { buildSubmissionMeta, withSubmissionMeta } from '@/lib/forms/submission-
 interface Definition { nodes: unknown; user_variables: unknown }
 
 async function loadDefinition(ctx: ServiceContext, workflowId: string, draft: boolean): Promise<Definition> {
+  // Personal builder scope: only workflows they can see (no change for anyone else).
+  await requireObjectAccess(ctx, 'workflow', workflowId, 'view')
   const { data: workflow, error } = await (ctx.supabase as any).from('workflows')
     .select('id, nodes, user_variables, published_version_id').eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (error) throw dbError(error)

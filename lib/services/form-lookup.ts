@@ -44,6 +44,7 @@ import { isPlainObject } from '@/lib/utils/guards'
 import { hasPerm, isAnonymous, rateSubject, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { serviceRoleClient } from './_shared'
 import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, RESTRICTED_SOURCE_MESSAGE, taskVouchers, type SourceGate } from './object-access-forms'
+import { fixedInputNames } from '@/lib/integrations/identity-trust'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and table rows are free-form JSON */
 
@@ -420,6 +421,10 @@ async function runReference(db: AnySupabaseClient, tenantId: string, config: Loo
       expectedTenantId: tenantId,
       caller: { traceId: newTraceId(), callerType: 'form_lookup', callerId },
       readOnly: true,
+      // {{search}} and field values come from the person (or a public visitor): only mappings the
+      // designer fixed may choose who the call acts as (Firebase as_uid …). Lookups are cached per
+      // inputs and shared, so no person is passed (an "Act as: signed-in person" connector uses its fixed uid or refuses).
+      inputTrust: { fixed: fixedInputNames(config.input_mappings) },
     })
     data = result.data
     status = result.status ?? 200

@@ -11,6 +11,8 @@
  *    (allow_reassign), anyone in the assignee's manager chain, a manager of
  *    the workflow, or an admin.
  * Team members keep claiming team tasks (lib/services/home claimTask).
+ * Who may be picked is lib/services/task-reassign-targets.ts (without "View
+ * members": themselves, their teams, the people on the task, their reports).
  *
  * Every change: the task row (service-role, tenant-filtered, after the
  * check), a `reassigned` lifecycle event (task history and the run's
@@ -23,8 +25,10 @@ import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
 import { decideAcceptance, QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
 import { CLAIM_CANDIDATE_ROLE } from '@/lib/tasks/unified-list'
+import { blockedFromTask, delegatedTitle, recordDelegatedAssignments, routeAssignee, runStarterOf, type DelegationMove } from '@/lib/tasks/delegation-server'
 import { requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { audit, dbError, serviceRoleClient } from './_shared'
+import { requireReassignTarget } from './task-reassign-targets'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows */
 
@@ -45,7 +49,7 @@ export interface AssignmentResult {
   basis: AssignBasis
 }
 
-const TASK_COLUMNS = `title, assignee_id, assigned_team_id, assignment_mode, acceptance_status, ${QUEUE_TASK_COLUMNS}`
+const TASK_COLUMNS = `title, assignee_id, assigned_team_id, assignment_mode, acceptance_status, allow_delegate, workflow_run_id, ${QUEUE_TASK_COLUMNS}`
 
 function serviceError(error: unknown): unknown {
   if (error instanceof TaskAuthzError) return new ServiceError(error.code, error.message, { status: error.status })
@@ -93,6 +97,16 @@ async function applyAssignment(ctx: ServiceContext, db: AnySupabaseClient, task:
   const taskId = String(task.id)
   const now = new Date().toISOString()
   const facts = queueFactsFromTask(task, { assignedBy: ctx.actorId ?? null, origins: ['reassign'] })
+  // Out of office / delegation: the person picked may have delegated their
+  // tasks (taking ownership yourself is never re-routed).
+  let delegationMove: DelegationMove | null = null
+  if (input.toUser && !input.tookOwnership) {
+    const routed = await routeAssignee(db, {
+      tenantId: ctx.tenantId, userId: input.toUser, facts, actorId: ctx.actorId,
+      allowDelegate: task.allow_delegate !== false, blockedIds: blockedFromTask(task, [await runStarterOf(db, task)]),
+    })
+    if (routed.move && routed.userId) { delegationMove = routed.move; input = { ...input, toUser: routed.userId } }
+  }
   const patch: Record<string, unknown> = input.toUser
     ? {
         assignee_id: input.toUser,
@@ -128,7 +142,7 @@ async function applyAssignment(ctx: ServiceContext, db: AnySupabaseClient, task:
   const title = String(task.title ?? 'a task')
   const notes: Array<{ user_id: string; title: string; body: string }> = []
   if (input.toUser && input.toUser !== ctx.actorId) {
-    notes.push({ user_id: input.toUser, title: `Assigned to you: ${title}`, body: input.reason || `${actorName} assigned this task to you.` })
+    notes.push({ user_id: input.toUser, title: delegationMove ? await delegatedTitle(db, delegationMove, title) : `Assigned to you: ${title}`, body: input.reason || `${actorName} assigned this task to you.` })
   }
   if (previousAssignee && previousAssignee !== ctx.actorId && previousAssignee !== input.toUser) {
     notes.push({ user_id: previousAssignee, title: `Reassigned: ${title}`, body: `${actorName} reassigned this task${input.reason ? `: ${input.reason}` : '.'}` })
@@ -136,6 +150,7 @@ async function applyAssignment(ctx: ServiceContext, db: AnySupabaseClient, task:
   if (notes.length) {
     await (db as any).from('notifications').insert(notes.map((n) => ({ ...n, tenant_id: ctx.tenantId, type: 'task_assigned', task_id: taskId })))
   }
+  if (delegationMove) await recordDelegatedAssignments(db, { tenantId: ctx.tenantId, taskId, title, moves: [delegationMove], actorId: ctx.actorId })
   await audit(ctx, {
     objectType: 'task' as any, objectId: taskId, action: 'reassign',
     summary: input.tookOwnership
@@ -186,6 +201,9 @@ export async function assignTask(ctx: ServiceContext, taskId: string, input: { t
     if (toTeam === task.assigned_team_id && !task.assignee_id) throw ServiceError.validation('The task is already assigned to that team')
     await requireTeam(db, ctx.tenantId, toTeam!)
   }
+  // Who may be picked (not whether they may reassign): without "View members"
+  // only themselves, their teams, the people on the task and their reports.
+  await requireReassignTarget(ctx, db, { id: String(task.id) }, { userId: toUser, teamId: toTeam })
   return applyAssignment(ctx, db, task, { toUser, toTeam, basis: access.basis, tookOwnership: false, reason, via: input.via })
 }
 

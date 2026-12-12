@@ -443,18 +443,20 @@ function hexColor(value: unknown): string | null {
 }
 
 /** Is an email provider ready to send? (Configuration only; the provider has the last word.) */
-export async function describeEmailSetup(): Promise<{ provider: string | null; ready: boolean; problem: string | null }> {
+export async function describeEmailSetup(): Promise<{ provider: string | null; ready: boolean; problem: string | null; from?: string | null }> {
   try {
     const { getEmailProviderWithOptions } = await import('@/lib/providers/email')
     const { emailOption } = await import('@/lib/providers/email/types')
     const { provider, options } = await getEmailProviderWithOptions()
+    // The default sender (EMAIL_FROM) — every email shows it; previews put it in the From line.
+    const from = emailOption(options, 'from') || null
     if (provider.id === 'resend' && !emailOption(options, 'resend_api_key')) {
-      return { provider: provider.id, ready: false, problem: 'No Resend API key is configured (RESEND_API_KEY).' }
+      return { provider: provider.id, ready: false, problem: 'No Resend API key is configured (RESEND_API_KEY).', from }
     }
-    if (!['resend', 'console'].includes(provider.id) && !emailOption(options, 'from')) {
-      return { provider: provider.id, ready: false, problem: `No sender address is configured (EMAIL_FROM) for the ${provider.id} provider.` }
+    if (!['resend', 'console'].includes(provider.id) && !from) {
+      return { provider: provider.id, ready: false, problem: `No sender address is configured (EMAIL_FROM) for the ${provider.id} provider.`, from }
     }
-    return { provider: provider.id, ready: true, problem: null }
+    return { provider: provider.id, ready: true, problem: null, from }
   } catch (error) {
     return { provider: null, ready: false, problem: error instanceof Error ? error.message : String(error) }
   }

@@ -26,6 +26,8 @@ export interface RunNodeResult {
   duration_ms?: number
   error?: string
   output?: Record<string, unknown> | null
+  /** What the step sent (resolved, redacted, bounded inputs — lib/workflow-step-inputs.ts). */
+  inputs?: Record<string, unknown> | null
 }
 
 interface GraphNode { id: string; type: string; sectionId?: string | null }

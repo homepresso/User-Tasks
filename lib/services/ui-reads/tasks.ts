@@ -8,7 +8,7 @@ import { enrichTrackerTasks, searchTrackerTasks, TRACKER_TASK_SELECT } from '../
 import { withUnread } from '../task-reads'
 import { activeMemberUsers, check, defineRead, id, NO_ARGS, type UiRead } from './define'
 import { getTaskRuleProgress } from '../task-rules'
-import { CLAIM_CANDIDATE_ROLE, displayStatus, matchesStatusFilter, QUEUED_STATUS, queueActionFor, queuedFirst, storedStatusesFor } from '@/lib/tasks/unified-list'
+import { CLAIM_CANDIDATE_ROLE, displayStatus, isAwaitingAcceptance, matchesStatusFilter, QUEUED_STATUS, queueActionFor, queuedFirst, storedStatusesFor } from '@/lib/tasks/unified-list'
 import { invalidTaskStatusMessage } from '@/lib/tasks/status-filter'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows as the browser read them */
@@ -55,11 +55,16 @@ const TASK_LIST_COLUMNS = `
 const QUEUE_COLUMNS = `*, tenant:tenants(id, name, slug, branding), assigner:users!tasks_assigner_id_fkey(id, display_name, avatar_url, email)`
 const QUEUE_BUCKET_LIMIT = 100
 
-/** The signed-in user's current workspace; null = unified "All organizations" view. */
-async function currentTenantId(ctx: ServiceContext): Promise<string | null> {
-  if (!ctx.actorId) return null
-  const { data } = await (getDb(ctx) as any).from('users').select('current_tenant_id').eq('id', ctx.actorId).maybeSingle()
-  return (data as { current_tenant_id?: string | null } | null)?.current_tenant_id ?? null
+/**
+ * The workspace task lists are scoped to: always the context's resolved
+ * workspace (current, else home; an inactive membership is refused when the
+ * context is built). The combined "All organizations" view is retired — a
+ * NULL users.current_tenant_id no longer widens any list (B3): RLS alone
+ * spans every member workspace when the resolved one is unusable, so lists
+ * filter explicitly.
+ */
+function listTenantId(ctx: ServiceContext): string {
+  return ctx.tenantId
 }
 
 type TaskRef = { id: string; title: string; status: string }
@@ -95,22 +100,25 @@ const MINE_LIMIT = 250
 /** Collaborators tasks.collaborators lists (plus the caller's own row). */
 const COLLABORATORS_SHOWN = 50
 
-/** The teams the user belongs to (user_teams, plus the legacy users.team_id), in this workspace when one is set. */
-async function myTeamIds(db: any, userId: string, tenantId: string | null): Promise<string[]> {
-  let memberships = db.from('user_teams').select('team_id, team:teams!inner(tenant_id)').eq('user_id', userId)
-  if (tenantId) memberships = memberships.eq('team.tenant_id', tenantId)
+/** The teams the user belongs to in this workspace (user_teams, plus the legacy users.team_id when it is one of this workspace's teams). */
+async function myTeamIds(db: any, userId: string, tenantId: string): Promise<string[]> {
+  const memberships = db.from('user_teams').select('team_id, team:teams!inner(tenant_id)').eq('user_id', userId).eq('team.tenant_id', tenantId)
   const [{ data: rows }, { data: profile }] = await Promise.all([
     memberships,
     db.from('users').select('team_id').eq('id', userId).maybeSingle(),
   ])
   const ids = new Set<string>(((rows ?? []) as any[]).map((m) => m.team_id).filter(Boolean))
-  if (profile?.team_id) ids.add(profile.team_id)
+  if (profile?.team_id && UUID_RE.test(profile.team_id) && !ids.has(profile.team_id)) {
+    const { data: legacy } = await db.from('teams').select('id').eq('id', profile.team_id).eq('tenant_id', tenantId).maybeSingle()
+    if (legacy?.id) ids.add(profile.team_id)
+  }
   return [...ids].filter((t) => UUID_RE.test(t))
 }
 
 /**
- * The unified My tasks list (tasks.list with mine): the caller's tasks plus
- * their queued ones, display status derived (lib/tasks/unified-list.ts).
+ * The unified My tasks list (tasks.list with mine): the caller's tasks
+ * (awaiting acceptance included) plus, with the Queued filter, the queue;
+ * display status derived (lib/tasks/unified-list.ts).
  */
 async function listMine(ctx: ServiceContext, filters: {
   status?: string[]; priority?: string[]; tenantId?: string | null; dueBefore?: string; dueBy?: string
@@ -119,19 +127,27 @@ async function listMine(ctx: ServiceContext, filters: {
   const userId = ctx.actorId
   if (!userId) return []
   const db = getDb(ctx) as any
-  const tenantId = filters.tenantId ?? await currentTenantId(ctx)
+  // Another workspace's list is never served (open it by switching workspace).
+  if (filters.tenantId && filters.tenantId !== ctx.tenantId) return []
+  const tenantId = listTenantId(ctx)
 
-  let collab = db.from('task_assignees').select('task_id, role').eq('user_id', userId).eq('acceptance_status', 'pending').limit(500)
-  if (tenantId) collab = collab.eq('tenant_id', tenantId)
+  const collab = db.from('task_assignees').select('task_id, role').eq('user_id', userId).eq('acceptance_status', 'pending').eq('tenant_id', tenantId).limit(500)
   const [teams, { data: collabRows }] = await Promise.all([myTeamIds(db, userId, tenantId), collab])
   const pendingRows = ((collabRows ?? []) as any[]).filter((r) => typeof r.task_id === 'string' && UUID_RE.test(r.task_id))
   const collabIds: string[] = pendingRows.map((r) => r.task_id)
   // AAD group claim candidates: Claim rather than Accept (lib/tasks/unified-list.ts).
   const candidateIds: string[] = pendingRows.filter((r) => r.role === CLAIM_CANDIDATE_ROLE).map((r) => r.task_id)
 
+  // My tasks: everything assigned to me (awaiting my acceptance included) and
+  // my pending collaborations. The queue (my teams' unclaimed tasks, claim
+  // candidacies) only joins when the Queued filter asks for it.
+  const withQueue = Boolean(filters.status?.includes(QUEUED_STATUS))
+  const queueTeams = withQueue ? teams : []
+  const queueCandidates = withQueue ? candidateIds : []
+  const acceptIds = withQueue ? collabIds : collabIds.filter((taskId) => !candidateIds.includes(taskId))
   const parts = [`assignee_id.eq.${userId}`]
-  if (teams.length) parts.push(`and(assignee_id.is.null,assigned_team_id.in.(${teams.join(',')}))`)
-  if (collabIds.length) parts.push(`id.in.(${collabIds.join(',')})`)
+  if (queueTeams.length) parts.push(`and(assignee_id.is.null,assigned_team_id.in.(${queueTeams.join(',')}))`)
+  if (acceptIds.length) parts.push(`id.in.(${acceptIds.join(',')})`)
 
   let q = db
     .from('tasks')
@@ -143,7 +159,7 @@ async function listMine(ctx: ServiceContext, filters: {
   const stored = storedStatusesFor(filters.status)
   if (stored) q = q.in('status', stored)
   if (filters.priority?.length) q = q.in('priority', filters.priority)
-  if (tenantId) q = q.eq('tenant_id', tenantId)
+  q = q.eq('tenant_id', tenantId)
   if (filters.search) q = q.ilike('title', `%${filters.search}%`)
   if (filters.dueBefore) q = q.lt('due_date', filters.dueBefore)
   if (filters.dueBy) q = q.lte('due_date', filters.dueBy)
@@ -152,13 +168,14 @@ async function listMine(ctx: ServiceContext, filters: {
   q = q.order(sortBy, { ascending: filters.sortDir !== 'desc', nullsFirst: false }).order('id')
 
   const rows = (check(await q.limit(MINE_LIMIT)) ?? []) as any[]
-  const scope = { userId, teamIds: new Set(teams), collabPendingIds: new Set(collabIds), claimCandidateIds: new Set(candidateIds) }
+  const scope = { userId, teamIds: new Set(queueTeams), collabPendingIds: new Set(acceptIds), claimCandidateIds: new Set(queueCandidates) }
   const shaped = rows
     .map((row) => {
       const action = queueActionFor(row, scope)
-      return { ...row, display_status: displayStatus(row, action), queue_action: action }
+      // awaiting_acceptance: assigned to me (or my collaboration) and waiting for me to accept — the "Waiting for you to accept" chip.
+      return { ...row, display_status: displayStatus(row, action), queue_action: action, awaiting_acceptance: isAwaitingAcceptance(action) }
     })
-    .filter((row) => matchesStatusFilter(row.display_status, filters.status))
+    .filter((row) => matchesStatusFilter(row.display_status, filters.status, row.queue_action))
   // Default order (due date): what waits for a response surfaces first.
   // unread: not opened since it became mine (lib/tasks/unread.ts), one query for the page.
   return withUnread(ctx, sortBy === 'due_date' && filters.sortDir !== 'desc' ? queuedFirst(shaped) : shaped)
@@ -181,11 +198,13 @@ export const reads = {
       sortBy: column.optional(),
       sortDir: z.enum(['asc', 'desc']).optional(),
       /**
-       * The unified My tasks list: everything assigned to the caller plus
-       * what waits for their response (pending acceptance, pending
-       * collaborations, their teams' unclaimed tasks), each row with
-       * display_status ('queued' while it waits) and queue_action.
-       * The status filter then matches display statuses ('queued' included).
+       * The unified My tasks list: everything assigned to the caller
+       * (those awaiting their acceptance included: awaiting_acceptance true,
+       * queue_action 'accept', their own display_status) and their pending
+       * collaborations. With 'queued' in the status filter also the queue —
+       * their teams' unclaimed tasks and claim candidacies (display_status
+       * 'queued', queue_action 'claim'); 'queued' matches everything that
+       * waits for the caller (lib/tasks/unified-list.ts).
        */
       mine: z.boolean().optional(),
     }),
@@ -195,21 +214,21 @@ export const reads = {
       const badStatus = invalidTaskStatusMessage(filters.status, filters.mine ? [QUEUED_STATUS] : [])
       if (badStatus) throw ServiceError.validation(badStatus)
       if (filters.mine) return listMine(ctx, filters)
-      // RLS already limits tasks to the current workspace when one is set;
-      // the explicit filter lets the planner use idx_tasks_tenant_created.
-      // No current tenant = unified view: RLS spans every member tenant.
-      const tenantId = filters.tenantId ?? await currentTenantId(ctx)
+      // Always the current workspace (also lets the planner use idx_tasks_tenant_created).
+      if (filters.tenantId && filters.tenantId !== ctx.tenantId) return [] as any[]
+      const tenantId = listTenantId(ctx)
 
       let q = (getDb(ctx) as any)
         .from('tasks')
         .select(TASK_LIST_COLUMNS)
         .is('parent_task_id', null)
         .is('deleted_at', null)
-        .neq('acceptance_status', 'pending')
+      // Someone else's tasks awaiting acceptance aren't theirs yet; my own are (they show with the chip).
+      if (!(filters.assigneeId && filters.assigneeId === ctx.actorId)) q = q.neq('acceptance_status', 'pending')
 
       if (filters.status?.length) q = q.in('status', filters.status)
       if (filters.priority?.length) q = q.in('priority', filters.priority)
-      if (tenantId) q = q.eq('tenant_id', tenantId)
+      q = q.eq('tenant_id', tenantId)
       if (filters.search) q = q.ilike('title', `%${filters.search}%`)
       if (filters.assigneeId) q = q.eq('assignee_id', filters.assigneeId)
       if (filters.dueBefore) q = q.lt('due_date', filters.dueBefore)
@@ -399,7 +418,7 @@ export const reads = {
         // Until 20270105000000 is applied (no such function) the workspace search below answers.
         const { data, error } = typeof db.rpc === 'function'
           ? await db.rpc('search_visible_tasks', {
-            p_user_id: ctx.actorId, p_tenant_id: await currentTenantId(ctx), p_search: search?.trim() || null, p_exclude: excludeTaskId, p_limit: 8,
+            p_user_id: ctx.actorId, p_tenant_id: listTenantId(ctx), p_search: search?.trim() || null, p_exclude: excludeTaskId, p_limit: 8,
           })
           : { data: null, error: { message: 'no rpc' } }
         if (!error) return (Array.isArray(data) ? data : []).map((t: any) => ({ id: String(t.id), label: String(t.title ?? '') }))
@@ -531,7 +550,7 @@ export const reads = {
       const userId = ctx.actorId
       if (!userId) return [] as any[]
       const db = getDb(ctx) as any
-      const tenantId = await currentTenantId(ctx)
+      const tenantId = listTenantId(ctx)
       const scope = filters.scope ?? 'assigned_by_me'
 
       let q = db
@@ -539,9 +558,8 @@ export const reads = {
         .select(TRACKER_TASK_SELECT)
         .is('parent_task_id', null)
         .is('deleted_at', null)
-      // Same rows as RLS (current workspace) but index-friendly; unified view
-      // (no current tenant) keeps spanning every member tenant.
-      if (tenantId) q = q.eq('tenant_id', tenantId)
+      // The current workspace only (index-friendly, and never another workspace's rows).
+      q = q.eq('tenant_id', tenantId)
 
       if (scope === 'assigned_by_me') {
         q = q.eq('assigner_id', userId).neq('assignee_id', userId)
@@ -803,7 +821,7 @@ export const reads = {
       const { parseQueueRules, explainQueueRules, queueRulesOrgNeeds } = await import('@/lib/tasks/queue-rules')
       const parsed = parseQueueRules(rules)
       if (!parsed.ok) return { ok: false as const, error: parsed.error }
-      const tenantId = (await currentTenantId(ctx)) ?? ctx.tenantId ?? null
+      const tenantId = listTenantId(ctx)
       const needs = queueRulesOrgNeeds(parsed.value)
       let org = null
       if (needs.reporting || needs.teams || needs.units || needs.projects) {
@@ -860,6 +878,23 @@ export const reads = {
       limit: z.number().int().min(1).max(50).optional(),
     }).optional(),
     run: async (ctx, args) => (await import('../assignee-search')).searchAssignees(ctx, args ?? {}),
+  }),
+
+  /**
+   * The task Reassign dialog's type-ahead (lib/services/task-reassign-targets.ts):
+   * as tasks.assigneeSearch with "View members"; without it only the person,
+   * their teams, the people on this task and their reports.
+   */
+  'tasks.reassignSearch': defineRead({
+    args: z.object({
+      taskId: id,
+      q: z.string().max(200).optional(),
+      kinds: z.array(z.enum(['person', 'team'])).max(2).optional(),
+      origin: z.string().max(40).nullish(),
+      limit: z.number().int().min(1).max(50).optional(),
+    }),
+    perm: 'tasks.complete',
+    run: async (ctx, { taskId, ...input }) => (await import('../task-reassign-targets')).searchTaskReassignTargets(ctx, taskId, input),
   }),
 
   /** The team origins present in the workspace, with counts (the pickers' filter chips). */

@@ -16,7 +16,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!pkg) return {}
   const url = `/gallery/${pkg.slug}`
   const title = `${pkg.title} workflow package`
-  const description = `${pkg.summary} ${triggerLabel(pkg.trigger)}. Free download for UserTasks cloud or self-hosted.`
+  const description = `${pkg.summary} ${triggerLabel(pkg.trigger)}. Free download for any UserTasks install.`
   return {
     title: `${title} | UserTasks gallery`,
     description,

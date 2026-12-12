@@ -21,7 +21,7 @@
  */
 
 import { contrastRatio } from './colors'
-import { AA_LARGE, AA_TEXT, derivedTokens, flatten } from './legibility'
+import { AA_LARGE, AA_TEXT, canvasBackgrounds, derivedTokens, flatten, sidebarSplashBackgrounds, topbarInputBackground, washOver } from './legibility'
 import type { ThemeMode, ThemePalette, WorkspaceTheme } from './schema'
 
 export interface ContrastIssue {
@@ -56,6 +56,20 @@ const opaqueHex = (value: string, under?: string): string => {
   return `#${[c.r, c.g, c.b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`
 }
 const card = (p: ThemePalette) => opaqueHex(p.cardBg, p.surface)
+
+/**
+ * Sidebar text on the sidebar's pattern background (chrome.sidebar.splash):
+ * each glow peak and pattern line, plain and under the active item's wash.
+ */
+const SIDEBAR_SPLASH: Array<{ text: (p: ThemePalette, d: Derived) => string; required: number; label: string; core?: boolean; active?: boolean }> = [
+  { text: (p) => p.sidebarText, required: AA_TEXT, label: 'sidebarText/sidebar pattern', core: true },
+  { text: (_p, d) => d.sidebarMuted, required: AA_TEXT, label: 'sidebarMuted/sidebar pattern' },
+  { text: (_p, d) => d.sidebarAccent, required: AA_TEXT, label: 'sidebarAccent/sidebar pattern' },
+  { text: (p) => p.sidebarText, required: AA_TEXT, label: 'sidebarText/sidebarActive on pattern', core: true, active: true },
+  { text: (_p, d) => d.sidebarAccent, required: AA_TEXT, label: 'sidebarAccent/sidebarActive on pattern', active: true },
+]
+
+const hex = (c: { r: number; g: number; b: number }) => `#${[c.r, c.g, c.b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`
 
 const T = AA_TEXT
 const L = AA_LARGE
@@ -96,6 +110,16 @@ export const CONTRAST_PAIRS: PairSpec[] = [
   { pair: 'sidebarAccent/sidebar', fg: (_p, _c, d) => d.sidebarAccent, bg: (p) => p.sidebar, on: 'none', required: T },
   { pair: 'sidebarAccent/sidebarActive', fg: (_p, _c, d) => d.sidebarAccent, bg: (p) => p.sidebarActive, on: 'sidebar', required: T },
   { pair: 'topbarText/topbar', fg: (p) => p.topbarText, bg: (p) => p.topbar, on: 'none', required: T, core: true },
+  // B4: breadcrumbs and the search field's placeholder use the derived muted top bar text.
+  { pair: 'topbarMuted/topbar', fg: (_p, _c, d) => d.topbarMuted, bg: (p) => p.topbar, on: 'none', required: T },
+  // The search field in the top bar (8% of the text mixed into the bar): its text and placeholder.
+  { pair: 'topbarText/topbarInput', fg: (p) => p.topbarText, bg: (p) => hex(topbarInputBackground(p)), on: 'none', required: T },
+  { pair: 'topbarMuted/topbarInput', fg: (_p, _c, d) => d.topbarMuted, bg: (p) => hex(topbarInputBackground(p)), on: 'none', required: T },
+  // Focus ring on the top bar's controls (re-pointed in .themed-topbar).
+  { pair: 'topbarFocusRing/topbar', fg: (_p, _c, d) => d.topbarFocusRing, bg: (p) => p.topbar, on: 'none', required: L },
+  // Brand colours as text on the bar (re-pointed in .themed-topbar: the phone tab bar's active tab).
+  { pair: 'topbarPrimaryText/topbar', fg: (_p, _c, d) => d.topbarPrimaryText, bg: (p) => p.topbar, on: 'none', required: T },
+  { pair: 'topbarAccentText/topbar', fg: (_p, _c, d) => d.topbarAccentText, bg: (p) => p.topbar, on: 'none', required: T },
   // Design-system tokens (app/globals.css, derived from the palette).
   { pair: 'cardText/ds.bgSubtle', fg: (p) => p.cardText, bg: (_p, _c, d) => d.dsBgSubtle, on: 'none', required: T },
   { pair: 'cardText/ds.bgMuted', fg: (p) => p.cardText, bg: (_p, _c, d) => d.dsBgMuted, on: 'none', required: T },
@@ -119,6 +143,14 @@ const CHROME: Array<{ surface: 'sidebar' | 'topbar'; text: (p: ThemePalette, c: 
   { surface: 'sidebar', text: (_p, _c, d) => d.sidebarAccent, required: T, label: 'sidebarAccent/sidebar gradient' },
   { surface: 'topbar', text: (p) => p.topbarText, required: T, label: 'topbarText/topbar gradient', core: true },
 ]
+
+/** Page-header text on the canvas splash (each glow's peak, grid lines): checked per mode against the blended colour. */
+const CANVAS: Array<{ text: (p: ThemePalette, d: Derived) => string; required: number; label: string; core?: boolean }> = [
+  { text: (p) => p.cardText, required: T, label: 'cardText/canvas glow', core: true },
+  { text: (p) => p.mutedText, required: T, label: 'mutedText/canvas glow', core: true },
+  { text: (_p, d) => d.primaryText, required: T, label: 'primaryText/canvas glow' },
+]
+
 
 function baseFor(spec: PairSpec, p: ThemePalette): string | undefined {
   switch (spec.on ?? 'card') {
@@ -154,6 +186,30 @@ export function paletteContrastIssues(p: ThemePalette, mode: ThemeMode, chrome?:
         const ratio = contrastRatio(fg, stop.color, c.surface === 'sidebar' ? p.sidebar : p.topbar)
         if (ratio === null || ratio >= c.required) continue
         issues.push({ mode, pair: c.label, foreground: fg, background: stop.color, ratio: round(ratio), required: c.required, level: levelOf(c.core, ratio) })
+      }
+    }
+  }
+  if (chrome?.sidebar.splash) {
+    const solid = flatten(p.sidebar)!
+    const stops = chrome.sidebar.style !== 'solid' && chrome.sidebar.gradient ? chrome.sidebar.gradient.stops.map((s) => flatten(s.color, solid)!).filter(Boolean) : []
+    const plain = sidebarSplashBackgrounds([solid, ...stops], chrome)
+    const active = washOver(p.sidebarActive, plain)
+    for (const c of SIDEBAR_SPLASH) {
+      const fg = c.text(p, d)
+      for (const bg of (c.active ? active : plain).map(hex)) {
+        const ratio = contrastRatio(fg, bg)
+        if (ratio === null || ratio >= c.required) continue
+        issues.push({ mode, pair: c.label, foreground: fg, background: bg, ratio: round(ratio), required: c.required, level: levelOf(c.core, ratio) })
+      }
+    }
+  }
+  if (chrome) {
+    for (const bg of canvasBackgrounds(p, chrome).map(hex)) {
+      for (const c of CANVAS) {
+        const fg = c.text(p, d)
+        const ratio = contrastRatio(fg, bg, p.surface)
+        if (ratio === null || ratio >= c.required) continue
+        issues.push({ mode, pair: c.label, foreground: fg, background: bg, ratio: round(ratio), required: c.required, level: levelOf(c.core, ratio) })
       }
     }
   }

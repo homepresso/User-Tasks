@@ -1,6 +1,7 @@
 'use server'
 
 import { normalizeTagList } from '@/lib/tags/normalize'
+import { requireSessionTenantId } from '@/lib/acting-tenant'
 import { tagsSafeWrite } from '@/lib/services/tags-column'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
@@ -15,13 +16,7 @@ async function getAuthContext() {
   const supabase = await createClient()
   const user = await getCachedUser()
   if (!user) throw new Error('Not authenticated')
-  const { data: profile } = await supabase
-    .from('users')
-    .select('current_tenant_id, tenant_id')
-    .eq('id', user.id)
-    .single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant')
+  const tenantId = await requireSessionTenantId(supabase)
   return { supabase, user, tenantId }
 }
 

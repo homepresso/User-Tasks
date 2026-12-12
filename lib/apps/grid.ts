@@ -72,14 +72,14 @@ const samePlaces = (a: Placed[], b: Placed[], skip: string) => a.every((p, i) =>
 export function displayLayout(
   items: readonly GridItem[],
   defs: (id: string) => DisplayDef | undefined,
-  opts: { auto?: ReadonlyMap<string, AutoHeight>; equalRows?: boolean; fill?: boolean } = {},
+  opts: { auto?: ReadonlyMap<string, AutoHeight>; equalRows?: boolean; fill?: boolean; /** The grid's gap in px (default GAP_PX, 12). */ gap?: number } = {},
 ): GridItem[] {
   const auto = opts.auto ?? new Map<string, AutoHeight>()
   const contentRows = (it: GridItem): number => {
     const a = auto.get(it.id)
     if (!a) return it.h
     const lo = defs(it.id)?.minH ?? 1
-    return Math.min(Math.max(rowsForHeight(a.px), lo), Math.max(lo, Math.min(a.cap, MAX_ROWS)))
+    return Math.min(Math.max(rowsForHeight(a.px, opts.gap), lo), Math.max(lo, Math.min(a.cap, MAX_ROWS)))
   }
   let out = items.map((it) => ({ ...it }))
   if (auto.size || opts.equalRows !== false) {
@@ -142,10 +142,16 @@ export const LIST_ROW_PX = 52
 /** The "View all (n)" footer under a list. */
 export const LIST_FOOTER_PX = 30
 
-/** Px of list content a card of `rows` grid rows holds: box (52·rows − 12) − padding / border (26) − title bar (32). */
-export function contentBudgetForRows(rows: number, titled = true): number {
-  return rows * 52 - 12 - 26 - (titled ? 32 : 0)
+/**
+ * Px of list content a card of `rows` grid rows holds: box ((40 + gap)·rows − gap) − padding / border (`chrome`) − title bar (32).
+ * Defaults: Home's 12px gap and a 12px-padded card (26). App pages pass their density's (lib/apps/brand.ts CARD_PAD_PX, appGridGap).
+ */
+export function contentBudgetForRows(rows: number, titled = true, gap = 12, chrome = 26): number {
+  return rows * (40 + gap) - gap - chrome - (titled ? TITLE_BAR_PX : 0)
 }
+
+/** The widget title bar: its height (24) and the gap under it (8). */
+export const TITLE_BAR_PX = 32
 
 /** How many rows of `total` to show in a budget (leaving room for the "View all" footer when some are left out); never a row cut in half. */
 export function rowsToShow(total: number, budget: number, rowPx = LIST_ROW_PX): number {

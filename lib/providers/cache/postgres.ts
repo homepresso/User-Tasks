@@ -1,5 +1,5 @@
 import { cacheNumberOption, DEFAULT_INVALIDATION_CHECK_MS, keyPrefix, type CacheOptions } from './options'
-import { CacheStoreError, describeError, windowResult, type CacheStore } from './types'
+import { CacheStoreError, describeError, windowResult, type CacheStore, type TakeResult } from './types'
 
 /**
  * postgres: the app database itself — an UNLOGGED table (app_cache.entries,
@@ -26,7 +26,7 @@ interface QueryClient {
   query<R extends Record<string, unknown> = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: R[] }>
 }
 
-const FUNCTIONS = new Set(['app_cache_get', 'app_cache_set', 'app_cache_delete', 'app_cache_hit', 'app_cache_incr', 'app_cache_sweep'])
+const FUNCTIONS = new Set(['app_cache_get', 'app_cache_set', 'app_cache_delete', 'app_cache_hit', 'app_cache_incr', 'app_cache_sweep', 'app_cache_take'])
 
 /** A CacheSql over a direct pg connection. */
 export function pgCacheSql(client: QueryClient): CacheSql {
@@ -41,12 +41,16 @@ export function pgCacheSql(client: QueryClient): CacheSql {
   }
 }
 
+/** Request timeout of cache store calls (lib/providers/db/timeout-fetch). */
+export const CACHE_DB_TIMEOUT_MS = 3_000
+
 /** A CacheSql over the service database client (supabase-js RPC). */
 export function serviceDbCacheSql(): CacheSql {
   return {
     async call(fn, args) {
       const { getServiceDb } = await import('@/lib/providers/db')
-      const { data, error } = await getServiceDb().rpc(fn, args)
+      // Short timeout: a slow cache must not hold requests (callers fall back in-process).
+      const { data, error } = await getServiceDb({ timeoutMs: CACHE_DB_TIMEOUT_MS }).rpc(fn, args)
       if (error) throw new Error(error.message)
       return (Array.isArray(data) ? data : data === null || data === undefined ? [] : [data]) as never
     },
@@ -94,6 +98,25 @@ export function createPostgresCacheStore(options: CacheOptions, deps: { sql?: Ca
       const count = Number(rows[0]?.hits)
       if (!Number.isFinite(count)) throw new CacheStoreError('postgres cache returned an unexpected rate-limit row')
       return windowResult(count, Number(rows[0]?.ttl_ms ?? 0), max)
+    },
+    async take(list, cost = 1) {
+      // app_cache_take is migration 20270218100000: without it the caller
+      // falls back to fixed windows (a CacheStoreError like any store failure).
+      const rows = await call<{ ok: boolean; limited_index: number | null; retry_after_ms: number | string; remaining: Array<number | string> | null }>('app_cache_take', {
+        p_keys: list.map((bucket) => k(bucket.key)),
+        p_capacities: list.map((bucket) => bucket.capacity),
+        p_refill_per_sec: list.map((bucket) => bucket.refillPerSec),
+        p_cost: cost,
+      })
+      const row = rows[0]
+      if (!row || typeof row.ok !== 'boolean') throw new CacheStoreError('postgres cache returned an unexpected token-bucket row')
+      const result: TakeResult = {
+        ok: row.ok,
+        limitedIndex: row.limited_index === null || row.limited_index === undefined ? null : Number(row.limited_index),
+        retryAfterMs: Number(row.retry_after_ms ?? 0),
+        remaining: (row.remaining ?? []).map(Number),
+      }
+      return result
     },
     async incr(key) {
       const rows = await call<{ value: number | string }>('app_cache_incr', { p_key: k(key) })

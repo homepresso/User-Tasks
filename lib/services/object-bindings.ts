@@ -12,6 +12,10 @@
  *  - reference / integration: Execute on the integration;
  *  - agent: Execute.
  *
+ * A Personal builder (lib/asset-scope.ts) may bind only objects in their
+ * scope — their own, or granted to them — including forms (View) and other
+ * workflows (Execute); for everyone else forms and workflows never block.
+ *
  * Saving a draft checks only the bindings it ADDS (someone editing a
  * workflow that already uses a restricted table isn't blocked by it);
  * publishing checks every binding. Objects without grants never block.
@@ -24,14 +28,14 @@
 import { isPlainObject } from '@/lib/utils/guards'
 import { OBJECT_PERMISSION_META } from '@/lib/object-permission-types'
 import { getDb, ServiceError, type ServiceContext } from './context'
-import { bypassesGrants, deniedObjectIds, type EnforcedObjectType, type ObjectCapability } from './object-access'
+import { bypassesGrants, deniedObjectIds, type AccessObjectType, type ObjectCapability } from './object-access'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- free-form node config */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface ObjectBinding {
-  kind: 'data_table' | 'reference' | 'integration' | 'agent' | 'report'
+  kind: 'data_table' | 'reference' | 'integration' | 'agent' | 'report' | 'form' | 'workflow'
   id: string
   /** The step (node label or id), or for a form the field / rule. */
   step: string
@@ -42,6 +46,9 @@ const KEY_KIND: Array<[RegExp, ObjectBinding['kind']]> = [
   [/^(reference_?id|referenceId|source_reference_id)$/, 'reference'],
   [/^(integration_?id|integrationId)$/, 'integration'],
   [/^(agent_?id|agentId)$/, 'agent'],
+  // Forms and other workflows: only a Personal builder's scope restricts them (lib/asset-scope.ts).
+  [/^(form_?id|formId|start_form_id)$/, 'form'],
+  [/^(sub_workflow_id|workflow_?id|workflowId|child_workflow_id)$/, 'workflow'],
 ]
 /** Forms also embed saved reports (the report control). */
 const FORM_KEY_KIND: Array<[RegExp, ObjectBinding['kind']]> = [...KEY_KIND, [/^(report_?id|reportId)$/, 'report']]
@@ -115,8 +122,10 @@ export function addedObjectBindings(nodes: unknown, before?: unknown): ObjectBin
   return workflowObjectBindings(nodes).filter((b) => !existing.has(`${b.kind}:${b.id}`))
 }
 
-const NEED: Record<ObjectBinding['kind'], { type: EnforcedObjectType; capability: ObjectCapability }> = {
+const NEED: Record<ObjectBinding['kind'], { type: AccessObjectType; capability: ObjectCapability }> = {
   data_table: { type: 'data_table', capability: 'view' },
+  form: { type: 'form', capability: 'view' },
+  workflow: { type: 'workflow', capability: 'execute' },
   reference: { type: 'integration', capability: 'execute' },
   integration: { type: 'integration', capability: 'execute' },
   agent: { type: 'agent', capability: 'execute' },
@@ -170,7 +179,7 @@ async function blockedBindings(ctx: ServiceContext, bindings: ObjectBinding[]): 
     for (const r of (data ?? []) as any[]) integrationOf.set(String(r.id).toLowerCase(), String(r.integration_id))
   }
   const denied = new Map<string, Promise<Set<string>>>()
-  const deniedFor = (type: EnforcedObjectType, capability: ObjectCapability) => {
+  const deniedFor = (type: AccessObjectType, capability: ObjectCapability) => {
     const key = `${type}:${capability}`
     if (!denied.has(key)) denied.set(key, deniedObjectIds(ctx, type, capability))
     return denied.get(key)!

@@ -17,6 +17,7 @@ import { designerRuleProblems } from '@/lib/forms/designer-state'
 import type { FormLayout } from '@/lib/forms/layout'
 import { isPaged } from '@/lib/forms/layout'
 import { FORM_ACTION_LABELS, allowedActions, type FormAction, type FormActionType, type FormButton } from '@/lib/forms/buttons'
+import { newTaskActionConfig } from '@/lib/tasks/task-action-config'
 import { loadableTargets } from '@/lib/forms/lazy-load'
 import { CallReferenceExtras, TableActionEditor } from './data-action-editor'
 import { ConfirmTextEditor, EditRowEditor, NestedTargetEditor, OpenRowFormEditor, RowActionEditor, RowTargetEditor, actionListConfig } from './list-action-editor'
@@ -530,7 +531,7 @@ function RuleEditor({ state, unified, onWrite, onChangeState, problem }: {
             onChange={(next, tag) => setBar(actions.map((x, j) => (j === i ? next : x)), tag ? `${tag}-${i}` : undefined)}
             onRemove={() => setBar(actions.filter((_, j) => j !== i))} />
         ))}
-        <select aria-label="Add a behaviour" className={inputClass} value="" onChange={(e) => { const t = e.target.value as FormActionType; if (t) setBar([...actions, { type: t, ...(t === 'message' ? { text: 'Thank you.' } : t === 'success_screen' ? { title: 'Thank you' } : {}) }]) }}>
+        <select aria-label="Add a behaviour" className={inputClass} value="" onChange={(e) => { const t = e.target.value as FormActionType; if (t) setBar([...actions, { type: t, ...(t === 'message' ? { text: 'Thank you.' } : t === 'success_screen' ? { title: 'Thank you' } : t === 'task_action' ? { task_action: newTaskActionConfig() } : {}) }]) }}>
           <option value="">+ Add a behaviour…</option>
           {allowedActions(button.kind).map((t) => <option key={t} value={t}>{FORM_ACTION_LABELS[t]}</option>)}
         </select>

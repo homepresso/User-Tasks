@@ -15,16 +15,17 @@
 import { hasExtensions } from '@/lib/extensions/registry'
 import { usableExtensionIds } from '@/lib/extensions/state'
 import { CONNECTOR_CATALOG, connectorCatalogWith, getConnectorDefinition, type ConnectorCategory, type ConnectorDefinition } from '@/lib/connectors/registry'
-import { getMissingConnectorFields, validateConnectorFieldFormats, validateConnectorFields } from '@/lib/connectors/form-state'
+import { credentialStatus, getMissingConnectorFields, validateConnectorFieldFormats, validateConnectorFields } from '@/lib/connectors/form-state'
 import { runConnectorPreflight } from '@/lib/connectors/preflight'
 import { buildConnectorTestResult } from '@/lib/connectors/test-diagnostics'
 import { resolveConnectorProbeUrl, runConnectorProbe } from '@/lib/connectors/test-probes'
 import { GITHUB_CONNECTOR_KEY } from '@/lib/github-sync/connection'
 import { providerForConnectorKey } from '@/lib/directory-sync/connection'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
+import { CONNECTOR_COLUMNS, withConnectorCredentials } from '@/lib/connectors/secrets'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
-import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
-import { applyPage, audit, dbError, maskSecrets, resolveSecretPlaceholders, SECRET_PLACEHOLDER, syncChange, type Page } from './_shared'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability, applyIdFilter } from './object-access'
+import { applyPage, audit, dbError, maskSecrets, resolveSecretPlaceholders, SECRET_PLACEHOLDER, serviceRoleClient, syncChange, type Page } from './_shared'
 import { normalizeReferenceInput, normalizeReferenceOutput } from './references'
 import { normalizeResponseSchema, schemaFromOutputs } from '@/lib/response-schema'
 import { connectorTemplateVars } from '@/lib/connectors/template-vars'
@@ -76,7 +77,27 @@ function validateValues(definition: ConnectorDefinition, config: Values, credent
   }
 }
 
-function integrationConfigFor(definition: ConnectorDefinition, config: Values, credentials: Values) {
+/**
+ * Deep copy without any '__SECRET__' sentinel (keys removed, array items
+ * dropped): the masked placeholder is never a value. resolveSecretPlaceholders
+ * already drops sentinels with no stored counterpart; this also catches one
+ * that reached a create, or a stored value that is itself the sentinel.
+ */
+export function stripSecretPlaceholders<T>(value: T, depth = 0): T {
+  if (depth > 32 || value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.filter((item) => item !== SECRET_PLACEHOLDER).map((item) => stripSecretPlaceholders(item, depth + 1)) as T
+  const out: Values = {}
+  for (const [key, child] of Object.entries(value as Values)) {
+    if (child === SECRET_PLACEHOLDER) continue
+    out[key] = stripSecretPlaceholders(child, depth + 1)
+  }
+  return out as T
+}
+
+/** The backing integration's config for these values (every connector; never carries the '__SECRET__' sentinel). */
+export function integrationConfigFor(definition: ConnectorDefinition, config: Values, credentials: Values) {
+  config = stripSecretPlaceholders(config)
+  credentials = stripSecretPlaceholders(credentials)
   let built: ReturnType<ConnectorDefinition['buildIntegrationConfig']>
   try {
     built = definition.buildIntegrationConfig(config, credentials)
@@ -85,7 +106,7 @@ function integrationConfigFor(definition: ConnectorDefinition, config: Values, c
     throw ServiceError.validation(error?.message ?? 'Connector configuration is invalid')
   }
   // Non-secret settings (account ids, API versions …) the reference templates use as {{placeholders}}.
-  return { ...built, headers: { ...(built.headers ?? {}) }, template_vars: connectorTemplateVars(definition, config, credentials) }
+  return stripSecretPlaceholders({ ...built, headers: { ...(built.headers ?? {}) }, template_vars: connectorTemplateVars(definition, config, credentials) })
 }
 
 /**
@@ -129,13 +150,15 @@ function referenceRowsFor(definition: ConnectorDefinition, ctx: ServiceContext, 
  * governed by its backing integration's object grants (lib/services/object-access).
  */
 async function loadOwned(ctx: ServiceContext, connectorId: string, capability: ObjectCapability = 'view') {
-  const { data, error } = await ctx.supabase.from('tenant_connectors')
-    .select('*, integration:integrations(id, name, type, config, is_active, last_test_status, last_tested_at, last_test_message)')
+  const { data: row, error } = await ctx.supabase.from('tenant_connectors')
+    .select(`${CONNECTOR_COLUMNS}, integration:integrations(id, name, type, config, is_active, last_test_status, last_tested_at, last_test_message)`)
     .eq('id', connectorId)
     .eq('tenant_id', ctx.tenantId)
     .maybeSingle()
   if (error) throw dbError(error)
-  if (!data || data.connector_key === GITHUB_CONNECTOR_KEY) throw ServiceError.notFound('Connector not found')
+  if (!row || (row as any).connector_key === GITHUB_CONNECTOR_KEY) throw ServiceError.notFound('Connector not found')
+  // Credentials are not granted to end users: loaded for this RLS-checked row with the service role.
+  const [data] = await withConnectorCredentials(ctx.tenantId, [row as any], () => serviceRoleClient(ctx))
   try {
     await requireObjectAccess(ctx, 'integration', data.integration_id ? String(data.integration_id) : null, capability)
   } catch (e) {
@@ -169,6 +192,10 @@ function presentConnector(row: any) {
     integration_id: row.integration_id ?? null,
     config: maskSecrets(row.config ?? {}),
     credentials: maskSecrets(row.credentials ?? {}),
+    // Which credential fields hold a value (stored secrets are masked above):
+    // lets agents and API clients see that e.g. an optional webhook secret is
+    // not set, and set it alone with connectors_update (merge).
+    credential_status: credentialStatus(getConnectorDefinition(row.connector_key)?.credentialFields ?? [], row.credentials ?? {}),
     is_enabled: row.is_enabled,
     last_test_status: row.last_test_status ?? null,
     last_tested_at: row.last_tested_at ?? null,
@@ -181,7 +208,7 @@ function presentConnector(row: any) {
 export async function listConnectors(ctx: ServiceContext, filters: { enabled?: boolean; connectorKey?: string }, page: Page) {
   requirePerm(ctx, 'integrations.view')
   let query = ctx.supabase.from('tenant_connectors')
-    .select('*', { count: 'exact' })
+    .select(CONNECTOR_COLUMNS, { count: 'exact' })
     .eq('tenant_id', ctx.tenantId)
     .neq('connector_key', GITHUB_CONNECTOR_KEY)
     .order('created_at', { ascending: false })
@@ -189,10 +216,11 @@ export async function listConnectors(ctx: ServiceContext, filters: { enabled?: b
   if (filters.connectorKey) query = query.eq('connector_key', filters.connectorKey)
   // Security trimming: connectors of restricted integrations the caller has no grant on.
   const denied = await deniedObjectIds(ctx, 'integration', 'view')
-  if (denied.size) query = query.not('integration_id', 'in', `(${[...denied].join(',')})`)
+  query = applyIdFilter(query, denied, 'integration_id')
   const { data, count, error } = await applyPage(query, page)
   if (error) throw dbError(error)
-  return { connectors: (data ?? []).map(presentConnector), total: count ?? (data ?? []).length }
+  const rows = await withConnectorCredentials(ctx.tenantId, (data ?? []) as any[], () => serviceRoleClient(ctx))
+  return { connectors: rows.map(presentConnector), total: count ?? rows.length }
 }
 
 /** Connector with its template, backing integration (masked) and generated references. */
@@ -309,9 +337,11 @@ async function insertConnector(
 export async function createConnector(ctx: ServiceContext, input: ConnectorCreateInput) {
   requirePerm(ctx, 'integrations.create')
   const definition = requireDefinition(input.connector_key)
-  // Tolerate round-tripped, already-encrypted values from edit UIs
-  const config = decryptSensitiveFields(input.config ?? {})
-  const credentials = decryptSensitiveFields(input.credentials ?? {})
+  // Tolerate round-tripped, already-encrypted values from edit UIs; a
+  // '__SECRET__' sentinel (e.g. a config copied from a masked connectors_get)
+  // has nothing to keep on a create, so it is dropped, never stored.
+  const config = stripSecretPlaceholders(decryptSensitiveFields(input.config ?? {}))
+  const credentials = stripSecretPlaceholders(decryptSensitiveFields(input.credentials ?? {}))
   validateValues(definition, config, credentials)
   const label = input.display_name?.trim() || definition.name
 
@@ -397,18 +427,24 @@ async function replaceReferences(ctx: ServiceContext, definition: ConnectorDefin
  * Update a connector and keep its backing integration in step.
  *  - mode 'merge' (API/MCP): config/credentials are patched over the stored values.
  *  - mode 'replace' (settings UI): the given objects replace the stored ones.
- * Either way '__SECRET__' sentinels keep the stored value.
+ * Either way '__SECRET__' sentinels keep the stored value (and are never
+ * stored themselves). `expectedUpdatedAt` (the settings UI: the row's
+ * updated_at when the form loaded) refuses a replace over a connector that
+ * changed since — a stale form would otherwise wipe what was saved meanwhile.
  */
 export async function updateConnector(
   ctx: ServiceContext,
   connectorId: string,
   input: ConnectorUpdateInput,
-  options: { mode?: 'merge' | 'replace' } = {},
+  options: { mode?: 'merge' | 'replace'; expectedUpdatedAt?: string | null } = {},
 ) {
   requirePerm(ctx, 'integrations.edit')
   const connector = await loadOwned(ctx, connectorId, 'edit')
   const definition = requireDefinition(connector.connector_key)
   const mode = options.mode ?? 'merge'
+  if (options.expectedUpdatedAt && connector.updated_at && Date.parse(String(connector.updated_at)) !== Date.parse(options.expectedUpdatedAt)) {
+    throw ServiceError.conflict('This connector was changed since this screen loaded it. Close and reopen it to see the saved values, then make your change again.')
+  }
 
   // Decrypt both the stored row and any round-tripped values so validation
   // and buildIntegrationConfig always operate on plaintext.
@@ -417,7 +453,7 @@ export async function updateConnector(
   const next = (stored: Values, incoming: Values | undefined) => {
     if (incoming === undefined) return stored
     const resolved = decryptSensitiveFields(resolveSecretPlaceholders(incoming, stored))
-    return mode === 'merge' ? { ...stored, ...resolved } : resolved
+    return stripSecretPlaceholders(mode === 'merge' ? { ...stored, ...resolved } : resolved)
   }
   const nextConfig = next(storedConfig, input.config)
   const nextCredentials = next(storedCredentials, input.credentials)
@@ -466,6 +502,7 @@ export async function updateConnector(
   return {
     id: connectorId,
     display_name: label,
+    updated_at: connectorUpdates.updated_at as string,
     enabled: input.enabled ?? connector.is_enabled,
     references_regenerated: Boolean(input.regenerate_references),
     reference_count: input.regenerate_references ? referencesRegenerated : undefined,
@@ -618,7 +655,7 @@ export async function testConnector(
         const shown = fromWebhook ? '(webhook URL)' : (testUrl || '(empty)')
         return { status: 'error', message: `Invalid ${fromWebhook ? 'webhook' : 'base'} URL: ${shown}. Expected http:// or https://` }
       }
-      const probe = await runConnectorProbe(input.connector_key, config, credentials, integrationConfig, { tenantId: ctx.tenantId })
+      const probe = await runConnectorProbe(input.connector_key, config, credentials, integrationConfig, { tenantId: ctx.tenantId, actorUserId: ctx.actorId ?? null })
       result = buildConnectorTestResult(input.connector_key, probe.message, probe.ok ? 'success' : 'error', probe.statusCode) as ConnectorTestResult
       // Model servers: the models found (the agent / Agent model fields suggest them too).
       if (probe.models) result.models = probe.models

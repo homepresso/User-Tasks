@@ -137,9 +137,11 @@ describe('session actions', () => {
 
   it('switchWorkspace reports the membership refusal and needs a session', async () => {
     session.user = { id: 'user-1' }
-    session.db = withRpc(createMemorySupabase(), { switch_tenant: (args) => args.p_tenant_id === 'tenant-x' ? new Error('Not a member of this tenant') : null })
+    session.db = withRpc(createMemorySupabase({ users: [{ id: 'user-1', tenant_id: 'tenant-home', current_tenant_id: 'tenant-a' }] }), { switch_tenant: (args) => args.p_tenant_id === 'tenant-x' ? new Error('Not a member of this tenant') : null })
     expect(await switchWorkspace('tenant-a')).toEqual({ ok: true, data: null })
+    // null (the retired "All organizations") switches to the home workspace.
     expect(await switchWorkspace(null)).toEqual({ ok: true, data: null })
+    expect(session.db.rpc).toHaveBeenLastCalledWith('switch_tenant', { p_tenant_id: 'tenant-home' })
     expect(await switchWorkspace('tenant-x')).toEqual({ ok: false, error: 'Not a member of this tenant' })
     session.user = null
     expect(await getMyAccess()).toEqual({ ok: false, error: 'Not authenticated' })

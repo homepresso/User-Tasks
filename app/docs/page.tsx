@@ -1,27 +1,35 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { ArrowRight, ArrowUpRight, Flame } from 'lucide-react'
-import { pageMetadata } from '@/lib/seo/site'
+import { publicBaseUrl } from '@/lib/deployment'
+import { breadcrumbNode, jsonLdHtml, pageMetadata, webPageNode } from '@/lib/seo/site'
 import { DOC_SECTIONS, docHref } from '@/lib/docs/registry'
 import { HOME_FEATURES, POPULAR_PAGES, START_HERE, sectionMeta } from '@/lib/docs/nav'
 import { Screenshot } from '@/components/docs/doc-blocks'
 import { DocsIcon } from '@/components/docs/icons'
 import { DocsSearchTrigger } from '@/components/docs/docs-nav'
 
-export const metadata: Metadata = pageMetadata({
+const DOCS_META = {
   path: '/docs',
-  title: 'UserTasks documentation — the open source process platform',
+  title: 'UserTasks documentation: the open source workflow platform',
   description: 'Guides and reference for the UserTasks workflow engine: designer, nodes, expressions, tasks, integrations, decision tables, agents, governance, REST API, MCP, CLI, log export and self-hosting.',
-  socialTitle: 'UserTasks documentation',
-})
+}
+
+export const metadata: Metadata = pageMetadata({ ...DOCS_META, socialTitle: 'UserTasks documentation' })
 
 /** Links shown per section card before "more". */
 const CARD_LINKS = 4
 
 export default function DocsHome() {
   const pageCount = DOC_SECTIONS.reduce((total, section) => total + section.pages.length, 0)
+  const baseUrl = publicBaseUrl()
+  const jsonLd = [
+    webPageNode(baseUrl, DOCS_META.path, { name: DOCS_META.title, description: DOCS_META.description, type: 'CollectionPage' }),
+    breadcrumbNode(baseUrl, [{ name: 'Docs', path: DOCS_META.path }]),
+  ]
   return (
     <div className="mx-auto max-w-6xl pb-24">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
       {/* Hero */}
       <section aria-labelledby="docs-home-title" className="relative isolate overflow-hidden pb-10 pt-12 sm:pt-16">
         <div aria-hidden="true" className="mkt-grid pointer-events-none absolute inset-x-0 -top-10 -z-10 h-[420px] opacity-70" />
@@ -32,7 +40,7 @@ export default function DocsHome() {
               Documentation
             </p>
             <h1 id="docs-home-title" className="mt-5 font-display text-[2.5rem] font-semibold leading-[1.05] tracking-[-0.02em] text-(color:--mkt-ink) sm:text-[3.4rem]">
-              Build on the UserTasks <span className="mkt-gradient-text-ink">process platform</span>
+              Build on the UserTasks <span className="mkt-gradient-text-ink">workflow platform</span>
             </h1>
             <p className="mt-5 max-w-xl mkt-body text-(color:--mkt-muted)">
               Design workflows visually or as JSON, put people in the loop with tasks, connect any API, and drive all of it from the REST API, the MCP server or the <code className="rounded-md bg-(color:--mkt-ink)/[0.06] px-1.5 font-mono text-[0.9em]">usertasks</code> CLI. Reference pages are generated from the code, so they match the version you run.

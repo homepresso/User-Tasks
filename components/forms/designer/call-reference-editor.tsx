@@ -7,7 +7,7 @@ import { Wand2, X } from 'lucide-react'
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import { VariableInput } from '@/components/automations/variable-input'
 import { LoadSampleButton } from '@/components/integrations/response-collection-picker'
-import { isWriteReference, referencePickerHint } from '@/lib/custom-references/types'
+import { isWriteReference, referencePickerOption } from '@/lib/custom-references/types'
 import type { DesignerState } from '@/lib/forms/designer-state'
 import type { FieldButtonAction } from '@/lib/forms/field-buttons'
 import { FORM_PARAM_TYPE_LABELS, layoutFormParams, layoutFormVariables } from '@/lib/forms/form-params'
@@ -92,7 +92,7 @@ export function CallReferenceEditor({ action, state, references, placeholders, o
 
   return (
     <div className="min-w-0 space-y-2" data-testid="call-reference-editor">
-      <AutocompleteSelect value={action.reference_id ?? ''} placeholder="Choose an API reference…" options={references.map((r) => ({ value: String(r.id), label: String(r.name), hint: referencePickerHint(r) }))}
+      <AutocompleteSelect value={action.reference_id ?? ''} placeholder="Choose an API reference…" options={references.map((r) => referencePickerOption(r))}
         onChange={(v) => {
           const chosen = references.find((r) => String(r.id) === v)
           const guessed = guessReferenceInputs(Array.isArray(chosen?.inputs) ? chosen.inputs : [], state)

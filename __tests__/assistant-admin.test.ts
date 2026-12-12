@@ -76,7 +76,7 @@ const ROLES = [
 
 function world() {
   return memDb({
-    tenants: [{ id: 't1', name: 'Hayes', slug: 'hayes' }],
+    tenants: [{ id: 't1', name: 'Acme', slug: 'acme' }],
     roles: ROLES.map((r) => ({ ...r, tenant_id: 't1' })),
     users: [
       { id: 'u-admin', display_name: 'Andy Admin', email: 'andy@example.com' },

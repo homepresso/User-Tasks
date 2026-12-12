@@ -13,6 +13,9 @@ import { pageMetadata } from '@/lib/page-title'
 import { AREA_PLAIN, signInSummary, type WizardPageData } from '@/lib/setup/wizard-data'
 import { WIZARD_STATE_SETTING, checkAddress, isStepId, nextStep, parseProgress } from '@/lib/setup/wizard-model'
 import { SetupWizard } from '@/components/setup-wizard/setup-wizard'
+import { forwardedThroughProxy } from '@/lib/client-ip'
+import { resolveLimitSync } from '@/lib/limits/state'
+import { primeLimits } from '@/lib/limits/server'
 
 export const metadata = pageMetadata('Setup wizard')
 
@@ -85,12 +88,16 @@ export default async function SetupWizardPage({ searchParams }: { searchParams: 
     pending = null
   }
 
+  await primeLimits().catch(() => undefined)
+  const proxyHops = resolveLimitSync('api.trusted_proxy_hops', { tenantId: null })
+
   const data: WizardPageData = {
     step,
     progress,
     viewerEmail: user.email ?? '',
     appUrl: appUrlOrLocalhost().replace(/\/+$/, ''),
     address: checkAddress(configuredAppUrl() ?? null, host ? `${proto}://${host}` : null),
+    proxy: { hops: proxyHops.value, source: proxyHops.source, forwardedSeen: forwardedThroughProxy(h) },
     organisation,
     services,
     signIn: signInSummary(config, Boolean(process.env.AUTH_SSO_PROVIDERS?.trim())),

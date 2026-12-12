@@ -8,8 +8,9 @@ name: Container image
 #
 #   - push a tag v<version> (must match package.json's version): release-server.yml
 #     calls this workflow; tags <version>, <major>.<minor> and latest;
-#   - or run it by hand: tags <package.json version> and sha-<commit>, plus
-#     latest when asked.
+#   - or run it by hand: tags sha-<commit> only. A manual run never moves a
+#     version tag or latest (what installs and `npm run stack` pull); those come
+#     only from a tagged release.
 #
 # Each architecture builds natively on its own runner (arm64 under QEMU takes
 # hours); the per-platform images are pushed by digest and joined into one
@@ -34,11 +35,6 @@ on:
         description: The multi-arch image index digest (sha256:…)
         value: ${{ jobs.merge.outputs.digest }}
   workflow_dispatch:
-    inputs:
-      latest:
-        description: Also tag the image as latest
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -67,8 +63,7 @@ jobs:
           - { platform: linux/amd64, runner: ubuntu-24.04 }
           - { platform: linux/arm64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Version
         id: version
         shell: bash
@@ -86,7 +81,7 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
 
-      - uses: docker/metadata-action@v6
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: ${{ env.IMAGE }}
@@ -103,9 +98,8 @@ jobs:
           sudo fallocate -l 8G /swapfile-ut && sudo chmod 600 /swapfile-ut && sudo mkswap /swapfile-ut >/dev/null && sudo swapon /swapfile-ut
           free -h
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -114,7 +108,7 @@ jobs:
       # Generic image: no app URL baked in (the server reads APP_URL at
       # runtime), self-hosted mode, the Dockerfile's default optional packages.
       # The tag is added when the platforms are joined (merge job).
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
         with:
           context: .
@@ -140,7 +134,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ steps.version.outputs.pair }}
           path: ${{ runner.temp }}/digests/*
@@ -158,33 +152,30 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Version
         id: version
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
           pattern: digest-*
           merge-multiple: true
 
-      - uses: docker/metadata-action@v6
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=${{ steps.version.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=semver,pattern={{version}},enable=${{ github.event_name != 'workflow_dispatch' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name != 'workflow_dispatch' }}
             type=sha,prefix=sha-,enable=${{ github.event_name == 'workflow_dispatch' }}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' || inputs.latest == true }}
+            type=raw,value=latest,enable=${{ github.event_name != 'workflow_dispatch' && (github.ref_type == 'tag' || inputs.latest == true) }}
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

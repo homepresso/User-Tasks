@@ -55,6 +55,8 @@ const layout = normalisePageLayout({
   ],
 })
 const ids = (l: { widgets: Array<{ id: string }> }) => l.widgets.map((x) => x.id)
+// Hidden buttons / tiles are sent as inert placeholders keeping their position: the ones shown.
+const shown = (b: any) => !b.hidden_now
 const find = (l: { widgets: Array<{ id: string; config: unknown }> }, id: string) => l.widgets.find((x) => x.id === id)?.config as Record<string, any>
 
 describe('Phase 2 widgets as the viewer sees them', () => {
@@ -66,8 +68,8 @@ describe('Phase 2 widgets as the viewer sees them', () => {
     expect(find(out, 'form-notice').form_id).toBeNull()
     expect(find(out, 'board').allow_drag).toBe(false)
     expect(find(out, 'grid').editable).toBe(false)
-    expect(find(out, 'tiles').tiles.map((t: any) => t.label)).toEqual(['Report'])
-    expect(find(out, 'btns').buttons.map((b: any) => b.label)).toEqual(['Download'])
+    expect(find(out, 'tiles').tiles.filter(shown).map((t: any) => t.label)).toEqual(['Report'])
+    expect(find(out, 'btns').buttons.filter(shown).map((b: any) => b.label)).toEqual(['Download'])
     // Containers lose children that were dropped.
     expect(find(out, 'tabs').tabs[0].widgets).toEqual(['board'])
   })
@@ -83,7 +85,7 @@ describe('Phase 2 widgets as the viewer sees them', () => {
     expect(ids(less)).not.toContain('chat')
     expect(find(less, 'board').allow_drag).toBe(false)
     // A new record needs Manage rows.
-    expect(find(less, 'btns').buttons.map((b: any) => b.label)).toEqual(['Download', 'Claim next'])
+    expect(find(less, 'btns').buttons.filter(shown).map((b: any) => b.label)).toEqual(['Download', 'Claim next'])
   })
 
   it('API reference cards: integration access, or the designer allowed app viewers', () => {
@@ -99,7 +101,7 @@ describe('Phase 2 widgets as the viewer sees them', () => {
     const out = presentLayout(layout, facts(ALL.filter((p) => p !== 'org.view')), 'contributor')
     expect(ids(out)).not.toContain('cards-report')
     expect(ids(out)).not.toContain('org')
-    expect(find(out, 'tiles').tiles.map((t: any) => t.label)).toEqual(['Report', 'Start'])
+    expect(find(out, 'tiles').tiles.filter(shown).map((t: any) => t.label)).toEqual(['Report', 'Start'])
   })
 
   it('visibility rules narrow by app role and team / role; editors see everything allowed', () => {
@@ -109,8 +111,8 @@ describe('Phase 2 widgets as the viewer sees them', () => {
     expect(visibleTo(v, 'editor')).toBe(true)
     expect(visibleTo({ app_roles: ['editor'], teams: [], roles: [] }, 'contributor')).toBe(false)
     const inTeam = presentLayout(layout, facts(ALL), 'contributor', { teamIds: [TEAM], roleIds: [] })
-    expect(find(inTeam, 'btns').buttons.map((b: any) => b.label)).toContain('Team only')
-    expect(find(presentLayout(layout, facts(ALL), 'editor'), 'btns').buttons.map((b: any) => b.label)).toContain('Editors only')
+    expect(find(inTeam, 'btns').buttons.filter(shown).map((b: any) => b.label)).toContain('Team only')
+    expect(find(presentLayout(layout, facts(ALL), 'editor'), 'btns').buttons.filter(shown).map((b: any) => b.label)).toContain('Editors only')
   })
 
   it('the access analysis sees every new object-bound widget (actions vs data, optional editing)', () => {

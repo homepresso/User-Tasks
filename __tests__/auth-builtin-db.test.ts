@@ -279,6 +279,30 @@ describe.skipIf(!DB_URL)('built-in auth (local stack)', () => {
     await expect(provider.resetPassword({ token, password: 'brand-new-pass-2' })).rejects.toMatchObject({ code: 'invalid_token' })
   })
 
+  it('sign-in link: nothing for unknown accounts (none created); works once; the target travels server side; a password change still needs the password', async () => {
+    const { id, email } = await newConfirmedUser('magic')
+    const unknown = emailFor('magic-ghost')
+    await provider.sendMagicLink!(unknown, { origin: 'https://app.test', org: SLUG, invite: null, redirect: '/reports' })
+    expect(() => latestEmail(mailDir, unknown)).toThrow(/no email/)
+    const { rows: none } = await pg.query(`SELECT 1 FROM app_auth.credentials WHERE lower(email) = lower($1)`, [unknown])
+    expect(none).toHaveLength(0)
+
+    await provider.sendMagicLink!(email, { origin: 'https://attacker.example', org: SLUG, invite: null, redirect: 'https://evil.example/x' })
+    const mail = latestEmail(mailDir, email)
+    expect(mail).toContain('https://app.test/sign-in-link?token=')
+    const token = linkToken(mail, '/sign-in-link')
+    resetRequest()
+    const opened = await provider.verifyMagicLink!({ token })
+    expect(opened.user.id).toBe(id)
+    expect(opened.pending).toEqual({ org: SLUG, invite: null, redirect: '/home' })
+    expect(sessionCookie()).toBeTruthy()
+    const { rows } = await pg.query<{ method: string }>(`SELECT method FROM app_auth.sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`, [id])
+    expect(rows[0].method).toBe('magic_link')
+    await expect(provider.resetPassword({ password: 'brand-new-pass-2' })).rejects.toMatchObject({ code: 'reauthentication_required' })
+    resetRequest()
+    await expect(provider.verifyMagicLink!({ token })).rejects.toMatchObject({ code: 'invalid_token' })
+  })
+
   it('admin: duplicate email refused; setPassword revokes sessions; deleteUser removes profile and credentials', async () => {
     const { id, email } = await newConfirmedUser('admin')
     await expect(provider.admin.createUser({ email: email.toUpperCase(), password: 'x-123456' })).rejects.toMatchObject({ code: 'user_exists' })

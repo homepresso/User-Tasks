@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
+import { loadConnectorCredentials } from '@/lib/connectors/secrets'
+
 import { connectorFetch, providerErrorMessage, readCappedText } from '@/lib/integrations/http'
 
 /**
@@ -50,12 +52,16 @@ export async function getFreshConnectorToken(params: GetFreshConnectorTokenParam
 async function loadOrRefresh({ supabase, connectorId, tenantId, minValidityMs }: GetFreshConnectorTokenParams): Promise<string> {
   let query = (supabase as any)
     .from('tenant_connectors')
-    .select('id, tenant_id, connector_key, config, credentials')
+    .select('id, tenant_id, connector_key, config')
     .eq('id', connectorId)
   if (tenantId) query = query.eq('tenant_id', tenantId)
   const { data, error } = await query.maybeSingle()
   if (error) throw new Error(`OAuth connector load failed: ${error.message}`)
   if (!data) throw new Error('OAuth connector not found')
+  // Credentials are not granted to end users (migration 20270216100000): the
+  // row above was found with the caller's client; its tokens are read and
+  // written back with the service role.
+  data.credentials = (await loadConnectorCredentials(String(data.tenant_id), [String(data.id)])).get(String(data.id)) ?? {}
 
   const config = (data.config ?? {}) as Record<string, any>
   const credentials = decryptSensitiveFields((data.credentials ?? {}) as Record<string, any>) as Record<string, any>
@@ -129,7 +135,7 @@ async function loadOrRefresh({ supabase, connectorId, tenantId, minValidityMs }:
     refresh_token: newRefreshToken,
   }) as Record<string, any>
 
-  const { error: credErr } = await (supabase as any).rpc('merge_tenant_connector_credentials', {
+  const { error: credErr } = await ((await import('@/lib/cron-auth')).createServiceClient() as any).rpc('merge_tenant_connector_credentials', {
     p_connector_id: String(data.id),
     p_patch: credentialPatch,
   })

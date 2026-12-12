@@ -1,6 +1,16 @@
 import type { ConnectorDefinition } from '../registry'
+import { FIREBASE_REFERENCE_TEMPLATES } from '../firebase/templates'
 
-const FIRESTORE_SCOPE = 'https://www.googleapis.com/auth/datastore'
+/**
+ * Firebase: Firestore, Authentication, Cloud Storage, Realtime Database,
+ * Cloud Messaging, Cloud Functions (callable / HTTP, also as a Firebase
+ * user), Remote Config and change triggers, with one service account.
+ * Runtime: lib/connectors/firebase (executor 'firebase' in
+ * lib/reference-executor, on the gcp connector's token and HTTP code).
+ * The original Firestore REST actions keep their keys and requests.
+ */
+
+export const FIREBASE_SCOPE_LEGACY = 'https://www.googleapis.com/auth/datastore'
 
 function serviceAccountProjectId(json: unknown): string {
   if (typeof json !== 'string' || !json.trim()) return ''
@@ -17,35 +27,149 @@ export function firestoreBaseUrl(projectId: string, databaseId: string): string 
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId || '(default)')}/documents`
 }
 
+export const FIREBASE_RECOMMENDED_ROLES = [
+  'Read-only first phase (Access: Read only): roles/datastore.viewer, plus roles/firebaseauth.viewer, roles/storage.objectViewer and roles/firebasedatabase.viewer only for the services you read; no messaging, write or admin roles (Test connection then skips the Cloud Messaging dry run)',
+  'Firestore: roles/datastore.user (Cloud Datastore User); roles/datastore.viewer for read-only',
+  'Authentication: roles/firebaseauth.admin (Firebase Authentication Admin); roles/firebaseauth.viewer for read-only',
+  'Cloud Storage: roles/storage.objectAdmin on the bucket; roles/storage.objectViewer for read-only (Make File Public needs roles/storage.admin)',
+  'Realtime Database: roles/firebasedatabase.admin; roles/firebasedatabase.viewer for read-only',
+  'Cloud Messaging: roles/firebasecloudmessaging.admin (Firebase Cloud Messaging API Admin)',
+  'Remote Config: roles/firebaseremoteconfig.admin; roles/firebaseremoteconfig.viewer for read-only',
+  'Cloud Functions as the service account (IAM-protected functions): roles/cloudfunctions.invoker (1st gen) or roles/run.invoker (2nd gen). Calling as a Firebase user needs no role, only the Web API key; Act as "the signed-in person" also needs roles/firebaseauth.viewer to find the person by email',
+  'Or, for a trusted admin connector: roles/firebase.admin (Firebase Admin) covers all of the above',
+]
+
+const text = (v: unknown) => String(v ?? '').trim()
+
 export const firebaseConnector: ConnectorDefinition = {
   key: 'firebase',
   name: 'Firebase',
-  description: 'Connect to Firebase Firestore with a Google service account to query, create, update, and delete documents',
+  description: 'Firebase with a Google service account: Firestore (plain-JSON queries, batches, transactions, counts), Authentication users, Cloud Storage files, Realtime Database, Cloud Messaging push, Cloud Functions (also as a Firebase user), Remote Config and change triggers',
   category: 'database',
   icon: 'Flame',
   color: '#FFCA28',
-  docsUrl: 'https://firebase.google.com/docs/firestore/use-rest-api',
+  docsUrl: 'https://firebase.google.com/docs/reference/rest',
   recommendedPermissions: {
-    title: 'Recommended IAM role',
-    items: ['roles/datastore.user (Cloud Datastore User)'],
-    note: 'Grant the service account this role on the project. Use roles/datastore.viewer for read-only access.',
+    title: 'Recommended IAM roles (least privilege: pick the rows for the services you use)',
+    items: FIREBASE_RECOMMENDED_ROLES,
+    note: 'Grant roles to the service account on the project (IAM & Admin → IAM). Every action is labelled Read, Change or Destructive; agents ask a person before a Destructive one. For a read-only phase set Access to Read only and grant only viewer roles. Test connection checks each service and names the missing role.',
   },
   fields: [
     {
+      key: 'access_mode',
+      label: 'Access',
+      type: 'select',
+      defaultValue: 'read_write',
+      options: [
+        { value: 'read_write', label: 'Read and write (every action, by its risk level)' },
+        { value: 'read_only', label: 'Read only (only Read actions run; for a first phase against production)' },
+      ],
+      helpText: 'Read only refuses every Change and Destructive action on this connector, whatever its references say. Pair it with viewer roles on the service account (see Recommended IAM roles).',
+    },
+    {
+      key: 'read_only_functions',
+      label: 'Functions allowed in read-only mode',
+      type: 'textarea',
+      placeholder: 'adminListPromoCodes\nadminListGiftCards',
+      visibleWhen: { field: 'access_mode', equals: 'read_only' },
+      helpText: 'With Access set to Read only, Cloud Functions calls (callable, read variant and HTTP) are refused unless the function name is listed here, one per line or comma separated. List only functions that do not change data. Empty = no function calls.',
+    },
+    {
       key: 'project_id',
-      label: 'Google Cloud Project ID',
+      label: 'Firebase project ID',
       type: 'text',
       placeholder: 'my-firebase-project',
-      helpText: 'The project that hosts your Firestore database (Firebase console > Project settings > Project ID — not the App ID). Defaults to the service account\'s project_id.',
+      helpText: 'Firebase console → Project settings → Project ID (not the App ID). Defaults to the service account\'s project_id.',
     },
     {
       key: 'database_id',
-      label: 'Database ID',
+      label: 'Firestore database ID',
       type: 'text',
       placeholder: '(default)',
       required: true,
       defaultValue: '(default)',
       helpText: 'Use (default) unless you created a named Firestore database.',
+    },
+    {
+      key: 'storage_bucket',
+      label: 'Storage bucket',
+      type: 'text',
+      placeholder: 'my-firebase-project.firebasestorage.app',
+      helpText: 'Firebase console → Storage (gs://…). Default: <project>.firebasestorage.app; projects created before October 2024 use <project>.appspot.com.',
+    },
+    {
+      key: 'database_url',
+      label: 'Realtime Database URL',
+      type: 'text',
+      placeholder: 'https://my-firebase-project-default-rtdb.firebaseio.com',
+      helpText: 'Only if you use the Realtime Database (Firebase console → Realtime Database). Default: https://<project>-default-rtdb.firebaseio.com.',
+    },
+    {
+      key: 'functions_region',
+      label: 'Cloud Functions region',
+      type: 'text',
+      placeholder: 'us-central1',
+      defaultValue: 'us-central1',
+      helpText: 'Region of your callable / HTTP functions (actions can override it).',
+    },
+    {
+      key: 'web_api_key',
+      label: 'Web API key',
+      type: 'text',
+      placeholder: 'AIza…',
+      helpText: 'For calling functions as a Firebase user (Project settings → General → Web API key). Not a secret in Firebase, but it is stored with the connector.',
+    },
+    {
+      key: 'function_act_as',
+      label: 'Act as (callable functions)',
+      type: 'select',
+      defaultValue: 'fixed',
+      options: [
+        { value: 'fixed', label: 'A fixed uid (the Act as uid below)' },
+        { value: 'email_match', label: 'The signed-in person (matched by email)' },
+        { value: 'email_match_or_fixed', label: 'The signed-in person, else the fixed uid' },
+      ],
+      helpText: 'Which Firebase Auth user calls functions as. "The signed-in person" is the app viewer, or the person who started the workflow run (or completed the task that resumed it), found in Firebase Authentication by email: both their UserTasks address and the Firebase user\'s address must be verified, the Firebase user must not be disabled, and exactly one user may match, else the call fails. Webhook, schedule and trigger runs have no signed-in person: they fail (NO_SIGNED_IN_USER) unless the fallback to the fixed uid is chosen. Finding users by email needs roles/firebaseauth.viewer. Needs the Web API key.',
+    },
+    {
+      key: 'default_function_uid',
+      label: 'Act as uid (callable functions)',
+      type: 'text',
+      placeholder: 'k3Jf…',
+      visibleWhen: { field: 'function_act_as', notEquals: 'email_match' },
+      helpText: 'The Firebase Auth uid this connector acts as when calling callable functions (e.g. the admin account admin callables check), and the fallback of "The signed-in person, else the fixed uid". Needs the Web API key.',
+    },
+    {
+      key: 'function_hosts',
+      label: 'Function hosts',
+      type: 'text',
+      placeholder: 'api.example.com',
+      helpText: 'Optional: extra hosts (comma separated) that may receive tokens when calling functions by URL. *.cloudfunctions.net, *.run.app, *.web.app and *.firebaseapp.com are always allowed.',
+    },
+    {
+      key: 'services',
+      label: 'Services to test',
+      type: 'text',
+      placeholder: 'firestore, auth, storage, rtdb, fcm',
+      helpText: 'Which services Test connection checks (empty = all). Leave out the ones this project does not use.',
+    },
+    {
+      key: 'webhook_signature_header',
+      label: 'Webhook signature header',
+      type: 'text',
+      placeholder: 'X-UserTasks-Signature',
+      helpText: 'Change trigger: the header carrying the signature. Keep the default for the generated Cloud Function; set e.g. X-Acme-Signature for another backend\'s signed webhooks.',
+    },
+    {
+      key: 'webhook_signature_mode',
+      label: 'Webhook signature format',
+      type: 'select',
+      defaultValue: 'timestamp',
+      options: [
+        { value: 'timestamp', label: 'HMAC-SHA256 of "<timestamp>.<body>" (generated function; replay-protected)' },
+        { value: 'body', label: 'HMAC-SHA256 of the body (sha256=<hex>; other backends)' },
+      ],
+      helpText: 'How change-trigger deliveries are signed with the webhook secret.',
     },
   ],
   credentialFields: [
@@ -56,157 +180,76 @@ export const firebaseConnector: ConnectorDefinition = {
       required: true,
       validation: { type: 'json_object' },
       placeholder: '{\n  "type": "service_account",\n  "project_id": "...",\n  "client_email": "...",\n  "private_key": "..."\n}',
-      helpText: 'A Google service account with Firestore access.',
+      helpText: 'Firebase console → Project settings → Service accounts → Generate new private key (or a dedicated account from IAM with only the roles you need). Stored encrypted.',
       exampleText: '{"type":"service_account","project_id":"my-project","client_email":"firebase-bot@my-project.iam.gserviceaccount.com"}',
     },
-  ],
-  referenceTemplates: [
     {
-      key: 'list_documents',
-      risk: 'read',
-      name: 'List Documents',
-      description: 'List documents in a collection. Values use the Firestore typed encoding (fields.x.stringValue …). Page with page_token = the previous nextPageToken.',
-      method: 'GET',
-      pathTemplate: '/{{collection_path}}?pageSize={{page_size}}&pageToken={{page_token}}&orderBy={{order_by}}&mask.fieldPaths={{field_mask}}&showMissing={{show_missing}}',
-      headers: { Accept: 'application/json' },
-      inputs: [
-        { name: 'collection_path', type: 'string', required: true, description: 'Collection path, e.g. users or companies/acme/orders' },
-        { name: 'page_size', type: 'number', required: false, description: 'Maximum number of documents per page', defaultValue: '100' },
-        { name: 'page_token', type: 'string', required: false, description: 'nextPageToken from the previous page' },
-        { name: 'order_by', type: 'string', required: false, description: 'Order, e.g. updatedAt desc' },
-        { name: 'field_mask', type: 'string', required: false, description: 'Return only this field path (one field)' },
-        { name: 'show_missing', type: 'boolean', required: false, description: 'Include missing documents that have subcollections' },
-      ],
-      outputs: [
-        { name: 'documents', type: 'array' },
-        { name: 'nextPageToken', type: 'string' },
-      ],
-    },
-    {
-      key: 'get_document',
-      risk: 'read',
-      name: 'Get Document',
-      description: 'Fetch a single Firestore document by full document path',
-      method: 'GET',
-      pathTemplate: '/{{document_path}}?mask.fieldPaths={{field_mask}}',
-      headers: { Accept: 'application/json' },
-      inputs: [
-        { name: 'document_path', type: 'string', required: true, description: 'Document path, e.g. users/alice or companies/acme/orders/ord_1' },
-        { name: 'field_mask', type: 'string', required: false, description: 'Return only this field path (one field)' },
-      ],
-      outputs: [
-        { name: 'name', type: 'string' },
-        { name: 'fields', type: 'object' },
-        { name: 'createTime', type: 'string' },
-        { name: 'updateTime', type: 'string' },
-      ],
-    },
-    {
-      key: 'create_document',
-      risk: 'write',
-      name: 'Create Document',
-      description: 'Create a document in a collection. document_json is a Firestore document: {"fields": {"name": {"stringValue": "Ada"}, "age": {"integerValue": "36"}}}. Fails with 409 if document_id exists.',
-      method: 'POST',
-      pathTemplate: '/{{collection_path}}?documentId={{document_id}}',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      bodyTemplate: '{{document_json}}',
-      inputs: [
-        { name: 'collection_path', type: 'string', required: true, description: 'Collection path to create into' },
-        { name: 'document_id', type: 'string', required: false, description: 'Document ID (empty = generated)' },
-        { name: 'document_json', type: 'object', required: true, description: 'Firestore document JSON ({"fields": {...}} with typed values)' },
-      ],
-      outputs: [
-        { name: 'name', type: 'string' },
-        { name: 'fields', type: 'object' },
-        { name: 'createTime', type: 'string' },
-      ],
-    },
-    {
-      key: 'update_document',
-      risk: 'write',
-      name: 'Update Document',
-      description: 'Patch a document. Without update_mask the whole document is REPLACED (fields you do not send are removed); set update_mask to change one field only. Creates the document when it does not exist unless current_document_exists is true.',
-      method: 'PATCH',
-      pathTemplate: '/{{document_path}}?updateMask.fieldPaths={{update_mask}}&currentDocument.exists={{current_document_exists}}&currentDocument.updateTime={{current_update_time}}',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      bodyTemplate: '{{document_json}}',
-      inputs: [
-        { name: 'document_path', type: 'string', required: true, description: 'Document path to update' },
-        { name: 'document_json', type: 'object', required: true, description: 'Firestore document JSON ({"fields": {...}} with typed values)' },
-        { name: 'update_mask', type: 'string', required: false, description: 'The one field path to update (others are left untouched)' },
-        { name: 'current_document_exists', type: 'boolean', required: false, description: 'true: fail if the document does not exist; false: fail if it does' },
-        { name: 'current_update_time', type: 'string', required: false, description: 'Optimistic concurrency: fail unless the document was last updated at this time (updateTime from a read)' },
-      ],
-      outputs: [
-        { name: 'name', type: 'string' },
-        { name: 'fields', type: 'object' },
-        { name: 'updateTime', type: 'string' },
-      ],
-    },
-    {
-      key: 'delete_document',
-      risk: 'destructive',
-      name: 'Delete Document',
-      description: 'Delete a Firestore document by path (subcollections are not deleted)',
-      method: 'DELETE',
-      pathTemplate: '/{{document_path}}?currentDocument.exists={{current_document_exists}}',
-      headers: { Accept: 'application/json' },
-      inputs: [
-        { name: 'document_path', type: 'string', required: true, description: 'Document path to delete' },
-        { name: 'current_document_exists', type: 'boolean', required: false, description: 'true: fail (404) if the document does not exist' },
-      ],
-      outputs: [],
-    },
-    {
-      key: 'run_query',
-      risk: 'read',
-      name: 'Run Query',
-      description: 'Run a structured query on top-level collections. The response is an array of {document, readTime} items. Page with structuredQuery.limit plus startAt/offset.',
-      method: 'POST',
-      pathTemplate: ':runQuery',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      bodyTemplate: '{{query_json}}',
-      inputs: [
-        { name: 'query_json', type: 'object', required: true, description: 'Body with a structuredQuery, e.g. {"structuredQuery": {"from": [{"collectionId": "users"}], "limit": 50}}' },
-      ],
-      outputs: [],
-    },
-    {
-      key: 'run_query_in_document',
-      risk: 'read',
-      name: 'Run Query (subcollection)',
-      description: 'Run a structured query on the subcollections of a document (e.g. parent_path companies/acme, from orders)',
-      method: 'POST',
-      pathTemplate: '/{{parent_path}}:runQuery',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      bodyTemplate: '{{query_json}}',
-      inputs: [
-        { name: 'parent_path', type: 'string', required: true, description: 'Parent document path, e.g. companies/acme' },
-        { name: 'query_json', type: 'object', required: true, description: 'Body with a structuredQuery' },
-      ],
-      outputs: [],
+      key: 'webhook_secret',
+      label: 'Webhook secret (optional)',
+      type: 'password',
+      helpText: 'For change triggers: any long random text. Put the same value in the Cloud Function\'s USERTASKS_WEBHOOK_SECRET; deliveries without a valid signature are refused.',
     },
   ],
+  webhook: {
+    path: '/api/webhooks/firebase/{integration_id}?hook=<workflow webhook slug>',
+    secretField: 'webhook_secret',
+    note: 'For Webhook-triggered workflows on Firestore / Realtime Database changes: the generated Cloud Function posts here (add &events=created,updated,deleted to filter), signed with the same Webhook secret in its USERTASKS_WEBHOOK_SECRET.',
+    docsPath: '/docs/integrations/firebase',
+  },
+  referenceTemplates: FIREBASE_REFERENCE_TEMPLATES,
   /**
-   * Integrations stored between Aug and Oct 2026 point at /v1/apps/… (a bulk
-   * rename turned "projects" into "apps"); Firestore only serves /v1/projects/….
+   * Stored configs from older versions: /v1/apps/ base URLs (Aug–Oct 2026
+   * rename) are repaired, and integrations made before the firebase executor
+   * (generic google_service_account, datastore scope) move to it with the
+   * project and database read from their base URL. Idempotent.
    */
   upgradeIntegrationConfig: (stored) => {
-    const base = stored?.base_url
-    if (typeof base !== 'string' || !base.startsWith('https://firestore.googleapis.com/v1/apps/')) return stored
-    return { ...stored, base_url: base.replace('https://firestore.googleapis.com/v1/apps/', 'https://firestore.googleapis.com/v1/projects/') }
+    let out = stored
+    const base = out?.base_url
+    if (typeof base === 'string' && base.startsWith('https://firestore.googleapis.com/v1/apps/')) {
+      out = { ...out, base_url: base.replace('https://firestore.googleapis.com/v1/apps/', 'https://firestore.googleapis.com/v1/projects/') }
+    }
+    const auth = out?.auth_config
+    if (auth && auth._executor === 'google_service_account') {
+      const m = /\/v1\/projects\/([^/]+)\/databases\/([^/]+)\/documents/.exec(String(out.base_url ?? ''))
+      const { scopes: _scopes, impersonate_email: _subject, ...rest } = auth
+      out = {
+        ...out,
+        auth_config: {
+          ...rest,
+          _executor: 'firebase',
+          project_id: m ? decodeURIComponent(m[1]) : serviceAccountProjectId(auth.service_account_json),
+          database_id: m ? decodeURIComponent(m[2]) : '(default)',
+        },
+      }
+    }
+    return out
   },
   buildIntegrationConfig: (config, credentials) => {
     // Older rows stored the project as app_id.
-    const projectId = String(config.project_id || config.app_id || serviceAccountProjectId(credentials.service_account_json) || '').trim()
-    // (Empty project: calls answer 404 — preflight should flag it; see the audit notes.)
+    const projectId = text(config.project_id || config.app_id || serviceAccountProjectId(credentials.service_account_json))
+    const databaseId = text(config.database_id) || '(default)'
     return {
-      base_url: firestoreBaseUrl(projectId, String(config.database_id || '(default)').trim()),
+      base_url: firestoreBaseUrl(projectId, databaseId),
       auth_type: 'bearer',
       auth_config: {
-        _executor: 'google_service_account',
+        _executor: 'firebase',
+        access_mode: text(config.access_mode) === 'read_only' ? 'read_only' : 'read_write',
+        read_only_functions: text(config.read_only_functions),
         service_account_json: credentials.service_account_json,
-        scopes: [FIRESTORE_SCOPE],
+        project_id: projectId,
+        database_id: databaseId,
+        storage_bucket: text(config.storage_bucket),
+        database_url: text(config.database_url),
+        functions_region: text(config.functions_region) || 'us-central1',
+        web_api_key: text(config.web_api_key),
+        function_act_as: ['email_match', 'email_match_or_fixed'].includes(text(config.function_act_as)) ? text(config.function_act_as) : 'fixed',
+        default_function_uid: text(config.default_function_uid),
+        function_hosts: text(config.function_hosts),
+        services: text(config.services),
+        webhook_signature_header: text(config.webhook_signature_header),
+        webhook_signature_mode: text(config.webhook_signature_mode) || 'timestamp',
+        ...(credentials.webhook_secret ? { webhook_secret: credentials.webhook_secret } : {}),
       },
     }
   },

@@ -47,6 +47,16 @@ export function widgetCsvRows(data: WidgetData | null | undefined): Row[] | null
       ? flatten(d.breakdown as Array<Record<string, unknown>>)
       : [{ on_track: d.on_track as number, at_risk: d.at_risk as number, breached: d.breached as number, no_sla: d.no_sla as number }]
     case 'metric': return [{ value: (d.value as number | null) ?? null, previous: (d.previous as number | null) ?? null, change_pct: (d.change_pct as number | null) ?? null }]
+    case 'agent_kpis': return ((d.tiles ?? []) as Array<Record<string, unknown>>).map((t) => ({ metric: flat(t.label), value: (t.value as number | null) ?? null, change: (t.change as number | null) ?? null }))
+    case 'agent_trend': {
+      const series = (d.series ?? []) as Array<{ key: string; label: string }>
+      return ((d.points ?? []) as Array<{ label: string; value: number; values?: Record<string, number> }>).map((p) => ({ period: p.label, [String(d.value_label ?? 'value')]: p.value, ...Object.fromEntries(series.map((s) => [s.label, p.values?.[s.key] ?? 0])) }))
+    }
+    case 'agent_breakdown':
+    case 'agent_leaderboard':
+      return ((d.rows ?? []) as Array<Record<string, unknown>>).map((r) => ({ group: flat(r.label), runs: r.runs as number, succeeded: r.succeeded as number, failed: r.failed as number, tokens: r.tokens as number, cost_usd: r.cost_usd as number, share: r.share as number }))
+    case 'agent_recent_runs':
+      return ((d.runs ?? []) as Array<Record<string, unknown>>).map((r) => ({ agent: flat(r.agent), outcome: flat(r.outcome_label), entry: flat(r.entry_label), model: flat(r.model), person: flat(r.person), tokens: r.tokens as number, cost_usd: (r.cost_usd as number | null) ?? null, duration_ms: (r.duration_ms as number | null) ?? null, started_at: flat(r.started_at) }))
     case 'empty': return null
   }
   // Other widgets: their first list of records (rows, items, people, columns of tasks).

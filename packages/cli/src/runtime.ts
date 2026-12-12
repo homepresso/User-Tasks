@@ -9,7 +9,7 @@ import { profileTokenStore } from './oauth'
 import { render } from './output'
 import { DEFAULT_SERVER_URL, resolveSettings, type GlobalFlags, type ResolvedSettings } from './settings'
 
-export const CLI_VERSION = '0.1.3'
+export const CLI_VERSION = '1.0.0'
 
 export class Runtime {
   readonly store: ConfigStore

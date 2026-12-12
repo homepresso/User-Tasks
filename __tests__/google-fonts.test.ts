@@ -289,7 +289,12 @@ describe('font routes', () => {
     // Named by the stylesheet but never stored: 404 offline (the page falls back).
     expect((await serveFontFile(cssReq('/x'), 'lato', v, ['lato', 'v24', 'S6u_w4BMUTPHjxsI5wq_Gwft.woff2'], offline)).status).toBe(404)
     const lobster = findGoogleFont('Lobster')!
-    expect((await serveFontCss(cssReq('/x'), 'lobster', `${googleFontVariant(lobster)}.css`, offline)).status).toBe(404)
+    // A family never stored: an empty stylesheet (no broken request), short cache, fallback stack used.
+    const empty = await serveFontCss(cssReq('/x'), 'lobster', `${googleFontVariant(lobster)}.css`, offline)
+    expect(empty.status).toBe(200)
+    expect(empty.headers.get('content-type')).toMatch(/^text\/css/)
+    expect(empty.headers.get('cache-control')).toBe('public, max-age=300')
+    expect(await empty.text()).not.toMatch(/@font-face|url\(/)
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(await fontStatus(offline)).toEqual({ remote: false, stored: ['Lato'] })
   })
@@ -317,13 +322,20 @@ describe('font routes', () => {
     expect(dns.fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('remote switch: FONTS_REMOTE wins, then instance.fonts_remote, default on', () => {
-    expect(resolveFontsRemote(undefined, undefined)).toBe(true)
-    expect(resolveFontsRemote('off', true)).toBe(false)
-    expect(resolveFontsRemote('true', false)).toBe(true)
-    expect(resolveFontsRemote(undefined, false)).toBe(false)
-    expect(resolveFontsRemote('', 'off')).toBe(false)
-    expect(resolveFontsRemote(undefined, 'yes')).toBe(true)
+  it('remote switch: FONTS_REMOTE wins, then instance.fonts_remote, then the deployment default', () => {
+    // Defaults: on in cloud mode, off self-hosted (no outbound calls by default).
+    expect(resolveFontsRemote(undefined, undefined, 'cloud')).toBe(true)
+    expect(resolveFontsRemote(undefined, undefined, 'self_hosted')).toBe(false)
+    expect(resolveFontsRemote('', null, 'self_hosted')).toBe(false)
+    // Explicit on re-enables self-hosted, by env or instance setting.
+    expect(resolveFontsRemote('on', undefined, 'self_hosted')).toBe(true)
+    expect(resolveFontsRemote(undefined, true, 'self_hosted')).toBe(true)
+    expect(resolveFontsRemote(undefined, 'yes', 'self_hosted')).toBe(true)
+    // Explicit off wins in cloud mode; env beats the setting.
+    expect(resolveFontsRemote('off', true, 'cloud')).toBe(false)
+    expect(resolveFontsRemote('true', false, 'self_hosted')).toBe(true)
+    expect(resolveFontsRemote(undefined, false, 'cloud')).toBe(false)
+    expect(resolveFontsRemote('', 'off', 'cloud')).toBe(false)
   })
 
   it('seeding stores the stylesheet and every font file it names', async () => {

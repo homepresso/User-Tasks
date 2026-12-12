@@ -585,3 +585,12 @@ describe('CSV / Excel write mode', () => {
     }
   })
 })
+
+describe('schedule trigger written as cron', () => {
+  it('a supported cron is a configured schedule; an unsupported one says why', () => {
+    const node = (config: Record<string, unknown>) => ({ id: 's', type: 'schedule', label: 'Schedule', config })
+    expect(validateWorkflow([node({ cron: '0 9 * * 1', timezone: 'UTC' })] as any, 'schedule').valid).toBe(true)
+    const bad = validateWorkflow([node({ cron: '0 9 * * 1-5' })] as any, 'schedule')
+    expect(bad.nodeErrors[0].errors[0]).toMatch(/Schedule cron "0 9 \* \* 1-5" can't be used/)
+  })
+})

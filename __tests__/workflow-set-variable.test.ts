@@ -95,7 +95,12 @@ describe('Set Variable validation', () => {
 
   it('flags unbalanced expressions and invalid names', () => {
     expect(expressionSyntaxError('{{a}} and {{b')).toBe('has "{{" without a matching "}}"')
-    expect(expressionSyntaxError('a}}')).toBe('has "}}" without a matching "{{"')
+    // A }} outside any {{ … }} is literal text: nested JSON objects are fine.
+    expect(expressionSyntaxError('a}}')).toBeNull()
+    expect(expressionSyntaxError('{"user":{"id":"{{user_id}}","tags":{"a":1}}}')).toBeNull()
+    expect(expressionSyntaxError('{"n":{"x":{{count}}}}')).toBeNull()
+    expect(expressionSyntaxError('{"n":{"x":{{count}}')).toBeNull()
+    expect(expressionSyntaxError('{"n":{{count')).toBe('has "{{" without a matching "}}"')
     expect(expressionSyntaxError('{{=IF(a > 1, "x", "y")}}')).toBeNull()
     expect(expressionSyntaxError(5)).toBeNull()
     expect(validateNode(setNode('n', { assignments: [{ name: 'my var', expression: '{{x' }] }))).toEqual([
@@ -196,5 +201,14 @@ describe('Set Variable portability', () => {
     ids.workflow[workflow.id] = workflow.id
     const plan = planManifest({ incoming: { workflows: [workflow] }, current: { workflows: [workflow] }, idSeed: ids })
     expect(plan.assets[0]).toMatchObject({ action: 'unchanged' })
+  })
+})
+
+describe('Set Variable: JSON values with nested objects', () => {
+  it('validates and resolves a JSON payload written with literal }}', async () => {
+    const { resolveExpression } = await import('@/lib/expression-resolver')
+    const value = '{"user":{"id":"{{user_id}}","meta":{"n":{{count}}}}}'
+    expect(validateNode(setNode('n', { assignments: [{ name: 'payload', expression: value }] }))).toEqual([])
+    expect(JSON.parse(resolveExpression(value, { variables: { user_id: 'u1', count: 3 } }))).toEqual({ user: { id: 'u1', meta: { n: 3 } } })
   })
 })

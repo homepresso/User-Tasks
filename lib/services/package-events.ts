@@ -18,6 +18,7 @@ import { isUuid } from '@/lib/portability/plan'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
 import { applyPage, dbError, serviceRoleClient, type Page } from './_shared'
 import { ilikeOrFilter } from '@/lib/utils'
+import { csvCell as writeCsvCell } from '@/lib/csv-writer'
 
 export const PACKAGE_EVENT_ACTIONS = ['install', 'upgrade', 'reinstall', 'downgrade', 'reconfigure', 'uninstall'] as const
 export const PACKAGE_EVENT_STATUSES = ['succeeded', 'partial', 'failed'] as const
@@ -285,19 +286,16 @@ export async function getPackageEvent(ctx: ServiceContext, eventId: string) {
 
 const CSV_COLUMNS = ['created_at', 'package_name', 'package_slug', 'action', 'status', 'from_version', 'to_version', 'channel', 'source', 'source_label', 'actor_email', 'actor_name', 'signature', 'fingerprint', 'created', 'updated', 'unchanged', 'removed', 'skipped', 'errors', 'requirement_changes', 'error', 'summary', 'id'] as const
 
+/** One cell through the guarded CSV writer (lib/csv-writer.ts). */
 export function csvCell(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  let text = String(value)
-  // Spreadsheet formula injection: neutralise cells that would be evaluated.
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  return writeCsvCell(value)
 }
 
 export function signatureLabel(event: { signed?: boolean | null; signature_valid?: boolean | null; trust?: string | null }): string {
   if (event.signed === null || event.signed === undefined) return ''
   if (!event.signed) return 'unsigned'
   if (event.signature_valid === false) return 'invalid signature'
-  return event.trust === 'instance' ? 'signed (this instance)' : event.trust === 'trusted' ? 'signed (trusted key)' : event.trust === 'untrusted' ? 'signed (unknown key)' : 'signed'
+  return event.trust === 'instance' ? 'signed (this instance)' : event.trust === 'instance_other_workspace' ? 'signed (another workspace on this instance)' : event.trust === 'trusted' ? 'signed (trusted key)' : event.trust === 'untrusted' ? 'signed (unknown key)' : 'signed'
 }
 
 /** The filtered history as CSV (newest first, at most 10,000 rows). */

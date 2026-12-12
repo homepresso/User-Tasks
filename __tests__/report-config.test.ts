@@ -67,3 +67,22 @@ describe('report config normalization', () => {
     expect(normalizeReportConfig(canonical)).toEqual(canonical)
   })
 })
+
+describe('report config: summary chart value formats', () => {
+  const base = { data_source: 'custom_table_t1', columns: ['data_amount'], filters: [], visualization: 'table' }
+  const card = (format: unknown) => ({ id: 'revenue', title: 'Revenue', type: 'number', measure: { fn: 'sum', field: 'data_amount' }, format })
+
+  it('round-trips a chart format through normalisation (and JSON)', () => {
+    const format = { style: 'currency', currency: 'usd', decimals: 0, compact: true }
+    const once = normalizeReportConfig({ ...base, charts: [card(format)] })
+    expect(once.charts?.[0].format).toEqual({ style: 'currency', currency: 'USD', decimals: 0, compact: true })
+    const twice = normalizeReportConfig(JSON.parse(JSON.stringify(once)))
+    expect(twice).toEqual(once)
+  })
+
+  it('drops a chart whose format is invalid, keeps one without a format unchanged', () => {
+    const config = normalizeReportConfig({ ...base, charts: [card({ style: 'currency', currency: 'US$' }), card({ style: 'money' }), { id: 'plain', title: 'Orders', type: 'number', measure: { fn: 'count' } }] })
+    expect(config.charts?.map((c) => c.id)).toEqual(['plain'])
+    expect(config.charts?.[0]).not.toHaveProperty('format')
+  })
+})

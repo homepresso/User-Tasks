@@ -99,8 +99,11 @@ release signing key" or "release not found".
 - [ ] Release signing key (ed25519; the same kind as the air-gapped bundle's,
       and ideally the same key): `npm run release:bundle -- keygen --out
       usertasks-release.pem` on a trusted machine, store it offline, and add
-      its contents as the repository secret `RELEASE_SIGNING_KEY` (Settings →
-      Secrets and variables → Actions). Then `npm run release:bundle --
+      its contents as the secret `RELEASE_SIGNING_KEY` of the GitHub
+      environment `release-signing` (Settings → Environments; not a
+      repository secret): only the dependency-free `installer-sign` job of
+      `release-server.yml` uses that environment. Give it required reviewers
+      and a deployment rule for `v*` tags. Then `npm run release:bundle --
       set-key usertasks-release.pem` writes `deploy/install/release-key.pub.pem`
       and embeds the public key in `install.sh` and `install.ps1`: commit
       those three files and deploy the site, so `/install.sh` and

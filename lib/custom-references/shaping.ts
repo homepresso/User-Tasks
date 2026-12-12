@@ -5,7 +5,8 @@
  *
  * `planShaping` decides which stages the API does (REST parameters the
  * designer mapped; for database tables everything runs in SQL) and which the
- * server applies after fetching (at most CUSTOM_LIMITS.serverRows rows).
+ * server applies after fetching (at least CUSTOM_LIMITS.serverRows rows, up to
+ * the read's row limit — lib/custom-references/row-limits).
  * `shapeResult` runs the server stages. Values are compared as data; nothing
  * a caller sends is ever evaluated.
  *
@@ -13,7 +14,7 @@
  */
 
 import { collectionAt } from '@/lib/response-collections'
-import { CustomReferenceError, maxRowsOf, pageSizeOf, renderTemplateValue } from './inputs'
+import { CustomReferenceError, maxRowsOf, pageSizeOf, renderTemplateValue, returnLimitOf } from './inputs'
 import { describeWrite } from './write'
 import {
   CUSTOM_LIMITS,
@@ -84,6 +85,12 @@ export function describeShaping(config: CustomReferenceConfig): ShapingStageSumm
     api.push(`${where}: ${parts.join(', ')}`)
     return { api, server: ['Output shape (read / list)'] }
   }
+  if (config.follow_pages && config.kind === 'list') {
+    const pages = Math.min(config.follow_pages.max_pages ?? CUSTOM_LIMITS.defaultPages, CUSTOM_LIMITS.maxPages)
+    api.push(config.follow_pages.cursor_param
+      ? `Follow pages: ${config.follow_pages.next_path} → ${config.follow_pages.cursor_param} (up to ${pages} pages, ${maxRowsOf(config).toLocaleString('en-US')} rows)`
+      : `Follow next-page links (${config.follow_pages.next_path}, up to ${pages} pages, ${maxRowsOf(config).toLocaleString('en-US')} rows)`)
+  }
   if (plan.apiConditions.size) api.push(`Filter: ${Array.from(plan.apiConditions).map((i) => describeCondition(conditions[i] as FilterCondition)).join('; ')}`)
   const serverFilters = filterCount - plan.apiConditions.size
   if (serverFilters > 0) server.push(`Filter (${serverFilters} condition${serverFilters === 1 ? '' : 's'})`)
@@ -92,7 +99,7 @@ export function describeShaping(config: CustomReferenceConfig): ShapingStageSumm
   if ((config.sort ?? []).length) (plan.apiSort ? api : server).push(`Sort by ${(config.sort ?? []).map((s) => `${s.field} ${s.direction}`).join(', ')}`)
   server.push(`Columns (${config.columns.length || 'all'})`)
   if (plan.apiPaging) api.push(`Paging (${[config.api?.limit_param, config.api?.offset_param, config.api?.page_param].filter(Boolean).join(', ')})`)
-  else server.push(`Paging (at most ${maxRowsOf(config)} rows)`)
+  else server.push(config.paging_inputs ? `Paging (at most ${maxRowsOf(config).toLocaleString('en-US')} rows)` : `Row limit (at most ${returnLimitOf(config).toLocaleString('en-US')} rows)`)
   return { api, server }
 }
 
@@ -286,12 +293,14 @@ export function distinctRows<T>(rows: T[], keyOf: (row: T) => string): T[] {
 /** Stable multi-column sort; empty values last in either direction. */
 export function sortRows<T>(rows: T[], sort: SortSpec[], valueOf: (row: T, field: string) => unknown): T[] {
   if (!sort.length) return rows
+  // Each row's sort values are read once (not per comparison): large reads sort in O(n log n) comparisons only.
   return rows
-    .map((row, index) => ({ row, index }))
+    .map((row, index) => ({ row, index, keys: sort.map((spec) => valueOf(row, spec.field)) }))
     .sort((a, b) => {
-      for (const spec of sort) {
-        const va = valueOf(a.row, spec.field)
-        const vb = valueOf(b.row, spec.field)
+      for (let k = 0; k < sort.length; k++) {
+        const spec = sort[k]
+        const va = a.keys[k]
+        const vb = b.keys[k]
         const ea = isBlank(va)
         const eb = isBlank(vb)
         if (ea || eb) {
@@ -309,18 +318,62 @@ export function sortRows<T>(rows: T[], sort: SortSpec[], valueOf: (row: T, field
 export interface ShapeOptions {
   plan?: ShapingPlan
   now?: () => number
+  /** Where paging_meta is read from (default: sourceData) — the last page when several were followed. */
+  pagingSource?: unknown
+  /** Every page was read (pages followed until the source had no more): a read exactly at its limit is complete. */
+  complete?: boolean
+  /** The source had more rows than were read (a next page left unread, the read size cap): the result is truncated. */
+  sourceMore?: boolean
+}
+
+/**
+ * A small JSON copy of an object / list (plain data only, no prototype keys),
+ * or undefined when it is larger than `maxChars` or not serialisable.
+ */
+function smallJson(value: object, maxChars: number): unknown {
+  let text: string | undefined
+  try { text = JSON.stringify(value) } catch { return undefined }
+  if (text === undefined || text.length > maxChars) return undefined
+  return JSON.parse(text, (key, v) => (FORBIDDEN.has(key) ? undefined : v))
+}
+
+/**
+ * paging_meta values: scalars, and small objects / lists (a summary block,
+ * totals by kind) up to CUSTOM_LIMITS.pagingMetaChars of JSON. A larger
+ * value is null and named in `warnings`; a missing one is null.
+ */
+export function pagingMetaValues(config: CustomReferenceConfig, source: unknown, warnings?: string[]): Record<string, unknown> | null {
+  if (!config.paging_meta?.length) return null
+  const out: Record<string, unknown> = {}
+  for (const m of config.paging_meta) {
+    const v = readPath(source, m.path)
+    if (v === undefined || v === null || typeof v !== 'object') { out[m.name] = v ?? null; continue }
+    const copy = smallJson(v, CUSTOM_LIMITS.pagingMetaChars)
+    if (copy === undefined) warnings?.push(`Paging field "${m.name}" (${m.path}) is larger than ${CUSTOM_LIMITS.pagingMetaChars.toLocaleString('en-US')} characters of JSON — it is left empty. Point it at a smaller part of the response, or read it with its own reference.`)
+    out[m.name] = copy ?? null
+  }
+  return out
 }
 
 export interface ShapeStats {
   fetched: number
+  /**
+   * The read stopped at a limit — rows were left out, or may have been (the
+   * read returned exactly its row limit and the source may hold more).
+   * Widgets and reports show rowLimitNote(limit).
+   */
   truncated: boolean
   matched: number
   returned: number
+  /** Rows a read returns at most (lists): the effective row limit, or one page. */
+  limit?: number
 }
 
 export interface ShapedResult {
   data: unknown
   stats: ShapeStats
+  /** Things the designer should fix (a paging field too large to keep …). */
+  warnings?: string[]
   /** Read kind with no row and not_found = 'error'. */
   notFound?: boolean
 }
@@ -340,9 +393,16 @@ export function shapeResult(
   // 1. Extract the collection.
   const all = plan.allAtSource
     ? (Array.isArray(sourceData) ? sourceData : sourceData && typeof sourceData === 'object' ? [sourceData] : [])
-    : collectionAt(sourceData, config.rows_path ?? '')
-  const truncated = all.length > CUSTOM_LIMITS.serverRows
-  let rows: unknown[] = all.slice(0, CUSTOM_LIMITS.serverRows)
+    // A Read of the whole response: the response object itself is the record.
+    : config.kind === 'read' && !config.rows_path && sourceData !== null && typeof sourceData === 'object' && !Array.isArray(sourceData)
+      ? [sourceData]
+      : collectionAt(sourceData, config.rows_path ?? '')
+  // Rows shaped on the server: at least CUSTOM_LIMITS.serverRows (filters may drop many), up to the row limit.
+  const fetchCap = config.kind === 'read' ? CUSTOM_LIMITS.serverRows : Math.max(CUSTOM_LIMITS.serverRows, maxRowsOf(config))
+  const fetchCapped = all.length > fetchCap
+  // Large reads get proportionally more time (2 s, plus 1 s per 25,000 rows).
+  budget.deadline += Math.floor(Math.min(all.length, fetchCap) / 25)
+  let rows: unknown[] = fetchCapped ? all.slice(0, fetchCap) : all
   const fetched = rows.length
 
   if (!plan.allAtSource) {
@@ -378,18 +438,24 @@ export function shapeResult(
   if (config.kind === 'read') {
     const first = projected[0] ?? null
     const notFound = first === null && config.read?.not_found === 'error'
-    return { data: first, stats: { fetched, truncated, matched, returned: first ? 1 : 0 }, ...(notFound ? { notFound } : {}) }
+    return { data: first, stats: { fetched, truncated: fetchCapped, matched, returned: first ? 1 : 0 }, ...(notFound ? { notFound } : {}) }
   }
   const max = maxRowsOf(config)
-  const limit = config.paging_inputs ? Math.min(Number(values.limit) || pageSizeOf(config), max) : Math.min(pageSizeOf(config), max)
+  const limit = config.paging_inputs ? Math.min(Number(values.limit) || pageSizeOf(config), max) : returnLimitOf(config)
   if (!plan.apiPaging && !plan.allAtSource) {
     const page = config.paging_inputs ? Math.max(1, Number(values.page) || 1) : 1
     projected = projected.slice((page - 1) * limit, (page - 1) * limit + limit)
   } else {
     projected = projected.slice(0, limit)
   }
-  const data = config.include_total ? { rows: projected, total: matched } : projected
-  return { data, stats: { fetched, truncated, matched, returned: projected.length } }
+  // Paged callers (page / limit inputs) ask for one page: only a fetch cap truncates them.
+  const truncated = config.paging_inputs
+    ? fetchCapped
+    : fetchCapped || Boolean(options.sourceMore) || matched > projected.length || (projected.length >= limit && !options.complete)
+  const warnings: string[] = []
+  const meta = pagingMetaValues(config, options.pagingSource !== undefined ? options.pagingSource : sourceData, warnings)
+  const data = config.include_total || meta ? { rows: projected, ...(config.include_total ? { total: matched } : {}), ...meta } : projected
+  return { data, stats: { fetched, truncated, matched, returned: projected.length, limit }, ...(warnings.length ? { warnings } : {}) }
 }
 
 /**

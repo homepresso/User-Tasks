@@ -1,5 +1,6 @@
 'use client'
 
+import { AddressProperties } from './address-properties'
 import { ControlTextStyleEditor } from './style-editor'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2, X } from 'lucide-react'
@@ -309,6 +310,7 @@ export function FieldProperties({ state, field, allowedTypes, onPatch, onChangeS
       {field.type === 'multi_choice' && <MultiChoiceDisplayProperty field={field} onPatch={onPatch} />}
       {field.type === 'rich_text' && <RichTextProperties field={field} onPatch={(rich_text, tag) => onPatch({ rich_text }, tag)} />}
       {field.type === 'text_list' && <TextListProperties field={field} onPatch={(text_list, tag) => onPatch({ text_list }, tag)} />}
+      {field.type === 'address' && <AddressProperties field={field} fields={state.fields} onPatch={(address, tag) => onPatch({ address }, tag)} />}
       {field.type === 'url' && <UrlProperties field={field} fields={state.fields} onPatch={(url_config, tag) => onPatch({ url_config }, tag)} />}
       {field.type === 'user' && <PersonProperties field={field} onPatch={(user_config, tag) => onPatch({ user_config }, tag)} />}
 

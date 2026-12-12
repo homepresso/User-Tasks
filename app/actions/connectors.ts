@@ -43,12 +43,15 @@ export async function updateConnector(
   connectorId: string,
   config?: Record<string, unknown>,
   credentials?: Record<string, unknown>,
+  expectedUpdatedAt?: string | null,
 ) {
   await requirePermission('integrations.edit')
   const ctx = await fromSession()
-  // The settings form submits the full field set, so replace rather than merge.
-  await connectorsService.updateConnector(ctx, connectorId, { config, credentials }, { mode: 'replace' })
+  // The settings form submits the full field set, so replace rather than merge;
+  // expectedUpdatedAt (when the form loaded the row) refuses a stale form.
+  const result = await connectorsService.updateConnector(ctx, connectorId, { config, credentials }, { mode: 'replace', expectedUpdatedAt })
   revalidatePath('/integrations')
+  return { updated_at: result.updated_at }
 }
 
 export async function disableConnector(connectorId: string) {

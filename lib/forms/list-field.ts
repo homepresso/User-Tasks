@@ -180,6 +180,13 @@ export interface ListColumn {
   /** Text styling (lib/forms/text-style.ts): `label` = the header (and the label in the row pop-out), `value` = the cells. */
   text_style?: ControlTextStyle
   /**
+   * Width in the table (listColumnLayout): `<n>px` fixed (40–800) or
+   * `<n>fr` a share of the free width (0.25–10). Unset = auto: sized by the
+   * content while no column has a width, an equal share (1fr) once one does.
+   * Phones keep every column at least its minimum and scroll sideways.
+   */
+  width?: string
+  /**
    * signature: draw / type / both, the statement shown above the pad and
    * capture_audit (the signer's IP address and browser, server-set) — the
    * Signature field's config (lib/forms/media-fields.ts; resign_on_change
@@ -832,7 +839,81 @@ function normalizeColumn(raw: unknown, seen: Set<string>, depth: number): ListCo
   if (validations.length) column.validations = validations
   const textStyle = normalizeControlTextStyle(raw.text_style)
   if (textStyle) column.text_style = textStyle
+  const width = normalizeListColumnWidth(raw.width)
+  if (width) column.width = width
   return column
+}
+
+/* ── Column widths ───────────────────────────────────────────────────── */
+
+export const LIST_COLUMN_WIDTH_LIMITS = { minPx: 40, maxPx: 800, minFr: 0.25, maxFr: 10 } as const
+
+export type ListColumnWidth = { kind: 'auto' } | { kind: 'px'; px: number } | { kind: 'fr'; fr: number }
+
+/**
+ * A column width as written (`auto`, `120px`, `120`, `2fr`, `2 fr`) → its
+ * meaning, clamped to LIST_COLUMN_WIDTH_LIMITS; null when unreadable. A bare
+ * number is px.
+ */
+export function parseListColumnWidth(raw: unknown): ListColumnWidth | null {
+  if (raw === undefined || raw === null) return { kind: 'auto' }
+  if (typeof raw === 'number') raw = `${raw}px`
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase()
+  if (!s || s === 'auto') return { kind: 'auto' }
+  const m = /^(\d+(?:\.\d+)?)\s*(px|fr)?$/.exec(s)
+  if (!m) return null
+  const n = Number(m[1])
+  if (!Number.isFinite(n) || n <= 0) return null
+  const L = LIST_COLUMN_WIDTH_LIMITS
+  if (m[2] === 'fr') return { kind: 'fr', fr: Math.round(Math.min(L.maxFr, Math.max(L.minFr, n)) * 100) / 100 }
+  return { kind: 'px', px: Math.round(Math.min(L.maxPx, Math.max(L.minPx, n))) }
+}
+
+/** Stored form of a width: `<n>px` / `<n>fr`; auto and unreadable values → undefined (not stored). */
+export function normalizeListColumnWidth(raw: unknown): string | undefined {
+  const w = parseListColumnWidth(raw)
+  if (!w || w.kind === 'auto') return undefined
+  return w.kind === 'px' ? `${w.px}px` : `${w.fr}fr`
+}
+
+export interface ListColumnLayout {
+  /** Per shown column key: its <col> width (px, or a % share of what the fixed columns leave). */
+  widths: Record<string, string>
+  /** The table's min-width in px: under it (phones) the table scrolls sideways rather than squashing columns. */
+  minWidth: number
+}
+
+/**
+ * How a List table sizes its columns. Null when no column has a width:
+ * the table keeps the browser's content-sized layout (how every List drew
+ * before widths existed). Otherwise the table is laid out fixed: px columns
+ * get their width, the rest share the free width by their fr (auto = 1fr) —
+ * in a fixed table a % column is a share of the width the px columns
+ * leave. `chromePx`: the fixed extra columns (row number, select, actions).
+ * `minShare`: the narrowest a shared column may get (an input stays usable).
+ */
+export function listColumnLayout(columns: Pick<ListColumn, 'key' | 'width'>[], opts: { chromePx?: number; minShare?: number } = {}): ListColumnLayout | null {
+  const parsed = columns.map((c) => ({ key: c.key, w: parseListColumnWidth(c.width) ?? { kind: 'auto' as const } }))
+  if (!parsed.some((p) => p.w.kind !== 'auto')) return null
+  const minShare = opts.minShare ?? 96
+  const shares = parsed.map((p) => (p.w.kind === 'fr' ? p.w.fr : p.w.kind === 'auto' ? 1 : 0))
+  const total = shares.reduce((a, b) => a + b, 0)
+  const widths: Record<string, string> = {}
+  let minWidth = opts.chromePx ?? 0
+  parsed.forEach((p, i) => {
+    if (p.w.kind === 'px') { widths[p.key] = `${p.w.px}px`; minWidth += p.w.px; return }
+    widths[p.key] = `${Math.round((shares[i] / total) * 10000) / 100}%`
+    minWidth += Math.max(minShare, Math.round(minShare * shares[i]))
+  })
+  return { widths, minWidth }
+}
+
+/** A width for people: Auto, 120 px, 2 fr. */
+export function listColumnWidthLabel(width: string | undefined): string {
+  const w = parseListColumnWidth(width)
+  if (!w || w.kind === 'auto') return 'Auto'
+  return w.kind === 'px' ? `${w.px} px` : `${w.fr} fr`
 }
 
 /**

@@ -10,7 +10,7 @@ import { InlineNotice } from "@/components/ui/inline-notice"
 import { PriorityBadge } from "@/components/ui/priority-badge"
 import { Tooltip } from "@/components/ui/tooltip"
 import { MobileTaskCard } from "@/components/tasks/mobile-task-card"
-import { QueuedTaskActions, TaskStatusPill } from "@/components/tasks/queued-task-actions"
+import { QueuedTaskActions, TaskListStatus } from "@/components/tasks/queued-task-actions"
 import { useAvailableFormsState } from "@/components/layout/available-forms-menu"
 import { useFormDrafts } from "@/components/home/favorite-forms-section"
 import { useFavoriteForms } from "@/components/home/favorite-star"
@@ -26,17 +26,19 @@ import { formatAbsolute, formatRelative } from "@/lib/format/date"
 import { mobileTaskCard, needsYouHeadline } from "@/lib/mobile/task-card"
 import { openableDrafts } from "@/lib/mobile/forms-hub"
 import { showsUnread } from "@/lib/tasks/unread"
-import { QUEUED_STATUS } from "@/lib/tasks/unified-list"
 import { getGreeting, cn } from "@/lib/utils"
 import type { HomeTask, MySubmission, TaskMetrics, FollowMetrics } from "@/lib/services/home"
 import { HOME_QUERY_KEY } from "./shared"
+import { OutOfOfficeBanner } from "@/components/out-of-office/out-of-office-button"
+import { MobileReportWidgets } from "./mobile-report-widgets"
 
 const UP_NEXT = 5
 
 /**
  * Home on a phone (< md): what needs me, then what I can start, then where
- * my requests are. One column, no charts or layout editing (those stay on the
- * desktop grid, components/home/home-dashboard.tsx). Reads are the desktop
+ * my requests are. One column, no activity charts or grid editing (those stay
+ * on the desktop grid, components/home/home-dashboard.tsx); report widgets
+ * show in their own section and are arranged from their ⋮ menus. Reads are the desktop
  * Home's own (same query keys, so the cache is shared) and every one is
  * scoped to the person server-side.
  */
@@ -45,7 +47,10 @@ export function MobileHome() {
   return (
     <div className="space-y-6" data-home data-mobile-home>
       <Greeting />
+      {can("tasks.view_own") && <OutOfOfficeBanner />}
       {can("tasks.view_own") && <UpNext />}
+      {/* Report widgets (mine and the workspace's), in the desktop grid's order; arranged from their ⋮ menus. */}
+      <MobileReportWidgets />
       {can("forms.submit") && <StartSomething />}
       <YourApps />
       {can("forms.submit") && <MyRequests />}
@@ -96,11 +101,11 @@ function SectionHeader({ id, title, href, linkLabel }: { id: string; title: stri
   )
 }
 
-/* ── Up next: my open tasks (queued included), soonest due first ───────── */
+/* ── Up next: my open tasks (awaiting my acceptance included), soonest due first ── */
 
 function UpNext() {
   const [notice, setNotice] = useState<string | null>(null)
-  const args = { limit: UP_NEXT, offset: 0, includeQueued: true }
+  const args = { limit: UP_NEXT, offset: 0, includePending: true }
   const { data, isPending, isError } = useQuery({
     queryKey: [...HOME_QUERY_KEY, "home.myTasks", args],
     queryFn: async () => (await serverQuery("home.myTasks", args as never)) as unknown as { tasks: HomeTask[]; total: number },
@@ -137,7 +142,7 @@ function UpNextCard({ task, onNotice }: { task: HomeTask; onNotice: (message: st
       unread={showsUnread(task)}
       meta={model.context}
       tags={task.tags}
-      status={task.action ? <TaskStatusPill status={QUEUED_STATUS} /> : null}
+      status={task.action ? <TaskListStatus status={task.status} action={task.action} /> : null}
       priority={task.priority && task.priority !== "none" ? <PriorityBadge priority={task.priority} /> : null}
       due={task.due_date ? <Due at={task.due_date} tone={model.due} /> : null}
       footer={task.action ? <QueuedTaskActions task={task} action={task.action} onDone={onNotice} /> : undefined}

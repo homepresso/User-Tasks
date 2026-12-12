@@ -4,7 +4,7 @@
 # your own, with -ReleaseBase and -ReleaseKeyFile). Docs: deploy/install/README.md.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy\install\test\win-e2e.ps1 `
-#     -FromVersion 0.4.6 -ToVersion 0.4.7 -Report C:\e2e\report.md
+#     -FromVersion 0.4.7 -ToVersion 1.0.0 -Report C:\e2e\report.md
 #
 # Steps (run in this order; -Only picks some, e.g. -Only install,commands,purge):
 #   install    fresh install, everything in containers ("standalone"), -Dir with a space,

@@ -146,7 +146,8 @@ describe.skipIf(!DB_URL)('package history + uninstall (local stack)', () => {
     const installed = await installPackage(ctx(D, null, 'ui'), { file: file1, keep_incomplete: true, source: 'file', source_label: 'hist-1.0.0.utpkg' })
     installId = installed.install!.id
     let event = await latest()
-    expect(event).toMatchObject({ action: 'install', status: 'succeeded', install_id: installId, from_version: null, to_version: '1.0.0', channel: 'ui', source: 'file', source_label: 'hist-1.0.0.utpkg', trust: 'instance', actor_id: ACTOR })
+    expect(event).toMatchObject({ action: 'install', status: 'succeeded', install_id: installId, from_version: null, to_version: '1.0.0', channel: 'ui', source: 'file', source_label: 'hist-1.0.0.utpkg', trust: 'instance_other_workspace', actor_id: ACTOR })
+    // SURF-GX-2: built in C, installed in D by an actor who is not a C member — not "this instance" to D.
     expect(event.counts.created).toBeGreaterThanOrEqual(4)
     expect(event.counts.rows_inserted).toBe(2)
     expect(event.options).toMatchObject({ keep_incomplete: true })

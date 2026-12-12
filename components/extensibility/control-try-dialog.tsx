@@ -26,7 +26,7 @@ import { TestInputForm, useTestInputs } from './test-input-form'
 export function ControlTryDialog({ manifest, open, onClose }: { manifest: FormControlManifest; open: boolean; onClose: () => void }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent size="xl" className="max-h-[90vh]" title={`Try ${manifest.name}`} description={<><code className="font-mono text-xs">&lt;{manifest.tag}&gt;</code> · v{manifest.version} · stores {manifest.value.type}</>}>
+      <DialogContent size="wide" title={`Try ${manifest.name}`} description={<><code className="font-mono text-xs">&lt;{manifest.tag}&gt;</code> · v{manifest.version} · stores {manifest.value.type}</>}>
         <DialogBody>
           {open && <ControlTry key={`${manifest.tag}@${manifest.version}`} manifest={manifest} />}
         </DialogBody>
@@ -88,6 +88,7 @@ export function ControlTry({ manifest }: { manifest: FormControlManifest }) {
               id="try-preview"
               invalid={false}
               readOnly={readOnly}
+              anyTarget
             />
           </FormLookupProvider>
         </div>

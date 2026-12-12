@@ -99,6 +99,7 @@ export const FormThemeOverridesSchema = z.object({
     subtitle: SafeText(300).optional().meta({ description: 'Header subtitle (plain text, ≤300).', when_unset: 'none' }),
     logo_url: z.string().max(500).refine((v) => isOwnStorageUrl(v, ['logos']), { message: 'Logos must be uploads in this workspace’s logos storage' }).optional().meta({ description: 'A logo already uploaded in this workspace (the workspace logo from Settings → Theme).', when_unset: 'no logo' }),
     banner_color: color('Header banner colour (its text colour is picked for it).', 'no banner'),
+    banner_text_color: color('Text colour of the header title and subtitle on the banner (raised to WCAG AA on the banner if it falls short).', 'automatic: white or ink, whichever reads best on the banner'),
   }).strict().optional().meta({ description: 'A simple header above the form. A form\'s own header (forms_update header: image, alignment) is drawn in its place when on.', when_unset: 'no header' }),
 }).strict()
 
@@ -318,13 +319,16 @@ function scopeVars(palette: ThemePalette, inputColor?: string): CssVars {
   const all = paletteVars(palette)
   const vars: CssVars = {}
   for (const name of FORM_SCOPE_VARS) if (all[name]) vars[name] = all[name]
-  // Inputs (components/ui/input) paint with the top-bar tokens: inside the form they follow the form.
+  // Inputs inside the form: their background, the text typed into them (--form-input-text) and, for older
+  // custom controls, the top-bar tokens they used to read.
   const card = flatten(all['--theme-card-bg'])
   const inputBg = inputColor ?? all['--theme-input-bg']
   const input = card ? flatten(inputBg, card) : null
   vars['--theme-input-bg'] = inputBg
   vars['--theme-topbar'] = inputBg
-  vars['--theme-topbar-text'] = input ? ensureContrast(all['--theme-card-text'], [input], AA_TEXT) : all['--theme-card-text']
+  vars['--form-input-text'] = input ? ensureContrast(all['--theme-card-text'], [input], AA_TEXT) : all['--theme-card-text']
+  // Older custom controls read the input text from the top-bar token.
+  vars['--theme-topbar-text'] = vars['--form-input-text']
   // Placeholders (muted on the input) and input borders (UI components: 3:1, WCAG 1.4.11).
   vars['--form-placeholder'] = input ? ensureContrast(all['--theme-muted-text'], [input], AA_TEXT) : all['--theme-muted-text']
   if (card && input) {
@@ -380,6 +384,8 @@ export function formThemeVars(overrides: FormThemeOverrides | null | undefined, 
   }
   if (overrides.font) vars['--theme-font-sans'] = fontFamilyValue(overrides.font, 'sans')
   if (overrides.heading_font) vars['--form-heading-font'] = fontFamilyValue(overrides.heading_font, 'display')
+  // Rating symbols follow the theme's accent (a field's own colour wins): kept 3:1 on the card (WCAG 1.4.11, graphics).
+  if (colors.accent) vars['--form-rating-color'] = formAccentGraphic(colors.accent, vars['--theme-card-bg'] ?? base.cardBg)
   if (overrides.button_shape) vars['--form-button-radius'] = formButtonRadius(overrides)
   if (overrides.shadow) {
     const card = vars['--theme-card-bg'] ?? base.cardBg
@@ -387,6 +393,13 @@ export function formThemeVars(overrides: FormThemeOverrides | null | undefined, 
     vars['--form-card-shadow'] = FORM_SHADOWS[dark ? 'dark' : 'light'][overrides.shadow]
   }
   return vars
+}
+
+/** The accent as a graphic on the card (rating symbols): raised to 3:1 against it where it falls short. */
+export function formAccentGraphic(accent: string, card: string | undefined): string {
+  const bg = card ? flatten(card) : null
+  if (!bg) return accent
+  return (contrastRatio(accent, card!) ?? 21) >= AA_LARGE ? accent : ensureContrast(accent, [bg], AA_LARGE)
 }
 
 /**
@@ -428,15 +441,37 @@ export function formAppearanceMode(overrides: Pick<FormThemeOverrides, 'appearan
   return workspaceMode
 }
 
-/** Header banner colours (banner + legible text on it). */
+/**
+ * A readable text colour on a banner: the chosen colour when it reaches
+ * WCAG AA (4.5:1) on it, otherwise that colour raised until it does; with
+ * no choice, white or ink — whichever reads best (onColor).
+ */
+export function bannerTextColor(background: string, preferred?: string | null): string {
+  const bg = flatten(background)
+  if (!preferred || !bg) return onColor(background)
+  const ratio = contrastRatio(preferred, background)
+  if (ratio !== null && ratio >= AA_TEXT) return preferred
+  const raised = ensureContrast(preferred, [bg], AA_TEXT)
+  // A colour that can't get there on this banner (a mid-tone banner): the automatic pick.
+  return (contrastRatio(raised, background) ?? 0) >= AA_TEXT ? raised : onColor(background)
+}
+
+/** Header banner colours (banner + legible text on it; header.banner_text_color when set, else automatic). */
 export function formHeaderColors(overrides: FormThemeOverrides | null | undefined): { background: string; text: string } | null {
   const color = overrides?.header?.enabled ? overrides.header.banner_color : undefined
   if (!color) return null
   // A mid-tone banner where neither white nor ink reaches AA: the banner moves, not the text.
-  const text = onColor(color)
-  const background = (contrastRatio(text, color) ?? 0) < AA_TEXT ? ensureContrast(color, [flatten(text)], AA_TEXT) : color
-  return { background, text }
+  const auto = onColor(color)
+  const background = (contrastRatio(auto, color) ?? 0) < AA_TEXT ? ensureContrast(color, [flatten(auto)], AA_TEXT) : color
+  return { background, text: bannerTextColor(background, overrides?.header?.banner_text_color) }
 }
+
+/**
+ * Classes of a page that hosts a form link (its <main>): the positioning
+ * context and stacking root the theme's page canvas (FormThemeScope
+ * page="viewport", components/forms/form-theme-scope.tsx) fills, top to bottom, behind the form.
+ */
+export const FORM_PAGE_HOST_CLASS = 'relative isolate'
 
 /** Featured fonts for simple pickers (system stacks + the curated Google list); any catalogue family is accepted. */
 export const FORM_THEME_FONTS: Array<{ value: string; label: string }> = [

@@ -47,7 +47,7 @@ import { applyDocumentOcrManifest, parseDocumentOcrManifest, readDocumentOcrMani
 import { diffValues } from '@/lib/portability/plan'
 import type { WorkspaceTheme } from '@/lib/theme/schema'
 import { hasPerm, ServiceError, type ServiceContext } from './context'
-import { canAccessObject, filterAccessibleIds, isEnforcedObjectType } from './object-access'
+import { canAccessObject, filterAccessibleIds, isAccessObjectType } from './object-access'
 import { audit, dbError, syncChange } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- manifests and table rows are free-form JSON */
@@ -257,8 +257,8 @@ export async function exportConfig(ctx: ServiceContext, input: ConfigExportInput
       : def.section === 'data_tables' ? ctx.resourceScopes?.table_ids
       : undefined
     if (allow?.length) ids = ids.filter((id) => allow.includes(id))
-    // Object grants (lib/services/object-access): restricted objects outside the caller's grants are not exported.
-    if (isEnforcedObjectType(def.type) && ids.length) ids = await filterAccessibleIds(ctx, def.type, ids)
+    // Object grants and the Personal builder scope (lib/services/object-access): objects outside them are not exported.
+    if (isAccessObjectType(def.type) && ids.length) ids = await filterAccessibleIds(ctx, def.type, ids)
     if (ids.length) idsByType[def.type] = ids
   }
 
@@ -818,7 +818,7 @@ export async function applyConfig(ctx: ServiceContext, input: ConfigApplyInput):
   if (rowSets.length && rowsMode !== 'skip' && !hasPerm(ctx, 'data.manage_rows')) missing.push({ section: TABLE_ROWS_SECTION, permission: 'data.manage_rows' })
   // Object grants: changing an existing restricted object (or its rows) needs an Edit grant on it.
   for (const asset of plan.assets) {
-    if (asset.action !== 'update' || !asset.local_id || !isEnforcedObjectType(asset.asset_type)) continue
+    if (asset.action !== 'update' || !asset.local_id || !isAccessObjectType(asset.asset_type)) continue
     if (await canAccessObject(ctx, asset.asset_type, asset.local_id, 'edit')) continue
     const permission = `object grant: Edit on ${asset.asset_type.replace('_', ' ')} "${asset.name}"`
     if (!missing.some((m) => m.permission === permission)) missing.push({ section: asset.section, permission })

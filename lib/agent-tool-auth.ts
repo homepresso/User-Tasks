@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sessionTenantId } from '@/lib/acting-tenant'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/cron-auth'
 import { getUserPermissions } from '@/lib/permissions-server'
@@ -22,8 +23,7 @@ export async function resolveSessionToolRuntime(
   const supabase = await createClient()
   const user = await getCachedUser()
   if (!user) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
-  const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  const tenantId = String((profile as any)?.current_tenant_id ?? (profile as any)?.tenant_id ?? '')
+  const tenantId = await sessionTenantId(supabase)
   if (!tenantId) return { error: NextResponse.json({ error: 'No tenant' }, { status: 400 }) }
   const permissions = await getUserPermissions()
   if (!permissions.has('agents.test')) {
@@ -35,6 +35,11 @@ export async function resolveSessionToolRuntime(
   const { data: agent } = await (db as any).from('agents').select('id, output_config').eq('id', agentId).eq('tenant_id', tenantId).maybeSingle()
   // Unknown / foreign agent: refuse (it used to fall back to "all tables").
   if (!agent) return { error: NextResponse.json({ error: 'Agent not found' }, { status: 404 }) }
+  // Object grants and the Personal builder scope (lib/services/object-access.ts).
+  const { userMayAccess } = await import('@/lib/services/object-access')
+  if (!(await userMayAccess(db, tenantId, user.id, 'agent', String(agent.id), 'execute', { permissions: new Set(permissions) })).ok) {
+    return { error: NextResponse.json({ error: 'Agent not found' }, { status: 404 }) }
+  }
   const outputConfig = normalizeAgentOutputConfig(agent.output_config)
   return {
     permissions,

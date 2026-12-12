@@ -76,3 +76,33 @@ export async function sendEmailTemplateTest(input: templates.EmailTemplateTestSe
 export async function getEmailSampleFromForm(formId: string) {
   return templates.getEmailSampleFromForm(await fromSession(), formId)
 }
+
+// ── Previews (lib/services/email-preview.ts: the send path's renderer; never sends) ──
+
+/** Render an email (template, draft or a Send Email step) exactly as it would be sent. Refusals come back as { error }. */
+export async function renderEmailPreview(input: import('@/lib/services/email-preview').EmailPreviewInput) {
+  const { renderEmailPreview: render } = await import('@/lib/services/email-preview')
+  try {
+    return { ok: true as const, preview: await render(await fromSession(), input) }
+  } catch (error) {
+    if (isServiceError(error)) return { ok: false as const, error: error.message }
+    throw error
+  }
+}
+
+/** Recent runs (in the caller's run scope) whose values a preview can use. */
+export async function listEmailSampleRuns(input: { workflow_id?: string | null; limit?: number | null } = {}) {
+  const { listEmailSampleRuns: list } = await import('@/lib/services/email-preview')
+  try {
+    return await list(await fromSession(), input)
+  } catch (error) {
+    if (isServiceError(error)) return []
+    throw error
+  }
+}
+
+/** A run's variables as sample values for the template editor's preview. */
+export async function getEmailSampleFromRun(runId: string) {
+  const { runSampleVariables } = await import('@/lib/services/email-preview')
+  return { values: await runSampleVariables(await fromSession(), runId) }
+}

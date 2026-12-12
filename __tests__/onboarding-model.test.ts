@@ -10,7 +10,6 @@ import {
   applicableItems, applyChoice, audienceFor, compactStored, decideVisibility, initialView, parseStored, progressOf,
   storedFor, visitedItemForPath, welcomeCopy, type StoredOnboarding, type VisibilityInput,
 } from '@/lib/onboarding/model'
-import { betaWelcomeOn } from '@/lib/onboarding/beta'
 import { expandPermissions, PERMISSION_KEYS, type Permission } from '@/lib/permissions'
 import { SYSTEM_ROLES } from '@/lib/tenant-provisioning'
 
@@ -183,18 +182,16 @@ describe('the welcome', () => {
     expect(initialView(seen, { celebrate: false, requested: 'welcome' })).toBe('welcome')
   })
 
-  it('beta wording on and off', () => {
-    const beta = welcomeCopy(true, 'admin')
-    expect(beta.heading).toBe('Welcome to UserTasks, and thank you for joining the beta')
-    expect(beta.body).toMatch(/general release.*feedback/)
-    const ga = welcomeCopy(false, 'admin')
-    expect(ga.heading).toBe('Welcome to UserTasks')
-    expect(`${ga.heading} ${ga.body}`).not.toMatch(/beta|general release/i)
-  })
-
-  it('USERTASKS_BETA: explicit on / off, else on in cloud mode only', () => {
-    expect(betaWelcomeOn({ USERTASKS_BETA: 'off', DEPLOYMENT_MODE: 'cloud' })).toBe(false)
-    expect(betaWelcomeOn({ USERTASKS_BETA: 'on', DEPLOYMENT_MODE: 'self_hosted' })).toBe(true)
-    expect(betaWelcomeOn({ USERTASKS_BETA: 'false' })).toBe(false)
+  it('sandbox welcome (hosted site) and the plain welcome (self-hosted); never beta wording', () => {
+    const sandbox = welcomeCopy(true, 'admin')
+    expect(sandbox.heading).toBe('Welcome to your UserTasks sandbox')
+    expect(sandbox.body).toMatch(/evaluation/)
+    expect(sandbox.deploy).toEqual({ label: 'Read the install guide', href: '/install' })
+    const selfHosted = welcomeCopy(false, 'admin')
+    expect(selfHosted.heading).toBe('Welcome to UserTasks')
+    expect(selfHosted.deploy).toBeNull()
+    for (const copy of [sandbox, selfHosted, welcomeCopy(true, 'member')]) {
+      expect(`${copy.heading} ${copy.body}`).not.toMatch(/beta|general release|production-ready/i)
+    }
   })
 })

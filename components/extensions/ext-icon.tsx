@@ -19,6 +19,7 @@ import { useMemo } from 'react'
 import type { ExtensionIcon } from '@/lib/extensions/manifest'
 import { iconName } from '@/lib/extensions/nodes'
 import { sanitizeSvg } from '@/lib/sanitize-svg'
+import { SvgImage } from '@/components/ui/svg-image'
 import { cn } from '@/lib/utils'
 
 export const EXTENSION_ICONS: Record<string, LucideIcon> = {
@@ -38,9 +39,7 @@ export function extensionLucide(icon: ExtensionIcon | undefined): LucideIcon {
 export function ExtIcon({ icon, className }: { icon: ExtensionIcon | undefined; className?: string }) {
   const svg = icon && typeof icon === 'object' && 'svg' in icon ? icon.svg : null
   const safe = useMemo(() => (svg ? sanitizeSvg(svg) : null), [svg])
-  if (safe) {
-    return <span aria-hidden className={cn('inline-flex shrink-0 items-center justify-center [&>svg]:size-full', className)} dangerouslySetInnerHTML={{ __html: safe }} />
-  }
+  if (safe) return <SvgImage svg={safe} className={className} />
   const Icon = extensionLucide(icon)
   return <Icon className={className} aria-hidden />
 }

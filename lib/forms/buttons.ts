@@ -40,13 +40,14 @@ import { isPlainObject } from '@/lib/utils/guards'
 import { pathValue } from './lookup'
 import { formContextPath } from './form-params'
 import { normalizeTableChanges, tableChangesProblem, type TableChangesConfig } from './table-changes'
+import { normalizeTaskActionConfig, taskActionProblems, type TaskActionConfig } from '@/lib/tasks/task-action-config'
 
 export type FormButtonKind = 'submit' | 'cancel' | 'draft' | 'outcome' | 'delete' | 'link'
 export type FormButtonStyle = 'primary' | 'secondary' | 'outline' | 'danger'
 export type FormButtonSize = 'sm' | 'md' | 'lg'
 export const FORM_BUTTON_STYLES: FormButtonStyle[] = ['primary', 'secondary', 'outline', 'danger']
 export const FORM_BUTTON_SIZES: FormButtonSize[] = ['sm', 'md', 'lg']
-export type FormActionType = 'message' | 'success_screen' | 'start_workflow' | 'redirect' | 'close' | 'apply_table_changes' | 'save_target'
+export type FormActionType = 'message' | 'success_screen' | 'start_workflow' | 'redirect' | 'close' | 'apply_table_changes' | 'save_target' | 'task_action'
 /** save_target: what it does with the record (provider-defined; unset = the provider's default for the form, e.g. create on New, update on Edit). */
 export type SaveTargetOperation = 'create' | 'update'
 export type ButtonPlacement = 'left' | 'right' | 'full'
@@ -87,6 +88,12 @@ export interface FormAction {
   values?: Record<string, string>
   /** save_target: provider options (e.g. upload: false — a library form keeps the file and updates the columns only). */
   options?: Record<string, string | boolean>
+  /**
+   * task_action: act on an open workflow task after the submission is stored — complete it with an outcome
+   * and the form's values mapped to its fields, claim or reassign it (lib/tasks/task-action-config.ts), as
+   * the person who submits (never anonymous). Values are templates over the form's fields ({{ticket_id}}).
+   */
+  task_action?: TaskActionConfig
 }
 
 export interface FormButton {
@@ -128,11 +135,12 @@ export const TARGET_URL_RE = /^\{\{target\.url\.([a-z][a-z0-9_]{0,40})\}\}$/
 export function isTargetUrlToken(url: string | undefined | null): boolean {
   return url === TARGET_RETURN_URL || TARGET_URL_RE.test(String(url ?? ''))
 }
-export const FORM_ACTION_TYPES: FormActionType[] = ['save_target', 'message', 'success_screen', 'start_workflow', 'redirect', 'close', 'apply_table_changes']
+export const FORM_ACTION_TYPES: FormActionType[] = ['save_target', 'message', 'success_screen', 'start_workflow', 'task_action', 'redirect', 'close', 'apply_table_changes']
 export const FORM_ACTION_LABELS: Record<FormActionType, string> = {
   message: 'Show message',
   success_screen: 'Show success screen',
   start_workflow: 'Start workflow',
+  task_action: 'Act on a workflow task (complete, claim, reassign)',
   redirect: 'Redirect',
   close: 'Close form',
   apply_table_changes: 'For each changed row',
@@ -234,6 +242,11 @@ function normalizeAction(raw: unknown, kind: FormButtonKind): FormAction | null 
     }
     case 'close':
       break
+    case 'task_action': {
+      const config = normalizeTaskActionConfig(raw.task_action)
+      if (config) out.task_action = config
+      break
+    }
     case 'apply_table_changes':
       out.table_changes = normalizeTableChanges(raw.table_changes)
       break
@@ -364,6 +377,10 @@ export function buttonProblems(buttons: FormButton[], options: { outcomes?: stri
     }
     for (const a of b.actions ?? []) {
       if (a.type === 'start_workflow' && !a.workflow_id) { problems[b.id] = 'Choose the workflow to start'; break }
+      if (a.type === 'task_action') {
+        const problem = a.task_action ? taskActionProblems(a.task_action)[0] : 'Set up the workflow task action'
+        if (problem) { problems[b.id] = `Workflow task: ${problem}`; break }
+      }
       if (a.type === 'apply_table_changes' && options.editableTables) {
         const problem = tableChangesProblem(a.table_changes, options.editableTables)
         if (problem) { problems[b.id] = problem; break }

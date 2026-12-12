@@ -13,7 +13,7 @@ import { dialogDockMode } from '@/lib/assistants/launcher-geometry'
 import { useLauncherAvoidance } from './use-launcher-avoidance'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { routeLabel } from '@/lib/page-title'
-import { useCurrentSurface, useRegisteredDesignerContext } from '@/lib/assistants/client-registry'
+import { useCurrentSurface, useRegisteredAppScreens, useRegisteredDesignerContext } from '@/lib/assistants/client-registry'
 import {
   ADMIN_STARTERS, AGENT_NAME, DESIGNER_STARTERS, FORM_STARTERS, GENERAL_STARTERS, TASK_STARTERS,
   type AdminArea, type AssistantAvailability, type DesignerContext,
@@ -105,16 +105,26 @@ const AREA_NOUN: Record<DesignerContext['area'], string> = {
   report: 'Report', agent: 'Agent', integration: 'Integration', email_template: 'Email templates', page: 'This page', app: 'App',
 }
 
+/** The app page's chip: the top panel page's when one is open, else the main page's. */
+export function appChipOf(screens: ReadonlyArray<{ bridge: { chip: string | null; inPanel: boolean } }>): string | null {
+  const panels = screens.filter((s) => s.bridge.inPanel)
+  const main = [...screens].reverse().find((s) => !s.bridge.inPanel)
+  return (panels.length ? panels[panels.length - 1].bridge.chip : null) ?? main?.bridge.chip ?? null
+}
+
 /** The "Looking at" chip text for the current screen. */
 export function screenLabel(params: {
   pathname: string
   surface: ReturnType<typeof useCurrentSurface>
   designer: DesignerContext | null
+  /** An app page on screen: "Sam Taylor · Northwind People › User" (components/apps/agent-screen.ts). */
+  appChip?: string | null
 }): string {
   const { surface, designer, pathname } = params
   const q = (s: string | null | undefined) => (s ? ` “${s}”` : '')
   if (surface?.kind === 'task') return `Task${q(surface.title)}`
   if (surface?.kind === 'form') return `Form${q(surface.title)}`
+  if (params.appChip) return params.appChip
   if (designer?.item_id) return `${AREA_NOUN[designer.area]}${q(designer.item_name)}${designer.area === 'form' ? ' (designer)' : ''}`
   return routeLabel(pathname) ?? (designer ? AREA_NOUN[designer.area] : 'This page')
 }
@@ -356,7 +366,8 @@ export function AssistantHost({ standalone = false }: { standalone?: boolean }) 
   useEffect(() => { setAgentQueryClient(queryClient) }, [queryClient])
   useEffect(() => { setAgentAvailability(data ?? null) }, [data])
 
-  const label = screenLabel({ pathname, surface, designer })
+  const appScreens = useRegisteredAppScreens()
+  const label = screenLabel({ pathname, surface, designer, appChip: standalone ? null : appChipOf(appScreens) })
   const adminArea = standalone ? null : adminAreaForPath(pathname)
   const profileList = data?.profile?.starters
   const starters = useMemo(() => {
@@ -378,6 +389,7 @@ export function AssistantHost({ standalone = false }: { standalone?: boolean }) 
     screen: { label, path: pathname || null },
     admin: adminArea && data?.admin ? { area: adminAreaForPath(pathname, typeof window === 'undefined' ? '' : window.location.search) ?? adminArea } : null,
     readForm: Boolean(data?.form_read) && (surface?.kind === 'form' || surface?.kind === 'task'),
+    standalone,
   }
   useLayoutEffect(() => { ctxRef.current = requestContext })
   useEffect(() => {

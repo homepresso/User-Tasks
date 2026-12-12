@@ -7,5 +7,5 @@ export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
 
 export default function Image() {
-  return renderOgImage({ eyebrow: WORKFLOWS_PAGE.eyebrow, title: 'Complex workflows, built visually — without limits.', subtitle: 'Branches, parallel paths, loops, sub-workflows, rules, people, SLAs and error paths — tested, versioned, migrated live.' })
+  return renderOgImage({ eyebrow: WORKFLOWS_PAGE.eyebrow, title: 'Complex workflows, built visually, without limits.', subtitle: 'Branches, parallel paths, loops, sub-workflows, rules, people, SLAs and error paths: tested, versioned, migrated live.' })
 }

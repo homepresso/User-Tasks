@@ -42,6 +42,14 @@ function firstEnv(...names: string[]): string | undefined {
   return undefined
 }
 
+/** '1' / 'true' / 'on' / 'yes' → true, '0' / 'false' / 'off' / 'no' → false, anything else (or unset) → undefined. */
+function onOff(value: string | undefined): boolean | undefined {
+  const text = value?.toLowerCase()
+  if (text && ['1', 'true', 'on', 'yes'].includes(text)) return true
+  if (text && ['0', 'false', 'off', 'no'].includes(text)) return false
+  return undefined
+}
+
 export function getBootstrapConfig(): BootstrapConfig {
   return BootstrapConfigSchema.parse({
     databaseUrl: firstEnv('DATABASE_URL'),
@@ -57,6 +65,8 @@ export function getBootstrapConfig(): BootstrapConfig {
     processorSecret: readEnv('WORKFLOW_PROCESSOR_SECRET')?.trim() ?? readEnv('CRON_SECRET')?.trim(),
     cronSecret: readEnv('CRON_SECRET')?.trim(),
     ssoMicrosoft: firstEnv('SSO_MICROSOFT', 'NEXT_PUBLIC_SSO_MICROSOFT') === '1',
+    ssoGoogle: firstEnv('SSO_GOOGLE', 'NEXT_PUBLIC_SSO_GOOGLE') === '1',
+    authMagicLink: onOff(firstEnv('AUTH_MAGIC_LINK')),
   })
 }
 

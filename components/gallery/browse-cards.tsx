@@ -31,11 +31,11 @@ export function CardStrip({ id, headingId, eyebrow, title, items, reference, mor
     <div id={id} className="scroll-mt-24">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-(color:--mkt-bronze)">{eyebrow}</p>
-          <h2 id={headingId} className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold tracking-tight sm:text-3xl">{title}</h2>
+          <p className="text-sm font-semibold text-(color:--site-accent-ink)">{eyebrow}</p>
+          <h2 id={headingId} className="s-heading mt-2" data-size="h3">{title}</h2>
           {children && <p className="mt-2 max-w-2xl text-sm leading-6 text-(color:--mkt-text)">{children}</p>}
         </div>
-        {more && <Link href={more.href} className="inline-flex items-center gap-1 text-sm font-semibold text-(color:--mkt-bronze) hover:underline">{more.label} <ArrowRight size={14} aria-hidden="true" /></Link>}
+        {more && <Link href={more.href} className="s-button" data-variant="text">{more.label} <ArrowRight size={16} aria-hidden="true" data-arrow="" /></Link>}
       </div>
       <ul className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {items.map((item) => <li key={item.key} className="min-w-0"><BrowseCard item={item} reference={reference} /></li>)}

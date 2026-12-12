@@ -106,7 +106,7 @@ describe('toasts', () => {
 
 describe('create actions and palette pages', () => {
   it('each create action is permission-gated and goes to an existing page', () => {
-    expect(CREATE_ACTIONS.map((a) => a.id)).toEqual(['task', 'workflow', 'form_wizard', 'form', 'table', 'report'])
+    expect(CREATE_ACTIONS.map((a) => a.id)).toEqual(['task', 'workflow', 'form_wizard', 'form', 'table', 'report', 'theme', 'form_theme'])
     for (const a of CREATE_ACTIONS) {
       expect(a.requires).toBeTruthy()
       expect(routeLabel(a.href.split('?')[0])).toBeTruthy()

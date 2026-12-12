@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ALLOWED_HTML_TAGS, descriptionToHtml, escapeHtml, htmlToPlainText, looksLikeHtml, sanitizeHtml, sanitizeTaskDescription,
+  ALLOWED_HTML_TAGS, descriptionToHtml, escapeHtml, htmlToPlainText, htmlToText, looksLikeHtml, sanitizeHtml, sanitizeTaskDescription,
 } from '@/lib/html-sanitize'
 import { resolveExpression } from '@/lib/expression-resolver'
 import { resolveTaskDescriptionTemplate } from '@/lib/task-description'
@@ -196,5 +196,33 @@ describe('API description formatting', () => {
     expect(['true', '1', 'yes', 'TRUE'].map(wantsStrippedHtml)).toEqual([true, true, true, true])
     expect(['false', '', null, undefined, '0'].map(wantsStrippedHtml)).toEqual([false, false, false, false, false])
     expect(wantsStrippedHtml(true)).toBe(true)
+  })
+})
+
+describe('htmlToText (Modify String html_to_text)', () => {
+  it('drops head / style / script with their content and flattens blocks to lines', () => {
+    const html = `<html><head><title>T</title><style>p{color:red}</style></head><body>
+      <h1>Hello&nbsp;there</h1>
+      <p>Line one
+         continues</p>
+      <p>Two &amp; &lt;three&gt; &#8364;5</p><ul><li>a</li><li>b</li></ul><script>alert(1)</script>
+      <table><tr><td>x</td><td>y</td></tr></table><section>Sec</section><h6>Small</h6>Done<br>end</body></html>`
+    expect(htmlToText(html)).toBe('Hello there\n\nLine one continues\n\nTwo & <three> €5\n\n- a\n- b\n\nx\ty\n\nSec\n\nSmall\nDone\nend')
+  })
+
+  it('keeps <pre> whitespace, shows link addresses, collapses blank lines', () => {
+    expect(htmlToText('<pre>  a\n    b</pre>')).toBe('a\n    b')
+    expect(htmlToText('<p>See <a href="https://x.com/a?b=1&amp;c=2">docs</a>, <a href="https://y.com">https://y.com</a>, <a href="mailto:s@x.com">s@x.com</a></p>'))
+      .toBe('See docs (https://x.com/a?b=1&c=2), https://y.com, s@x.com')
+    expect(htmlToText('<p>a</p><p></p><p></p><div><br><br><br></div><p>b</p>')).toBe('a\n\nb')
+  })
+
+  it('is safe on hostile input and returns plain text unchanged', () => {
+    expect(htmlToText('<img src=x onerror="alert(1)"><a href="javascript:alert(1)">bad</a><svg><script>x</script></svg><!-- c -->ok')).toBe('badok')
+    expect(htmlToText('<p>Hi <customer name></p>')).toBe('Hi <customer name>')
+    expect(htmlToText('<script>never closed')).toBe('')
+    expect(htmlToText('plain\r\ntext  \n\n\n\nmore')).toBe('plain\ntext\n\nmore')
+    expect(htmlToText(null)).toBe('')
+    expect(htmlToText('x'.repeat(100_000) + '<p>' + '<b>'.repeat(5000))).toContain('xxx')
   })
 })

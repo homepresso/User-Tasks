@@ -21,7 +21,7 @@ import { coerceRowCells } from '@/lib/data-table-coerce'
 import { enqueueDataTableEvents, type DataTableEvent } from '@/lib/data-table-workflow-triggers'
 import { initiatorFromContext } from '@/lib/workflow-initiator'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
-import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
+import { applyIdFilter, deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
 import { childRelationsUnavailable, isMissingObject, queryFilteredRowsExact, validateChildRelations } from './data-table-grouping'
 import { cachedTableTotal, forgetTableTotal, rememberTableTotal } from './data-table-guard'
 import { auditUnavailable, isAuditMissing } from './data-table-audit'
@@ -97,7 +97,7 @@ export async function listDataTables(ctx: ServiceContext, filters: { search?: st
   requirePerm(ctx, 'data.view')
   const tagValues = tagFilterValues(filters.tag)
   // Security trimming: restricted tables the caller has no grant on are neither listed nor counted.
-  const denied = [...await deniedObjectIds(ctx, 'data_table')]
+  const denied = await deniedObjectIds(ctx, 'data_table')
   const { data, count, error } = await selectWithTags('id, name, slug, description, columns, created_at, updated_at', (columns) => {
     let query = (ctx.supabase as any).from('custom_tables')
       .select(columns, { count: 'exact' })
@@ -105,7 +105,7 @@ export async function listDataTables(ctx: ServiceContext, filters: { search?: st
       .order('name')
     const allow = tableScope(ctx)
     if (allow.length) query = query.in('id', allow)
-    if (denied.length) query = query.not('id', 'in', `(${denied.join(',')})`)
+    query = applyIdFilter(query, denied)
     if (filters.search?.trim()) query = query.ilike('name', `%${ilikeTerm(filters.search)}%`)
     if (tagValues.length) query = query.overlaps('tags', tagValues)
     return applyPage(query, page)

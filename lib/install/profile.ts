@@ -662,6 +662,9 @@ export function profileToConfig(profile: Profile): ProfileConfig {
   if (profile.sizing?.host === 'small') {
     for (const [name, value] of Object.entries(sizingEnv('small'))) putEnv(name, value)
     notes.push('Small host (Docker has under 6 GB): lower memory caps, 2 workflow jobs at a time and a smaller database pool (docs/deployment-profiles.md → Sizing).')
+  } else if (profile.sizing?.host === 'large') {
+    for (const [name, value] of Object.entries(sizingEnv('large'))) putEnv(name, value)
+    notes.push('Large host (Docker has 14 GB or more): bigger heaps, 10 workflow jobs at a time, a bigger database pool and ~2 GB of Postgres buffers (docs/self-hosting/scaling.md).')
   }
 
   const db = profile.database

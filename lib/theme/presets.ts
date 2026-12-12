@@ -19,20 +19,21 @@
  * Dark cards get the dark status palette.
  */
 
-import { CARD_SHADOWS, DEFAULT_COMPONENTS, THEMES, THEME_PRESETS, PLATFORM_DEFAULT_THEME_ID, themeToCSS, type Theme, type ThemeComponents } from '@/lib/themes'
+import { CARD_SHADOWS, DEFAULT_COMPONENTS, THEMES, THEME_PRESETS, themeToCSS, type Theme, type ThemeComponents } from '@/lib/themes'
 import { CHART_PALETTES } from '@/lib/report-sources'
 import { isDarkColor } from './colors'
 import { legiblePalette } from './legibility'
 import {
   WORKSPACE_THEME_SCHEMA_VERSION, WorkspaceThemeSchema,
-  type ThemePalette, type WorkspaceTheme,
+  type CanvasGlowValue, type ThemePalette, type WorkspaceTheme,
 } from './schema'
 
 type SidebarChrome = WorkspaceTheme['chrome']['sidebar']
 type Gradient = NonNullable<SidebarChrome['gradient']>
 type Status = ThemePalette['status']
 
-export const DEFAULT_THEME_PRESET_ID = PLATFORM_DEFAULT_THEME_ID
+/** The platform default (fallback for unreadable rows, public pages, new workspaces via seed_workspace_theme): the UserTasks website look (USERTASKS_SITE_PRESET_ID, below). */
+export const DEFAULT_THEME_PRESET_ID = 'usertasks-site'
 
 export const DEFAULT_STATUS: Status = {
   todo: '#5B6770', todoBg: 'rgba(91,103,112,0.12)',
@@ -290,6 +291,175 @@ function legacyToWorkspaceTheme(theme: Theme, extras: PresetExtras, basePreset?:
   }
 }
 
+// ── UserTasks (the website look) ────────────────────────────────────────────
+
+/** Website design tokens (components/site/tokens.css) the UserTasks preset is built from. */
+const SITE = {
+  n950: '#0B0E13', n900: '#12161D', n850: '#181D25', n800: '#1F2530', n700: '#2D3440', n600: '#434B58',
+  n500: '#5D6573', n400: '#8A919D', n300: '#B5BBC4', n200: '#D9DDE3', n100: '#ECEEF1', n50: '#F6F7F9', n0: '#FFFFFF',
+  accent: '#E8B266', accentHover: '#F2C988', accentInk: '#7A4E0F', onAccent: '#0B0E13',
+  coral: '#D98E5A', violet: '#8B7CF6',
+} as const
+
+export const USERTASKS_SITE_PRESET_ID = 'usertasks-site'
+/** UserTasks with the website hero on the sidebar too (grid pattern and glows, chrome.sidebar.splash). */
+export const USERTASKS_GRID_PRESET_ID = 'usertasks-grid'
+
+/**
+ * Defaults for a new page texture, fade and glows (theme designer → Page
+ * background): the website splash, toned down so text on the built-in
+ * palettes stays at its contrast target on it (the text is still checked on
+ * whatever the theme ends up with, lib/theme/contrast.ts).
+ */
+export const CANVAS_TEXTURE_DEFAULT = { pattern: 'grid', color: SITE.n400, opacity: 0.1, size: 44 } as const satisfies NonNullable<WorkspaceTheme['chrome']['canvas']['texture']>
+export const CANVAS_FADE_DEFAULT = { width: 80, height: 440 } as const
+export const CANVAS_GLOW_DEFAULTS: CanvasGlowValue[] = [
+  { color: SITE.accent, opacity: 0.12, x: 40, y: 72, width: 576, height: 300 },
+  { color: SITE.violet, opacity: 0.08, x: 94, y: 220, width: 300, height: 260 },
+  { color: SITE.coral, opacity: 0.08, x: 8, y: 160, width: 320, height: 240 },
+]
+
+/** Defaults for a new sidebar pattern background (theme designer → Sidebar pattern & glows): UserTasks Grid's. */
+export const SIDEBAR_TEXTURE_DEFAULT = { pattern: 'grid', color: SITE.n400, opacity: 0.16, size: 32 } as const satisfies NonNullable<WorkspaceTheme['chrome']['canvas']['texture']>
+export const SIDEBAR_FADE_DEFAULT = { width: 100, height: 560 } as const
+export const SIDEBAR_GLOW_DEFAULTS: CanvasGlowValue[] = [
+  { color: SITE.accent, opacity: 0.18, x: 18, y: 56, width: 260, height: 220 },
+  { color: SITE.violet, opacity: 0.14, x: 92, y: 520, width: 220, height: 280 },
+]
+
+/** The UserTasks preset's own splash: stronger, its palettes are tuned for it. */
+const SITE_SPLASH: WorkspaceTheme['chrome']['canvas'] = {
+  glows: [
+    { color: SITE.accent, opacity: 0.22, x: 40, y: 72, width: 576, height: 300 },
+    { color: SITE.violet, opacity: 0.12, x: 94, y: 220, width: 300, height: 260 },
+  ],
+  texture: { pattern: 'grid', color: SITE.n400, opacity: 0.14, size: 44, fade: { width: 80, height: 440 } },
+}
+
+/**
+ * The UserTasks website as a workspace theme: charcoal and white surfaces,
+ * brand amber for primary actions, Inter for headings and body, a near-black
+ * sidebar and top bar like the site's dark nav (the top bar carries the site
+ * header's amber-to-violet hairline, chrome.topbar.edge), and the hero splash on the page
+ * background — a warm amber glow and a violet one behind the page header
+ * plus the 44px grid fading out below it (chrome.canvas). The website's
+ * amber-to-violet text gradient has no place in the theme model (no gradient
+ * buttons or headings), so it is not used.
+ */
+function usertasksSiteTheme(): WorkspaceTheme {
+  const sidebarDark = SITE.n950
+  const chrome: WorkspaceTheme['chrome'] = {
+    sidebar: {
+      style: 'gradient',
+      gradient: { angle: 180, stops: [{ color: SITE.n950, at: 0 }, { color: SITE.n900, at: 100 }] },
+      glow1: 'rgba(232,178,102,0.16)', glow2: 'rgba(139,124,246,0.10)', hoverBg: 'rgba(255,255,255,0.06)', brandColor: SITE.n0,
+      decorations: 'off',
+    },
+    // The website header: the near-black bar (the sidebar's top colour, so the two read as one
+    // piece) with the amber-to-violet hairline fading out at both ends along its bottom edge.
+    topbar: { style: 'solid', edge: { color: SITE.accent, color2: SITE.violet, opacity: 0.7, fade: true } },
+    canvas: {
+      // The hero splash, calmer: the glows are a little weaker than on the dark hero.
+      glows: SITE_SPLASH.glows!.map((g) => ({ ...g })),
+      texture: { ...SITE_SPLASH.texture!, fade: { ...SITE_SPLASH.texture!.fade! } },
+    },
+  }
+  const rowWash: [string, string] = ['rgba(232,178,102,0.10)', 'rgba(232,178,102,0.18)']
+  // Values already at their contrast targets (the legibility pass leaves them as they are):
+  // muted text is a shade darker than the site's n-500 so it reads on the amber glow.
+  const light: ThemePalette = {
+    primary: SITE.accent, primaryHover: SITE.accentHover, primaryLight: 'rgba(232,178,102,0.16)', onPrimary: SITE.onAccent,
+    accent: SITE.accentInk, accentLight: 'rgba(122,78,15,0.10)',
+    sidebar: sidebarDark, sidebarText: SITE.n200, sidebarActive: 'rgba(232,178,102,0.16)', sidebarBorder: 'rgba(255,255,255,0.08)',
+    sidebarAccent: SITE.accent,
+    topbar: SITE.n950, topbarText: SITE.n100,
+    surface: SITE.n50, surfaceBorder: SITE.n200, cardBg: SITE.n0, cardText: SITE.n950, mutedText: '#575F6C',
+    inputBg: SITE.n0, inputBorder: SITE.n300, focusRing: '#B07A2C',
+    success: '#386D49', warning: '#8D5D12', danger: '#B23A2E', info: '#4857D3',
+    status: { ...DEFAULT_STATUS, progress: '#875D17', done: '#466C51', info: '#4857D3', infoBg: 'rgba(76,91,212,0.12)' },
+    rowHighlight: rowWash[0], rowHighlightStrong: rowWash[1],
+    overlay: 'rgba(11,14,19,0.55)',
+    chart: [SITE.accentInk, '#6E5BD8', '#D37C3F', '#2F8F83', '#4C5BD4', '#B0476A', '#8A919D', '#C08A2E'],
+  }
+  const dark: ThemePalette = {
+    primary: SITE.accent, primaryHover: SITE.accentHover, primaryLight: 'rgba(232,178,102,0.14)', onPrimary: SITE.onAccent,
+    accent: SITE.accentHover, accentLight: 'rgba(242,201,136,0.12)',
+    sidebar: '#080A0E', sidebarText: SITE.n200, sidebarActive: 'rgba(232,178,102,0.16)', sidebarBorder: 'rgba(255,255,255,0.08)',
+    sidebarAccent: SITE.accent,
+    topbar: SITE.n950, topbarText: SITE.n100,
+    surface: SITE.n950, surfaceBorder: SITE.n800, cardBg: SITE.n900, cardText: SITE.n100, mutedText: SITE.n300,
+    inputBg: SITE.n850, inputBorder: SITE.n700, focusRing: SITE.accent,
+    success: '#7FA98A', warning: '#D9A441', danger: '#E08A7A', info: '#A99CF8',
+    status: { ...NOIR_STATUS, info: '#A99CF8', infoBg: 'rgba(169,156,248,0.16)' },
+    rowHighlight: 'rgba(232,178,102,0.08)', rowHighlightStrong: 'rgba(232,178,102,0.14)',
+    overlay: 'rgba(0,0,0,0.6)',
+    chart: [SITE.accent, SITE.violet, SITE.coral, '#5FC4B4', '#7C8CF0', '#E07FA0', SITE.n300, '#F2C988'],
+  }
+  return {
+    meta: { name: 'UserTasks', basePreset: USERTASKS_SITE_PRESET_ID, mode: 'light', schemaVersion: WORKSPACE_THEME_SCHEMA_VERSION },
+    colors: { light: legiblePalette(light, chrome), dark: legiblePalette(dark, chrome) },
+    typography: {
+      sans: { source: 'google', family: 'Inter' },
+      display: { source: 'google', family: 'Inter' },
+      mono: { ...DEFAULT_TYPOGRAPHY.mono },
+      weights: { normal: 400, medium: 500, semibold: 600, bold: 700, heading: 600 },
+      baseSize: 16,
+      headingFont: 'sans',
+      headingLetterSpacing: '-0.015em',
+      uppercaseLabels: false,
+    },
+    shape: { cardRadius: 10, buttonRadius: 6, inputRadius: 6, badgeRadius: 4, dialogRadius: 14 },
+    shadows: { ...DEFAULT_SHADOWS, card: '0 1px 2px rgba(11,14,19,0.06)' },
+    layout: { density: 'comfortable', sidebarWidth: 240, topbarHeight: 48 },
+    chrome,
+    branding: {},
+  }
+}
+
+/**
+ * The sidebar of UserTasks Grid: the website hero's grid on the near-black
+ * sidebar, strongest at the top and fading out downwards, with a warm amber
+ * glow behind the wordmark and the first items and a faint violet one lower
+ * down (chrome.sidebar.splash).
+ */
+const SITE_SIDEBAR_SPLASH: NonNullable<WorkspaceTheme['chrome']['sidebar']['splash']> = {
+  texture: { ...SIDEBAR_TEXTURE_DEFAULT, fade: { ...SIDEBAR_FADE_DEFAULT } },
+  glows: SIDEBAR_GLOW_DEFAULTS.map((g) => ({ ...g })),
+}
+
+/** UserTasks Grid: the UserTasks theme with the hero's grid and glows on the sidebar too. */
+function usertasksGridTheme(): WorkspaceTheme {
+  const base = usertasksSiteTheme()
+  const chrome: WorkspaceTheme['chrome'] = {
+    ...base.chrome,
+    sidebar: { ...base.chrome.sidebar, splash: structuredClone(SITE_SIDEBAR_SPLASH) },
+  }
+  return {
+    ...base,
+    meta: { ...base.meta, name: 'UserTasks Grid', basePreset: USERTASKS_GRID_PRESET_ID },
+    // The legibility pass runs again with the sidebar pattern: the active item's amber label is lifted a
+    // shade (#EEC58C) so it stays AA over the amber glow under the active wash.
+    colors: { light: legiblePalette(base.colors.light, chrome), dark: legiblePalette(base.colors.dark, chrome) },
+    chrome,
+  }
+}
+
+/** Built-in themes defined directly as WorkspaceThemes (not converted from lib/themes.ts). */
+const NATIVE_PRESETS: Record<string, { name: string; description: string; category: string; build: () => WorkspaceTheme }> = {
+  [USERTASKS_SITE_PRESET_ID]: {
+    name: 'UserTasks',
+    description: 'The UserTasks website look: charcoal and white, brand amber actions, Inter, a near-black sidebar and the hero\'s warm glow and fading grid behind page headers',
+    category: 'UserTasks',
+    build: usertasksSiteTheme,
+  },
+  [USERTASKS_GRID_PRESET_ID]: {
+    name: 'UserTasks Grid',
+    description: 'UserTasks with the website hero on the sidebar too: the fading grid with a warm amber glow at the top and a faint violet one lower down',
+    category: 'UserTasks',
+    build: usertasksGridTheme,
+  },
+}
+
 /** Template id for a marketplace preset ("Corporate Blue" → "corporate-blue"). */
 const marketplaceId = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
@@ -300,8 +470,9 @@ export interface ThemeTemplate {
   category: string
 }
 
-/** Every built-in starting point: the 37 legacy themes, then the marketplace presets. */
+/** Every built-in starting point: the native presets (UserTasks), the 37 legacy themes, then the marketplace presets. */
 export const THEME_TEMPLATES: ThemeTemplate[] = [
+  ...Object.entries(NATIVE_PRESETS).map(([id, p]) => ({ id, name: p.name, description: p.description, category: p.category })),
   ...THEMES.map((t) => ({ id: t.id, name: t.name, description: t.description, category: 'Built-in' })),
   ...THEME_PRESETS.map((p) => ({ id: marketplaceId(p.name), name: p.name, description: p.description, category: p.category })),
 ]
@@ -316,7 +487,10 @@ export function presetToWorkspaceTheme(id: string): WorkspaceTheme | null {
   let theme = cache.get(id)
   if (!theme) {
     const legacy = THEMES.find((t) => t.id === id)
-    if (legacy) {
+    const native = Object.prototype.hasOwnProperty.call(NATIVE_PRESETS, id) ? NATIVE_PRESETS[id] : undefined
+    if (native) {
+      theme = native.build()
+    } else if (legacy) {
       theme = legacyToWorkspaceTheme(legacy, PRESET_EXTRAS[id] ?? {}, id)
     } else {
       const market = THEME_PRESETS.find((p) => marketplaceId(p.name) === id)
@@ -334,7 +508,7 @@ export function presetToWorkspaceTheme(id: string): WorkspaceTheme | null {
   return structuredClone(theme)
 }
 
-/** The platform default theme (Gallery). */
+/** The platform default theme: UserTasks (the website look, DEFAULT_THEME_PRESET_ID). */
 export function defaultWorkspaceTheme(): WorkspaceTheme {
   return presetToWorkspaceTheme(DEFAULT_THEME_PRESET_ID)!
 }

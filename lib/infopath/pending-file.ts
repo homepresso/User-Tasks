@@ -58,10 +58,10 @@ export async function takePendingInfoPath(now = Date.now()): Promise<File | null
 
 /** Where the CTA goes: the importer when signed in, sign-up first otherwise (then the importer). */
 export function importerHref(signedIn: boolean): string {
-  return signedIn ? '/automations/forms?import=infopath' : '/start?next=infopath'
+  return signedIn ? '/automations/forms?import=infopath' : '/try?next=infopath'
 }
 
 /** The PDF form preview's CTA (the same in-browser hand-off, opening the PDF importer). */
 export function pdfImporterHref(signedIn: boolean): string {
-  return signedIn ? '/automations/forms?import=pdf' : `/start?redirect=${encodeURIComponent('/automations/forms?import=pdf')}`
+  return signedIn ? '/automations/forms?import=pdf' : `/try?redirect=${encodeURIComponent('/automations/forms?import=pdf')}`
 }

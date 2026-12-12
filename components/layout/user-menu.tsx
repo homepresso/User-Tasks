@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { BookOpen, LogOut, MessageSquareHeart, Rocket, Settings, User } from "lucide-react"
+import { BookOpen, LogOut, MessageSquareHeart, PlaneTakeoff, Rocket, Settings, User } from "lucide-react"
 import { useOnboarding } from "@/components/onboarding/getting-started/onboarding-provider"
 import { signOutAndRedirect } from "@/lib/auth-client"
 import { useCurrentWorkspaceName } from "./workspace-switcher"
@@ -9,6 +9,8 @@ import { useExtensionUserMenu } from "@/components/extensions/extension-menus"
 import { useExtensionAction } from "@/components/extensions/use-extension-action"
 import { ExtIcon } from "@/components/extensions/ext-icon"
 import { Avatar } from "@/components/ui/avatar"
+import { untilLabel, useOutOfOffice, useTurnOffOutOfOffice } from "@/hooks/use-out-of-office"
+import { toastError } from "@/lib/toast"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -25,7 +27,7 @@ interface UserMenuProps {
     email: string
     avatar_url: string | null
   }
-  /** The active workspace (null = "All organizations"). */
+  /** The active workspace (null: the home workspace). */
   currentTenantId: string | null
 }
 
@@ -36,6 +38,10 @@ export function UserMenu({ user, currentTenantId }: UserMenuProps) {
   // Items contributed by extensions enabled in this workspace.
   const extensionItems = useExtensionUserMenu()
   const extensionAction = useExtensionAction()
+  // Out of office: a marker on the avatar while it is on, the menu item and a one-click turn off.
+  const { data: ooo } = useOutOfOffice()
+  const turnOff = useTurnOffOutOfOffice()
+  const away = Boolean(ooo?.active)
   return (
     <>
     {extensionAction.confirmDialog}
@@ -43,11 +49,17 @@ export function UserMenu({ user, currentTenantId }: UserMenuProps) {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={label}
+          aria-label={away ? `${label} (out of office)` : label}
           data-user-menu-trigger
-          className="inline-flex size-8 min-h-[var(--ds-touch-min)] min-w-[var(--ds-touch-min)] shrink-0 items-center justify-center rounded-full hover:bg-subtle data-[state=open]:bg-subtle"
+          data-out-of-office={away ? "on" : undefined}
+          className="relative inline-flex size-8 min-h-[var(--ds-touch-min)] min-w-[var(--ds-touch-min)] shrink-0 items-center justify-center rounded-full hover:bg-subtle data-[state=open]:bg-subtle"
         >
           <Avatar name={user.display_name} src={user.avatar_url} size="md" aria-hidden role={undefined} aria-label={undefined} />
+          {away && (
+            <span aria-hidden data-out-of-office-marker className="absolute -bottom-0.5 -right-0.5 inline-flex size-4 items-center justify-center rounded-full bg-warning text-[color:var(--ds-bg,white)] ring-2 ring-[color:var(--theme-topbar)] [&>svg]:size-2.5">
+              <PlaneTakeoff />
+            </span>
+          )}
         </button>
       </DropdownMenuTrigger>
 
@@ -58,10 +70,24 @@ export function UserMenu({ user, currentTenantId }: UserMenuProps) {
             <p className="truncate text-ui font-semibold text-fg">{user.display_name}</p>
             <p className="truncate text-xs text-fg-muted">{user.email}</p>
             {workspaceName && <p className="truncate text-xs text-fg-subtle" data-current-workspace>{workspaceName}</p>}
+            {away && <p className="truncate text-xs font-medium text-warning" data-out-of-office-status>Out of office {untilLabel(ooo?.ends_at)}</p>}
           </div>
         </div>
 
         <DropdownMenuSeparator />
+
+        <DropdownMenuItem asChild>
+          <Link href="/settings/out-of-office" className="cursor-pointer" data-user-menu-out-of-office>
+            <MenuRow icon={<PlaneTakeoff />}>{away ? "Out of office: on" : "Out of office"}</MenuRow>
+          </Link>
+        </DropdownMenuItem>
+        {away && (
+          <DropdownMenuItem icon={<PlaneTakeoff />} data-user-menu-out-of-office-off onSelect={() => {
+            void turnOff().then((error) => { if (error) toastError("Could not turn out of office off", error) })
+          }}>
+            Turn off out of office
+          </DropdownMenuItem>
+        )}
 
         <DropdownMenuItem asChild>
           <Link href="/settings" className="cursor-pointer"><MenuRow icon={<User />}>Profile</MenuRow></Link>

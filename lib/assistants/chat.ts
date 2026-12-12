@@ -55,15 +55,16 @@ import { reportAgentError } from '@/lib/agents/error-trigger-dispatch'
 import { htmlToPlainText } from '@/lib/html-sanitize'
 import type { ServiceContext } from '@/lib/services/context'
 import { resolveThinkingLevel, type ThinkingLevel } from '@/lib/agents/reasoning'
-import { resolveAvailability } from './config'
-import { DEFAULT_TURN_LIMITS, modelAcceptsImages, runAssistantTurn, type AssistantToolDef, type TurnLimits, type TurnResult } from './engine'
+import { resolveAvailability, SAFETY_MAX_REQUEST_STEPS } from './config'
+import { DEFAULT_TURN_LIMITS, modelAcceptsImages, runAssistantTurn, toolRequirementProblem, type AssistantToolDef, type ToolAccess, type TurnLimits, type TurnResult } from './engine'
 import { formForModel, sanitizeSnapshot } from './form-values'
+import { appScreenForModel, sanitizeAppScreen, sanitizeFocus, screenSubject } from './screen-context'
 import { AssistantLimitError, checkAssistantLimits, recordAssistantUsage } from './limits'
 import { assistantInstructions } from './prompts'
 import { AssistantConfigError, connectionForProfile, loadAssistantSettings, type AssistantConnection } from './settings'
 import { TRIAL_PROVIDER, assistantTrialMeter, effectiveAssistantSettings, profileUsesTrial, trialConnection } from './trial'
 import type { ModelCallMeter } from '@/lib/agent-executor'
-import { matchProfile, profileLimits, profileTaskActions, profileTools, screenArea, withProfileInstructions } from './profiles'
+import { matchProfile, profileApiReferences, profileLimits, profileTaskActions, profileTools, screenArea, withProfileInstructions } from './profiles'
 import { formTools } from './tools/form'
 import { openItemOf, whereToBuildTool } from './tools/choice'
 import { askUserTool } from './tools/ask-user'
@@ -119,6 +120,8 @@ export interface PreparedTurn {
   instructions: string
   context: Record<string, unknown> | null
   tools: AssistantToolDef[]
+  /** The person the tools act for (every tool's `requires` is checked against it again in the engine). */
+  access?: ToolAccess
   limits: TurnLimits
 }
 
@@ -159,6 +162,9 @@ export function parseChatRequest(body: unknown): ChatRequest {
       } : null,
       screen: screen && str(screen.label) ? { label: str(screen.label)!, path: str(screen.path, 300) } : null,
       admin: adminArea ? { area: adminArea } : null,
+      // What the person is looking at (lib/assistants/screen-context.ts): untrusted, capped here.
+      app_screen: sanitizeAppScreen(context.app_screen),
+      focus: sanitizeFocus(context.focus),
     },
     decision,
   }
@@ -297,6 +303,11 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
   const context: Record<string, unknown> = {}
   const screen = request.context?.screen
   if (screen) context.screen = { label: screen.label, path: screen.path ?? null }
+  // What is open on the screen beyond its main item: an app page's values, record, selections and tabs; a row drawer, a run.
+  const appScreen = request.context?.app_screen ?? null
+  if (appScreen) context.app_screen = appScreenForModel(appScreen)
+  const subject = screenSubject(screen?.path, request.context?.focus ?? null)
+  if (subject) context.screen_items = subject
 
   if (task) {
     groups.push('task')
@@ -333,9 +344,15 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     personServer = { server: createMcpServer(mcpCtx), mcpCtx }
     return personServer
   }
+  // Items the person edits through a grant alone (an Edit grant on a workflow / form, an app's editors): the Agent helps there too.
+  let grants: ReadonlySet<import('@/lib/services/design-access').DesignGrantKind> = new Set()
   if (profileTools(settings.agent.tools, profile).designer) {
     const { designerTools, allowedDesignerToolNames } = await import('./tools/designer')
-    if (allowedDesignerToolNames(ctx.permissions).length) {
+    const { designGrantKinds } = await import('@/lib/services/design-access')
+    const { hasPerm } = await import('@/lib/services/context')
+    const needsGrants = !['workflows.edit', 'forms.edit', 'apps.manage'].every((p) => hasPerm(ctx, p))
+    if (needsGrants) grants = await designGrantKinds(db, ctx.tenantId, ctx.actorId).catch(() => new Set())
+    if (allowedDesignerToolNames(ctx.permissions, grants).length) {
       const [{ server, mcpCtx }, { fromMcpContext }] = await Promise.all([serverForPerson(), import('@/lib/services/context')])
       // Sharing a packaged solution to the community gallery: only where this instance accepts submissions.
       const gallery = await import('@/lib/services/gallery-community')
@@ -343,7 +360,7 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
         const { data: me } = await (db as any).from('users').select('email').eq('id', ctx.actorId).maybeSingle()
         return gallery.submitCommunityPackage({ id: ctx.actorId!, email: me?.email ?? null, tenantId: ctx.tenantId }, { file, listing })
       } : undefined
-      const designer = designerTools({ server, permissions: ctx.permissions, area: d?.area ?? null, galleryShare, svc: fromMcpContext(mcpCtx) })
+      const designer = designerTools({ server, permissions: ctx.permissions, grants, area: d?.area ?? null, galleryShare, svc: fromMcpContext(mcpCtx) })
       tools.push(...designer)
       const canWrite = designer.some((t) => t.mode === 'write')
       groups.push('designer')
@@ -378,9 +395,20 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     }
   }
 
+  // Reading what the app page on screen shows, as the person (lib/assistants/tools/read-screen.ts): every screen with an app page.
+  let readScreen = false
+  if (appScreen) {
+    const { readScreenTool } = await import('./tools/read-screen')
+    tools.push(readScreenTool(ctx, appScreen))
+    readScreen = true
+  }
+
   // Questions with answer buttons (every screen), and who User Tasks go to when building (lib/assistants/tools/ask-user.ts, assignment.ts).
   tools.push(askUserTool())
-  tools.splice(0, tools.length, ...withAssignmentTools(tools, { db, tenantId: ctx.tenantId, meId: ctx.actorId }))
+  // The Agent's own people / team reads: the person's RLS client with AGENT_TOOLS_USER_CLIENT=1 (lib/assistants/tool-db.ts).
+  const { agentReadDb } = await import('./tool-db')
+  const readDb = agentReadDb(ctx, db)
+  tools.splice(0, tools.length, ...withAssignmentTools(tools, { db: readDb, tenantId: ctx.tenantId, meId: ctx.actorId, permissions: ctx.permissions }))
 
   // Publishing and starting manual workflows for the person (lib/assistants/tools/workflow-run.ts): with building help, for
   // people who hold workflows.activate — workflows_run_now, and workflows_create's run_now (one card: create, publish, start).
@@ -411,7 +439,7 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
   if (availability.task && ctx.permissions?.has('tasks.complete') !== false && (task || assignScreen)) {
     const { taskAssignTools } = await import('./tools/task-assign')
     const taken = new Set(tools.map((t) => t.name))
-    tools.push(...taskAssignTools({ ctx, taskId: task?.id ?? null }).filter((t) => !taken.has(t.name)))
+    tools.push(...taskAssignTools({ ctx, taskId: task?.id ?? null, readDb }).filter((t) => !taken.has(t.name)))
     // Break a task into subtasks (confirmed; lib/assistants/tools/task-subtasks.ts).
     const { taskSubtaskTools } = await import('./tools/task-subtasks')
     tools.push(...taskSubtaskTools({ ctx, taskId: task?.id ?? null }).filter((t) => !taken.has(t.name)))
@@ -428,9 +456,24 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     tools.push(...taskActionTools({ ctx, taskId: task?.id ?? null, canAct, db }).filter((t) => !taken.has(t.name)))
     if (canAct && !taken.has('find_active_tasks')) {
       const { taskAssignTools } = await import('./tools/task-assign')
-      tools.push(...taskAssignTools({ ctx, taskId: task?.id ?? null }).filter((t) => t.name === 'find_active_tasks'))
+      tools.push(...taskAssignTools({ ctx, taskId: task?.id ?? null, readDb }).filter((t) => t.name === 'find_active_tasks'))
     }
     taskActions = canAct ? 'act' : 'read'
+  }
+
+  // API references (Settings → Agent → API references, per profile; off by default — lib/assistants/tools/api-references.ts):
+  // list + read-only calls, and with read_write confirmed calls that change data — always as the person (integrations.test,
+  // the integration's Execute grant; executeReference checks both on every call).
+  const apiMode = profileApiReferences(settings.agent.api_references, profile)
+  let apiReferences: 'off' | 'read' | 'read_write' | 'no_permission' = apiMode
+  if (apiMode !== 'off') {
+    const { hasPerm } = await import('@/lib/services/context')
+    if (!hasPerm(ctx, 'integrations.test')) apiReferences = 'no_permission'
+    else {
+      const [{ mcpCtx }, { fromMcpContext }, { apiReferenceTools }] = await Promise.all([serverForPerson(), import('@/lib/services/context'), import('./tools/api-references')])
+      const taken = new Set(tools.map((t) => t.name))
+      tools.push(...apiReferenceTools({ ctx: fromMcpContext(mcpCtx), mode: apiMode }).filter((t) => !taken.has(t.name)))
+    }
   }
 
   // Who the Agent is helping (from the session, never the chat): "my tasks" / "my team" resolve without asking.
@@ -442,6 +485,16 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     } catch { /* the Agent still works without it */ }
   }
 
+  // One central check (lib/assistants/engine.ts ToolRequirement): every tool declares what it needs; a tool the person
+  // may not use — or one that declares nothing — is never offered (the engine checks again before a card and a run).
+  const access: ToolAccess = { permissions: ctx.permissions, grants }
+  const offered = tools.filter((t) => {
+    const problem = toolRequirementProblem(t, access)
+    if (problem && !t.requires) console.warn(`[assistants] tool ${t.name} left out: ${problem}`)
+    return !problem
+  })
+  tools.splice(0, tools.length, ...offered)
+
   const capability: AssistantCapability = groups.includes('task') ? 'task' : groups.includes('form') ? 'form' : 'designer'
   return {
     capability,
@@ -450,10 +503,11 @@ export async function prepareAssistantTurn(ctx: ServiceContext, request: ChatReq
     profile: profile ? { id: profile.id, name: profile.name } : null,
     meter,
     // The profile's instructions only ever come AFTER ours (and say ours win).
-    instructions: withProfileInstructions([assistantInstructions({ groups, openItem: Boolean(openItem), canBuild: tools.some((t) => t.mode === 'write' && !ADMIN_WRITE_SET.has(t.name) && !t.name.startsWith('task_') && t.name !== 'workflows_run_now'), runWorkflows, apps: tools.some((t) => t.name === 'apps_apply_spec'), admin: adminOn ? { canChange: adminCanChange } : null, taskActions }), personBlock].filter(Boolean).join('\n\n'), profile),
+    instructions: withProfileInstructions([assistantInstructions({ groups, openItem: Boolean(openItem), canBuild: tools.some((t) => t.mode === 'write' && !ADMIN_WRITE_SET.has(t.name) && !t.name.startsWith('task_') && t.name !== 'workflows_run_now' && !t.name.startsWith('api_reference')), runWorkflows, apps: tools.some((t) => t.name === 'apps_apply_spec'), admin: adminOn ? { canChange: adminCanChange } : null, taskActions, apiReferences, readScreen: readScreen && tools.some((t) => t.name === 'read_screen') }), personBlock].filter(Boolean).join('\n\n'), profile),
     context: Object.keys(context).length ? context : null,
     tools,
-    limits: { ...(groups.includes('designer') || adminOn ? CAPABILITY_LIMITS.designer : CAPABILITY_LIMITS[capability]), maxTokens: limits.max_request_tokens || 0 },
+    access,
+    limits: { ...(groups.includes('designer') || adminOn ? CAPABILITY_LIMITS.designer : CAPABILITY_LIMITS[capability]), maxTokens: limits.max_request_tokens || 0, maxIterations: Math.min(SAFETY_MAX_REQUEST_STEPS, (limits as { max_request_steps?: number }).max_request_steps || SAFETY_MAX_REQUEST_STEPS) },
   }
 }
 
@@ -477,6 +531,7 @@ export async function runPreparedTurn(ctx: ServiceContext, prepared: PreparedTur
     signal: deps.signal,
     fetchImpl: deps.fetchImpl,
     meter: prepared.meter ?? null,
+    access: prepared.access ?? null,
   })
   if (result.failure || result.retries) {
     // Telemetry: provider failures and retries (sanitised: code, provider, status, request id, attempts — never the body or keys).

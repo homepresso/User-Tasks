@@ -293,7 +293,10 @@ describe('downloads', () => {
       expect(Buffer.from(await served.arrayBuffer()).equals(Buffer.from(PDF))).toBe(true)
       // The signature names one file and expires.
       expect((await serveFormFileDownload(req(location), png.id, deps(null))).status).toBe(404)
-      expect((await serveFormFileDownload(req(location.replace(/signature=./, 'signature=x')), pdf.id, deps(null))).status).toBe(404)
+      // Tampered: the signature's first character changed (always to a different one).
+      const tampered = location.replace(/signature=(.)/, (_m, c: string) => `signature=${c === 'x' ? 'y' : 'x'}`)
+      expect(tampered).not.toBe(location)
+      expect((await serveFormFileDownload(req(tampered), pdf.id, deps(null))).status).toBe(404)
       expect((await serveFormFileDownload(req(location.replace(/expires=\d+/, 'expires=1000')), pdf.id, deps(null))).status).toBe(404)
       // Thumbnails: raster images inline when asked; a PDF never.
       const thumb = await serveFormFileDownload(req(`/attachments/${png.id}?inline=1`), png.id, deps(ctx()))

@@ -73,9 +73,11 @@ export default function TaskDetailPage({
 
   useEffect(() => {
     const title = data?.treeData?.task?.title
-    if (!title) return
-    addOpenTask({ id, title })
-  }, [addOpenTask, data?.treeData?.task?.title, id])
+    const workspaceId = data?.treeData?.task?.tenant_id
+    if (!title || !workspaceId) return
+    // Pinned in the task's own workspace: the side menu lists the current workspace's pins only.
+    addOpenTask(String(workspaceId), { id, title })
+  }, [addOpenTask, data?.treeData?.task?.title, data?.treeData?.task?.tenant_id, id])
   // Opening the task (its page and form) marks it read (unread dot on the lists).
   useMarkTaskReadOnOpen(id, Boolean(data?.treeData?.task?.id))
 

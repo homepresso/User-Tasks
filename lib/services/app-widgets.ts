@@ -1,3 +1,4 @@
+import { captionInputs, type CaptionInputs } from '@/lib/apps/metric-caption'
 /**
  * App widget data (Phase 1): what each data widget on an app page shows,
  * read AS THE VIEWER. Called by the ui-read apps.widget
@@ -29,20 +30,26 @@
 
 import {
   WIDGET_CONFIG_SCHEMAS, isWidgetType,
-  type AppWidget, type DataSource, type RowCondition, type WidgetConfig, type WidgetType,
+  type AppWidget, type DataSource, type MetricSource, type RowCondition, type WidgetConfig, type WidgetType,
 } from '@/lib/apps/schema'
 import { isDataWidget, previousRange, resolveBindings, resolveDateRange, rowDate, rowFiltersOf, type FilterValues, type ResolvedRange } from '@/lib/apps/widgets'
+import { eventKeysRead, type AppRule } from '@/lib/apps/rules'
+import { derivedButtonRules } from '@/lib/apps/button-rules'
 import { OPEN_TASK_STATUSES } from '@/lib/home/progress'
+import { requestMemo } from '@/lib/request-scope'
+import { unsetHiddenFilters, waitingFor } from '@/lib/apps/reference-source'
 import { getDb, hasPerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { dbError } from './_shared'
 import { canAccessObject } from './object-access'
 import { getAppAccess, getPresentedPage, getViewerAppRole, type PreviewOptions } from './apps'
 import { MORE_TYPES, actionBadges, moreWidgetData, type MoreWidgetData, type WidgetExtra, type WidgetParams } from './app-widgets-more'
-import { myTeams, shapeTasks, TASK_COLUMNS, type HomeTask } from './home'
+import { myTeams } from './home'
 import { resolveRunScope, runScopeFilter } from './run-visibility'
 import { getDataTable, queryRows, type RowFilter } from './data-tables'
-import { rollupFacts, withWidgetDataSource } from './app-widget-rollups'
+import { rollupFacts, widgetSourceInfo, withWidgetDataSource, type WidgetSourceInfo } from './app-widget-rollups'
 import { recordQueryTiming, resolveDataSource } from '@/lib/reports/data-source'
+import type { ReportWidgetData } from './home-report-widgets'
+import { taskListData, type TaskListData, type TaskListParams, type TaskListTask } from './app-task-list'
 
 import { INSTANCE_FACT_LABELS, isInstanceFactDataset } from '@/lib/instance-admin/schema'
 import { instanceFacts } from './instance-admin'
@@ -70,17 +77,23 @@ export function serverRowCap(env: Record<string, string | undefined> = process.e
  */
 export const AGGREGATE_ROW_CAP = Math.min(5000, serverRowCap())
 
-export type WidgetTask = HomeTask
+export type WidgetTask = TaskListTask
 
-export type WidgetData = MoreWidgetData
-  | { type: 'task_list'; tasks: WidgetTask[]; total: number; note?: string }
+export type { WidgetSourceInfo }
+
+/** A widget's data; rollup widgets also say which source answered (F7). */
+export type WidgetData = (BaseWidgetData) & { data_source?: WidgetSourceInfo }
+
+type BaseWidgetData = MoreWidgetData
+  | TaskListData
   | { type: 'sla'; source: 'tasks' | 'runs'; on_track: number; at_risk: number; breached: number; no_sla: number; total: number; breakdown: Array<{ label: string; on_track: number; at_risk: number; breached: number }>; truncated: boolean }
-  | { type: 'metric'; value: number | null; previous: number | null; change_pct: number | null; unit: string; truncated: boolean }
-  | { type: 'chart'; points: Array<{ key: string; label: string; value: number; values?: Record<string, number> }>; series?: Array<{ key: string; label: string }>; scatter?: Array<{ x: number; y: number; label: string }>; value_label: string; group_by: string; interval: string; truncated: boolean }
+  | { type: 'metric'; value: number | null; previous: number | null; change_pct: number | null; unit: string; truncated: boolean; truncated_note?: string; caption_inputs?: CaptionInputs }
+  | { type: 'chart'; points: Array<{ key: string; label: string; value: number; values?: Record<string, number> }>; series?: Array<{ key: string; label: string }>; scatter?: Array<{ x: number; y: number; label: string }>; value_label: string; group_by: string; interval: string; truncated: boolean; /** Reference charts: which row limit to raise (rowLimitNote). */ truncated_note?: string; summary_inputs?: CaptionInputs; partial_key?: string; /** Time charts: the period has this many buckets; only the newest TIME_BUCKET_CAP show. */ buckets_capped?: number }
   | { type: 'table_view'; kind: 'data_table'; table: { id: string; name: string }; columns: Array<{ key: string; label: string; type: string }>; rows: Array<{ id: string; data: Record<string, unknown>; created_at: string }>; total: number }
   | { type: 'table_view'; kind: 'report'; report_id: string }
   | { type: 'recent'; source: 'submissions' | 'runs'; items: Array<{ id: string; title: string; subtitle: string | null; at: string; status: string | null; href: string | null }> }
-  | { type: 'empty'; reason: string }
+  | { type: 'report_widget'; widget: ReportWidgetData }
+  | { type: 'empty'; reason: string; /** Waiting for values it needs (lib/apps/reference-source.ts): drawn as loading. */ waiting?: string[] }
 
 export interface WidgetDataRequest {
   app: string
@@ -94,6 +107,38 @@ export interface WidgetDataRequest {
   /** Editors: read the widget from the DRAFT (the builder and Preview), optionally as a lower app role. */
   draft?: boolean | null
   as_role?: 'viewer' | 'contributor' | null
+  /** An explicit refresh (Refresh, a refresh rule, after an action): API reference reads skip their cache. */
+  fresh?: boolean | null
+}
+
+/**
+ * Number widgets over values in minor units (cents; config.minor_units):
+ * the value, previous value, sparkline points and goal / gauge shown ÷ 100
+ * (a goal's target is typed in major units; its percentage is recomputed).
+ */
+export function scaleMinorUnits<T>(data: T, config: unknown): T {
+  const c = config as { minor_units?: boolean; target?: number } | null
+  const d = data as Record<string, any> | null
+  if (!c?.minor_units || !d || !['metric', 'kpi', 'goal', 'gauge'].includes(d.type)) return data
+  const div = (v: unknown) => (typeof v === 'number' ? v / 100 : v)
+  const out: Record<string, any> = { ...d, value: div(d.value), previous: div(d.previous) }
+  if (Array.isArray(d.points)) out.points = d.points.map((p: any) => (p && typeof p === 'object' ? { ...p, value: div(p.value) } : div(p)))
+  if (d.type === 'goal' && typeof out.value === 'number' && typeof c.target === 'number' && c.target) out.pct = Math.round((out.value / c.target) * 1000) / 10
+  return out as T
+}
+
+/**
+ * The record keys a card view's clicks and row actions read ({{event.card.x}} /
+ * {{event.row.x}} in page rules, the rules its row actions imply, and
+ * row.x in their show_if): API reference cards carry these besides their template's.
+ */
+export function cardEventKeys(layout: { rules?: AppRule[]; widgets?: ReadonlyArray<{ id: string; type: string; config?: unknown }> }, widget: { id: string; config: unknown }): string[] {
+  const rules = [...(layout.rules ?? []), ...derivedButtonRules(layout as never)]
+  const keys = new Set([...eventKeysRead(rules, 'card_click', widget.id), ...eventKeysRead(rules, 'row_action', widget.id)])
+  for (const a of ((widget.config as { row_actions?: Array<{ show_if?: { conditions?: Array<{ column?: string }> } | null }> })?.row_actions ?? [])) {
+    for (const cond of a.show_if?.conditions ?? []) { const m = /^row\.([A-Za-z0-9_-]{1,80})/.exec(String(cond.column ?? '')); if (m) keys.add(m[1]) }
+  }
+  return [...keys].slice(0, 80)
 }
 
 /** Data for one widget of a page, for the signed-in viewer. */
@@ -102,7 +147,10 @@ export async function getWidgetData(ctx: ServiceContext, input: WidgetDataReques
   // The page as this viewer may see it: a widget hidden from them (an object they can't use) is not found.
   // The builder's unsaved widgets live on the draft page; Preview reads the draft; everyone else the published page.
   const preview: PreviewOptions = { draft: !!(input.draft || input.preview), as_role: input.as_role ?? null }
-  const page = await getPresentedPage(ctx, input.app, input.page, preview)
+  // A batched read asks for several widgets of one page at once: the page, the role and the data
+  // source are worked out once per request (lib/request-scope.ts), for this viewer.
+  const scope = `${ctx.tenantId}:${ctx.actorId ?? 'anon'}:${input.app}:${input.page}:${preview.draft ? 'draft' : 'live'}:${preview.as_role ?? ''}`
+  const page = await requestMemo(`app-page:${scope}`, () => getPresentedPage(ctx, input.app, input.page, preview))
   let widget = page.layout.widgets.find((w) => w.id === input.widget_id) as AppWidget | undefined
   if (input.preview) {
     if ((await getAppAccess(ctx, input.app)) !== 'edit') throw ServiceError.forbidden('Only the app’s editors can preview unsaved widgets')
@@ -120,11 +168,18 @@ export async function getWidgetData(ctx: ServiceContext, input: WidgetDataReques
     return tableView(ctx, { kind: 'data_table', table_id: tab.target.table_id, report_id: null, columns: [], limit: 50 } as WidgetConfig<'table_view'>)
   }
   if (!isDataWidget(widget.type)) return { type: 'empty', reason: 'This widget has no data' }
+  // A record page opened without its record yet (a hidden filter with no value): the widget waits for it.
+  const unset = unsetHiddenFilters(widget.config as never, page.filters, input.filters ?? {})
+  if (unset.length) return waitingFor(unset.map((id) => page.filters.find((f) => f.id === id)?.label || id))
   const config = resolveBindings(widget.type, widget.config as WidgetConfig, input.filters ?? {})
-  const role = await getViewerAppRole(ctx, input.app, preview)
+  const role = await requestMemo(`app-role:${scope}`, () => getViewerAppRole(ctx, input.app, preview))
   // Settings → Query: workspace → App widgets → this app → this widget (when allowed).
-  const wctx = withWidgetDataSource(ctx, await resolveDataSource(ctx, { service: 'app_widgets', appId: page.app_id, widgetMode: widget.data_source ?? null }))
-  return widgetData(wctx, widget.type, config, { params: input.params ?? {}, filters: input.filters ?? {}, role, widgetKey: `${input.app}:${input.page}:${input.widget_id}`, preview: !!input.preview })
+  const mode = widget.data_source ?? null
+  const wctx = withWidgetDataSource(ctx, await requestMemo(`app-source:${scope}:${JSON.stringify(mode)}`, () => resolveDataSource(ctx, { service: 'app_widgets', appId: page.app_id, widgetMode: mode })))
+  const data = scaleMinorUnits(await widgetData(wctx, widget.type, config, { params: input.params ?? {}, filters: input.filters ?? {}, role, widgetKey: `${input.app}:${input.page}:${input.widget_id}`, preview: !!input.preview, fresh: !!input.fresh, ...(widget.type === 'card_view' ? { eventKeys: cardEventKeys(page.layout, widget) } : {}) }), config)
+  // F7: which source answered (flat table or real time) and why it fell back — the builder chip / viewer info.
+  const source = widgetSourceInfo(wctx)
+  return source && data && typeof data === 'object' ? { ...data, data_source: source } : data
 }
 
 /**
@@ -148,12 +203,13 @@ export async function widgetData(ctx: ServiceContext, type: WidgetType, config: 
   await requireWidgetObjects(ctx, config)
   if (MORE_TYPES.has(type)) return moreWidgetData(ctx, type, config, extra)
   switch (type) {
-    case 'task_list': return taskList(ctx, config as WidgetConfig<'task_list'>)
+    case 'task_list': return taskList(ctx, config as WidgetConfig<'task_list'>, extra)
     case 'sla': return sla(ctx, config as WidgetConfig<'sla'>)
-    case 'metric': return metric(ctx, config as WidgetConfig<'metric'>)
-    case 'chart': return chart(ctx, config as WidgetConfig<'chart'>)
-    case 'table_view': return tableView(ctx, config as WidgetConfig<'table_view'>)
+    case 'metric': return metric(ctx, config as WidgetConfig<'metric'>, extra)
+    case 'chart': return chart(ctx, config as WidgetConfig<'chart'>, extra)
+    case 'table_view': return tableView(ctx, config as WidgetConfig<'table_view'>, extra)
     case 'recent': return recent(ctx, config as WidgetConfig<'recent'>)
+    case 'report_widget': return reportWidget(ctx, config as WidgetConfig<'report_widget'>, extra)
     default: return { type: 'empty', reason: 'This widget has no data' }
   }
 }
@@ -183,7 +239,9 @@ export interface Common {
 }
 
 /** Sources whose facts carry numbers (sum / average a field): data table rows and the UserTasks instance. */
-export const aggregatable = (source: DataSource) => source === 'table_rows' || source === 'instance'
+export const aggregatable = (source: DataSource | MetricSource) => source === 'table_rows' || source === 'instance' || source === 'reference'
+/** The aggregation a metric / chart applies: count for sources without numbers; "value" (one record's field) only means something for a reference metric. */
+export const howOf = (source: DataSource | MetricSource, how: string | null | undefined): 'count' | 'sum' | 'avg' => (aggregatable(source) && (how === 'sum' || how === 'avg') ? how : 'count')
 
 export function rangeOf(config: Common): ResolvedRange {
   const value = config.date_range
@@ -207,9 +265,22 @@ export async function taskScope(ctx: ServiceContext, db: AnySupabaseClient): Pro
   return { all, userId, teams }
 }
 
+/**
+ * How a widget query counts: `true` exact (paged lists, whose totals drive
+ * paging), `'display'` for numbers that are only shown (badges, KPI tiles,
+ * kanban column totals): PostgREST's estimated count, exact up to the data
+ * API's max rows (1,000) and the planner's estimate above it. Exact counts
+ * of large tables dominated database time under load (pen test SC-F10).
+ */
+export type WidgetCount = boolean | 'display'
+
+function countOption(count: WidgetCount | undefined): { count: 'exact' | 'estimated' } | undefined {
+  return count === 'display' ? { count: 'estimated' } : count ? { count: 'exact' } : undefined
+}
+
 /** Visible tasks matching the widget's inputs (a PostgREST query, not yet ranged). */
-export function tasksQuery(ctx: ServiceContext, db: AnySupabaseClient, scope: TaskScope, config: Common & { scope?: string }, columns: string, opts: { count?: boolean } = {}): any {
-  let q = (db as any).from('tasks').select(columns, opts.count ? { count: 'exact' } : undefined)
+export function tasksQuery(ctx: ServiceContext, db: AnySupabaseClient, scope: TaskScope, config: Common & { scope?: string }, columns: string, opts: { count?: WidgetCount } = {}): any {
+  let q = (db as any).from('tasks').select(columns, countOption(opts.count))
     .eq('tenant_id', ctx.tenantId).is('deleted_at', null).is('parent_task_id', null)
   // What the viewer may see at all.
   if (!scope.all) {
@@ -243,8 +314,8 @@ export async function runAccess(ctx: ServiceContext): Promise<RunAccess> {
   return { filter: runScopeFilter(await resolveRunScope(ctx)) }
 }
 
-export function runsQuery(ctx: ServiceContext, db: AnySupabaseClient, access: RunAccess, config: Common & { person?: unknown }, columns: string, opts: { count?: boolean } = {}): any {
-  let q = (db as any).from('workflow_runs').select(columns, opts.count ? { count: 'exact' } : undefined).eq('tenant_id', ctx.tenantId)
+export function runsQuery(ctx: ServiceContext, db: AnySupabaseClient, access: RunAccess, config: Common & { person?: unknown }, columns: string, opts: { count?: WidgetCount } = {}): any {
+  let q = (db as any).from('workflow_runs').select(columns, countOption(opts.count)).eq('tenant_id', ctx.tenantId)
   if (access.filter) q = q.or(access.filter)
   const workflow = asId(config.workflow_id)
   if (workflow) q = q.eq('workflow_id', workflow)
@@ -256,9 +327,9 @@ export function runsQuery(ctx: ServiceContext, db: AnySupabaseClient, access: Ru
   return withRange(q, 'started_at', rangeOf(config))
 }
 
-export function submissionsQuery(ctx: ServiceContext, db: AnySupabaseClient, config: Common & { person?: unknown }, columns: string, opts: { count?: boolean } = {}): any {
+export function submissionsQuery(ctx: ServiceContext, db: AnySupabaseClient, config: Common & { person?: unknown }, columns: string, opts: { count?: WidgetCount } = {}): any {
   const userId = me(ctx)
-  let q = (db as any).from('form_submissions').select(columns, opts.count ? { count: 'exact' } : undefined).eq('tenant_id', ctx.tenantId)
+  let q = (db as any).from('form_submissions').select(columns, countOption(opts.count)).eq('tenant_id', ctx.tenantId)
   if (!hasPerm(ctx, 'forms.edit')) q = q.eq('submitted_by', userId)
   const form = asId(config.form_id)
   if (form) q = q.eq('form_id', form)
@@ -269,30 +340,9 @@ export function submissionsQuery(ctx: ServiceContext, db: AnySupabaseClient, con
 
 /* ── Task list ───────────────────────────────────────────────────────── */
 
-async function taskList(ctx: ServiceContext, config: WidgetConfig<'task_list'>): Promise<WidgetData> {
-  const db = getDb(ctx)
-  const scope = await taskScope(ctx, db)
-  let q = tasksQuery(ctx, db, scope, config, `${TASK_COLUMNS}, assignee_id`, { count: true })
-  if (config.scope === 'queue') {
-    // Waiting for someone in my teams to claim (unassigned team tasks) or for my acceptance.
-    const parts = [`and(assignee_id.eq.${scope.userId},acceptance_status.eq.pending)`]
-    if (scope.teams.length) parts.push(`and(assignee_id.is.null,assigned_team_id.in.(${scope.teams.join(',')}))`)
-    q = q.or(parts.join(','))
-  }
-  const { data, count, error } = await q.order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false }).order('id').range(0, config.limit - 1)
-  if (error) throw dbError(error)
-  const rows = (data ?? []) as any[]
-  const shaped = await shapeTasks(db, ctx.tenantId, rows)
-  const teams = new Set(scope.teams)
-  return {
-    type: 'task_list',
-    total: count ?? rows.length,
-    tasks: shaped.map((task, i) => ({
-      ...task,
-      action: config.show_claim && !rows[i].assignee_id && rows[i].assigned_team_id && teams.has(rows[i].assigned_team_id) && hasPerm(ctx, 'tasks.complete') ? 'claim' as const : undefined,
-    })),
-    ...(config.scope === 'all' && !scope.all ? { note: 'Showing the tasks you can see (yours and your teams’).' } : {}),
-  }
+// The read itself (search, sort, filters, "Load more"): lib/services/app-task-list.ts.
+function taskList(ctx: ServiceContext, config: WidgetConfig<'task_list'>, extra?: WidgetExtra): Promise<WidgetData> {
+  return taskListData(ctx, config, extra?.params as TaskListParams | undefined)
 }
 
 /* ── SLA ─────────────────────────────────────────────────────────────── */
@@ -393,7 +443,14 @@ export const weightOf = (f: Fact) => f.n ?? 1
  * by), the report rollups answer when they can (app-widget-rollups.ts):
  * weighted facts, never truncated.
  */
-export async function facts(ctx: ServiceContext, source: DataSource, config: Common, range: ResolvedRange, opts: { dims?: readonly string[] } = {}): Promise<{ rows: Fact[]; truncated: boolean }> {
+export async function facts(ctx: ServiceContext, source: DataSource | MetricSource, config: Common, range: ResolvedRange, opts: { dims?: readonly string[]; extra?: WidgetExtra } = {}): Promise<{ rows: Fact[]; truncated: boolean; truncated_note?: string }> {
+  if (source === 'reference') {
+    // API reference rows (lib/services/app-reference-widgets.ts); a date range narrows by date_field (default createdAt).
+    const { referenceFacts } = await import('./app-reference-widgets')
+    const out = await referenceFacts(ctx, config as never, opts.extra ?? { params: {}, filters: {}, widgetKey: '', preview: false })
+    const rows = range.from || range.to ? out.rows.filter((r) => { const t = Date.parse(r.at); return !Number.isNaN(t) && (!range.from || t >= range.from.getTime()) && (!range.to || t < range.to.getTime()) }) : out.rows
+    return { rows, truncated: out.truncated, ...(out.truncated_note ? { truncated_note: out.truncated_note } : {}) }
+  }
   if (opts.dims) {
     const rolled = await rollupFacts(ctx, source, config, range, opts.dims)
     if (rolled) return rolled
@@ -481,21 +538,38 @@ export function aggregate(rows: readonly Fact[], how: 'count' | 'sum' | 'avg', f
   return how === 'sum' ? sum : sum / values.length
 }
 
-async function metric(ctx: ServiceContext, config: WidgetConfig<'metric'>): Promise<WidgetData> {
+async function metric(ctx: ServiceContext, config: WidgetConfig<'metric'>, extra?: WidgetExtra): Promise<WidgetData> {
+  if (config.source === 'reference') {
+    // One number from an API reference: a field of the response (aggregate value), the row count, or a sum / average.
+    const { referenceMetric } = await import('./app-reference-widgets')
+    const m = await referenceMetric(ctx, config as never, extra ?? { params: {}, filters: {}, widgetKey: '', preview: false })
+    if ('type' in m) return m
+    const caption_inputs = captionInputs(config, m.record, m.rows)
+    return { type: 'metric', value: m.value, previous: null, change_pct: null, unit: config.aggregate === 'count' && !(config as { ratio_of?: unknown }).ratio_of ? 'rows' : '', truncated: m.truncated, ...(m.truncated_note ? { truncated_note: m.truncated_note } : {}), ...(caption_inputs ? { caption_inputs } : {}) }
+  }
   const range = rangeOf(config)
-  const how = aggregatable(config.source) ? config.aggregate : 'count'
+  const how = howOf(config.source, config.aggregate)
   const current = await facts(ctx, config.source, config, range, { dims: [] })
-  const value = aggregate(current.rows, how, config.field)
+  const ratio = (config as { ratio_of?: { aggregate?: string; field?: string | null } | null }).ratio_of
+  // A ratio over the same rows (numerator ÷ the ratio_of aggregate; ×100 for percent).
+  const ratioOf = (rows: typeof current.rows, num: number | null) => {
+    if (!ratio) return num
+    const den = aggregate(rows, howOf(config.source, (ratio.aggregate ?? 'count') as never), ratio.field ?? null)
+    if (num === null || den === null || den === 0) return null
+    return config.format === 'percent' ? (num / den) * 100 : num / den
+  }
+  const value = ratioOf(current.rows, aggregate(current.rows, how, config.field))
   let previous: number | null = null
   let change: number | null = null
   const prev = config.compare_previous ? previousRange(range) : null
   if (prev) {
     const before = await facts(ctx, config.source, config, prev, { dims: [] })
-    previous = aggregate(before.rows, how, config.field)
+    previous = ratioOf(before.rows, aggregate(before.rows, how, config.field))
     change = previous && value !== null ? ((value - previous) / Math.abs(previous)) * 100 : null
   }
-  const unit = { tasks: 'tasks', runs: 'runs', submissions: 'submissions', table_rows: 'rows', instance: config.dataset ? (INSTANCE_FACT_LABELS[config.dataset as keyof typeof INSTANCE_FACT_LABELS] ?? 'items').toLowerCase() : 'items' }[config.source]
-  return { type: 'metric', value, previous, change_pct: change, unit, truncated: current.truncated }
+  const unit = ratio ? '' : { tasks: 'tasks', runs: 'runs', submissions: 'submissions', table_rows: 'rows', reference: 'rows', instance: config.dataset ? (INSTANCE_FACT_LABELS[config.dataset as keyof typeof INSTANCE_FACT_LABELS] ?? 'items').toLowerCase() : 'items' }[config.source]
+  const caption_inputs = captionInputs(config, null, null)
+  return { type: 'metric', value, previous, change_pct: change, unit, truncated: current.truncated, ...(caption_inputs ? { caption_inputs } : {}) }
 }
 
 /* ── Chart ───────────────────────────────────────────────────────────── */
@@ -521,6 +595,16 @@ export function arePeriodKeys(keys: readonly string[]): boolean {
 }
 
 /** Group facts into chart points: time buckets (and period-named column values) in order, other groups largest first (the rest as "Other"). */
+/** The most time buckets a chart shows (the newest): a year of days. A chart with more says so (buckets_capped). */
+export const TIME_BUCKET_CAP = 366
+
+/** How many distinct time buckets the rows fall in (to tell the viewer when the chart shows only the newest). */
+export function timeBucketCount(rows: readonly { at: string }[], interval: 'day' | 'week' | 'month'): number {
+  const keys = new Set<string>()
+  for (const r of rows) keys.add(timeKey(r.at, interval))
+  return keys.size
+}
+
 export function groupFacts(rows: readonly Fact[], opts: { by: WidgetConfig<'chart'>['group_by']; field?: string | null; interval: 'day' | 'week' | 'month'; how: 'count' | 'sum' | 'avg'; valueField?: string | null; maxGroups: number; byLabel?: boolean }): Array<{ key: string; value: number }> {
   const groups = new Map<string, Fact[]>()
   for (const r of rows) {
@@ -535,7 +619,7 @@ export function groupFacts(rows: readonly Fact[], opts: { by: WidgetConfig<'char
     groups.set(key, list)
   }
   const points = [...groups.entries()].map(([key, list]) => ({ key, value: aggregate(list, opts.how, opts.valueField) ?? 0 }))
-  if (opts.by === 'time' || (opts.by === 'field' && arePeriodKeys(points.map((p) => p.key)))) return points.sort((a, b) => a.key.localeCompare(b.key)).slice(-60)
+  if (opts.by === 'time' || (opts.by === 'field' && arePeriodKeys(points.map((p) => p.key)))) return points.sort((a, b) => a.key.localeCompare(b.key)).slice(-TIME_BUCKET_CAP)
   // A line or area over a column reads left to right: its groups in natural order (Q1, Q2, Q3), not largest first.
   if (opts.byLabel) points.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
   else points.sort((a, b) => b.value - a.value)
@@ -545,17 +629,19 @@ export function groupFacts(rows: readonly Fact[], opts: { by: WidgetConfig<'char
   return [...head, { key: '__other', value: rest }]
 }
 
-async function chart(ctx: ServiceContext, config: WidgetConfig<'chart'>): Promise<WidgetData> {
+async function chart(ctx: ServiceContext, config: WidgetConfig<'chart'>, extra?: WidgetExtra): Promise<WidgetData> {
   const range = rangeOf(config)
-  const how = aggregatable(config.source) ? config.aggregate : 'count'
+  const how = howOf(config.source, config.aggregate)
   // A second column as the series (series_field) lets group and series both be columns.
   const seriesField = config.series_by === 'field' ? (config.series_field || config.field) : null
   const distinctSeries = config.series_by !== config.group_by || (config.series_by === 'field' && !!config.series_field && config.series_field !== config.field)
   const stacked = (config.chart === 'stacked_bar' || config.chart === 'combo') && config.series_by !== 'none' && distinctSeries
   const dims = config.chart === 'scatter' ? undefined : [config.group_by, ...(stacked ? [config.series_by] : [])]
-  const { rows, truncated } = await facts(ctx, config.source, config, range, { dims })
+  const { rows, truncated, truncated_note } = await facts(ctx, config.source, config, range, { dims, extra })
   const db = getDb(ctx)
-  const base = { group_by: config.group_by, interval: config.interval, truncated }
+  // More time buckets than a chart shows: the newest TIME_BUCKET_CAP, and the viewer is told (pick a longer interval).
+  const bucketCount = config.group_by === 'time' ? timeBucketCount(rows, config.interval) : 0
+  const base = { group_by: config.group_by, interval: config.interval, truncated, ...(truncated && truncated_note ? { truncated_note } : {}), ...(bucketCount > TIME_BUCKET_CAP ? { buckets_capped: bucketCount } : {}) }
   if (config.chart === 'scatter') {
     // Two numeric columns of data table rows: value_field (x) against y_field (y).
     const scatter = rows.map((r) => ({ x: numberOf(r.data?.[config.value_field ?? '']), y: numberOf(r.data?.[config.y_field ?? '']), label: String(r.data?.[config.field ?? ''] ?? '') }))
@@ -569,9 +655,19 @@ async function chart(ctx: ServiceContext, config: WidgetConfig<'chart'>): Promis
     : new Map<string, string>()
   const labeller = (by: string, names: Map<string, string>) => (key: string) => key === '__other' ? 'Other' : key === 'none' ? (by === 'assignee' ? 'Unassigned' : 'None') : by === 'time' ? timeLabel(key, config.interval) : names.get(key) ?? key.replace(/_/g, ' ')
   const label = labeller(config.group_by, await namesFor(config.group_by, points.map((p) => p.key)))
-  const valueLabel = how === 'count' ? { tasks: 'Tasks', runs: 'Runs', submissions: 'Submissions', table_rows: 'Rows', instance: config.dataset ? (INSTANCE_FACT_LABELS[config.dataset as keyof typeof INSTANCE_FACT_LABELS] ?? 'Count') : 'Count' }[config.source] : `${how === 'sum' ? 'Sum' : 'Average'} of ${config.value_field ?? 'value'}`
+  const valueLabel = how === 'count' ? { tasks: 'Tasks', runs: 'Runs', submissions: 'Submissions', table_rows: 'Rows', reference: 'Rows', instance: config.dataset ? (INSTANCE_FACT_LABELS[config.dataset as keyof typeof INSTANCE_FACT_LABELS] ?? 'Count') : 'Count' }[config.source] : `${how === 'sum' ? 'Sum' : 'Average'} of ${config.value_field ?? 'value'}`
   let shaped = points.map((p) => ({ key: p.key, label: label(p.key), value: Math.round(p.value * 100) / 100 }))
   if (config.sort_by === 'choices' && config.source === 'table_rows' && config.group_by === 'field' && config.field) shaped = await inChoiceOrder(ctx, asId(config.table_id), config.field, shaped)
+  // Summary line and the bucket in progress (time charts).
+  const summary_inputs = config.summary ? captionInputs({ caption: config.summary }, null, rows.map((r) => (r.data ?? {}) as Record<string, unknown>)) : null
+  const partial = config.highlight_partial && config.group_by === 'time' ? timeKey(new Date().toISOString(), config.interval) : null
+  const extras = { ...(summary_inputs ? { summary_inputs } : {}), ...(partial ? { partial_key: partial } : {}) }
+  if (config.value_fields?.length && config.chart !== 'pie' && config.chart !== 'donut' && config.chart !== 'funnel') {
+    // Several measures of the same rows as series: each field summed (or averaged) per group.
+    const fieldHow = config.aggregate === 'avg' ? 'avg' : 'sum'
+    const keyOf = (r: Fact) => (config.group_by === 'time' ? timeKey(r.at, config.interval) : config.group_by === 'status' ? (r.status ?? 'none') : config.group_by === 'workflow' ? (r.workflow ?? 'none') : config.group_by === 'form' ? (r.form ?? 'none') : config.group_by === 'assignee' ? (r.person ?? 'none') : String(r.data?.[config.field ?? ''] ?? '—'))
+    return { type: 'chart', value_label: fieldHow === 'sum' ? 'Total' : 'Average', ...base, ...extras, ...measureSeries(rows, keyOf, config.value_fields, fieldHow, shaped) }
+  }
   if (stacked) {
     const seriesPoints = groupFacts(rows, { by: config.series_by as Exclude<typeof config.series_by, 'none'>, field: seriesField ?? config.field, interval: config.interval, how: 'count', maxGroups: 6 })
     const top = new Set(seriesPoints.map((p) => p.key))
@@ -591,12 +687,26 @@ async function chart(ctx: ServiceContext, config: WidgetConfig<'chart'>): Promis
     const seriesKeys = [...seriesPoints.map((p) => p.key)]
     const sLabel = labeller(config.series_by, await namesFor(config.series_by, seriesKeys))
     return {
-      type: 'chart', value_label: valueLabel, ...base,
+      type: 'chart', value_label: valueLabel, ...base, ...extras,
       series: seriesKeys.map((k) => ({ key: k, label: sLabel(k) })),
       points: shaped.map((p) => ({ ...p, values: Object.fromEntries(seriesKeys.map((sk) => [sk, Math.round((aggregate(cells.get(p.key)?.get(sk) ?? [], how, config.value_field) ?? 0) * 100) / 100])) })),
     }
   }
-  return { type: 'chart', points: shaped, value_label: valueLabel, ...base }
+  return { type: 'chart', points: shaped, value_label: valueLabel, ...base, ...extras }
+}
+
+/** Several numeric fields of the same rows as series: each aggregated per group key; a point's value is their total. */
+export function measureSeries<P extends { key: string }>(rows: readonly Fact[], keyOf: (r: Fact) => string, fields: ReadonlyArray<{ field: string; label?: string | null }>, how: 'sum' | 'avg', points: readonly P[]) {
+  const groups = new Map<string, Fact[]>()
+  for (const r of rows) { const k = keyOf(r); const g = groups.get(k); if (g) g.push(r); else groups.set(k, [r]) }
+  const series = fields.map((v) => ({ key: v.field, label: v.label || v.field }))
+  return {
+    series,
+    points: points.map((p) => {
+      const values = Object.fromEntries(series.map((sr) => [sr.key, Math.round((aggregate(groups.get(p.key) ?? [], how, sr.key) ?? 0) * 100) / 100]))
+      return { ...p, value: Math.round(Object.values(values).reduce((a, b) => a + b, 0) * 100) / 100, values }
+    }),
+  }
 }
 
 /** Points in the order of a choice column's options (unknown values after them, as they were). */
@@ -620,9 +730,34 @@ export function timeLabel(key: string, interval: 'day' | 'week' | 'month'): stri
   return interval === 'month' ? d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
+/* ── Report widget ───────────────────────────────────────────────────── */
+
+/**
+ * One widget of a saved report, as a Home report widget runs it
+ * (lib/services/home-report-widgets.ts runReportWidget): the viewer's own
+ * report access, the report's renderer data, its conditions resolved with
+ * the page's filter values and page values (binding conditions), relative
+ * dates in the viewer's profile time zone. A report
+ * or chart that is gone, or that the viewer can't open, answers
+ * { widget: { status: 'unavailable' } }: no name, no data.
+ */
+async function reportWidget(ctx: ServiceContext, config: WidgetConfig<'report_widget'>, extra: WidgetExtra): Promise<WidgetData> {
+  const reportId = asId(config.report_id)
+  if (!reportId || !config.widget_id) return { type: 'empty', reason: 'Choose a report and one of its widgets' }
+  if (!hasPerm(ctx, 'reports.view')) return { type: 'report_widget', widget: { status: 'unavailable', id: extra.widgetKey } }
+  const { runReportWidget } = await import('./home-report-widgets')
+  const widget = await runReportWidget(ctx, { report_id: reportId, widget_id: config.widget_id, filters: config.filters }, extra.widgetKey, { values: extra.filters })
+  return { type: 'report_widget', widget }
+}
+
 /* ── Data table / report ─────────────────────────────────────────────── */
 
-async function tableView(ctx: ServiceContext, config: WidgetConfig<'table_view'>): Promise<WidgetData> {
+async function tableView(ctx: ServiceContext, config: WidgetConfig<'table_view'>, extra?: WidgetExtra): Promise<WidgetData> {
+  if (config.kind === 'reference') {
+    // Reference rows as a read-only grid (the browser draws table_view reference with the data grid).
+    const { referenceGrid } = await import('./app-reference-widgets')
+    return referenceGrid(ctx, { ...config, page_size: config.limit } as never, extra ?? { params: {}, filters: {}, widgetKey: '', preview: false }) as never
+  }
   if (config.kind === 'report') {
     const reportId = asId(config.report_id)
     if (!reportId) return { type: 'empty', reason: 'Choose a report' }
@@ -647,11 +782,29 @@ async function tableView(ctx: ServiceContext, config: WidgetConfig<'table_view'>
 
 /* ── Recent submissions / runs ───────────────────────────────────────── */
 
+/**
+ * Runs whose variable `name` equals `value` (a record's history: runs of "New support ticket" with ticket_id = the
+ * page's ticket) — matched by containment on workflow_runs.variables (GIN index, migration 20270210100000).
+ */
+export function withRunVariable(query: any, name: string, value: string): any {
+  return query.contains('variables', { [name]: value })
+}
+
+/** A run-variable filter's value: null when the widget has none; '' when it has one but no value yet (shows nothing). */
+export function runVariableOf(config: { run_variable?: string | null; run_value?: unknown }): { name: string; value: string } | null {
+  if (!config.run_variable) return null
+  return { name: config.run_variable, value: typeof config.run_value === 'string' ? config.run_value.trim() : '' }
+}
+
 async function recent(ctx: ServiceContext, config: WidgetConfig<'recent'>): Promise<WidgetData> {
   const db = getDb(ctx)
   if (config.source === 'runs') {
     const access = await runAccess(ctx)
-    const { data, error } = await runsQuery(ctx, db, access, config, 'id, title, status, started_at, workflow_id, started_by').order('started_at', { ascending: false }).limit(config.limit)
+    const rv = runVariableOf(config)
+    if (rv && !rv.value) return { type: 'recent', source: 'runs', items: [] }
+    let rq = runsQuery(ctx, db, access, config, 'id, title, status, started_at, workflow_id, started_by')
+    if (rv) rq = withRunVariable(rq, rv.name, rv.value)
+    const { data, error } = await rq.order('started_at', { ascending: false }).limit(config.limit)
     if (error) throw dbError(error)
     const rows = (data ?? []) as any[]
     const [workflows, people] = await Promise.all([workflowNames(db, ctx.tenantId, rows.map((r) => r.workflow_id)), personNames(db, rows.map((r) => r.started_by))])

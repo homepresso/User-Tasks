@@ -199,7 +199,8 @@ function TasksCard() {
   const completed = s ? s.completed.total : t?.completed_30d
   const meta = t ? [
     `${formatCount(completed ?? 0)} completed in ${periodWords(days ?? 30)}`,
-    t.queue ? `${formatCount(t.queue)} queued for you` : null,
+    t.awaiting ? `${formatCount(t.awaiting)} waiting for you to accept` : null,
+    t.queue ? `${formatCount(t.queue)} queued for your teams` : null,
   ].filter(Boolean).join(" · ") : null
   return (
     <TopCard widget="metric.tasks" testId="metric-tasks" icon={CheckSquare} title="My tasks" info={ON_TIME_RULE}

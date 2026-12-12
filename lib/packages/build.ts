@@ -14,7 +14,8 @@
 import { assetShortId, assetSlug, filesToManifest, manifestToFiles } from '@/lib/github-sync/layout'
 import { isSecretKey, SECRET_PLACEHOLDER } from '@/lib/portability/scrub'
 import { containsCiphertext, isCiphertext } from '@/lib/secret-format'
-import type { PortableRow } from '@/lib/portability/table-rows'
+import { maxRowsPerTable, type PortableRow } from '@/lib/portability/table-rows'
+import { validateRequirements } from './requirements'
 import {
   canonicalJson,
   PACKAGE_ASSETS_PREFIX,
@@ -89,6 +90,9 @@ export function toPackageFiles(contents: PackageContents): Pick<PackInput, 'head
   }
 }
 
+/** Rows one package may carry in all, as a multiple of the per-table cap. */
+export const PACKAGE_MAX_TOTAL_ROWS_FACTOR = 10
+
 export function fromPackageFiles(manifest: PackageFileManifest, files: Array<{ path: string; content: string }>): { contents: PackageContents; errors: string[] } {
   const errors: string[] = []
   const assetFiles = files.filter((file) => file.path.startsWith(`${PACKAGE_ASSETS_PREFIX}/`))
@@ -99,28 +103,50 @@ export function fromPackageFiles(manifest: PackageFileManifest, files: Array<{ p
 
   const byPath = new Map(files.map((file) => [file.path, file.content]))
   const data: PackageContents['data'] = {}
+  // Rows are bounded (pen test 2026-12-09 IMP-2): each rows file is read by
+  // one table only, at most maxRowsPerTable() rows per table and
+  // PACKAGE_MAX_TOTAL_ROWS_FACTOR × that in all; lines are scanned without
+  // splitting the whole file, and parsing stops at the cap.
+  const perTable = maxRowsPerTable()
+  let totalLeft = perTable * PACKAGE_MAX_TOTAL_ROWS_FACTOR
+  const usedRowsFiles = new Set<string>()
   for (const [tableId, entry] of Object.entries(manifest.data ?? {})) {
     if (entry?.mode !== 'rows') { data[tableId] = { mode: 'schema' }; continue }
-    const content = entry.rows_file ? byPath.get(entry.rows_file) : undefined
+    const content = typeof entry.rows_file === 'string' ? byPath.get(entry.rows_file) : undefined
     if (content === undefined) { errors.push(`Rows file for table ${tableId} is missing`); data[tableId] = { mode: 'schema' }; continue }
+    if (usedRowsFiles.has(entry.rows_file!)) { errors.push(`Rows file ${entry.rows_file} is used by more than one table`); data[tableId] = { mode: 'schema' }; continue }
+    usedRowsFiles.add(entry.rows_file!)
     const rows: PortableRow[] = []
-    content.split('\n').forEach((line, index) => {
-      if (!line.trim()) return
+    let start = 0
+    for (let index = 0; start <= content.length; index++) {
+      const end = content.indexOf('\n', start)
+      const line = content.slice(start, end === -1 ? content.length : end)
+      start = end === -1 ? content.length + 1 : end + 1
+      if (!line.trim()) continue
+      if (rows.length >= perTable || totalLeft <= 0) {
+        errors.push(`${entry.rows_file}: too many rows (at most ${perTable} per table, ${perTable * PACKAGE_MAX_TOTAL_ROWS_FACTOR} per package)`)
+        break
+      }
       try {
         const row = JSON.parse(line)
-        rows.push({ id: String(row.id ?? `${tableId}:${index}`), data: (row.data ?? {}) as Record<string, unknown> })
+        rows.push({ id: String(row?.id ?? `${tableId}:${index}`), data: (row?.data ?? {}) as Record<string, unknown> })
+        totalLeft--
       } catch {
         errors.push(`${entry.rows_file} line ${index + 1}: invalid JSON`)
+        if (errors.length > 1000) break
       }
-    })
+    }
     data[tableId] = { mode: 'rows', rows }
   }
+  // Requirement ids, keys and target paths must be safe property paths (pen test IMP-1).
+  const checkedRequirements = validateRequirements(manifest.requirements)
+  errors.push(...checkedRequirements.errors)
   return {
     contents: {
       header: manifest.package,
       assets,
       data,
-      requirements: Array.isArray(manifest.requirements) ? manifest.requirements : [],
+      requirements: checkedRequirements.requirements,
       dependencies: Array.isArray(manifest.dependencies) ? manifest.dependencies : [],
     },
     errors,

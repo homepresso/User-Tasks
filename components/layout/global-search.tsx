@@ -16,6 +16,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
 import { IconButton } from "@/components/ui/icon-button"
+import { AppIconTile } from "@/components/apps/app-icon"
 import { OPEN_COMMAND_EVENT, openCommandPalette } from "./command-palette-event"
 import { CREATE_ACTIONS, type CreateAction } from "./create-actions"
 import { readRecentPages, type RecentPage } from "./recent-pages"
@@ -25,7 +26,7 @@ import { TagList } from "@/components/ui/tag-chip"
 import {
   Search, FileInput, Globe, SquareCheck, Workflow, CalendarClock, History, Database, Rows3, BarChart3, Scale, Mail,
   Bot, Network, Plug, Link2, Server, Puzzle, Package, Archive, Inbox, Paperclip, UsersRound, User, Compass,
-  LayoutGrid, BookOpen, ChevronDown, ExternalLink, Clock, Plus, CornerDownLeft, X,
+  LayoutGrid, BookOpen, ChevronDown, ExternalLink, Clock, Plus, CornerDownLeft, X, AppWindow, PanelsTopLeft,
 } from "lucide-react"
 
 /**
@@ -35,7 +36,7 @@ import {
  * - Empty: Recent pages, Pages, Actions ("Create workflow").
  * - Typing (2+ characters): lib/services/search as the user (every object
  *   type they may open, per-type permission gates, Forms first, "Show
- *   more"), the navigation shortcuts (lib/search/pages), matching actions,
+ *   more"; apps and their pages / menu entries they may open), the navigation shortcuts (lib/search/pages), matching actions,
  *   and the static gallery / docs indexes.
  * - Keyboard: ↑↓ move, ↵ opens, ⌘↵ opens in a new tab, Esc closes.
  *
@@ -59,6 +60,9 @@ interface Row {
   external?: boolean
   /** An extension action (runs instead of navigating). */
   run?: ExtensionActionRequest
+  /** Apps: the app's own icon tile (custom uploaded icon or lucide name) instead of the generic app glyph. */
+  appIcon?: string
+  appColor?: string | null
 }
 
 interface Group {
@@ -73,7 +77,7 @@ const KIND_ICONS: Record<Row["kind"], React.ComponentType<{ className?: string }
   table: Database, row: Rows3, report: BarChart3, rule: Scale, email_template: Mail, agent: Bot, integration: Network,
   connector: Plug, reference: Link2, mcp_server: Server, custom_step: Puzzle, package: Package,
   retention_policy: Archive, submission: Inbox, file: Paperclip, team: UsersRound, person: User,
-  page: Compass, gallery: LayoutGrid, doc: BookOpen, more: ChevronDown, recent: Clock, action: Plus,
+  app: AppWindow, app_page: PanelsTopLeft, page: Compass, gallery: LayoutGrid, doc: BookOpen, more: ChevronDown, recent: Clock, action: Plus,
 }
 
 /** Short type tag on the right of a result row. */
@@ -82,6 +86,7 @@ const KIND_TAG: Partial<Record<Row["kind"], string>> = {
   row: "Row", report: "Report", rule: "Rule", email_template: "Template", agent: "Agent", integration: "Integration",
   connector: "Connector", reference: "Reference", mcp_server: "MCP server", custom_step: "Custom step", package: "Package",
   retention_policy: "Policy", submission: "Submission", file: "File", team: "Team", person: "Person", page: "Page",
+  app: "App", app_page: "App menu",
   gallery: "Gallery", doc: "Docs",
 }
 
@@ -104,7 +109,9 @@ function loadGalleryIndex() {
 function hitRow(section: string, hit: SearchHit): Row {
   // Forms open inside the app (/fill/<id>); their shareable links open without the shell.
   const href = hit.href
-  return { key: `${section}:${hit.kind}:${hit.id}`, section, kind: hit.kind, title: hit.title, subtitle: hit.subtitle, meta: hit.meta, tags: hit.tags, href }
+  // An app menu link to another site opens in a new tab.
+  const external = /^https?:\/\//i.test(href) || undefined
+  return { key: `${section}:${hit.kind}:${hit.id}`, section, kind: hit.kind, title: hit.title, subtitle: hit.subtitle, meta: hit.meta, tags: hit.tags, href, external, ...(hit.kind === "app" && hit.icon ? { appIcon: hit.icon, appColor: hit.color ?? null } : {}) }
 }
 
 function actionRow(action: CreateAction): Row {
@@ -172,19 +179,24 @@ export function GlobalSearch() {
   }, [])
 
   return (
-    <RadixDialog.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) setQuery("") }}>
+    // The query is cleared once the palette has finished closing (onCloseAutoFocus
+    // runs as Radix unmounts it), not on close: the content stays mounted through
+    // the fade-out, and clearing early would swap results for the empty state mid-fade.
+    <RadixDialog.Root open={open} onOpenChange={setOpen}>
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className={overlayClass} />
+        <RadixDialog.Overlay className={cn(overlayClass, "ds-palette-overlay")} />
         <RadixDialog.Content
           className={cn(
-            "ds-dialog fixed left-1/2 top-[12vh] z-50 flex max-h-[min(560px,76vh)] w-[min(640px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-elevated text-fg shadow-elev-3 outline-none",
+            "ds-dialog ds-palette fixed left-1/2 top-[12vh] z-50 flex max-h-[min(560px,76vh)] w-[min(640px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-elevated text-fg shadow-elev-3 outline-none",
             "max-sm:inset-0 max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:translate-x-0 max-sm:rounded-none",
           )}
           aria-describedby={undefined}
           data-testid="command-palette"
+          onCloseAutoFocus={() => setQuery("")}
         >
           <RadixDialog.Title className="sr-only">Search or jump to</RadixDialog.Title>
-          {open && <Palette query={query} setQuery={setQuery} onClose={() => { setOpen(false); setQuery("") }} runExtension={extensionAction.run} />}
+          {/* Content mounts only while open or fading out, so Palette is fresh on each open. */}
+          <Palette query={query} setQuery={setQuery} onClose={() => setOpen(false)} runExtension={extensionAction.run} />
         </RadixDialog.Content>
       </RadixDialog.Portal>
       {extensionAction.confirmDialog}
@@ -414,7 +426,9 @@ function ResultRow({ row, onSelect }: { row: Row; onSelect: () => void }) {
       data-search-kind={row.kind}
       className="group/row flex h-[max(2.25rem,var(--ds-touch-min))] cursor-default items-center gap-3 rounded-md px-2 text-left data-[selected=true]:bg-subtle"
     >
-      <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />
+      {row.appIcon
+        ? <AppIconTile icon={row.appIcon} color={row.appColor} size="sm" className="-mx-0.5 size-5 rounded [&>svg]:size-3" />
+        : <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />}
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
         <span className="truncate text-ui font-medium text-fg">{row.title}</span>
         {row.subtitle && row.subtitle !== row.title && <span className="min-w-0 truncate text-xs text-fg-muted max-sm:hidden">{row.subtitle}</span>}

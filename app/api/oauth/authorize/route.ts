@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServiceDb } from '@/lib/providers/db'
 import { getCachedUser } from '@/lib/supabase/server'
-import { parseScopeParam, requestsFirstPartyScope, scopesAllowed } from '@/lib/oauth/scopes'
+import { FIRST_PARTY_ONLY_SCOPES, parseScopeParam, requestsFirstPartyScope, scopesAllowed } from '@/lib/oauth/scopes'
 import { isAllowedRedirect, appBaseUrl } from '@/lib/oauth/redirect'
 import { buildClientRedirect, createConsentRequest, resolveConsentTenant } from '@/lib/oauth/provider'
 
@@ -95,7 +95,7 @@ export async function GET(request: NextRequest) {
   // keys:write (minting API keys) is reserved for first-party clients, even
   // if a row's allowed_scopes somehow lists it.
   if (requestsFirstPartyScope(requestedScopes) && !isFirstParty) {
-    return back('invalid_scope', 'keys:write is only available to first-party clients')
+    return back('invalid_scope', `${FIRST_PARTY_ONLY_SCOPES.join(', ')} are only available to first-party clients`)
   }
 
   // 4. Authenticate the user (cookie session). If none, bounce to login and

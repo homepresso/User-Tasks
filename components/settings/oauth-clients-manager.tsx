@@ -301,7 +301,7 @@ export function OAuthClientsManager({ clients, onChanged }: OAuthClientsManagerP
                   rows={3}
                   placeholder={"https://app.example.com/callback\nhttps://app.example.com/oauth/return"}
                   className="w-full rounded-lg border px-3 py-2 text-sm font-mono"
-                  style={{ borderColor: "var(--theme-surface-border)", backgroundColor: "var(--theme-topbar)", color: "var(--theme-topbar-text)" }}
+                  style={{ borderColor: "var(--theme-surface-border)", backgroundColor: "var(--theme-input-bg)", color: "var(--theme-card-text)" }}
                 />
                 <p className="text-2xs mt-1 text-fg-muted">
                   One per line. Must be https (or http://localhost for development).

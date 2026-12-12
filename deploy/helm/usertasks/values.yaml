@@ -33,6 +33,12 @@ appUrl: "http://usertasks.local"
 # Instance administrators (Settings → Infrastructure): INSTANCE_ADMIN_EMAILS.
 instanceAdminEmails: []
 
+# TRUSTED_PROXY_HOPS (lib/client-ip.ts): proxies in front of the app that
+# append X-Forwarded-For, for per-IP rate limits and audit. null = 1 when
+# ingress or gateway is enabled (the controller appends), else 0 (the socket
+# address). Add one per extra proxy in front (e.g. 2 for a CDN + ingress).
+trustedProxyHops: null
+
 # Settings → Infrastructure provider changes (docs/switching-providers.md#from-the-ui).
 infrastructureUi:
   # false: the page is read-only (INFRA_UI_SWITCHING=false); changes only with usertasks-admin.
@@ -376,9 +382,13 @@ networkPolicy:
 # ── Bundled dependencies (evaluation only; off by default) ──────────────────
 # Single-replica PostgreSQL, MinIO, Valkey and Mailpit. They fill the matching
 # provider options when those are empty. Use managed or HA services in production.
+# The images are pinned by digest (deploy/images.lock.json). From an air-gapped
+# bundle pushed to your registry (bundle.sh load --registry … --push), set each
+# one to the digest `load` prints: the pins here are of the public multi-arch
+# images, which a single-platform copy does not carry.
 postgresql:
   enabled: false
-  image: postgres:16-alpine
+  image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
   database: usertasks
   username: usertasks
   persistence:
@@ -390,7 +400,7 @@ postgresql:
     limits: { memory: 1Gi }
 minio:
   enabled: false
-  image: pgsty/minio:latest
+  image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
   persistence:
     enabled: true
     size: 10Gi
@@ -400,13 +410,13 @@ minio:
     limits: { memory: 1Gi }
 valkey:
   enabled: false
-  image: valkey/valkey:8-alpine
+  image: valkey/valkey:8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 256Mi }
 mailpit:
   enabled: false
-  image: axllent/mailpit:v1.27
+  image: axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
   resources:
     requests: { cpu: 20m, memory: 32Mi }
     limits: { memory: 128Mi }

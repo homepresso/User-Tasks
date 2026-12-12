@@ -1,7 +1,11 @@
+import { markUserScopedDb } from './user-scoped'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { databaseUrl, getEnvProviderOverrides, supabaseAnonKey, supabaseServiceRoleKey, supabaseUrl } from '@/lib/config/bootstrap'
 import { DEFAULT_PROVIDERS, type ProviderId } from '@/lib/config/schema'
 import type { Database } from '@/lib/database.types'
+import { dbRequestTimeoutMs, timeoutFetch } from './timeout-fetch'
+
+export { DbTimeoutError, isDbTimeoutError, LONG_DB_TIMEOUT_MS, DB_TIMEOUT_RETRY_AFTER_SECONDS } from './timeout-fetch'
 
 /**
  * Database client seam (server side).
@@ -38,6 +42,17 @@ export interface ServiceDbOptions {
   anonFallback?: boolean
   /** Extra request headers (e.g. ACTOR_HEADER: the end user a service-role write acts for). */
   headers?: Record<string, string>
+  /**
+   * Per-request timeout in ms (pen test SC-F3). Default DB_REQUEST_TIMEOUT_MS
+   * (10 s); null or 0 = none. Long legitimate work (storage transfers, the
+   * queue processor, exports) passes LONG_DB_TIMEOUT_MS.
+   */
+  timeoutMs?: number | null
+}
+
+/** The fetch every server-side supabase-js client uses: `base` (default global fetch) with the request timeout. */
+export function dbFetch(timeoutMs: number | null | undefined = dbRequestTimeoutMs(), base?: typeof fetch): typeof fetch {
+  return timeoutFetch(timeoutMs, base ?? ((input, init) => fetch(input, init)))
 }
 
 /**
@@ -87,23 +102,38 @@ export interface DbIdentityClaims {
  * The client has no auth session of its own (`.auth` is unusable by design).
  */
 export async function getIdentityDb(identity: DbIdentityClaims | null): Promise<ServiceDb<Database>> {
+  return markUserScopedDb(await identityDbUnmarked(identity))
+}
+
+async function identityDbUnmarked(identity: DbIdentityClaims | null): Promise<ServiceDb<Database>> {
   const auth = { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
   if (activeDbProvider() === 'postgres') {
     return createClient<Database>(supabaseUrl() || PLACEHOLDER_URL, supabaseAnonKey() || PLACEHOLDER_KEY, {
       auth,
-      global: { fetch: lazyPostgresFetch('session', identity) },
+      global: { fetch: dbFetch(undefined, lazyPostgresFetch('session', identity)) },
     }) as unknown as ServiceDb<Database>
   }
-  if (!identity) return createClient<Database>(supabaseUrl() as string, supabaseAnonKey() as string, { auth }) as unknown as ServiceDb<Database>
+  if (!identity) return createClient<Database>(supabaseUrl() as string, supabaseAnonKey() as string, { auth, global: { fetch: dbFetch() } }) as unknown as ServiceDb<Database>
   const { mintSupabaseAccessToken } = await import('@/lib/providers/auth/db-identity')
   const { token } = await mintSupabaseAccessToken(identity as Parameters<typeof mintSupabaseAccessToken>[0])
   return createClient<Database>(supabaseUrl() as string, supabaseAnonKey() as string, {
     auth,
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { headers: { Authorization: `Bearer ${token}` }, fetch: dbFetch() },
   }) as unknown as ServiceDb<Database>
 }
 
 /** True when a service-role client can be created (URL and key configured; DATABASE_URL for postgres). */
+/**
+ * A throwaway anon client with no stored session (never touches the request's
+ * cookies): for checking a password (re-authentication before a password
+ * change) without signing the request in or out. Supabase only.
+ */
+export function getEphemeralAuthClient(): SupabaseClient {
+  return createClient(supabaseUrl() as string, supabaseAnonKey() as string, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
+}
+
 export function hasServiceDb(): boolean {
   if (activeDbProvider() === 'postgres') return Boolean(databaseUrl())
   return Boolean(supabaseUrl() && supabaseServiceRoleKey())
@@ -126,16 +156,19 @@ export const ACTOR_HEADER = 'x-usertasks-actor'
 
 export function getServiceDb<DB = any>(options: ServiceDbOptions = {}): ServiceDb<DB> {
   const key = supabaseServiceRoleKey() || (options.anonFallback ? supabaseAnonKey() : undefined)
+  const timeoutMs = options.timeoutMs === undefined ? dbRequestTimeoutMs() : options.timeoutMs
   if (activeDbProvider() === 'postgres') {
     // Same anon fallback as before: without a service key those callers ran as anon.
     const kind = !supabaseServiceRoleKey() && key ? 'anon' : 'service'
     return createClient<DB>(supabaseUrl() || PLACEHOLDER_URL, key || PLACEHOLDER_KEY, {
       auth: SERVICE_AUTH,
-      global: { fetch: lazyPostgresFetch(kind), ...(options.headers ? { headers: options.headers } : {}) },
+      global: { fetch: dbFetch(timeoutMs, lazyPostgresFetch(kind)), ...(options.headers ? { headers: options.headers } : {}) },
     }) as unknown as ServiceDb<DB>
   }
-  if (options.headers) return createClient<DB>(supabaseUrl() as string, key as string, { auth: SERVICE_AUTH, global: { headers: options.headers } }) as unknown as ServiceDb<DB>
-  return createClient<DB>(supabaseUrl() as string, key as string, { auth: SERVICE_AUTH }) as unknown as ServiceDb<DB>
+  return createClient<DB>(supabaseUrl() as string, key as string, {
+    auth: SERVICE_AUTH,
+    global: { fetch: dbFetch(timeoutMs), ...(options.headers ? { headers: options.headers } : {}) },
+  }) as unknown as ServiceDb<DB>
 }
 
 /**
@@ -149,12 +182,16 @@ const SERVICE_AUTH = { persistSession: false, autoRefreshToken: false, detectSes
 /** Service-role client that throws `message` when the URL or key is missing (no anon fallback). */
 export function requireServiceDb(
   message = 'Service database client: SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY must be set',
+  options: Pick<ServiceDbOptions, 'timeoutMs'> = {},
 ): ServiceDb {
   if (!hasServiceDb()) throw new Error(message)
-  return getServiceDb()
+  return getServiceDb(options)
 }
 
 /** Typed service-role client (generated Database types). */
 export function getTypedServiceDb(options: ServiceDbOptions = {}): ServiceDb<Database> {
   return getServiceDb<Database>(options)
 }
+
+
+export { isUserScopedDb, markUserScopedDb, privilegedDb } from './user-scoped'

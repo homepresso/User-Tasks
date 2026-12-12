@@ -30,8 +30,8 @@ let tenantCacheTimestamp = 0
 const TENANT_CACHE_TTL = 30 * 1000 // short — workspace switches must not serve stale tenant
 
 /**
- * Current workspace (tenant) id for the signed-in user. null = unified
- * "All organizations" view. Cached briefly; call clearCurrentTenantCache()
+ * Current workspace (tenant) id for the signed-in user (current, else home;
+ * null: none). Cached briefly; call clearCurrentTenantCache()
  * after switching workspaces.
  */
 export async function getCurrentTenantId(): Promise<string | null> {

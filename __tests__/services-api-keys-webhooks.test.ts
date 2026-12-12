@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import bcrypt from 'bcryptjs'
@@ -105,7 +106,9 @@ describe('api keys: creation caps', () => {
     const { api_key, key } = await apiKeys.createApiKey(context(supabase, MANAGER), { name: 'Deploy', permissions: ['workflows.view'], expires_in_days: 30 })
     expect(key).toMatch(/^ut_[0-9a-f]{64}$/)
     const stored = supabase.tables.api_keys.find((k) => k.id === api_key.id)!
-    expect(stored.key_prefix).toBe(key.slice(0, 8))
+    // 12-character display prefix and a SHA-256 lookup digest (SC-F1).
+    expect(stored.key_prefix).toBe(key.slice(0, 12))
+    expect(stored.key_sha256).toBe(createHash('sha256').update(key).digest('hex'))
     expect(await bcrypt.compare(key, stored.key_hash)).toBe(true)
     expect(JSON.stringify(api_key)).not.toContain(key)
     expect(JSON.stringify(api_key)).not.toContain(stored.key_hash)
@@ -313,5 +316,51 @@ describe('routes', () => {
     expect((await created.json()).data.secret).toMatch(/^[0-9a-f]{64}$/)
     const rotated = await rotateRoute(req('/webhooks/wh-a/rotate', 'POST'), params({ id: 'wh-a' }))
     expect((await rotated.json()).data.secret).toMatch(/^[0-9a-f]{64}$/)
+  })
+})
+
+describe('api keys: the instance.admin capability (pen test F-6)', () => {
+  const ADMIN_ID = '11111111-1111-4111-8111-111111111111'
+  const OTHER_ID = '22222222-2222-4222-8222-222222222222'
+  function capSeed() {
+    return createMemorySupabase({
+      api_keys: [],
+      users: [
+        { id: ADMIN_ID, tenant_id: 'tenant-a', email: 'ops@cloud.example', display_name: 'Ops' },
+        { id: OTHER_ID, tenant_id: 'tenant-a', email: 'owner@acme.example', display_name: 'Owner' },
+      ],
+      roles: [{ id: 'role-mgr', tenant_id: 'tenant-a', permissions: MANAGER }],
+      user_roles: [
+        { id: 'ur-a', tenant_id: 'tenant-a', user_id: ADMIN_ID, role_id: 'role-mgr' },
+        { id: 'ur-b', tenant_id: 'tenant-a', user_id: OTHER_ID, role_id: 'role-mgr' },
+      ],
+    })
+  }
+  const asPerson = (supabase: ReturnType<typeof createMemorySupabase>, id: string) =>
+    context(supabase, MANAGER, { keyType: 'user', actorId: id, credentialOwnerId: null, capabilities: ['instance.admin'] })
+
+  it('only an instance admin can give a key instance admin access, and only for themselves', async () => {
+    const access = await import('@/lib/services/instance-admin/access')
+    const supabase = capSeed()
+    access.setInstanceServiceDbForTests(() => supabase as never)
+    access.setInstanceAdminCheckForTests(async (viewer) => viewer.email === 'ops@cloud.example')
+    try {
+      await expect(apiKeys.createApiKey(asPerson(supabase, OTHER_ID), { name: 'x', permissions: ['workflows.view', 'instance.admin'] }))
+        .rejects.toMatchObject({ status: 403 })
+      // An instance admin's own ordinary key can't mint one either (it lacks the capability).
+      await expect(apiKeys.createApiKey({ ...asPerson(supabase, ADMIN_ID), capabilities: [] }, { name: 'x', permissions: ['workflows.view', 'instance.admin'] }))
+        .rejects.toMatchObject({ status: 403 })
+      // The default (no list) never includes it.
+      const plain = await apiKeys.createApiKey(asPerson(supabase, ADMIN_ID), { name: 'plain' })
+      expect(supabase.tables.api_keys.find((k) => k.id === plain.api_key.id)?.permissions).not.toContain('instance.admin')
+      const { api_key } = await apiKeys.createApiKey(asPerson(supabase, ADMIN_ID), { name: 'ops', permissions: ['workflows.view', 'instance.admin'] })
+      expect(supabase.tables.api_keys.find((k) => k.id === api_key.id)?.permissions).toEqual(['workflows.view', 'instance.admin'])
+      // A key bound to someone else can't carry it.
+      await expect(apiKeys.createApiKey(asPerson(supabase, ADMIN_ID), { name: 'x', key_type: 'user', user_id: OTHER_ID, permissions: ['workflows.view', 'instance.admin'] }))
+        .rejects.toMatchObject({ status: 403 })
+    } finally {
+      access.setInstanceServiceDbForTests(null)
+      access.setInstanceAdminCheckForTests(null)
+    }
   })
 })

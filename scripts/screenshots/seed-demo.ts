@@ -516,6 +516,121 @@ async function seedReport(api: Api) {
   state.report_id = report.id
 }
 
+/**
+ * "Sales orders" data table: about 500 fictional orders (USD) from January to November 2026,
+ * generated from a fixed seed so every run inserts the same rows. Monthly revenue grows through the
+ * year with a Q4 push, so the summary charts of "Sales performance 2026" are full.
+ */
+const SALES_REGIONS = ['North America', 'Europe', 'Asia Pacific', 'Latin America'] as const
+const SALES_LINES = ['Platform licences', 'Support plans', 'Professional services', 'Training'] as const
+const SALES_CHANNELS = ['Direct', 'Partner', 'Online'] as const
+const SALES_REPS = ['Priya Shah', 'Marcus Reed', 'Jordan Lee', 'Elena Novak', 'Sam Okafor', 'Ada Brooks']
+const SALES_CUSTOMERS = ['Contoso Retail', 'Fabrikam Foods', 'Tailspin Air', 'Litware Labs', 'Proseware Health', 'Adatum Logistics', 'Woodgrove Credit',
+  'Northwind Outfitters', 'Coho Vineyards', 'Alpine Ski House', 'Blue Yonder Freight', 'Fourth Coffee', 'Lucerne Publishing', 'Margie Travel',
+  'Relecloud Media', 'Trey Research', 'VanArsdel Bakery', 'Wide World Importers', 'Wingtip Toys', 'Humongous Insurance']
+
+function salesOrderRows(): Array<Record<string, unknown>> {
+  let s = 20261211
+  const rand = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const pick = <T,>(list: readonly T[], weights: number[]) => { let r = rand() * weights.reduce((a, b) => a + b, 0); for (let i = 0; i < list.length; i++) { r -= weights[i]; if (r <= 0) return list[i] } return list[list.length - 1] }
+  // Orders per month, January to November (whole months only, so the trend does not end in a dip).
+  const perMonth = [30, 32, 36, 38, 40, 42, 44, 46, 50, 54, 60]
+  const lineBase: Record<string, [number, number]> = { 'Platform licences': [9000, 42000], 'Support plans': [3000, 14000], 'Professional services': [6000, 30000], 'Training': [1200, 6000] }
+  const rows: Array<Record<string, unknown>> = []
+  let n = 1
+  perMonth.forEach((count, month) => {
+    const days = new Date(Date.UTC(2026, month + 1, 0)).getUTCDate()
+    const growth = 1 + month * 0.035
+    for (let i = 0; i < count; i++) {
+      const day = 1 + Math.floor(rand() * days)
+      const line = pick(SALES_LINES, [36, 26, 24, 14])
+      const [lo, hi] = lineBase[line]
+      const amount = Math.round(((lo + rand() * (hi - lo)) * growth) / 10) * 10
+      rows.push({
+        order_id: `SO-${String(26000 + n++)}`,
+        customer: SALES_CUSTOMERS[Math.floor(rand() * SALES_CUSTOMERS.length)],
+        region: pick(SALES_REGIONS, [44, 30, 17, 9]),
+        product_line: line,
+        channel: pick(SALES_CHANNELS, [52, 31, 17]),
+        sales_rep: SALES_REPS[Math.floor(rand() * SALES_REPS.length)],
+        order_date: `2026-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+        amount,
+        status: rand() < 0.04 ? 'Cancelled' : rand() < 0.8 ? 'Paid' : 'Invoiced',
+      })
+    }
+  })
+  return rows
+}
+
+async function seedSalesReport(api: Api) {
+  const tableBody = {
+    name: 'Sales orders',
+    description: 'Orders booked from January to November 2026, by customer, region, product line and channel (USD)',
+    columns: [
+      { key: 'order_id', name: 'Order', type: 'text', required: true },
+      { key: 'customer', name: 'Customer', type: 'text' },
+      { key: 'region', name: 'Region', type: 'select', options: [...SALES_REGIONS] },
+      { key: 'product_line', name: 'Product line', type: 'select', options: [...SALES_LINES] },
+      { key: 'channel', name: 'Channel', type: 'select', options: [...SALES_CHANNELS] },
+      { key: 'sales_rep', name: 'Sales rep', type: 'text' },
+      { key: 'order_date', name: 'Order date', type: 'date' },
+      { key: 'amount', name: 'Amount (USD)', type: 'number' },
+      { key: 'status', name: 'Status', type: 'select', options: ['Paid', 'Invoiced', 'Cancelled'] },
+    ],
+  }
+  const table = await upsert(api, 'data table', '/data-tables', tableBody.name, () => api('POST', '/data-tables', tableBody))
+  const existing = items(await api('GET', `/data-tables/${table.id}/rows?limit=5`))
+  if (existing.length === 0) {
+    const rows = salesOrderRows()
+    for (let i = 0; i < rows.length; i += 100) await api('POST', `/data-tables/${table.id}/rows`, { rows: rows.slice(i, i + 100).map((data) => ({ data })) })
+    log(`inserted ${rows.length} sales order rows`)
+  }
+  state.sales_table_id = table.id
+  // The table's default view shows Amount as USD: the report's money charts inherit that format.
+  // Other controls are inferred from the column types; choice columns list their options.
+  const col = (key: string, label: string) => ({ key, label })
+  const pick = (key: string, label: string, options: readonly string[]) => ({ key, label, control: 'dropdown', control_options: { choices: options.map((value) => ({ value })) } })
+  await api('PUT', `/data-tables/${table.id}/views`, { views: [{
+    id: 'all_orders', name: 'All orders', default: true, columns: [
+      col('order_id', 'Order'), col('customer', 'Customer'), pick('region', 'Region', SALES_REGIONS), pick('product_line', 'Product line', SALES_LINES),
+      pick('channel', 'Channel', SALES_CHANNELS), col('sales_rep', 'Sales rep'), col('order_date', 'Order date'),
+      { key: 'amount', label: 'Amount', control: 'currency', control_options: { currency: 'USD', decimals: 0 } },
+      pick('status', 'Status', ['Paid', 'Invoiced', 'Cancelled']),
+    ],
+  }] })
+
+  const won = [{ field: 'data_status', operator: 'neq', value: 'Cancelled' }]
+  const body = {
+    name: 'Sales performance 2026',
+    description: 'Revenue and order mix from the Sales orders table, cancelled orders left out',
+    category: 'Sales',
+    is_shared: true,
+    config: {
+      data_source: `custom_table_${table.id}`,
+      columns: ['data_region', 'data_product_line'],
+      filters: won,
+      group_by: ['data_region', 'data_product_line'],
+      aggregations: [{ fn: 'SUM', field: 'data_amount' }, { fn: 'AVG', field: 'data_amount' }],
+      visualization: 'table',
+      sort: { field: 'SUM_data_amount', direction: 'desc' },
+      row_limit: 100,
+      charts: [
+        // Money charts inherit USD from the Amount column; the revenue card asks for compact notation ($8.94M).
+        { id: 'revenue', title: 'Revenue', type: 'number', measure: { fn: 'sum', field: 'data_amount' }, format: { style: 'currency', currency: 'USD', compact: true } },
+        { id: 'orders', title: 'Orders', type: 'number', measure: { fn: 'count' } },
+        { id: 'avg_order', title: 'Average order', type: 'number', measure: { fn: 'avg', field: 'data_amount' } },
+        { id: 'largest', title: 'Largest order', type: 'number', measure: { fn: 'max', field: 'data_amount' } },
+        { id: 'by_month', title: 'Revenue by month', type: 'area', dimension: { field: 'data_order_date', bucket: 'month' }, measure: { fn: 'sum', field: 'data_amount' } },
+        { id: 'by_region', title: 'Revenue by region', type: 'column', dimension: { field: 'data_region' }, measure: { fn: 'sum', field: 'data_amount' } },
+        { id: 'by_line', title: 'Revenue by product line', type: 'donut', dimension: { field: 'data_product_line' }, measure: { fn: 'sum', field: 'data_amount' } },
+      ],
+    },
+  }
+  const report = await upsert(api, 'report', '/reports', body.name, () => api('POST', '/reports', body),
+    (found) => api('PATCH', `/reports/${found.id}`, { description: body.description, config: body.config }))
+  state.sales_report_id = report.id
+}
+
 async function seedPeople(api: Api) {
   const role = await upsert(api, 'role', '/roles', 'Finance approver',
     () => api('POST', '/roles', {
@@ -1255,6 +1370,28 @@ async function seedTrainingPackage(api: Api, key: string) {
   state.training_form_id = form?.id
 }
 
+/**
+ * The gallery's "Revenue CRM" showcase app (public/gallery), installed with the repo's own CLI like a
+ * customer would, for the homepage Apps tab (apps-revenue-crm.webp). The package brings the app, its
+ * forms, workflows, decision tables and fictional sample data (accounts, deals, activities; USD).
+ * Skipped once the app exists.
+ */
+async function seedCrmPackage(api: Api, key: string) {
+  const name = 'Revenue CRM'
+  let app = await findByName(api, '/apps', name)
+  if (!app) {
+    const { execFileSync } = await import('node:child_process')
+    const { ROOT } = await import('./common')
+    const file = join(ROOT, 'public', 'gallery', 'revenue-crm-1.2.0.utpkg')
+    execFileSync(process.execPath, [join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '--tsconfig', join(ROOT, 'packages', 'cli', 'tsconfig.json'), join(ROOT, 'packages', 'cli', 'src', 'bin.ts'),
+      'packages', 'install', file, '--keep-incomplete', '--yes'], { env: { ...process.env, USERTASKS_URL: APP_URL, USERTASKS_API_KEY: key, XDG_CONFIG_HOME: join(OUT, 'cli-config') }, stdio: 'ignore' })
+    app = await findByName(api, '/apps', name)
+    log(`installed the Revenue CRM package (${app?.id ?? 'app not found'})`)
+  }
+  state.crm_app_id = app?.id
+  state.crm_app_slug = app?.slug
+}
+
 // ─── Main ───
 
 async function main() {
@@ -1288,6 +1425,7 @@ async function main() {
   await seedOnboardingV2(api)
   await seedPurchaseRun(api)
   await seedReport(api)
+  await seedSalesReport(api)
   await seedColleagues(api)
   writeState(state)
   await seedAgentSettings()
@@ -1298,6 +1436,7 @@ async function main() {
   await seedCapexWorkflow(api)
   await seedTeamTasks(api)
   await seedTrainingPackage(api, key)
+  await seedCrmPackage(api, key)
   writeState(state)
   if (CRON_SECRET) await ship(3)
 

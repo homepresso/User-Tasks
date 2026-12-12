@@ -190,7 +190,7 @@ export function ImporterDialog({ importer, open, onOpenChange, onImported }: {
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (step !== 'busy') onOpenChange(o) }}>
-      <DialogContent size="xl" title={`Import: ${importer.label}`} description={importer.description ?? undefined} data-testid="importer-dialog">
+      <DialogContent size="wide" title={`Import: ${importer.label}`} description={importer.description ?? undefined} data-testid="importer-dialog">
         <DialogBody className="space-y-4">
           {importer.preview && <InlineNotice tone="warning" message="Preview importer: its mapping follows the product's documented format and has not been verified on real exports yet. Review everything it makes." />}
           {error && <InlineNotice tone="danger" message={error} />}

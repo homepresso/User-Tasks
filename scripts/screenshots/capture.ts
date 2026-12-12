@@ -229,6 +229,16 @@ async function openRunDialog(page: Page) {
 
 const SHOTS_LIST: Shot[] = [
   {
+    // Homepage → Apps tab: the gallery's Revenue CRM app (seed-demo installs the package), Pipeline page:
+    // the app's grouped menu, action buttons, KPI tiles and the deal board with lane totals.
+    name: 'apps-revenue-crm',
+    path: `/apps/${state.crm_app_slug ?? 'revenue-crm'}/pipeline`,
+    ready: async (page) => {
+      await page.getByText('Deals by stage', { exact: true }).first().waitFor({ timeout: 30_000 })
+      await page.getByText('Open pipeline', { exact: true }).first().waitFor({ timeout: 30_000 })
+    },
+  },
+  {
     // Docs → Getting started: the invoice flow with the User Task's sectioned settings.
     name: 'designer',
     path: `/automations/${state.workflow_id}`,
@@ -518,6 +528,19 @@ const SHOTS_LIST: Shot[] = [
   { name: 'decision-table', path: `/automations/rules/${state.decision_table_id}` },
   { name: 'log-export', path: '/settings/log-export' },
   { name: 'reports', path: `/reports/${state.report_id}` },
+  {
+    // Homepage → Data and reports tab and /data-and-reports: "Sales performance 2026", a saved report
+    // over the Sales orders data table with number cards, a monthly area chart, revenue by region and by
+    // product line, and the grouped table below.
+    name: 'reports-dashboard',
+    path: `/reports/${state.sales_report_id}`,
+    // The icon rail, like apps-revenue-crm and workflows-designer (more room for the charts).
+    collapseSidebar: true,
+    ready: async (page) => {
+      await page.locator('[data-chart-id="by_month"] .recharts-surface').first().waitFor({ timeout: 30_000 })
+      await page.locator('[data-chart-id="by_line"] .recharts-surface').first().waitFor({ timeout: 30_000 })
+    },
+  },
   // Nice to have
   { name: 'tasks-queue', path: '/tasks' },
   {

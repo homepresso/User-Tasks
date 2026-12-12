@@ -1,22 +1,29 @@
 import { z } from 'zod'
 import { INVITABLE_ROLES } from '@/lib/invitation-roles'
 import { OBJECT_PERMISSION_TYPES } from '@/lib/object-permission-types'
+import { ASSET_SCOPES } from '@/lib/asset-scope'
 import { defineEndpoint } from './registry'
 import { TEAM_ORIGINS } from '@/lib/teams/origin'
 import { booleanFlag, deletedResponse, idParams, itemResponse, listResponse, paginationQuery } from './common'
 
 const SYSTEM_ROLE_NOTE = 'System roles keep their name and cannot be deleted; their description and permissions can be edited. Unknown permission keys are dropped.'
 
+const ASSET_SCOPE_NOTE = "Asset scope: 'all' (default) — the permissions reach every asset of the workspace; 'own_and_shared' (Personal builder) — people holding the role see and work on only the workflows, forms, agents, data tables, reports and integrations they created or that are shared with them (a grant naming them or a team they are in). Owners and admins are never scoped. A Personal builder role cannot include team.change_roles, apps.manage, workflows.view_runs, workflows.manage_runs, settings.manage_api_keys, observability.view, sync.* or packages.manage / packages.install."
+
 export const roleCreateBody = z.object({
   name: z.string().min(1).max(100),
   description: z.string().nullable().optional(),
   permissions: z.array(z.string()).default([]).describe('Permission keys, e.g. ["tasks.view_all", "workflows.view"]'),
+  asset_scope: z.enum(ASSET_SCOPES).optional().describe(ASSET_SCOPE_NOTE),
+  can_share: z.boolean().optional().describe('Personal builder roles only: holders may share the assets they own (View / Edit / Run grants to people and teams). Default false'),
 })
 
 export const roleUpdateBody = z.object({
   name: z.string().min(1).max(100).optional().describe('New name (custom roles only)'),
   description: z.string().nullable().optional(),
   permissions: z.array(z.string()).optional().describe('Replaces the role permission list'),
+  asset_scope: z.enum(ASSET_SCOPES).optional().describe(`${ASSET_SCOPE_NOTE} Custom roles only.`),
+  can_share: z.boolean().optional().describe('Personal builder roles only: holders may share the assets they own'),
 })
 
 export const teamCreateBody = z.object({

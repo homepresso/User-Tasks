@@ -76,7 +76,7 @@ export async function restoreAgentVersion(agentId: string, version: number): Pro
   })
 }
 
-export async function saveAgentEvalCase(agentId: string, input: { id?: string | null; name: string; input_message: string; expected?: unknown; is_active?: boolean }): Promise<ActionResult<{ case: any }>> {
+export async function saveAgentEvalCase(agentId: string, input: { id?: string | null; name: string; input_message: string; expected?: unknown; is_active?: boolean; parameters?: Record<string, unknown> | null }): Promise<ActionResult<{ case: any }>> {
   return runAction('saveAgentEvalCase', 'Could not save the test case.', async () => agents.saveEvalCase(await fromSession(), agentId, input))
 }
 

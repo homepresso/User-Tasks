@@ -104,8 +104,8 @@ export interface UpdateWorkspaceThemeOptions {
   summary?: string
 }
 
-export async function updateWorkspaceTheme(ctx: ServiceContext, input: unknown, opts: UpdateWorkspaceThemeOptions = {}) {
-  requirePerm(ctx, 'settings.edit')
+/** A theme as it is stored: schema-valid, own assets only, persisted asset refs, no blocking contrast. */
+async function validatedTheme(ctx: ServiceContext, input: unknown): Promise<WorkspaceTheme> {
   let size = 0
   try { size = JSON.stringify(input ?? null).length } catch { throw ServiceError.validation('theme must be JSON') }
   if (size > MAX_THEME_BYTES) throw ServiceError.validation(`theme is larger than ${MAX_THEME_BYTES} bytes`)
@@ -125,6 +125,12 @@ export async function updateWorkspaceTheme(ctx: ServiceContext, input: unknown, 
       { details: blocking },
     )
   }
+  return theme
+}
+
+export async function updateWorkspaceTheme(ctx: ServiceContext, input: unknown, opts: UpdateWorkspaceThemeOptions = {}) {
+  requirePerm(ctx, 'settings.edit')
+  const theme = await validatedTheme(ctx, input)
 
   const db = await serviceRoleClient(ctx)
   const { data: current, error: readErr } = await (db as any)
@@ -164,6 +170,115 @@ export async function applyWorkspaceThemePreset(ctx: ServiceContext, presetId: s
   const theme = typeof presetId === 'string' ? presetToWorkspaceTheme(presetId) : null
   if (!theme) throw ServiceError.validation(`Unknown theme template "${String(presetId)}"`)
   return updateWorkspaceTheme(ctx, theme, { ...opts, summary: `Applied the "${theme.meta.name}" theme template to the workspace` })
+}
+
+// ── saved workspace themes (B2) ─────────────────────────────────────────────
+//
+// A library of themes next to the one applied theme (saved_workspace_themes,
+// migration 20270207100000). "Save as new theme" stores the designer's draft
+// here (it does not apply it); "Load" copies a saved theme into the draft,
+// and saving the draft applies it through updateWorkspaceTheme as before.
+
+export const SAVED_THEMES_MIGRATION = '20270207100000_saved_workspace_themes'
+export const MAX_SAVED_THEMES = 100
+
+export interface SavedWorkspaceTheme {
+  id: string
+  name: string
+  description: string | null
+  theme: WorkspaceTheme
+  createdBy: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+function savedThemesMissing(error: { code?: string; message?: string } | null | undefined): boolean {
+  return error?.code === '42P01' || error?.code === 'PGRST205' || /saved_workspace_themes/.test(String(error?.message ?? '')) && /does not exist|schema cache/i.test(String(error?.message ?? ''))
+}
+
+function savedThemesUnavailable(): ServiceError {
+  return new ServiceError('internal', `Saved themes are not set up in this database yet: apply migration ${SAVED_THEMES_MIGRATION}`, { status: 503 })
+}
+
+/** "Name", or "Name (2)", "Name (3)"… when the name is taken (case-insensitive). */
+export function uniqueThemeName(name: string, taken: Iterable<string>): string {
+  const base = name.trim().slice(0, 80) || 'Untitled theme'
+  const used = new Set([...taken].map((n) => n.trim().toLowerCase()))
+  if (!used.has(base.toLowerCase())) return base
+  const stem = base.replace(/ \(\d+\)$/, '')
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${stem.slice(0, 80 - ` (${i})`.length)} (${i})`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+  return `${stem.slice(0, 60)} (${Date.now().toString(36)})`
+}
+
+function presentSaved(row: any): SavedWorkspaceTheme {
+  return {
+    id: String(row.id), name: String(row.name), description: row.description ?? null,
+    theme: resolveThemeAssets(parseStoredTheme(row.theme)),
+    createdBy: row.created_by ?? null, createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+  }
+}
+
+/** The workspace's saved themes, newest first (any member; empty until the migration is applied). */
+export async function listSavedWorkspaceThemes(ctx: ServiceContext): Promise<{ themes: SavedWorkspaceTheme[]; available: boolean }> {
+  const { data, error } = await (ctx.supabase as any)
+    .from('saved_workspace_themes').select('id, name, description, theme, created_by, created_at, updated_at')
+    .eq('tenant_id', ctx.tenantId).order('updated_at', { ascending: false }).limit(MAX_SAVED_THEMES)
+  if (error) {
+    if (savedThemesMissing(error)) return { themes: [], available: false }
+    throw dbError(error)
+  }
+  return { themes: ((data ?? []) as any[]).map(presentSaved), available: true }
+}
+
+/**
+ * Save a theme as a new saved theme (settings.edit): validated like the
+ * applied theme (schema, own uploads, contrast). Does not apply it. A taken
+ * name gets " (2)"; the stored theme's meta.name is the saved name.
+ */
+export async function saveWorkspaceThemeAs(ctx: ServiceContext, input: { name?: unknown; description?: unknown; theme: unknown }): Promise<SavedWorkspaceTheme> {
+  requirePerm(ctx, 'settings.edit')
+  const rawName = typeof input.name === 'string' && input.name.trim() ? input.name : (input.theme as any)?.meta?.name
+  if (typeof rawName !== 'string' || !rawName.trim()) throw ServiceError.validation('Give the theme a name')
+  if (/[<>{}]/.test(rawName)) throw ServiceError.validation('A theme name may not contain <, >, { or }')
+  const description = typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 2000) : null
+  const db = await serviceRoleClient(ctx)
+  const existing = await (db as any).from('saved_workspace_themes').select('name').eq('tenant_id', ctx.tenantId).limit(MAX_SAVED_THEMES + 1)
+  if (existing.error) throw savedThemesMissing(existing.error) ? savedThemesUnavailable() : dbError(existing.error)
+  const takenNames = ((existing.data ?? []) as any[]).map((r) => String(r.name))
+  if (takenNames.length >= MAX_SAVED_THEMES) throw ServiceError.validation(`A workspace can keep at most ${MAX_SAVED_THEMES} saved themes — delete one first`)
+  const name = uniqueThemeName(rawName, takenNames)
+  const base = input.theme && typeof input.theme === 'object' ? input.theme as Record<string, any> : {}
+  const theme = await validatedTheme(ctx, { ...base, meta: { ...(base.meta ?? {}), name } })
+  const { data, error } = await (db as any).from('saved_workspace_themes')
+    .insert({ tenant_id: ctx.tenantId, name, description, theme, created_by: ctx.actorId })
+    .select('id, name, description, theme, created_by, created_at, updated_at').single()
+  if (error || !data) throw savedThemesMissing(error) ? savedThemesUnavailable() : dbError(error, 'Failed to save the theme')
+  await audit(ctx, { objectType: 'theme', objectId: String(data.id), action: 'create', summary: `Saved the workspace theme "${name}" as a new theme`, metadata: { saved_theme: true } })
+  return presentSaved(data)
+}
+
+/** One saved theme (any member). */
+export async function getSavedWorkspaceTheme(ctx: ServiceContext, id: string): Promise<SavedWorkspaceTheme> {
+  const { data, error } = await (ctx.supabase as any)
+    .from('saved_workspace_themes').select('id, name, description, theme, created_by, created_at, updated_at')
+    .eq('tenant_id', ctx.tenantId).eq('id', id).maybeSingle()
+  if (error) throw savedThemesMissing(error) ? savedThemesUnavailable() : dbError(error)
+  if (!data) throw ServiceError.notFound('Saved theme not found')
+  return presentSaved(data)
+}
+
+/** Delete a saved theme (settings.edit). The applied theme is unaffected. */
+export async function deleteSavedWorkspaceTheme(ctx: ServiceContext, id: string): Promise<{ deleted: true; id: string }> {
+  requirePerm(ctx, 'settings.edit')
+  const db = await serviceRoleClient(ctx)
+  const { data, error } = await (db as any).from('saved_workspace_themes').delete().eq('tenant_id', ctx.tenantId).eq('id', id).select('id, name')
+  if (error) throw savedThemesMissing(error) ? savedThemesUnavailable() : dbError(error)
+  if (!data?.length) throw ServiceError.notFound('Saved theme not found')
+  await audit(ctx, { objectType: 'theme', objectId: id, action: 'delete', summary: `Deleted the saved theme "${data[0].name}"`, metadata: { saved_theme: true } })
+  return { deleted: true, id }
 }
 
 // ── templates ───────────────────────────────────────────────────────────────

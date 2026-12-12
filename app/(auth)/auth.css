@@ -1,0 +1,56 @@
+/*
+ * Signed-out pages (app/(auth)/layout.tsx): the website's look. A dark brand
+ * panel with the hero splash (components/site: .site, .s-on-dark, .s-splash,
+ * GradientText, .s-checks) beside a plain white form panel. Every colour,
+ * size and font comes from the site tokens (components/site/tokens.css);
+ * this file only lays the two panels out. Plain classes, not Tailwind
+ * utilities, for the reason in components/site/site.css.
+ *
+ * Phones (below 1024px): the brand panel collapses to a compact dark header
+ * (wordmark, one line, the splash), then the form.
+ */
+
+/* A fixed light design whatever the OS preference: native controls stay light. */
+.ut-auth { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; color-scheme: light; background: #fff; }
+@media (min-width: 1024px) { .ut-auth { flex-direction: row; } }
+
+/* ── Brand panel ───────────────────────────────────────────────────── */
+.ut-auth-brand {
+  /* Muted text stays at 4.5:1 or better where the warm glow is brightest (as on the site hero). */
+  --site-fg-muted: var(--site-n-300);
+  display: flex; flex-direction: column;
+  padding: var(--site-space-8) var(--site-gutter);
+}
+.ut-auth-id { display: grid; gap: var(--site-space-3); justify-items: start; }
+.ut-auth-home { display: inline-flex; margin: 0; align-self: flex-start; border-radius: var(--site-radius-sm); }
+.ut-auth-home:focus-visible { outline: 2px solid var(--site-accent); outline-offset: 4px; }
+.ut-auth-tagline { margin: 0; font-size: var(--site-small); line-height: var(--site-small-lh); color: var(--site-fg-muted); }
+.ut-auth-message, .ut-auth-foot { display: none; }
+
+@media (min-width: 1024px) {
+  .ut-auth-brand {
+    flex: 0 0 50%; justify-content: space-between; gap: var(--site-space-10);
+    padding: var(--site-space-12) clamp(3rem, 1rem + 4vw, 6rem);
+  }
+  .ut-auth-message { display: grid; gap: var(--site-space-6); max-width: 34rem; }
+  .ut-auth-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--site-space-2) var(--site-space-5); }
+  .ut-auth-message .s-checks { margin: 0; font-size: var(--site-body); gap: var(--site-space-3); }
+}
+@media (min-width: 1280px) { .ut-auth-brand { flex-basis: 55%; } }
+
+.ut-auth-foot .s-small { font-size: var(--site-xs); line-height: var(--site-xs-lh); }
+.ut-auth-foot .s-link { font-size: var(--site-xs); }
+.ut-auth-foot .s-link:focus-visible { outline-color: var(--site-accent); }
+
+/* ── Form panel ────────────────────────────────────────────────────── */
+/* Outside the brand panel's `.site` root, so no site tokens here: the form
+   components read the theme (the UserTasks preset, set on .ut-auth).
+   `main` carries the workspace canvas splash in globals.css; the form side is plain white. */
+.ut-auth-main {
+  flex: 1 1 auto; display: flex; justify-content: center; align-items: flex-start;
+  background: #fff;
+  padding: 2rem clamp(1.25rem, 0.5rem + 3vw, 2.5rem) 3rem;
+}
+@media (min-width: 640px) { .ut-auth-main { padding-top: 3rem; } }
+@media (min-width: 1024px) { .ut-auth-main { align-items: center; padding: 3rem; } }
+.ut-auth-form { width: 100%; max-width: 25rem; }

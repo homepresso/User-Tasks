@@ -8,7 +8,8 @@
 # public app URL are build args, because statically rendered routes (robots,
 # sitemap, marketing pages, Open Graph URLs) are generated during the build.
 
-FROM node:22-alpine AS deps
+# Base images pinned by digest (tag@sha256 of the multi-arch index; Dependabot moves them).
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS deps
 WORKDIR /app
 # npm workspaces: every package manifest must be present for `npm ci` to
 # match the lockfile (the app itself never imports from packages/*).
@@ -19,7 +20,7 @@ COPY packages/pg-query/package.json packages/pg-query/
 COPY packages/admin/package.json packages/admin/
 RUN npm ci
 
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS builder
 WORKDIR /app
 ARG NEXT_PUBLIC_APP_URL
 ARG DEPLOYMENT_MODE=self_hosted
@@ -102,7 +103,7 @@ RUN USERTASKS_EXTENSIONS=$USERTASKS_EXTENSIONS NEXT_PRELOAD_ENTRIES=$NEXT_PRELOA
  && node scripts/build-worker.mjs .next/standalone/worker.cjs \
  && node packages/admin/scripts/build.mjs .next/standalone/admin.cjs
 
-FROM node:22-alpine AS runner
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
@@ -132,6 +133,11 @@ ENV GIT_COMMIT=$GIT_COMMIT \
 ARG INCLUDE_MEDIA_TOOLS=true
 RUN if [ "$INCLUDE_MEDIA_TOOLS" = "true" ]; then apk add --no-cache ffmpeg font-dejavu; fi
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+# server.js records each request's socket address for the client IP
+# (lib/client-ip.ts, pen test SURF-FM-2), then starts Next's standalone server,
+# renamed next-server.js. Every `node server.js` gets it unchanged.
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/peer-address-server.cjs ./peer-address-server.cjs
+RUN mv server.js next-server.js && mv peer-address-server.cjs server.js
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 # Database migrations for `node admin.cjs db migrate` (usertasks-admin; any

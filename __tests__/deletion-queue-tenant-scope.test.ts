@@ -81,7 +81,9 @@ describe('deletion worker: a job only deletes in its own tenant', () => {
     const fake = seed()
     await processDeletionJob(fake.client, job('data_row', ROW_A, { table_id: TABLE_A, row_data: { doc: fileB } }))
     expect((fake.tables as any).custom_table_rows.map((r: any) => r.id)).toEqual([ROW_B])
-    expect(storageDelete).toHaveBeenCalledTimes(1)
+    // The private bucket and the legacy public copy (same keys), nothing else.
+    expect(storageDelete).toHaveBeenCalledTimes(2)
+    expect(storageDelete).toHaveBeenCalledWith('task-files-private', [fileA.path])
     expect(storageDelete).toHaveBeenCalledWith('task-files', [fileA.path])
   })
 

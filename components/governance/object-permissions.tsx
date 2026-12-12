@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { usePermissions } from '@/lib/permissions-context'
 import { useDashboardAuth } from '@/lib/dashboard-auth-context'
 import {
-  getObjectPermissions, setObjectPermission, removeObjectPermission, removeAllObjectPermissions,
+  getObjectPermissions, getObjectSharing, setObjectPermission, removeObjectPermission, removeAllObjectPermissions,
   type ObjectPermission,
 } from '@/app/actions/object-permissions'
 import { Shield, Plus, Trash2, X, Users, Lock, Unlock, Check } from 'lucide-react'
@@ -16,6 +16,7 @@ import { AVAILABLE_FORMS_QUERY_KEY } from '@/lib/forms/available-forms'
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
+import { creatorMayManageGrant } from '@/lib/asset-scope'
 
 interface ObjectPermissionsProps {
   objectType: 'workflow' | 'data_table' | 'agent' | 'integration' | 'api_key' | 'report' | 'form'
@@ -71,13 +72,23 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
   const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
-  const [addType, setAddType] = useState<'role' | 'user' | 'team'>('role')
+  const [addType, setAddType] = useState<'role' | 'user' | 'team'>(() => (can('team.change_roles') ? 'role' : 'user'))
   const [selectedId, setSelectedId] = useState('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; message: string } | null>(null)
   const [resetOpen, setResetOpen] = useState(false)
 
-  const canManage = can('team.change_roles')
+  const isAdmin = can('team.change_roles')
+  // A Personal builder whose role may share manages the grants of what they created (people and teams, no Delete).
+  const { data: sharing } = useQuery({
+    queryKey: ['object-sharing', objectType, objectId],
+    queryFn: () => getObjectSharing(objectType, objectId),
+    enabled: !!objectId && !isAdmin,
+    staleTime: 60_000,
+  })
+  const asOwner = !isAdmin && sharing?.asOwner === true
+  const canManage = isAdmin || asOwner
+  const kinds = asOwner ? (['user', 'team'] as const) : (['role', 'team', 'user'] as const)
   const enforced = enforcedGrantCopy(objectType)
   const panelCopy = copy ?? enforced ?? undefined
 
@@ -116,7 +127,10 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
     enabled: adding && addType === 'team',
   })
 
-  const isRestricted = permissions.length > 0
+  // A creator's share (scope_share) lets people in without restricting the object.
+  const isRestricted = permissions.some((p) => !p.scope_share)
+  // A creator manages only their own shares; an owner's / admin's grants stay theirs.
+  const mayManage = (perm: ObjectPermission) => canManage && (!asOwner || creatorMayManageGrant(perm))
   // Grants on a form decide who sees it in the sidebar Forms menu ("Available forms").
   const invalidate = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ['object-permissions', objectType, objectId] }),
@@ -216,7 +230,7 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
             </span>
           )}
         </div>
-        {canManage && isRestricted && (
+        {canManage && !asOwner && isRestricted && (
           <Button variant="outline" size="sm" onClick={() => setResetOpen(true)} className="!h-7 !text-2xs">
             <Unlock size={10} className="mr-1" /> {enforced ? 'Remove restriction' : 'Reset to open'}
           </Button>
@@ -262,14 +276,15 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
                   </span>
                   <span className="text-2xs truncate block text-fg-muted">
                     {perm.role ? 'Role' : perm.team ? 'Team' : perm.user?.email ?? 'User'}
+                    {perm.scope_share ? ' · shared by the creator' : ''}
                   </span>
                 </div>
               </div>
               {flagFields.map(field => (
                 <div key={field} className="px-2 py-2 flex justify-center">
                   <button
-                    onClick={() => canManage && handleToggle(perm, field as any)}
-                    disabled={!canManage}
+                    onClick={() => mayManage(perm) && !(asOwner && field === 'can_delete') && handleToggle(perm, field as any)}
+                    disabled={!mayManage(perm) || (asOwner && field === 'can_delete')}
                     aria-pressed={Boolean((perm as any)[field])}
                     aria-label={`${field === 'can_execute' ? executeLabel : field.slice(4).replace(/^./, (c) => c.toUpperCase())}: ${perm.role?.name ?? perm.team?.name ?? perm.user?.display_name ?? ''}`}
                     className={cn(
@@ -283,7 +298,7 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
                 </div>
               ))}
               <div className="px-1 py-2 flex justify-center">
-                {canManage && (
+                {mayManage(perm) && (
                   <button onClick={() => handleRemove(perm.id)} className="p-1 rounded hover:opacity-70 text-danger">
                     <Trash2 size={12} />
                   </button>
@@ -303,7 +318,7 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
             <div className="min-w-0 rounded-lg border p-3 space-y-2 border-border bg-subtle" data-object-permissions-add>
               <div className="flex min-w-0 items-center gap-2">
                 <div className="flex shrink-0 rounded-lg overflow-hidden border" role="radiogroup" aria-label="Grant to" style={{ borderColor: 'var(--theme-surface-border)' }}>
-                  {(['role', 'team', 'user'] as const).map(t => (
+                  {kinds.map(t => (
                     <button key={t} type="button" role="radio" aria-checked={addType === t} onClick={() => { setAddType(t); setSelectedId('') }}
                       className="px-3 py-1 text-xs font-medium capitalize"
                       style={{ backgroundColor: addType === t ? 'var(--theme-primary)' : 'transparent', color: addType === t ? 'var(--theme-on-primary)' : 'var(--theme-muted-text)' }}>
@@ -332,6 +347,12 @@ export function ObjectPermissions({ objectType, objectId, objectName, showExecut
             </Button>
           )}
         </>
+      )}
+
+      {asOwner && (
+        <p className="text-2xs text-fg-muted" data-sharing-as-owner>
+          You created this {OBJECT_LABELS[objectType].toLowerCase()}, so you can share it with people and teams (View, Edit{showExecute ? `, ${executeLabel}` : ''}). Sharing lets them in without restricting it for anyone else; you can change or remove only your own shares — access an owner or admin set stays theirs. Every change is recorded in its audit history.
+        </p>
       )}
 
       {!canManage && (

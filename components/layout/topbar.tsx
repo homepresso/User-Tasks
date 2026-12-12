@@ -21,7 +21,7 @@ interface TopbarProps {
     email: string
     avatar_url: string | null
   }
-  /** The active workspace (null = "All organizations"), for the avatar menu's workspace switcher. */
+  /** The active workspace (null: the home workspace), for the avatar menu's workspace switcher. */
   currentTenantId?: string | null
   /** @deprecated The menu Sheet opens from the tab bar's More tab; kept for callers. */
   onMenuClick?: () => void
@@ -29,7 +29,7 @@ interface TopbarProps {
 
 export function Topbar({ user, currentTenantId = null }: TopbarProps) {
   return (
-    <header className="themed-topbar flex h-[var(--theme-topbar-height)] shrink-0 items-center gap-2 border-b border-border-subtle px-3 md:gap-3 md:px-6">
+    <header className="themed-topbar themed-topbar-edge flex h-[var(--theme-topbar-height)] shrink-0 items-center gap-2 border-b px-3 md:gap-3 md:px-6">
       <TopbarBreadcrumbs />
       <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
         <CommandTrigger />

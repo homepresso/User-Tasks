@@ -53,11 +53,11 @@ as markdown to `-Report`.
 ```powershell
 # From a checkout (or copy deploy\install\install.ps1 and deploy\install\test\win-e2e.ps1):
 powershell -ExecutionPolicy Bypass -File deploy\install\test\win-e2e.ps1 `
-  -FromVersion 0.4.6 -ToVersion 0.4.7 -Report C:\e2e\report.md
+  -FromVersion 0.4.7 -ToVersion 1.0.0 -Report C:\e2e\report.md
 
 # PowerShell 7, the upgrade through the one-line installer, a custom folder and port:
 pwsh -File deploy\install\test\win-e2e.ps1 -Shell pwsh -UpgradeVia installer `
-  -FromVersion 0.4.6 -ToVersion 0.4.7 -Dir 'C:\UT e2e\install' -Port 3591
+  -FromVersion 0.4.7 -ToVersion 1.0.0 -Dir 'C:\UT e2e\install' -Port 3591
 
 # Some steps only (in order): install, rerun, commands, backup, upgrade, config, uninstall, reinstall, purge
 powershell -ExecutionPolicy Bypass -File deploy\install\test\win-e2e.ps1 -Only install,commands -Keep

@@ -21,6 +21,7 @@
  */
 
 import { getDb, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
+import { actingTenantIdForUser } from '@/lib/acting-tenant'
 import { dbError, serviceRoleClient } from './_shared'
 import { enrichTrackerTasks, searchTrackerTasks, TRACKER_TASK_SELECT } from './task-tracker'
 import { withUnread } from './task-reads'
@@ -109,13 +110,13 @@ const isSession = (ctx: ServiceContext) => ctx.authKind === 'session'
 
 /**
  * The workspace to list in: API / MCP callers act in their credential's
- * workspace; the signed-in UI in its current workspace (null = the unified
- * "All organizations" view, every member workspace).
+ * workspace; the signed-in UI in its acting workspace (lib/acting-tenant.ts:
+ * current, else home). null (no active workspace): RLS alone scopes the list
+ * to the person's active member workspaces.
  */
 async function listTenant(ctx: ServiceContext, me: string): Promise<string | null> {
   if (!isSession(ctx)) return ctx.tenantId
-  const { data } = await (getDb(ctx) as any).from('users').select('current_tenant_id').eq('id', me).maybeSingle()
-  return (data as { current_tenant_id?: string | null } | null)?.current_tenant_id ?? null
+  return actingTenantIdForUser(getDb(ctx), me)
 }
 
 /** The task (not deleted) if I can see it — else "Task not found". */

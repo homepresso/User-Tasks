@@ -7,7 +7,7 @@ import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import { VariableInput } from '@/components/automations/variable-input'
 import { ResponseCollectionPicker } from '@/components/integrations/response-collection-picker'
 import { serverRead } from '@/lib/server-read'
-import { isWriteReference, referencePickerHint } from '@/lib/custom-references/types'
+import { isWriteReference, referencePickerOption } from '@/lib/custom-references/types'
 import { referenceResponseSchema, type ResponseSchema } from '@/lib/response-schema'
 import { collectionItemFields, runtimeView, validateCollectionPath } from '@/lib/response-collections'
 import {
@@ -321,7 +321,7 @@ function ReferenceTab({ binding, expects, onChange }: { binding: ReferenceBindin
       <div>
         <Label>API reference / connector operation (custom references included)</Label>
         <AutocompleteSelect value={binding.reference_id} placeholder="Choose a reference…"
-          options={(references as any[]).filter((r) => !isWriteReference(r)).map((r) => ({ value: String(r.id), label: String(r.name), hint: referencePickerHint(r) }))}
+          options={(references as any[]).filter((r) => !isWriteReference(r)).map((r) => referencePickerOption(r))}
           onChange={(v) => { const ref = (references as any[]).find((r) => r.id === v); onChange({ kind: 'reference', reference_id: v, ...(ref?.integration?.id ? { integration_id: String(ref.integration.id) } : {}), ...(binding.expects ? { expects: binding.expects } : {}) }) }} />
       </div>
       {reference && (

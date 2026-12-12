@@ -1,4 +1,5 @@
-import { maskSecrets } from '@/lib/services/_shared'
+import { maskSecrets, serviceRoleClient } from '@/lib/services/_shared'
+import { CONNECTOR_COLUMNS, withConnectorCredentials } from '@/lib/connectors/secrets'
 import { z } from 'zod'
 import { getDb } from '../context'
 import { defineRead, id, NO_ARGS, type UiRead } from './define'
@@ -43,8 +44,10 @@ export const reads = {
     args: NO_ARGS,
     perm: 'integrations.view',
     run: async (ctx) => {
-      const { data } = await (getDb(ctx) as any).from('tenant_connectors').select('*').order('created_at', { ascending: false })
-      return (await filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[], 'view', (r: any) => r.integration_id)).map((row) => ({ ...row, config: maskSecrets(row.config ?? {}), credentials: maskSecrets(row.credentials ?? {}) }))
+      const { data } = await (getDb(ctx) as any).from('tenant_connectors').select(CONNECTOR_COLUMNS).order('created_at', { ascending: false })
+      const visible = await filterAccessibleObjects(ctx, 'integration', (data ?? []) as any[], 'view', (r: any) => r.integration_id)
+      // Credentials are not granted to end users: loaded (then masked) for the visible rows only.
+      return (await withConnectorCredentials(ctx.tenantId, visible, () => serviceRoleClient(ctx))).map((row) => ({ ...row, config: maskSecrets(row.config ?? {}), credentials: maskSecrets(row.credentials ?? {}) }))
     },
   }),
 

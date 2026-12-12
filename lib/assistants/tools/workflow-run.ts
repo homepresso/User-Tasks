@@ -70,6 +70,7 @@ import { currentSigningKey, signingKeys } from '@/lib/config/signing'
 import { canonicalJson } from '@/lib/workflow-initiator'
 import { rateLimit } from '@/lib/rate-limit'
 import { getDb, hasPerm, isServiceError, requirePerm, type ServiceContext } from '@/lib/services/context'
+import { canAccessObject } from '@/lib/services/object-access'
 import { audit } from '@/lib/services/_shared'
 import { publishWorkflow, setWorkflowActive } from '@/lib/services/workflows'
 import { startWorkflow } from '@/lib/services/workflow-start'
@@ -223,6 +224,8 @@ const gateMessage = (name: string, problems: string[], fix: string) => `“${nam
 async function planRun(ctx: ServiceContext, workflowId: string, variables: Record<string, unknown>, options: { publishDraft?: boolean } = {}): Promise<RunPlan> {
   if (!UUID.test(workflowId)) throw new Error('Pass the workflow\'s id as workflow_id (look it up by name with workflows_list).')
   const db = getDb(ctx) as any
+  // Object grants and the Personal builder scope (lib/services/object-access.ts).
+  if (!(await canAccessObject(ctx, 'workflow', workflowId, 'execute'))) throw new Error('Can\'t find that workflow in this workspace (or you can\'t see it).')
   const { data: wf, error } = await db.from('workflows')
     .select('id, name, trigger_type, trigger_config, is_active, published_version_id, has_unpublished_changes, nodes, edges, user_variables')
     .eq('id', workflowId).eq('tenant_id', ctx.tenantId).maybeSingle()
@@ -469,6 +472,7 @@ export function workflowRunTool(deps: WorkflowRunDeps): AssistantToolDef {
   const argsOf = (args: Record<string, any>) => ({ id: String(args.workflow_id ?? '').trim(), variables: objectOf(args.variables), publishDraft: args.publish_draft === true })
   return {
     name: WORKFLOW_RUN_TOOL,
+    requires: { anyOf: [RUN_PERMISSION] },
     description: 'Publish (when needed) and start ONE run of a workflow now, in the person\'s name — its tasks go out to real people. Shows a confirmation card (the workflow, that it is published and started at once, who receives which task, the inputs); nothing happens until the person confirms it. A never-published manual workflow is published first; pass publish_draft: true to publish unpublished draft changes first (otherwise the published version runs). A workflow with a schedule or event trigger is never published or switched on here (that is done in the editor); one that is already published and switched on can be started once — a one-off run that changes neither its trigger nor its schedule. The result is the run\'s real state: its id, status, the tasks created and who holds them, or the error — report exactly that.',
     parameters: {
       type: 'object',

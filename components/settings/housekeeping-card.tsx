@@ -67,7 +67,7 @@ export function HousekeepingCard({ initial, error }: { initial: HousekeepingStat
 
   const muted = { color: 'var(--theme-muted-text)' }
   const card = { backgroundColor: 'var(--theme-card-bg)', borderColor: 'var(--theme-surface-border)' }
-  const selectStyle = { borderColor: 'var(--theme-surface-border)', backgroundColor: 'var(--theme-topbar)', color: 'var(--theme-topbar-text)' }
+  const selectStyle = { borderColor: 'var(--theme-surface-border)', backgroundColor: 'var(--theme-input-bg)', color: 'var(--theme-card-text)' }
 
   if (!status || !draft) {
     return (

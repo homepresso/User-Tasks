@@ -58,6 +58,13 @@ async function loadInvitation(ctx: ServiceContext, invitationId: string): Promis
   return data as InvitationRow
 }
 
+/** The workspace's outbound email budget (lib/email outboundEmailBudget): 429 when spent, before anything is written. */
+async function spendInvitationBudget(ctx: ServiceContext, kind: 'invitation' | 'invitation_resend', invitationId?: string) {
+  const { outboundEmailBudget } = await import('@/lib/email')
+  const budget = await outboundEmailBudget(ctx.tenantId, kind, invitationId ? { invitationId } : {})
+  if (!budget.ok) throw new ServiceError('rate_limited', budget.reason ?? 'Too many invitation emails: try again later')
+}
+
 /** Public shape: the token is dropped even if a client returned it. */
 function withStatus(raw: InvitationRow & { token?: string }) {
   const row = { ...raw }
@@ -95,6 +102,7 @@ export async function sendInvitation(ctx: ServiceContext, input: { email: string
   const { data: pending } = await (ctx.supabase as any).from('invitations')
     .select('id').eq('email', email).eq('tenant_id', ctx.tenantId).is('accepted_at', null).maybeSingle()
   if (pending) throw ServiceError.conflict('This email has already been invited; resend the existing invitation instead')
+  await spendInvitationBudget(ctx, 'invitation')
 
   const token = newInvitationToken()
   const { data, error } = await (ctx.supabase as any).from('invitations').insert({
@@ -131,6 +139,7 @@ export async function resendInvitation(ctx: ServiceContext, invitationId: string
   requirePerm(ctx, 'team.invite')
   const invitation = await loadInvitation(ctx, invitationId)
   if (invitation.accepted_at) throw ServiceError.conflict('This invitation has already been accepted')
+  await spendInvitationBudget(ctx, 'invitation_resend', invitationId)
   const token = newInvitationToken()
   const { data, error } = await (ctx.supabase as any).from('invitations')
     .update({ token, expires_at: new Date(Date.now() + INVITATION_TTL_MS).toISOString() })

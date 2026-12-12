@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
 import { Command } from 'cmdk'
@@ -183,7 +184,8 @@ export function SearchableOptionPicker({
   useEffect(() => {
     if (!open) return
     const handlePointerDown = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node
+      if (!containerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false)
       }
     }
@@ -205,6 +207,27 @@ export function SearchableOptionPicker({
     }
   }
 
+  // The menu renders in a portal (fixed, under the trigger) so a parent with
+  // overflow hidden / a collapsible card can't clip it.
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number; maxHeight: number; above: boolean } | null>(null)
+  useLayoutEffect(() => {
+    if (!open) { setMenuPos(null); return }
+    const place = () => {
+      const el = containerRef.current
+      if (!el) return
+      const r = el.getBoundingClientRect()
+      const spaceBelow = window.innerHeight - r.bottom - 8
+      const spaceAbove = r.top - 8
+      const above = spaceBelow < 240 && spaceAbove > spaceBelow
+      setMenuPos({ top: above ? r.top - 4 : r.bottom + 4, left: r.left, width: r.width, maxHeight: Math.max(160, Math.min(420, (above ? spaceAbove : spaceBelow) - 56)), above })
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
+  }, [open])
+
   return (
     <div ref={containerRef} className="relative">
       <button
@@ -225,9 +248,12 @@ export function SearchableOptionPicker({
         <ChevronDown size={13} className="text-fg-muted" />
       </button>
 
-      {open && !disabled ? (
+      {open && !disabled && menuPos && typeof document !== 'undefined' ? createPortal(
         <div
-          className="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border shadow-lg bg-panel border-border"
+          ref={menuRef}
+          data-searchable-option-menu
+          className="fixed z-[1000] rounded-lg border shadow-lg bg-panel border-border"
+          style={{ left: menuPos.left, width: menuPos.width, ...(menuPos.above ? { bottom: window.innerHeight - menuPos.top } : { top: menuPos.top }) }}
         >
           <Command shouldFilter={false} loop>
             <div className="flex items-center gap-2 border-b px-2 py-2 border-border">
@@ -239,7 +265,7 @@ export function SearchableOptionPicker({
                 className="w-full bg-transparent text-xs outline-none"
               />
             </div>
-            <Command.List className="max-h-64 overflow-y-auto p-1">
+            <Command.List className="overflow-y-auto p-1" style={{ maxHeight: menuPos?.maxHeight ?? 256 }}>
               {sections.length === 0 ? (
                 <div className="px-2 py-3 text-xs text-fg-muted">
                   {emptyLabel}
@@ -300,7 +326,8 @@ export function SearchableOptionPicker({
               )}
             </Command.List>
           </Command>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   )

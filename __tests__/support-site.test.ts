@@ -11,12 +11,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import sitemap from '@/app/sitemap'
-import { SiteHeader } from '@/components/marketing/site-header'
-import { MarketingFooter } from '@/components/marketing/marketing-ui'
+import { SiteFooter, SiteNav } from '@/components/site'
 import { SupportPage } from '@/components/marketing/support-page'
 import { ExtensionsPage } from '@/components/marketing/extensions-page'
 import { getDocPage } from '@/lib/docs/registry'
-import { PRODUCT_MORE } from '@/lib/marketing-nav'
+import { PLATFORM_MENU } from '@/lib/site-copy'
 import { CATALOGUE, priceLabel } from '@/lib/seo/extensions-catalogue'
 import nextConfig from '@/next.config'
 import { PUBLIC_PAGES } from '@/lib/seo/public-pages'
@@ -172,9 +171,9 @@ describe('Support page', () => {
     expect(gallery).toContain('href="/extensions/support"')
     expect(gallery).toContain('href="/extensions/support#consulting"')
     // Extensions stays the menu entry; Support has its own footer link.
-    expect(PRODUCT_MORE.some((item) => item.href === '/extensions')).toBe(true)
-    expect(renderToStaticMarkup(createElement(MarketingFooter))).toContain('href="/extensions/support"')
-    expect(renderToStaticMarkup(createElement(SiteHeader, { repoUrl: null }))).toContain('href="/extensions"')
+    expect(PLATFORM_MENU.some((item) => item.href === '/extensions')).toBe(true)
+    expect(renderToStaticMarkup(createElement(SiteFooter))).toContain('href="/extensions/support"')
+    expect(renderToStaticMarkup(createElement(SiteNav))).toContain('href="/extensions"')
     expect(readFileSync(path.join(process.cwd(), 'components/marketing/install-page.tsx'), 'utf8')).toMatch(/data-windows-msi[^\n]*href="\/extensions\/support"/)
   })
 })

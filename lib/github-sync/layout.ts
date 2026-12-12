@@ -226,12 +226,15 @@ export interface FilesToManifestOptions {
   indexOnly?: boolean
 }
 
-const SECTION_BY_KEY: Record<string, string> = Object.fromEntries(
+// Null-prototype lookups (pen test 2026-12-09 IMP-8): an asset_type of
+// "constructor" or "__proto__" from a repo file must not resolve to an
+// inherited Object.prototype member.
+const SECTION_BY_KEY: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(
   SECTION_TO_DIR.flatMap(({ section, dir }) => [[section, section], [dir, section]]),
-)
-const SINGLETON_BY_KEY: Record<string, string> = Object.fromEntries(
+))
+const SINGLETON_BY_KEY: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(
   SINGLETON_SECTIONS.flatMap(({ section, file }) => [[section, section], [file.replace(/\.json$/, ''), section]]),
-)
+))
 
 /**
  * Rebuild a manifest from repo files. Unparseable or malformed envelopes are
@@ -263,6 +266,12 @@ export function filesToManifest(
 
   const manifest: Record<string, any> = { format_version: syncManifest.format_version ?? GITHUB_SYNC_FORMAT_VERSION }
   const push = (section: string, asset: unknown, path: string) => {
+    // Only known sections become manifest keys (an index entry's asset_type is repo data).
+    if (!SECTION_BY_KEY[section] && !SINGLETON_BY_KEY[section]) {
+      errors.push({ path, error: `Unknown asset_type "${section}"` })
+      return
+    }
+    section = SECTION_BY_KEY[section] ?? SINGLETON_BY_KEY[section]
     if (SINGLETON_BY_KEY[section]) {
       const key = SINGLETON_BY_KEY[section]
       if (manifest[key] !== undefined) {

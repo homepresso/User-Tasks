@@ -178,7 +178,7 @@ describe('Settings → Infrastructure page without the add-on (free edition)', (
   it('UserTasks Cloud without the add-on (paid extensions are self-hosted only): read-only status, no Change…, no add-on card', () => {
     for (const addon of [{ ...MISSING, cloud: true }, { state: 'unlicensed' as const, href: '/x/infrastructure', reason: 'cannot run in this build', cloud: true }]) {
       const html = renderToStaticMarkup(createElement(InfrastructureView, { view: view(LOCKED, 'direct', addon) }))
-      expect(html).toContain('Provider changes are not offered on UserTasks Cloud')
+      expect(html).toContain('Provider changes are not offered in the hosted sandbox')
       expect(html).not.toContain('data-addon-upsell')
       expect(html).not.toContain('data-addon-link')
       for (const area of PROVIDER_AREAS) expect(buttons(html, AREA_LABELS[area]).filter(([label]) => label.startsWith('Change '))).toEqual([])

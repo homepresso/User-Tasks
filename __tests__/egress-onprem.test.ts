@@ -175,7 +175,7 @@ describe('egress guard with the allowlist', () => {
     process.env.DEPLOYMENT_MODE = 'cloud'
     process.env.EGRESS_PRIVATE_ALLOW = '10.0.0.0/8,*.corp.example,*.contoso.local'
     const { assertSafeEgressHost, assertSafeResolvedAddress } = await import('@/lib/egress-guard')
-    await expect(assertSafeEgressHost('10.0.0.5')).rejects.toThrow(/cloud edition/)
+    await expect(assertSafeEgressHost('10.0.0.5')).rejects.toThrow(/hosted sandbox/)
     checkAnswers.set('sp.corp.example', ['10.1.1.1'])
     await expect(assertSafeEgressHost('sp.corp.example')).rejects.toThrow(/private address/)
     await expect(assertSafeEgressHost('sp.contoso.local')).rejects.toThrow(/internal hostnames are blocked/)

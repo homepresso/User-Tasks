@@ -17,6 +17,10 @@ const state = vi.hoisted(() => ({
   tokenMatches: false,
   joined: [] as Array<{ user: { id: string }; slug: string; invite: string | null }>,
   joinOptions: [] as Array<Record<string, unknown> | undefined>,
+  entered: [] as Array<{ user: { id: string; email?: string | null }; slug: string; options?: Record<string, unknown> }>,
+  enterResult: { ok: true, tenantId: 't-1' } as { ok: true; tenantId: string } | { ok: false; error: string },
+  soleSlug: 'acme' as string | null,
+  soleCalls: [] as string[],
 }))
 
 vi.mock('@/lib/providers/auth', async (importOriginal) => ({
@@ -25,7 +29,12 @@ vi.mock('@/lib/providers/auth', async (importOriginal) => ({
 }))
 vi.mock('@/lib/providers/auth/provisioning', () => ({
   checkInvitation: async () => state.invitation,
+  soleOrgSlug: async (userId: string) => { state.soleCalls.push(userId); return state.soleSlug },
   inviteTokenMatches: async () => state.tokenMatches,
+  enterOrgOnPasswordSignIn: async (user: { id: string; email?: string | null }, slug: string, _invite: string | null, options?: Record<string, unknown>) => {
+    state.entered.push({ user, slug, options })
+    return state.enterResult
+  },
   joinInvitedTenant: async (user: { id: string }, slug: string, invite: string | null, _db?: unknown, options?: Record<string, unknown>) => {
     state.joined.push({ user, slug, invite })
     state.joinOptions.push(options)
@@ -53,6 +62,10 @@ describe('signInAction', () => {
     state.tokenMatches = false
     state.joined = []
     state.joinOptions = []
+    state.entered = []
+    state.enterResult = { ok: true, tenantId: 't-1' }
+    state.soleSlug = 'acme'
+    state.soleCalls = []
   })
 
   it('existing account: signs in and returns the (sanitised) redirect', async () => {
@@ -63,11 +76,28 @@ describe('signInAction', () => {
     expect(await signInAction({ ...input, redirect: '//evil.example' })).toMatchObject({ redirect: '/home' })
   })
 
+  it('existing account: opens the organisation named on the login page, not the last one used', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    state.provider = stubProvider({ signInWithPassword: vi.fn(async () => ({ id: 'u-1', email: 'a@x.test' })) })
+    expect(await signInAction({ ...input, org: ' Northwind ' })).toMatchObject({ ok: true, step: 'signed_in' })
+    expect(state.entered).toEqual([{ user: { id: 'u-1', email: 'a@x.test' }, slug: 'northwind', options: { requireInviteToken: true } }])
+  })
+
+  it('existing account without access to the named organisation: refused and signed out', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    const signOut = vi.fn(async () => undefined)
+    state.provider = stubProvider({ signInWithPassword: vi.fn(async () => ({ id: 'u-1', email: 'a@x.test' })), signOut })
+    state.enterResult = { ok: false, error: "Organisation not found, or you don't have access to it." }
+    // One generic failure (pen test DYN-05): no code, no hint which part was wrong.
+    expect(await signInAction(input)).toEqual({ ok: false, error: "Invalid email, password or organisation. If you're new, ask an admin to invite you first." })
+    expect(signOut).toHaveBeenCalledTimes(1)
+  })
+
   it('no invitation: the generic error, nothing created', async () => {
     const { signInAction } = await import('@/app/actions/auth')
     state.provider = stubProvider({})
     state.invitation = { ok: false, status: 403, error: 'No invitation found.' }
-    expect(await signInAction(input)).toEqual({ ok: false, error: "Invalid email or password. If you're new, ask an admin to invite you first." })
+    expect(await signInAction(input)).toEqual({ ok: false, error: "Invalid email, password or organisation. If you're new, ask an admin to invite you first." })
     expect(state.provider.signUp).not.toHaveBeenCalled()
   })
 
@@ -76,7 +106,7 @@ describe('signInAction', () => {
     state.provider = stubProvider({})
     state.invitation = { ok: true, status: 200, existingUserId: 'u-9' }
     // The same message as an unknown account (sign-in never reveals that an account exists).
-    expect(await signInAction(input)).toMatchObject({ ok: false, error: 'Invalid email or password.' })
+    expect(await signInAction(input)).toEqual({ ok: false, error: "Invalid email, password or organisation. If you're new, ask an admin to invite you first." })
   })
 
   it('invited, no account: creates it (invitation token travels on) and joins the organisation', async () => {
@@ -114,7 +144,7 @@ describe('signInAction', () => {
   it('built-in with confirmation pending → /check-email, no workspace join yet', async () => {
     const { signInAction } = await import('@/app/actions/auth')
     state.provider = stubProvider({ id: 'builtin', signUp: vi.fn(async () => ({ user: { id: 'n' }, signedIn: false })) })
-    expect(await signInAction(input)).toEqual({ ok: true, redirect: '/check-email', step: 'confirm_email' })
+    expect(await signInAction(input)).toEqual({ ok: true, redirect: '/check-email?email=new%40x.test', step: 'confirm_email' })
     expect(state.joined).toEqual([])
   })
 
@@ -127,9 +157,52 @@ describe('signInAction', () => {
     }
   })
 
+  it('app-side throttle per address (pen test DYN-06): after 20 tries in the window, refused before the provider is asked', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    const signIn = vi.fn(async () => { throw new AuthError('locked', 'locked') })
+    state.provider = stubProvider({ signInWithPassword: signIn })
+    const who = { ...input, email: `throttle-${Date.now()}@x.test` }
+    for (let i = 0; i < 20; i++) await signInAction(who)
+    const calls = signIn.mock.calls.length
+    expect(await signInAction(who)).toMatchObject({ ok: false, code: 'rate_limited' })
+    expect(signIn.mock.calls.length).toBe(calls)
+  })
+
+  it('no organisation entered: opens the one workspace the verified account belongs to', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    state.provider = stubProvider({ signInWithPassword: vi.fn(async () => ({ id: 'u-1', email: 'a@x.test' })) })
+    expect(await signInAction({ ...input, org: ' ' })).toEqual({ ok: true, redirect: '/reports', step: 'signed_in' })
+    expect(state.soleCalls).toEqual(['u-1'])
+    expect(state.entered.map((e) => e.slug)).toEqual(['acme'])
+  })
+
+  it('no organisation entered and several (or no) workspaces: asks for it and signs out', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    const signOut = vi.fn(async () => undefined)
+    state.provider = stubProvider({ signInWithPassword: vi.fn(async () => ({ id: 'u-1', email: 'a@x.test' })), signOut })
+    state.soleSlug = null
+    expect(await signInAction({ ...input, org: '' })).toEqual({ ok: false, error: 'Enter your organisation to sign in.' })
+    expect(signOut).toHaveBeenCalledTimes(1)
+    expect(state.entered).toEqual([])
+  })
+
+  it('no organisation entered and a wrong password: the generic failure, no lookup, no account created', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    state.provider = stubProvider({})
+    expect(await signInAction({ ...input, org: '' })).toEqual({ ok: false, error: "Invalid email, password or organisation. If you're new, ask an admin to invite you first." })
+    expect(state.soleCalls).toEqual([])
+    expect(state.provider.signUp).not.toHaveBeenCalled()
+  })
+
+  it('an organisation entered: no lookup', async () => {
+    const { signInAction } = await import('@/app/actions/auth')
+    state.provider = stubProvider({ signInWithPassword: vi.fn(async () => ({ id: 'u-1', email: 'a@x.test' })) })
+    await signInAction(input)
+    expect(state.soleCalls).toEqual([])
+  })
+
   it('validates input', async () => {
     const { signInAction } = await import('@/app/actions/auth')
-    expect(await signInAction({ ...input, org: ' ' })).toEqual({ ok: false, error: 'Organisation is required.' })
     expect(await signInAction({ ...input, password: '' })).toEqual({ ok: false, error: 'Email and password are required.' })
   })
 })

@@ -3,7 +3,8 @@
 import { ExtensionWidgets } from '@/components/extensions/extension-widgets'
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, LayoutGrid, Plus, RotateCcw, Sparkles, X } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { BarChart3, Bot, Check, LayoutGrid, Lock, Plus, RotateCcw, Settings2, Sparkles, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { PageHeader } from "@/components/ui/page-header"
@@ -14,14 +15,20 @@ import { usePermissions } from "@/lib/permissions-context"
 import { useDashboardAuth } from "@/lib/dashboard-auth-context"
 import { getGreeting } from "@/lib/utils"
 import { serverQuery } from "@/lib/server-read"
-import { resetHomeLayout, saveHomeLayout } from "@/app/actions/home"
+import { addHomeAgentWidget, removeHomeAgentWidget, removeHomeReportWidget, resetHomeLayout, saveHomeLayout } from "@/app/actions/home"
 import { DEFAULT_HOME_STATS_PERIOD, HOME_STATS_PERIODS, parseStatsPeriod, type HomeStatsPeriod } from "@/lib/home/activity"
 import {
-  HOME_WIDGETS, availableItems, canUseWidget, defaultHomeLayout, displayItems, hideWidget, parseExpandedWidgets, replaceVisible, sameHomeLayout,
-  showWidget, toggleExpandedWidget, widgetDef,
-  type HomeLayout, type HomeLayoutItem, type HomeWidgetId,
+  AGENT_GRID_DEF, HOME_WIDGETS, REPORT_GRID_DEF, availableItems, canUseWidget, defaultHomeLayout, displayItems, hideWidget, homeGridDefs, isAgentGridId, isReportGridId, parseExpandedWidgets,
+  replaceVisible, sameHomeLayout, showWidget, toggleExpandedWidget, widgetDef,
+  type GridDefLookup, type HomeGridId, type HomeLayout, type HomeLayoutItem, type HomeWidgetId,
 } from "@/lib/home/layout"
+import { addableWorkspaceWidgets, applyReportWidgets, layoutWidgetsFromMetas, parseReportGridId, removeFromLayout } from "@/lib/home/report-widgets"
 import type { HomeLayoutResult } from "@/lib/services/home"
+import type { ReportWidgetMeta } from "@/lib/services/home-report-widgets"
+import { HOME_AGENT_WIDGETS, addableAgentWidgets, applyAgentWidgets, parseAgentGridId, type AgentWidgetMeta, type HomeAgentWidgetType } from "@/lib/home/agent-widgets"
+import { AgentWidgetSettingsDialog, HomeAgentWidgetCard } from "./agent-widget-card"
+import { ReportWidgetCard } from "./report-widget-card"
+import { WorkspaceWidgetsDialog } from "./workspace-widgets-dialog"
 import { MetricWidget } from "./metric-cards"
 import { ChartWidget, browserTimeZone, periodKey, useActivityTimezone } from "./activity/activity-section"
 import { DraftsWidget, useFormDrafts } from "./favorite-forms-section"
@@ -33,6 +40,7 @@ import { HomeGrid } from "./home-grid"
 import { HomeBuildAction } from "@/components/assistants/home-build-action"
 import { MobileHome } from "./mobile-home"
 import { useIsMobileNow } from "@/hooks/use-mobile"
+import { OutOfOfficeBanner } from "@/components/out-of-office/out-of-office-button"
 
 /** React Query key of my Home layout (not under HOME_QUERY_KEY: follow / claim invalidations needn't refetch it). */
 export const HOME_LAYOUT_QUERY_KEY = ["home-layout"] as const
@@ -104,6 +112,17 @@ function HomeGridDashboard() {
     meta: { persist: false },
   })
   const canFn = useCallback((perm: string) => can(perm as never), [can])
+  // Report widgets (personal ones from reports, workspace library ones I can open): lib/services/home-report-widgets.ts.
+  const reportMetas = useMemo<ReportWidgetMeta[]>(() => layoutQuery.data?.report_widgets ?? [], [layoutQuery.data])
+  const metaById = useMemo(() => new Map<string, ReportWidgetMeta>(reportMetas.map((m) => [m.id, m])), [reportMetas])
+  // Agent insight widgets (mine, and the starter tile): lib/services/home-agent-widgets.ts.
+  const agentMetas = useMemo<AgentWidgetMeta[]>(() => layoutQuery.data?.agent_widgets ?? [], [layoutQuery.data])
+  const agentById = useMemo(() => new Map<string, AgentWidgetMeta>(agentMetas.map((m) => [m.id, m])), [agentMetas])
+  // The default layout includes my personal report widgets, the workspace's default-on ones, my agent widgets and (when it is mine) the starter tile.
+  const defaultLayout = useCallback(
+    () => applyAgentWidgets(applyReportWidgets(defaultHomeLayout(canFn), layoutWidgetsFromMetas(reportMetas)), agentMetas, { isDefault: true }),
+    [canFn, reportMetas, agentMetas],
+  )
   const saved: HomeLayout | null = layoutQuery.data?.layout ?? (layoutQuery.isError ? defaultHomeLayout(canFn) : null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -121,29 +140,82 @@ function HomeGridDashboard() {
   // Outside edit mode an expanded compact widget grows to its content; in edit mode every widget shows its saved size.
   const shown = useMemo(() => (editing ? items : displayItems(items, compact.expandedSet, compact.heights)), [editing, items, compact.expandedSet, compact.heights])
   const hint = useNewDefaultHint(userId, layoutQuery.data?.customised, editing)
-  const addable = editing && draft ? draft.hidden.filter((id) => canUseWidget(id, canFn)) : []
+  const addable = editing && draft
+    ? [
+        ...draft.hidden.filter((id) => (isReportGridId(id) ? metaById.has(id) : isAgentGridId(id) ? agentById.has(id) : canUseWidget(id, canFn))),
+        ...addableWorkspaceWidgets(draft, reportMetas.filter((m) => m.source === "workspace")).map((m) => m.id),
+        ...addableAgentWidgets(draft, agentMetas).map((m) => m.id),
+      ]
+    : []
   const showsCharts = items.some((i) => widgetDef(i.id)?.group === "chart")
+  const titleOf = useCallback((id: HomeGridId) => (isReportGridId(id) ? metaById.get(id)?.title ?? "Report widget"
+    : isAgentGridId(id) ? agentById.get(id)?.title ?? "Agent insights" : widgetDef(id)?.title ?? "Widget"), [metaById, agentById])
+  const gridDefs = useCallback<GridDefLookup>((id) => (isReportGridId(id) ? { ...REPORT_GRID_DEF, title: titleOf(id) }
+    : isAgentGridId(id) ? { ...AGENT_GRID_DEF, title: titleOf(id) } : homeGridDefs(id)), [titleOf])
+  const canHide = useCallback((id: HomeGridId) => !(isReportGridId(id) && metaById.get(id)?.locked), [metaById])
+  // Personal report and agent widgets removed in edit mode: deleted when Done saves (Cancel keeps them).
+  const [removals, setRemovals] = useState<HomeGridId[]>([])
+  // Agent widgets created in this edit session: Cancel removes them again.
+  const [created, setCreated] = useState<string[]>([])
+  const [agentSettings, setAgentSettings] = useState<AgentWidgetMeta | null>(null)
+  const [manageOpen, setManageOpen] = useState(false)
 
   const announce = useCallback((text: string) => setMessage((prev) => (prev === text ? `${text} ` : text)), [])
   const onItemsChange = useCallback((next: HomeLayoutItem[]) => {
     setDraft((d) => (d ? replaceVisible(d, visibleIds, next) : d))
   }, [visibleIds])
 
-  const startEditing = () => { if (saved) { setDraft(saved); setError(null); announce("Editing your Home layout.") } }
-  const cancel = () => { setDraft(null); setError(null); announce("Changes discarded.") }
-  const reset = () => { setDraft(defaultHomeLayout(canFn)); announce("Layout reset to the default. Select Done to save it.") }
-  const tryDefault = () => { if (!saved) return; hint.dismiss(); setDraft(defaultHomeLayout(canFn)); setError(null); announce("Showing the new default layout. Select Done to keep it, or Cancel to go back to yours.") }
-  const hide = (id: HomeWidgetId) => { setDraft((d) => (d ? hideWidget(d, id) : d)); announce(`${widgetDef(id)?.title} hidden. Add it back from Add widget.`) }
-  const add = (id: HomeWidgetId) => {
-    setDraft((d) => (d ? showWidget(d, id) : d))
-    announce(`${widgetDef(id)?.title} added.`)
+  const startEditing = () => { if (saved) { setDraft(saved); setRemovals([]); setCreated([]); setError(null); announce("Editing your Home layout.") } }
+  const cancel = () => {
+    if (created.length) {
+      // Widgets added in this session go again (their settings with them).
+      void Promise.all(created.map((key) => removeHomeAgentWidget(key))).then(() => queryClient.invalidateQueries({ queryKey: HOME_LAYOUT_QUERY_KEY }))
+    }
+    setDraft(null); setRemovals([]); setCreated([]); setError(null); announce("Changes discarded.")
+  }
+  const reset = () => { setDraft(removeAll(defaultLayout(), removals)); announce("Layout reset to the default. Select Done to save it.") }
+  const tryDefault = () => { if (!saved) return; hint.dismiss(); setDraft(defaultLayout()); setError(null); announce("Showing the new default layout. Select Done to keep it, or Cancel to go back to yours.") }
+  const hide = (id: HomeGridId) => { setDraft((d) => (d ? hideWidget(d, id) : d)); announce(`${titleOf(id)} hidden. Add it back from Add widget.`) }
+  const add = (id: HomeGridId) => {
+    const meta = isReportGridId(id) ? metaById.get(id) : isAgentGridId(id) ? agentById.get(id) : undefined
+    setDraft((d) => (d ? showWidget(d, id, meta ? { w: meta.w, h: meta.h } : undefined) : d))
+    announce(`${titleOf(id)} added.`)
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-widget-handle="${id}"]`)?.focus())
+  }
+  /** Add → Agents → a new agent insight widget: created now (scope auto), placed last; Cancel removes it again. */
+  const addAgentWidget = async (type: HomeAgentWidgetType) => {
+    setError(null)
+    const result = await addHomeAgentWidget({ type })
+    if (!result.ok) { setError(result.error); return }
+    const meta = result.data.widget
+    queryClient.setQueryData<HomeLayoutResult>(HOME_LAYOUT_QUERY_KEY, (prev) => (prev ? { ...prev, agent_widgets: [...prev.agent_widgets.filter((m) => m.id !== meta.id), meta] } : prev))
+    setCreated((c) => [...c, meta.key])
+    setDraft((d) => (d ? showWidget(d, meta.id, { w: meta.w, h: meta.h }) : d))
+    announce(`${meta.title} added. Its settings are on the widget's toolbar.`)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-widget-handle="${meta.id}"]`)?.focus())
+  }
+  const removeReportWidget = (id: HomeGridId) => {
+    setDraft((d) => (d ? removeFromLayout(d, id) : d))
+    setRemovals((r) => (r.includes(id) ? r : [...r, id]))
+    announce(`${titleOf(id)} will be removed from your Home when you select Done.`)
   }
 
   async function done() {
     if (!draft) return
-    const toDefault = sameHomeLayout(draft, defaultHomeLayout(canFn))
-    if (saved && sameHomeLayout(draft, saved) && (layoutQuery.data?.customised ?? false) === !toDefault) {
+    if (removals.length) {
+      setSaving(true)
+      for (const id of removals) {
+        const agentKey = parseAgentGridId(id)?.key
+        const key = parseReportGridId(id)?.key
+        const result = agentKey ? await removeHomeAgentWidget(agentKey) : key ? await removeHomeReportWidget(key) : null
+        if (result && !result.ok) { setSaving(false); setError(result.error); return }
+      }
+      setRemovals([])
+      setSaving(false)
+    }
+    setCreated([])
+    const toDefault = sameHomeLayout(draft, defaultLayout())
+    if (!removals.length && saved && sameHomeLayout(draft, saved) && (layoutQuery.data?.customised ?? false) === !toDefault) {
       setDraft(null)
       announce("Layout unchanged.")
       return
@@ -161,6 +233,8 @@ function HomeGridDashboard() {
       return
     }
     queryClient.setQueryData(HOME_LAYOUT_QUERY_KEY, result.data)
+    // Removed report widgets leave the layout's descriptions too.
+    if (removals.length) void queryClient.invalidateQueries({ queryKey: HOME_LAYOUT_QUERY_KEY })
     setDraft(null)
     hint.dismiss()
     announce("Layout saved.")
@@ -189,16 +263,30 @@ function HomeGridDashboard() {
         {/* On a phone the controls sit under the title, so the greeting keeps the width. */}
         {!editing && <div className="-mt-1 flex flex-wrap items-center gap-2 sm:hidden">{headerActions}</div>}
 
+        {!editing && <OutOfOfficeBanner />}
         {hint.show && <NewDefaultHint onTry={tryDefault} onDismiss={hint.dismiss} />}
 
         {editing && (
-          <EditBar addable={addable} saving={saving} error={error} onAdd={add} onReset={reset} onCancel={cancel} onDone={done} />
+          <EditBar addable={addable} metas={metaById} agents={agentById} onNewAgent={(type) => void addAgentWidget(type)} saving={saving} error={error} onAdd={add} onReset={reset} onCancel={cancel} onDone={done}
+            onManage={can("settings.edit" as never) ? () => setManageOpen(true) : undefined} />
         )}
+        {manageOpen && <WorkspaceWidgetsDialog onClose={() => setManageOpen(false)} />}
+        {agentSettings && <AgentWidgetSettingsDialog meta={agentSettings} onClose={() => setAgentSettings(null)} />}
 
         <p role="status" aria-live="polite" className="sr-only" data-home-layout-status>{message}</p>
 
         {layout ? (
-          <HomeGrid items={shown} editing={editing} render={renderWidget} onItemsChange={onItemsChange} onHide={hide} announce={announce} />
+          <HomeGrid items={shown} editing={editing} onItemsChange={onItemsChange} onHide={hide} announce={announce} defs={gridDefs} canHide={canHide}
+            render={(id) => (isReportGridId(id) ? <ReportWidgetCard meta={metaById.get(id)} editing={editing} />
+              : isAgentGridId(id) ? <HomeAgentWidgetCard meta={agentById.get(id)} editing={editing} /> : renderWidget(id))}
+            toolbar={(id) => (isAgentGridId(id)
+              ? <>
+                  {agentById.get(id) && <IconButton size="sm" label={`Settings of ${titleOf(id)}`} icon={<Settings2 />} onClick={() => setAgentSettings(agentById.get(id)!)} className="shrink-0" data-home-agent-widget-edit={id} />}
+                  <IconButton size="sm" label={`Remove ${titleOf(id)} from Home`} icon={<Trash2 />} onClick={() => removeReportWidget(id)} className="shrink-0" data-home-agent-widget-remove={id} />
+                </>
+              : parseReportGridId(id)?.source === "personal"
+              ? <IconButton size="sm" label={`Remove ${titleOf(id)} from Home`} icon={<Trash2 />} onClick={() => removeReportWidget(id)} className="shrink-0" data-home-report-widget-remove={id} />
+              : isReportGridId(id) && metaById.get(id)?.locked ? <span className="inline-flex size-7 items-center justify-center text-fg-muted" title="Locked by an admin"><Lock className="size-3.5" aria-label="Locked by an admin" /></span> : null)} />
         ) : (
           <LayoutSkeleton />
         )}
@@ -235,6 +323,11 @@ function HomeDescription({ showZone }: { showZone: boolean }) {
   const { today } = useGreeting()
   const where = showZone && zone ? `activity days in ${zone.replace(/_/g, " ")}` : null
   return <span data-home-description>{[today, where].filter(Boolean).join(" · ") || "Your tasks, the processes you follow and the forms you’ve submitted."}</span>
+}
+
+/** A layout without these (removed) widgets. */
+function removeAll(layout: HomeLayout, ids: readonly HomeGridId[]): HomeLayout {
+  return ids.reduce((l, id) => removeFromLayout(l, id), layout)
 }
 
 function renderWidget(id: HomeWidgetId) {
@@ -373,20 +466,26 @@ function ActivityPeriod() {
   )
 }
 
-function EditBar({ addable, saving, error, onAdd, onReset, onCancel, onDone }: {
-  addable: HomeWidgetId[]
+function EditBar({ addable, metas, agents, onNewAgent, saving, error, onAdd, onReset, onCancel, onDone, onManage }: {
+  addable: HomeGridId[]
+  metas: ReadonlyMap<string, ReportWidgetMeta>
+  agents: ReadonlyMap<string, AgentWidgetMeta>
+  onNewAgent: (type: HomeAgentWidgetType) => void
   saving: boolean
   error: string | null
-  onAdd: (id: HomeWidgetId) => void
+  onAdd: (id: HomeGridId) => void
   onReset: () => void
   onCancel: () => void
   onDone: () => void
+  /** Admins (settings.edit): manage the workspace widget library. */
+  onManage?: () => void
 }) {
   return (
     <div className="sticky top-0 z-30 space-y-1.5 rounded-lg border border-border-strong bg-elevated px-3 py-2 text-fg shadow-elev-2" role="toolbar" aria-label="Edit Home layout" data-home-edit-bar>
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto flex items-center gap-2 text-ui font-medium"><LayoutGrid className="size-4 text-fg-muted" aria-hidden /> Edit layout</p>
-        <AddWidgetMenu addable={addable} onAdd={onAdd} />
+        <AddWidgetMenu addable={addable} metas={metas} agents={agents} onNewAgent={onNewAgent} onAdd={onAdd} />
+        {onManage && <Button type="button" variant="ghost" size="sm" onClick={onManage} leadingIcon={<Settings2 />} data-home-manage-workspace-widgets>Workspace widgets</Button>}
         <Button type="button" variant="ghost" size="sm" onClick={onReset} leadingIcon={<RotateCcw />} data-home-layout-reset>Reset</Button>
         <Button type="button" variant="secondary" size="sm" onClick={onCancel} disabled={saving} data-home-layout-cancel>Cancel</Button>
         <Button type="button" size="sm" onClick={onDone} loading={saving} leadingIcon={<Check />} data-home-layout-done>Done</Button>
@@ -399,33 +498,68 @@ function EditBar({ addable, saving, error, onAdd, onReset, onCancel, onDone }: {
   )
 }
 
-function AddWidgetMenu({ addable, onAdd }: { addable: HomeWidgetId[]; onAdd: (id: HomeWidgetId) => void }) {
-  const ordered = HOME_WIDGETS.filter((d) => addable.includes(d.id))
+function AddWidgetMenu({ addable, metas, agents, onNewAgent, onAdd }: {
+  addable: HomeGridId[]
+  metas: ReadonlyMap<string, ReportWidgetMeta>
+  agents: ReadonlyMap<string, AgentWidgetMeta>
+  onNewAgent: (type: HomeAgentWidgetType) => void
+  onAdd: (id: HomeGridId) => void
+}) {
+  // Agents: my agent widgets that are hidden (or the starter tile), then a new one of each type.
+  const agentItems = addable.map((id) => agents.get(id)).filter((m): m is AgentWidgetMeta => !!m)
+  const ordered: Array<{ id: HomeGridId; title: string; group: string }> = HOME_WIDGETS.filter((d) => addable.includes(d.id))
+  const reportItems = addable.map((id) => metas.get(id)).filter((m): m is ReportWidgetMeta => !!m)
   const groups: Array<[string, typeof ordered]> = [
     ["Cards", ordered.filter((d) => d.group === "metric")],
     ["Lists", ordered.filter((d) => d.group === "list" || d.group === "forms")],
     ["My activity charts", ordered.filter((d) => d.group === "chart")],
+    // Report widgets: mine (added from a report's ⋮ menu), then the workspace library's.
+    ["From my reports", reportItems.filter((m) => m.source === "personal").map((m) => ({ id: m.id, title: m.title, group: "report" }))],
+    ["Workspace widgets", reportItems.filter((m) => m.source === "workspace").map((m) => ({ id: m.id, title: m.title, group: "report" }))],
   ]
-  if (!addable.length) {
-    return <Button type="button" variant="secondary" size="sm" disabled leadingIcon={<Plus />} aria-describedby="home-add-none" data-home-add-widget>
-      Add widget<span id="home-add-none" className="sr-only">: every widget is on your Home</span>
-    </Button>
-  }
+  const router = useRouter()
+  const shownGroups = groups.filter(([, list]) => list.length)
+  const noPersonal = !groups[3][1].length
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="secondary" size="sm" leadingIcon={<Plus />} data-home-add-widget>Add widget ({addable.length})</Button>
+        <Button type="button" variant="secondary" size="sm" leadingIcon={<Plus />} data-home-add-widget>
+          {addable.length ? `Add widget (${addable.length})` : "Add widget"}
+          {!addable.length && <span className="sr-only">: every widget is on your Home</span>}
+        </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64" data-home-add-menu>
-        {groups.filter(([, list]) => list.length).map(([label, list], i) => (
+      <DropdownMenuContent align="end" className="w-72" data-home-add-menu>
+        {shownGroups.map(([label, list], i) => (
           <div key={label} role="group" aria-label={label}>
             {i > 0 && <DropdownMenuSeparator />}
             <DropdownMenuLabel>{label}</DropdownMenuLabel>
             {list.map((d) => (
-              <DropdownMenuItem key={d.id} icon={<Plus />} onSelect={() => onAdd(d.id)} data-home-add={d.id}>{d.title}</DropdownMenuItem>
+              <DropdownMenuItem key={d.id} icon={d.group === "report" ? <BarChart3 /> : <Plus />} onSelect={() => onAdd(d.id)} data-home-add={d.id}>{d.title}</DropdownMenuItem>
             ))}
           </div>
         ))}
+        <div role="group" aria-label="Agents" data-home-add-agents>
+          {shownGroups.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel>Agents</DropdownMenuLabel>
+          {agentItems.map((m) => (
+            <DropdownMenuItem key={m.id} icon={<Bot />} onSelect={() => onAdd(m.id)} data-home-add={m.id}>{m.title}</DropdownMenuItem>
+          ))}
+          {HOME_AGENT_WIDGETS.map((d) => (
+            <DropdownMenuItem key={d.type} icon={<Plus />} onSelect={() => onNewAgent(d.type)} data-home-add-agent={d.type}>
+              {agentItems.length ? `New: ${d.title}` : d.title}
+            </DropdownMenuItem>
+          ))}
+        </div>
+        {noPersonal && (
+          // How report widgets get here: a report widget's ⋮ menu → Add to my dashboard.
+          <div role="group" aria-label="From my reports">
+            {shownGroups.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuLabel>From my reports</DropdownMenuLabel>
+            <DropdownMenuItem icon={<BarChart3 />} onSelect={() => router.push("/reports")} data-home-add-from-reports>
+              Open a report, then ⋮ → Add to my dashboard
+            </DropdownMenuItem>
+          </div>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

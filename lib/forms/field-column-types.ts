@@ -40,6 +40,7 @@ export const FIELD_COLUMN_MAPPING: Record<TaskFieldType, FieldColumnMapping> = {
   email: { column: 'text', note: 'the address' },
   phone: { column: 'text', note: 'the number as typed' },
   url: { column: 'text', note: 'the link' },
+  address: { column: 'text', note: 'the formatted address' },
   number: { column: 'number', note: 'the number' },
   currency: { column: 'number', note: 'the amount (the currency is the field\'s)' },
   date: { column: 'date', note: 'YYYY-MM-DD' },

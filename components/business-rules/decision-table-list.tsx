@@ -302,7 +302,7 @@ export function DecisionTableList({ tables }: { tables: any[] }) {
           description={search || filterMode !== 'all' || tagFilter.active ? 'Try a different search term or filter.' : 'Create your first decision table to model approvals, routing logic, and policy rules.'}
         />
       ) : viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {pageRows.map((table) => {
             const isSelected = selected.has(table.id)
             return (

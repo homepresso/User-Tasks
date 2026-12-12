@@ -65,4 +65,21 @@ regexes = [
   '''key: 'Approved_x0020_Amount''',
   # The crypto-ids gallery package's sample JWT (sub user-42, signed with its documented example secret).
   '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiJ1c2VyLTQyIiwicm9sZSI6ImFwcHJvdmVyIiwiaXNzIjoidXNlcnRhc2tzIiwiYXVkIjoiYXBwcm92YWxzIn0''',
+  # Release 1.0.0 export (verified 2026-12-12): fakes in unit tests (a session UUID, signing /
+  # encryption keys named as test values, PKCE token hashes, a test password, webhook and
+  # Stripe-format keys made of sequential hex) and Material Symbols icon names containing
+  # "token" / "key" / "access" whose value is SVG path data.
+  '''6f1c1e2a-1d4b-4f39-9a51-0b1c2d3e4f5a''',
+  '''bench-signing-secret-0123456789abcdef''',
+  '''test-encryption-key-for-signing-0123456789''',
+  '''(token_hash|inviteToken): '(pkce_)?abcdef0123456789''',
+  '''pkce_abc123def456''',
+  '''-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY''',
+  '''password: 'Long-enough-pass-42''',
+  '''api_key: 'cfg-secret-123456''',
+  '''whsec_5e4d3c2b1a0f9e8d''',
+  '''whsec_abcdef123''',
+  '''sk_live_9f8e7d6c5b4a3210''',
+  '''sk-live-abcdef123456''',
+  '''(ontextual_token|passkey|switch_access_2)":"M\d''',
 ]

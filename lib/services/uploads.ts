@@ -9,8 +9,9 @@
  *
  *  - integration icons   task-files/integration-icons/<uuid>.<ext>   images, ≤ 512 KB
  *  - reference icons     task-files/reference-icons/<uuid>.<ext>     images, ≤ 512 KB
- *  - data-table files    task-files/data-tables/<table>/<uuid>.<ext> any type, ≤ 45 MB
- *  - agent knowledge     task-files/agent-knowledge/<tenant>/<uuid>.<ext> documents, ≤ 20 MB
+ *  - data-table files    task-files-private/data-tables/<table>/<uuid>.<ext> any type, ≤ 45 MB
+ *  - agent knowledge     task-files-private/agent-knowledge/<tenant>/<uuid>.<ext> documents, ≤ 20 MB
+ *    (private: linked through the authorised /files route, members only)
  *  - workspace logos     logos/<tenant>/<variant>.<ext> (replaced)   per variant (LOGO_SPECS)
  *  - form images         task-files/form-images/<tenant>/<uuid>.<ext> PNG / JPEG / WebP / GIF, ≤ 2 MB
  *
@@ -22,6 +23,8 @@
 
 import { getStorageProvider } from '@/lib/providers/storage'
 import { fileRefFields } from '@/lib/storage/persist'
+import { CONFIDENTIAL_FILES_BUCKET } from '@/lib/storage/buckets'
+import { storeConfidentialFile } from '@/lib/storage/files'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { requireObjectAccess } from './object-access'
 import { dbError } from './_shared'
@@ -68,6 +71,8 @@ export const LOGO_SPECS: Record<LogoVariant, { types: string[]; maxBytes: number
 }
 
 const TASK_FILES = 'task-files'
+/** Data-table files and agent knowledge are confidential (lib/storage/buckets.ts). */
+const CONFIDENTIAL = CONFIDENTIAL_FILES_BUCKET
 const LOGOS = 'logos'
 
 function sizeLabel(bytes: number): string {
@@ -90,6 +95,15 @@ export function fileExtension(name: string, fallback: string): string {
 
 async function store(bucket: string, path: string, file: UploadInput, options: { upsert?: boolean; contentType?: string } = {}): Promise<StoredFile> {
   const storage = await getStorageProvider()
+  if (bucket === CONFIDENTIAL_FILES_BUCKET) {
+    // Confidential: the private bucket, linked through the authorised /files route (never a public URL).
+    try {
+      const stored = await storeConfidentialFile(storage, path, file.bytes, { contentType: options.contentType ?? (file.type || 'application/octet-stream') })
+      return { name: file.name, size: file.bytes.byteLength, ...stored }
+    } catch (error) {
+      throw dbError(error as { message?: string }, 'Upload failed')
+    }
+  }
   try {
     await storage.put(bucket, path, file.bytes, { contentType: options.contentType ?? (file.type || 'application/octet-stream'), upsert: options.upsert })
   } catch (error) {
@@ -127,7 +141,7 @@ export async function uploadDataTableFile(ctx: ServiceContext, tableId: string, 
   if (!table) throw ServiceError.notFound('Table not found')
   // Object grants: a file cell is a row write — Edit on a restricted table (not found when it can't even be seen).
   await requireObjectAccess(ctx, 'data_table', tableId, 'edit')
-  return store(TASK_FILES, `data-tables/${tableId}/${crypto.randomUUID()}.${fileExtension(file.name, 'bin')}`, file)
+  return store(CONFIDENTIAL, `data-tables/${tableId}/${crypto.randomUUID()}.${fileExtension(file.name, 'bin')}`, file)
 }
 
 /** Instance limit uploads.knowledge_file_max_bytes (default 20 MB). */
@@ -147,7 +161,7 @@ export async function uploadAgentKnowledgeFile(ctx: ServiceContext, file: Upload
   checkFile(file, knowledgeFileMaxBytes())
   const ext = fileExtension(file.name, '')
   if (!KNOWLEDGE_EXTENSIONS.has(ext)) throw ServiceError.validation('Knowledge files must be PDF, Word, Excel, PowerPoint, text, Markdown, CSV, JSON, HTML or XML')
-  const stored = await store(TASK_FILES, `agent-knowledge/${ctx.tenantId}/${crypto.randomUUID()}.${ext}`, file)
+  const stored = await store(CONFIDENTIAL, `agent-knowledge/${ctx.tenantId}/${crypto.randomUUID()}.${ext}`, file)
   return { ...stored, name: String(file.name).slice(0, 200), mime_type: file.type || 'application/octet-stream' }
 }
 

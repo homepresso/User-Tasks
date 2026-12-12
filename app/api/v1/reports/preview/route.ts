@@ -1,4 +1,5 @@
 import { createClient, getCachedUser } from "@/lib/supabase/server";
+import { sessionTenantId } from "@/lib/acting-tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { validateApiKey, requireApiPermission } from "@/lib/api-auth";
 import { normalizeReportConfig } from "@/lib/report-config";
@@ -8,6 +9,15 @@ import { validTimeZone } from "@/lib/report-charts";
 import { getUserPermissions } from "@/lib/permissions-server";
 import { fromApiAuth } from "@/lib/services/context";
 import { reportSourceAccess, sessionReportContext } from "@/lib/report-object-access";
+
+/**
+ * Every answer is computed now, with the caller's access: saved-report runs
+ * have no server result cache (report_charts reads live — never the rollups
+ * — and API reference sources call the reference directly, not through the
+ * shared reference read cache). `?fresh=1` (a report's Refresh) is echoed
+ * back, and responses are never stored by the browser or a proxy.
+ */
+const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function POST(request: NextRequest) {
   try {
@@ -41,12 +51,12 @@ export async function POST(request: NextRequest) {
     let profileTimezone: string | null = null;
     if (!tenantId) {
       const user = await getCachedUser();
+      tenantId = (await sessionTenantId(supabase)) ?? undefined;
       const { data: profile } = await supabase
         .from("users")
-        .select("current_tenant_id, tenant_id, timezone")
+        .select("timezone")
         .eq("id", user?.id)
         .single();
-      tenantId = profile?.current_tenant_id ?? profile?.tenant_id;
       profileTimezone = profile?.timezone ?? null;
     }
     if (!tenantId)
@@ -79,13 +89,17 @@ export async function POST(request: NextRequest) {
           ? executeReportCharts(supabase, tenantId, body as any, { scopedTableIds, permissions, timezone, actorId, access })
           : Promise.resolve(null),
       ]);
+      const fresh = request.nextUrl.searchParams.get("fresh") === "1";
       return NextResponse.json({
         data: preview.data,
         total: preview.total,
         available_columns: preview.available_columns,
         joins: preview.joins,
+        // An API reference source that stopped at its row limit: the note to show.
+        ...("truncated" in preview && preview.truncated ? { truncated: true, notice: preview.notice } : {}),
         ...(charts ? { charts, timezone } : {}),
-      });
+        ...(fresh ? { fresh: true, generated_at: new Date().toISOString() } : {}),
+      }, { headers: NO_STORE });
     } catch (error: any) {
       return NextResponse.json(
         { error: error?.message ?? "Query failed" },

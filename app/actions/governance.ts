@@ -10,13 +10,13 @@ import * as roles from '@/lib/services/roles'
  * permission checks, tenant filtering, system-role protection and audit.
  */
 
-export async function createRole(input: { name: string; description?: string; permissions: string[] }) {
+export async function createRole(input: { name: string; description?: string; permissions: string[]; asset_scope?: 'all' | 'own_and_shared'; can_share?: boolean }) {
   const role = await roles.createRole(await fromSession(), input)
   revalidatePath('/settings')
   return { id: role.id }
 }
 
-export async function updateRole(roleId: string, input: { name?: string; description?: string; permissions?: string[] }) {
+export async function updateRole(roleId: string, input: { name?: string; description?: string; permissions?: string[]; asset_scope?: 'all' | 'own_and_shared'; can_share?: boolean }) {
   await roles.updateRole(await fromSession(), roleId, input)
   revalidatePath('/settings')
 }

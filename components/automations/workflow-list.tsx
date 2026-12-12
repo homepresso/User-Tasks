@@ -470,7 +470,7 @@ export function WorkflowList() {
             <TBody><TableSkeleton columns={LIST_COLUMNS} /></TBody>
           </Table>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]" aria-busy="true">
             {Array.from({ length: 6 }, (_, i) => (
               <Card key={i} padding="md" className="space-y-3" aria-hidden="true">
                 <Skeleton className="h-3 w-3/5" />
@@ -562,7 +562,7 @@ export function WorkflowList() {
         </Table>
       ) : (
         /* ── Card view ── */
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {filtered.map(wf => {
             const isSelected = selected.has(wf.id)
             return (

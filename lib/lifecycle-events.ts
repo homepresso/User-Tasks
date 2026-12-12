@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
 
 /**
  * Task lifecycle event types written by the app. The base enum values come
@@ -35,7 +36,8 @@ export async function writeLifecycleEvent(params: {
   const { supabase, tenantId, taskId, eventType, actorId, metadata } = params
   try {
     if (!tenantId || !taskId || !eventType) return
-    await (supabase as any).from('lifecycle_events').insert({
+    // End users may not write lifecycle events (migration 20270216100100).
+    await (privilegedDb(supabase) as any).from('lifecycle_events').insert({
       tenant_id: tenantId,
       task_id: taskId,
       event_type: eventType,

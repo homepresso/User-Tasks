@@ -148,3 +148,39 @@ export function validateConnectorFieldFormats(fields: ConnectorField[], values: 
     throw new Error(`Invalid ${label}: ${messages.join(' ')}`)
   }
 }
+
+/**
+ * Where a credential field stands on an edit screen. Stored secrets never
+ * reach the browser (they arrive as '__SECRET__' or ciphertext), so edit
+ * forms show each one as its own control: 'stored' (Set · Replace),
+ * 'empty' (Not set — type to set it) or 'entered' (a new value typed here).
+ * Optional secrets such as a webhook secret can be set or replaced on their
+ * own; the other credentials keep their stored values.
+ */
+export type CredentialFieldState = 'stored' | 'empty' | 'entered'
+
+export function credentialFieldState(value: unknown): CredentialFieldState {
+  if (isMaskedSecret(typeof value === 'string' ? value.trim() : value)) return 'stored'
+  return isBlank(value) ? 'empty' : 'entered'
+}
+
+/** Per credential field: 'set' (a value is stored) or 'not_set' — for API / MCP responses. */
+export function credentialStatus(fields: ConnectorField[], credentials: Record<string, unknown>): Record<string, 'set' | 'not_set'> {
+  const out: Record<string, 'set' | 'not_set'> = {}
+  for (const field of fields) out[field.key] = isBlank(credentials?.[field.key]) ? 'not_set' : 'set'
+  return out
+}
+
+/**
+ * The connector edit screen against the row it was loaded from: 'adopt' a
+ * newer saved row while nothing is edited (the screen shows what is saved,
+ * not a cached copy from before the last save or an API / MCP change),
+ * 'stale' when a newer row arrives over unsaved edits (Save is refused by the
+ * server's updated_at check), else 'keep'.
+ */
+export function connectorFormSync(loadedAt: string | null | undefined, latestAt: string | null | undefined, dirty: boolean): 'adopt' | 'stale' | 'keep' {
+  const loaded = loadedAt ? Date.parse(loadedAt) : NaN
+  const latest = latestAt ? Date.parse(latestAt) : NaN
+  if (Number.isNaN(latest) || (!Number.isNaN(loaded) && latest <= loaded)) return 'keep'
+  return dirty ? 'stale' : 'adopt'
+}

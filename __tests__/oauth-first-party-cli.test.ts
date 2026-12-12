@@ -38,8 +38,15 @@ function chain(table: string) {
   return builder
 }
 
+/** The acting-tenant RPCs over serviceState.users (lib/acting-tenant.ts). */
+async function rpc(name: string, args: Record<string, unknown> = {}) {
+  const { actingTenantRpcs } = await import('./helpers/acting-tenant-rpc')
+  const handler = actingTenantRpcs({ users: serviceState.users })[name]
+  return { data: handler ? handler(args).data : null, error: null }
+}
+
 vi.mock('@supabase/supabase-js', () => ({
-  createClient: () => ({ from: (table: string) => chain(table) }),
+  createClient: () => ({ from: (table: string) => chain(table), rpc }),
 }))
 vi.mock('@/lib/supabase/server', () => ({
   getCachedUser: async () => sessionUser.current,
@@ -176,14 +183,14 @@ describe('new OAuth scopes', () => {
 
   it('keys:write maps to API-key management only and is first-party-only', () => {
     expect(expandScopes(['keys:write']).sort()).toEqual(['settings.manage_api_keys', 'settings.view'])
-    expect(FIRST_PARTY_ONLY_SCOPES).toEqual(['keys:write'])
+    expect(FIRST_PARTY_ONLY_SCOPES).toEqual(['keys:write', 'instance:admin'])
     expect(requestsFirstPartyScope(['tasks:read', 'keys:write'])).toBe(true)
     expect(requestsFirstPartyScope(['tasks:read'])).toBe(false)
     expect(withoutFirstPartyScopes(OAUTH_SCOPES)).not.toContain('keys:write')
   })
 
   it('no scope other than admin grants API-key management', () => {
-    for (const scope of OAUTH_SCOPES.filter((s) => s !== 'admin' && s !== 'keys:write')) {
+    for (const scope of OAUTH_SCOPES.filter((s) => s !== 'admin' && s !== 'keys:write' && s !== 'instance:admin')) {
       expect(expandScopes([scope]), scope).not.toContain('settings.manage_api_keys')
     }
   })
@@ -223,7 +230,7 @@ describe('first-party CLI client migration', () => {
     const block = sql.slice(sql.indexOf('-- Every scope'), sql.indexOf('],', sql.indexOf('-- Every scope')))
     const seeded = [...block.matchAll(/'([a-z]+:[a-z]+)'/g)].map((m) => m[1])
     // Later migrations append scopes added since (array_append on usertasks-cli).
-    for (const file of ['20261024000001_observability_permission.sql', '20261103400000_packages.sql', '20270120090000_apps.sql']) {
+    for (const file of ['20261024000001_observability_permission.sql', '20261103400000_packages.sql', '20270120090000_apps.sql', '20270217110000_cli_instance_admin_scope.sql']) {
       const appended = readFileSync(path.resolve(__dirname, `../supabase/migrations/${file}`), 'utf8')
       seeded.push(...[...appended.matchAll(/array_append\(allowed_scopes, '([a-z]+:[a-z]+)'\)/g)].map((m) => m[1]))
     }
@@ -400,7 +407,7 @@ describe('/api/oauth/register (DCR)', () => {
 // ─── Consent tenant binding ───
 
 describe('resolveConsentTenant for the first-party client', () => {
-  const supabase = { from: (table: string) => chain(table) } as unknown as Parameters<typeof resolveConsentTenant>[0]
+  const supabase = { from: (table: string) => chain(table), rpc } as unknown as Parameters<typeof resolveConsentTenant>[0]
 
   it('binds to the user\'s current workspace', async () => {
     expect(await resolveConsentTenant(supabase, { tenant_id: null, is_dynamic: false }, 'user-1')).toBe('tenant-current')
@@ -411,5 +418,20 @@ describe('resolveConsentTenant for the first-party client', () => {
     expect(await resolveConsentTenant(supabase, { tenant_id: null, is_dynamic: false }, 'user-2')).toBe('tenant-home')
     expect(await resolveConsentTenant(supabase, { tenant_id: null, is_dynamic: false }, 'nobody')).toBeNull()
     serviceState.users = [{ id: 'user-1', tenant_id: 'tenant-home', current_tenant_id: 'tenant-current' }]
+  })
+
+  it('refuses a workspace whose membership is inactive or that is suspended (pen test 2026-12-09)', async () => {
+    const users = serviceState.users
+    const inactive = { rpc: async (name: string, args: Record<string, unknown> = {}) => {
+      const { actingTenantRpcs } = await import('./helpers/acting-tenant-rpc')
+      return { data: actingTenantRpcs({ users, user_memberships: [{ user_id: 'user-1', tenant_id: 'tenant-current', is_active: false }] })[name]?.(args).data ?? null, error: null }
+    } } as unknown as Parameters<typeof resolveConsentTenant>[0]
+    expect(await resolveConsentTenant(inactive, { tenant_id: null, is_dynamic: false }, 'user-1')).toBeNull()
+    expect(await resolveConsentTenant(inactive, { tenant_id: 'tenant-current', is_dynamic: false }, 'user-1')).toBeNull()
+    const suspended = { rpc: async (name: string, args: Record<string, unknown> = {}) => {
+      const { actingTenantRpcs } = await import('./helpers/acting-tenant-rpc')
+      return { data: actingTenantRpcs({ users, tenants: [{ id: 'tenant-home', deleted_at: '2026-12-01' }] })[name]?.(args).data ?? null, error: null }
+    } } as unknown as Parameters<typeof resolveConsentTenant>[0]
+    expect(await resolveConsentTenant(suspended, { tenant_id: 'tenant-home', is_dynamic: false }, 'user-1')).toBeNull()
   })
 })

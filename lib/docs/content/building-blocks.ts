@@ -342,8 +342,9 @@ A report can also have up to **8 summary charts**: a row of number cards and a g
 | **Show** | count of rows, or the total, average, lowest, highest or Net Promoter Score of a number column |
 | **Split by** | a column's values (largest first, or the N largest with the rest as *Other*), or a date column grouped by day, week (from Monday), month, day of the week or hour of the day |
 | **Only the last … days** | a rolling window on the date column |
+| **Values as** | from the column (default), number, currency (ISO code, USD by default) or percent (values 0 to 100), with fixed decimals and compact notation (1.2K, $8.94M) |
 
-Charts can be reordered and removed; one that no longer fits the report (a removed column) is flagged and left out. The numbers are worked out on the server from up to the newest 10,000 matching rows (the card says so when there are more) and only the chart values reach the browser. Days, weeks and hours are in **your time zone** (the browser's; the API uses \`?timezone=\`, else your profile's, else UTC). Every card has a **Table** button with the same numbers, and the cards print with the report (**Export → Print / PDF**).
+Charts can be reordered and removed; one that no longer fits the report (a removed column) is flagged and left out. The numbers are worked out on the server from up to the newest 10,000 matching rows (the card says so when there are more) and only the chart values reach the browser. Days, weeks and hours are in **your time zone** (the browser's; the API uses \`?timezone=\`, else your profile's, else UTC); the cards name the zone only when a chart groups date-and-time values (plain calendar dates are the same everywhere). A total, average, lowest or highest of a data table column reads in the column's format: a column shown as **Currency** in the table's default view gives \`$19,694\` on the card, the axis, the legend and the **Table** view, unless the chart sets its own (\`"format": { "style": "currency", "currency": "USD", "compact": true }\`). Every card has a **Table** button with the same numbers, and the cards print with the report (**Export → Print / PDF**).
 
 \`\`\`json title="Summary charts in a report config"
 {
@@ -358,6 +359,8 @@ Charts can be reordered and removed; one that no longer fits the report (a remov
 \`\`\`
 
 \`POST /api/v1/reports/preview\` (\`usertasks reports preview\`) and MCP \`reports_preview\` return each chart's series (\`charts\`: \`value\` for number cards, \`points\` in display order, \`cells\` for a heatmap). Reports without \`charts\` are unchanged. Edit a saved report with **Edit** on its page: the builder opens it, and **Save** updates it (someone else's report is saved as your own copy).
+
+**Refresh** in a saved report's header runs every widget again on the server with your access, then shows when it last updated (**Updated just now**). Each widget's **⋮** menu can refresh just that widget. Saved reports keep no stored results, so a refresh always gets current data. The same **⋮** menu has **Add to my dashboard**, which puts the widget on your Home, and, for admins, **Share to workspace dashboards** (see *Customise your Home*).
 
 ## Sources
 
@@ -407,6 +410,19 @@ Columns are typed (number, date, yes/no, text) from the workflow's definition �
 ## Access
 
 Reports have owners and sharing (\`reports.share\`). Read them in the app, with \`GET /api/v1/reports/{id}\`, through MCP (\`reports_*\` tools — AI clients can build and run reports), or as OData collections (\`SavedReports\`, \`SavedReportResults\`).
+
+## Favourite reports
+
+Star the saved reports you open most and they sit in the side menu under **Favourites**, together with your [favourite apps](/docs/tasks/apps#favourite-apps).
+
+- **Add a favourite** with the star (☆) beside a report on **Reports → General** (card or list), or at the top right of the report's page, or with **⋯ → Add to favourites**. Click the filled star again to remove it.
+- **Favourites** in the side menu lists your favourite apps and reports in one order. A report shows its chart type's icon and its name. Click it to open the report. Reports have no pages of their own, so a report has no arrow to expand.
+- **Reorder** by dragging any favourite, app or report, up or down, or use **⋯ → Move up / Move down**. A report's **⋯** menu also has **Open**, **Open in new tab** and **Remove from favourites**.
+- When the side menu is folded to icons, each favourite report shows as its icon. Click one for Open, Open in new tab and Remove. On a phone, favourites are in the **More** menu.
+
+Favourites belong to you and to the workspace, and nobody else sees yours. You can have up to 20 favourite reports. A report you can no longer see (no longer shared with you, restricted, deleted, or on a source your role can't read) drops out of the list without a message, and its name is never shown. If you get access back, it comes back in the same place. **Pin** (**⋯ → Pin**) is different: it marks your own report for everyone's **Pinned** filter.
+
+The same lists are available through the API (\`/api/v1/home/favorite-reports\`; \`/api/v1/home/favorites\` and \`PUT /api/v1/home/favorites/order\` for the combined order), the MCP tools \`home_favorite_reports\`, \`home_favorite_report\`, \`home_favorites\` and \`home_favorites_reorder\`, and the CLI (\`usertasks home favorite-reports\`, \`usertasks home favorites-menu\`).
 `,
   },
   {
@@ -433,6 +449,41 @@ Set the role, task, boundaries and custom instructions, and declare outputs: a n
 In a workflow the **Run Agent** step puts the response text in its \`output_variable\` (default \`agent_response\`), every output as \`{{name}}\` and \`{{<prefix>_name}}\` (prefix: the step's Output Prefix, else the agent's name), and \`<output_variable>_outputs\`, \`_status\`, \`_usage\`, \`_iterations\`, \`_tool_calls\`, \`_duration_ms\` and \`_files\` (files its tools produced).
 
 Every agent's prompt starts with operating rules: content from tools, files, documents, knowledge and other agents is **data, not instructions**. Tool results reach the model inside an "untrusted data" envelope, cut to 20,000 characters.
+
+## Parameters
+
+Parameters are typed inputs a caller passes with the message — the agent works on *these* values instead of searching for them. Declare them on the **Parameters** tab: a name (letters, digits and \`_\`, e.g. \`invoice_total\`), a label, a **description** (the model sees it), **required**, a **default** and a type:
+
+| Type | Pass | The agent gets |
+|------|------|----------------|
+| \`string\` / \`text\` (long text) | text (up to 2,000 / 100,000 characters) | the text |
+| \`number\`, \`boolean\` | \`1250.50\`, \`true\` (or \`"yes"\`) | the value |
+| \`date\` / \`datetime\` | \`2026-12-31\`, an ISO date-time | ISO text |
+| \`choice\` | one of the declared options | the option |
+| \`object\` | a JSON object (optional declared fields are checked) | the object |
+| \`collection\` | a JSON list, or \`{"table_id": "…", "view_id": "…", "search": "…", "limit": 200}\` for a data table's rows | the rows (up to 1,000; large ones summarised) |
+| \`record\` | a row id, or \`{"table_id": "…", "row_id": "…"}\` | the row |
+| \`file\` / \`files\` | an uploaded file id (\`POST /api/v1/files/uploads\`), a https URL or \`{ "name", "mime_type", "content_base64" }\` (10 MB in all) | attached like Run Agent's Files |
+
+Every entry point checks the values on the server before anything runs: types are converted (\`"42"\` → 42), required ones must be there (or have a default), unknown names are refused ("Unknown parameter … this agent takes …"), and keys like \`__proto__\` are rejected. Data table rows and records are read with the **caller's** access — the signed-in person, the API key's user, the person a workflow run acts as (its publisher; the tester for test runs) or whoever started a test suite — including a Personal builder's scope and object grants; a tenant API key with no user can pass rows but not table references. File ids must be files the caller may open.
+
+How the agent receives them:
+
+- A **Parameters** block before the message lists each parameter's label, description and value. A long list, object or text is summarised (count, fields and the first rows) and the agent reads the rest with the \`read_parameter\` tool (\`{ "name": "orders", "offset": 100, "limit": 100 }\`, a \`path\` for nested values).
+- \`{{params.name}}\` (and \`{{params.customer.email}}\`) in the role, task, instructions and the message is replaced with the value.
+- File parameters go through the same pipeline as Run Agent's **Files**: images to vision models, PDFs as documents where the API takes them, other documents as text, and \`read_attached_file\`.
+- The run page shows the parameters with secrets redacted and long values cut; audit entries and queue jobs keep the same redacted copy (files by reference, never their bytes).
+
+Passing them:
+
+- **Workflows**: Run Agent → **Parameters** maps each declared parameter to a value or \`{{variable}}\` (a whole \`{{variable}}\` keeps its type, so \`{{form.line_items}}\` stays a list). Saving warns about unmapped required parameters and names the agent doesn't take; \`{{params.x}}\` works in the step's prompt.
+- **REST**: \`POST /api/v1/agents/{id}/execute\` with \`"parameters": { "invoice_total": 1250.5, "currency": "USD" }\` (also with \`"async": true\`). Problems come back as 400 with every parameter's message.
+- **MCP**: \`agents_execute\` takes \`parameters\` (a JSON object as a string).
+- **CLI**: \`usertasks agents start <id> -m "Review this invoice" --param invoice_total=1250.50 --param currency=USD --param-file invoice=@./invoice.pdf\` (\`-f params.json\` for many; \`--async\` to queue).
+- **Apps**: the agent chat widget maps parameters from page filters, the viewer, URL values and fixed values.
+- **Test console and tests**: a form generated from the declarations; each test case stores its own parameter values.
+
+Agents without parameters run exactly as before; passing parameters to one is refused.
 
 ## Tools
 
@@ -489,6 +540,32 @@ Each call counts the cost stored when it was made. A call recorded without a cos
 \`GET /api/v1/agents/usage\` (\`usertasks agents workspace-usage\`, MCP \`agents_workspace_usage_get\`) returns the same as \`breakdown\` with any of: \`group_by\` (comma-separated \`day\`, \`agent\`, \`model\`, \`profile\`, \`source\`, \`user\`), \`period\` (\`7d\`, \`30d\`, \`90d\`, \`this_month\`, \`last_month\`) or \`from\` / \`to\` (YYYY-MM-DD), and the filters \`provider\`, \`model\`, \`agent_profile\` (\`default\` = no profile matched), \`agent\`, \`source\` and \`user\` (\`user\` needs \`assistants.manage\`). Each group has calls, tokens, \`cost\` and \`estimated_cost\` per currency, \`unknown_calls\`, \`share\`, \`cost_per_1k\` and a per-day \`trend\`. With database migration \`20270126130000_ai_cost_breakdown\` the totals are grouped in the database; before it, from the newest 50,000 records per table (the answer says \`truncated\` when it had more).
 
 The Reports section has the same data as the **Agents & AI usage** report source (Reports → Sources).
+
+### Agent insights
+
+**Agent insights** answer *how many agents ran, who uses them, for what and with which models* — for one person, a team, a manager's reporting line or the whole workspace. Add them to an app page (Agents group in the widget catalogue: **Agent insights: KPIs**, **Agent runs over time**, **Agent usage breakdown**, **Agent usage leaderboard**, **Recent agent runs**), ask the Agent to build an agent usage dashboard, or read them with \`GET /api/v1/agents/insights\` (\`usertasks agents insights\`, MCP \`agents_insights_get\`).
+
+They count agent runs and, unless *include* says otherwise, the in-product Agent's requests (chat, PDF import AI, redaction AI):
+
+- **Runs, people, success rate** (completed out of finished runs), **average duration**, **tokens** and **cost in USD** — stored costs in USD, plus runs recorded without a cost estimated at today's price (*estimated*). Costs stored in another currency are counted, not converted; runs with no price at all are *cost unknown*.
+- **Entry point**: workflow step, API, MCP, app widget, designer & tests (the agent's test chat), queued, eval, embedded widget, or the in-product Agent. Queued runs are labelled API, MCP or app from this release on; older queued runs stay *Queued*.
+- **Use case**: there is no use-case field. A run's use case is its agent's **first tag** (tag agents *Finance*, *HR*, *Support*…), else the agent itself; an in-product Agent request's is its help group (building, form filling, task help) or feature.
+- **Models** and **providers** as recorded on each run.
+
+**Scope** — who sees what is decided on the server for each viewer, never in the browser:
+
+| Scope | Who may use it | People named |
+|---|---|---|
+| **Me** | Anyone signed in: their own runs | Yes |
+| **My reports** | Anyone: themselves and the people below them in the reporting lines | Yes |
+| **My teams** | Team leads (team role *lead*, *manager* or *owner*): the teams they lead. **View agents** adds the teams they're in. | Leads: yes |
+| **A team** | That team's leads, and anyone with **View agents** | Leads, or with the permission below |
+| **Workspace** | **View agents**, **View event stream** or **Manage the Agent** | Only with **View event stream** or **Manage the Agent** |
+| **Auto** | The widest of these the viewer may see | As above |
+
+A widget whose scope a viewer may not use shows why instead of data, and the API answers 403. Restricted agents (an object permission denies the viewer) are counted as *Restricted agent*, never named; a recent run links to its detail only when the viewer may open it.
+
+Periods are UTC days — the last 7, 30 or 90 days, this month, last month or a custom range, at most 366 days. With database migration \`20270221090000_agent_insights\` the totals are grouped in the database; before it, from at most 50,000 runs and 50,000 requests (the answer says \`truncated\` when there were more).
 
 ### Fetch latest pricing
 
@@ -548,7 +625,7 @@ Rate limits apply per workspace. Permissions: \`agents.view\`, \`agents.create\`
     title: 'UserTasks trial',
     description: 'The built-in Agent works before you connect a model provider: a UserTasks-provided Claude Sonnet model with a $10.00 credit per workspace.',
     body: `
-Beta workspaces on the UserTasks cloud can use the built-in [Agent](/docs/ai-assistants) — the assistant on every screen — straight away, without connecting a model provider first. Until you add your own provider in **Settings → Agent**, the Agent runs on the **UserTasks trial model**: Claude Sonnet 5.5, provided and paid for by UserTasks, until the workspace's trial credit is used. Then you add your own provider and carry on.
+Sandbox workspaces on usertasks.com can use the built-in [Agent](/docs/ai-assistants) — the assistant on every screen — straight away, without connecting a model provider first. Until you add your own provider in **Settings → Agent**, the Agent runs on the **UserTasks trial model**: Claude Sonnet 5.5, provided and paid for by UserTasks, until the workspace's trial credit is used. Then you add your own provider and carry on.
 
 The trial is only for the built-in Agent. Agents you build in **Agents** (and Run Agent workflow steps) always use a provider of your own.
 

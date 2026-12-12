@@ -2,12 +2,12 @@
 
 import { useMemo } from 'react'
 import Link from 'next/link'
-import { Building2, Crown, UsersRound } from 'lucide-react'
+import { Building2, Crown, Users, UsersRound } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Table, TBody, TD, THead, TR } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
-import { AvatarStack, KindBadge, SortTH, useSorted } from './shared'
+import { AvatarStack, ColourDot, KindBadge, SortTH, useSorted } from './shared'
 import { personName, type TeamNode, type TeamTreeData } from './types'
 
 /** Nesting shown inside one card; deeper sub-teams are listed as chips. */
@@ -29,7 +29,7 @@ export function TeamsView({ data, layout, projectNames, onPerson }: {
   }
   if (layout === 'list') return <TeamsTable teams={data.teams} byId={byId} />
   return (
-    <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3" data-teams-view>
+    <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,24rem),1fr))]" data-teams-view>
       {data.roots.map((id) => byId.get(id)).filter((t): t is TeamNode => !!t).map((team) => (
         <TeamCluster key={team.id} team={team} byId={byId} depth={0} projectNames={projectNames} onPerson={onPerson} />
       ))}
@@ -52,23 +52,23 @@ function TeamCluster({ team, byId, depth, projectNames, onPerson }: {
       className={cn('rounded-lg border border-border-subtle bg-panel', depth === 0 ? 'p-4 shadow-elev-1' : 'p-3')}
       style={{ borderLeft: `4px solid ${team.colour ?? 'var(--ds-border-strong)'}` }}
     >
-      <header className="flex flex-wrap items-start justify-between gap-2">
+      <header className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className={cn('truncate font-semibold text-fg', depth === 0 ? 'text-base' : 'text-sm')}>{team.name}</h3>
+          <h3 className={cn('truncate font-semibold text-fg', depth === 0 ? 'text-base' : 'text-sm')} title={team.name}>{team.name}</h3>
           {team.description && depth === 0 && <p className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{team.description}</p>}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           <KindBadge kind={team.kind} />
-          <span className="text-xs tabular-nums text-fg-muted" title={`${team.member_count} in this team · ${team.total_member_count} including sub-teams`}>{team.total_member_count}</span>
+          <span className="flex items-center gap-0.5 text-xs tabular-nums text-fg-muted" title={`${team.member_count} in this team · ${team.total_member_count} including sub-teams`}><Users className="size-3" aria-hidden />{team.total_member_count}</span>
         </div>
       </header>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-muted">
         {team.lead ? (
-          <button type="button" onClick={() => onPerson(team.lead!.id)} className="flex items-center gap-1 hover:text-fg">
-            <Crown className="size-3.5 text-warning" aria-hidden /> {personName(team.lead)}
+          <button type="button" onClick={() => onPerson(team.lead!.id)} className="flex min-w-0 items-center gap-1 rounded-sm hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" title={`Lead: ${personName(team.lead)}`}>
+            <Crown className="size-3.5 shrink-0 text-warning" aria-hidden /> <span className="truncate">{personName(team.lead)}</span>
           </button>
         ) : <span className="text-fg-subtle">No lead</span>}
-        {team.org_unit_name && <span className="flex items-center gap-1"><Building2 className="size-3.5" aria-hidden />{team.org_unit_name}</span>}
+        {team.org_unit_name && <span className="flex min-w-0 items-center gap-1" title={`Org unit: ${team.org_unit_name}`}><Building2 className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{team.org_unit_name}</span></span>}
       </div>
       <div className="mt-2">
         <AvatarStack people={team.member_preview} total={team.member_count} max={8} />
@@ -77,7 +77,7 @@ function TeamCluster({ team, byId, depth, projectNames, onPerson }: {
         <ul className="mt-2 flex flex-wrap gap-1" aria-label="Projects">
           {team.project_ids.map((id) => {
             const p = projectNames.get(id)
-            return p ? <li key={id}><Link href={`/org/projects/${id}`}><Badge tone="brand" className="hover:underline">{p.key} · {p.name}</Badge></Link></li> : null
+            return p ? <li key={id}><Link href={`/org/projects/${id}`} className="block max-w-full"><Badge tone="brand" className="hover:underline" title={`${p.key} · ${p.name}`}>{p.key} · {p.name}</Badge></Link></li> : null
           })}
         </ul>
       )}
@@ -118,7 +118,7 @@ function TeamsTable({ teams, byId }: { teams: TeamNode[]; byId: Map<string, Team
       <TBody>
         {sorted.map((t) => (
           <TR key={t.id}>
-            <TD><span className="flex items-center gap-2"><span aria-hidden className="size-2.5 rounded-full" style={{ background: t.colour ?? 'var(--ds-border-strong)' }} /><span className="font-medium text-fg">{t.name}</span></span></TD>
+            <TD><span className="flex min-w-0 items-center gap-2"><ColourDot colour={t.colour} /><span className="truncate font-medium text-fg" title={t.name}>{t.name}</span></span></TD>
             <TD className="capitalize">{t.kind}</TD>
             <TD>{t.parent_id ? byId.get(t.parent_id)?.name : <span className="text-fg-subtle">—</span>}</TD>
             <TD>{t.lead ? personName(t.lead) : <span className="text-fg-subtle">—</span>}</TD>

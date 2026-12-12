@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { loadConnectorCredentials } from '@/lib/connectors/secrets'
 import { decryptSensitiveFields, encryptSensitiveFields } from '@/lib/secret-fields'
 import { DEFAULT_PATH_PREFIX } from '@/lib/github-sync/layout'
 
@@ -62,11 +63,16 @@ export async function getGitHubSyncConnection(
 ): Promise<GitHubSyncConnection | null> {
   const { data } = await (supabase as any)
     .from('tenant_connectors')
-    .select('id, config, credentials, is_enabled')
+    .select('id, config, is_enabled')
     .eq('tenant_id', tenantId)
     .eq('connector_key', GITHUB_CONNECTOR_KEY)
     .maybeSingle()
   if (!data) return null
+  if (opts?.includeToken) {
+    // Credentials are not granted to end users (migration 20270216100000):
+    // the token of the row found above is read with the service role.
+    data.credentials = (await loadConnectorCredentials(tenantId, [String(data.id)])).get(String(data.id)) ?? {}
+  }
   return rowToConnection(data, Boolean(opts?.includeToken))
 }
 

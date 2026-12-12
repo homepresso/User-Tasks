@@ -57,7 +57,7 @@ services:
 
   localstack:
     profiles: [aws]
-    image: localstack/localstack:4.9
+    image: ${LOCALSTACK_IMAGE:-localstack/localstack:4.9@sha256:59373b4a27dba3ec15c4db0b7455f0cb68c8a42300e2cbbe362b440f9a131697}
     environment:
       SERVICES: s3,secretsmanager,kms,logs,sts
       AWS_DEFAULT_REGION: eu-west-1
@@ -73,7 +73,7 @@ services:
 
   mocks:
     profiles: [aws]
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
     command: ["node", "/mocks/cloud-mocks.mjs"]
     environment:
       MOCK_HTTP_PORT: "8080"
@@ -92,7 +92,7 @@ services:
   # EventBridge (rule → API destination): POST /api/cron/tick every minute.
   tick:
     profiles: [aws]
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
     env_file:
       - path: ${USERTASKS_ENV_FILE:-.env}
         required: false

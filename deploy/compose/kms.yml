@@ -23,7 +23,7 @@ services:
 
   openbao:
     profiles: [kms-vault]
-    image: openbao/openbao:2.3.1
+    image: ${OPENBAO_IMAGE:-openbao/openbao:2.3.1@sha256:41dc3e47da01575e1ffea70aa635180b57ff999264398313334c259a697bf7a2}
     command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200", "-dev-root-token-id=${VAULT_TOKEN:-}"]
     environment:
       SKIP_SETCAP: "true"
@@ -37,7 +37,7 @@ services:
   # Enables Transit and creates the key, then exits (idempotent).
   openbao-init:
     profiles: [kms-vault]
-    image: openbao/openbao:2.3.1
+    image: ${OPENBAO_IMAGE:-openbao/openbao:2.3.1@sha256:41dc3e47da01575e1ffea70aa635180b57ff999264398313334c259a697bf7a2}
     environment:
       BAO_ADDR: http://openbao:8200
       BAO_TOKEN: ${VAULT_TOKEN:-}
@@ -49,7 +49,7 @@ services:
 
   local-kms:
     profiles: [kms-aws]
-    image: nsmithuk/local-kms:3.12.0
+    image: ${LOCAL_KMS_IMAGE:-nsmithuk/local-kms:3.12.0@sha256:7c987f75e10d775630117293f86d09666169d0416e442244e55f816a002e0e77}
     environment:
       PORT: "8080"
       KMS_REGION: us-east-1

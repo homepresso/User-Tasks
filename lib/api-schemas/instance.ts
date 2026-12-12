@@ -90,6 +90,17 @@ export const listInstanceWorkspaceAuditEndpoint = defineEndpoint({
   cli: { resource: 'instance', verb: 'workspace-audit', positional: ['id'] },
 })
 
+// The kind is checked after the instance admin check (unknown kind → 404), so non-admins always get 404.
+export const listInstanceWorkspaceInventoryEndpoint = defineEndpoint({
+  method: 'GET', path: '/instance/workspaces/{id}/assets/{kind}', operationId: 'listInstanceWorkspaceInventory', tags,
+  summary: 'A workspace\'s assets by name: workflows, forms, data-tables, apps, reports, agents, integrations, packages or email-templates (instance admin)',
+  description: `${AUTH_NOTE} Names and operational metadata only (status, versions, counts, last run / submission / test, who created it and when): never definitions, configs, credentials, submissions, rows or file names. Each view is recorded in the instance admin audit trail (inventory.view; not in the workspace's own audit log). Search by name (q), sort by any column, page with limit / offset; status filters on the Status column.`,
+  permission: null,
+  params: z.object({ id: z.string().uuid().describe('Workspace id'), kind: z.string().min(1).max(40).describe('workflows | forms | data-tables | apps | reports | agents | integrations | packages | email-templates') }),
+  query: listQuery.pick({ q: true, status: true, sort: true, dir: true, limit: true, offset: true }), response: page, listKey: 'rows',
+  cli: { resource: 'instance', verb: 'workspace-assets', positional: ['id', 'kind'] },
+})
+
 export const getInstanceUserEndpoint = defineEndpoint({
   method: 'GET', path: '/instance/users/{id}', operationId: 'getInstanceUser', tags,
   summary: 'One person: sign-in state, lockout, MFA and sign-in methods, workspaces (instance admin)', description: AUTH_NOTE,
@@ -198,6 +209,7 @@ export const instanceEndpoints = [
   listInstanceWorkspacesEndpoint,
   getInstanceWorkspaceEndpoint,
   listInstanceWorkspaceAuditEndpoint,
+  listInstanceWorkspaceInventoryEndpoint,
   listInstanceUsersEndpoint,
   getInstanceUserEndpoint,
   listInstanceMembershipsEndpoint,

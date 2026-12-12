@@ -1,7 +1,8 @@
 import type { GridDefLookup, GridItemDef } from '@/lib/home/layout'
+import { WIDGET_EVENTS_BY_TYPE, type WidgetEvent } from './widget-events'
 import {
   DATE_PRESETS, WIDGET_CONFIG_SCHEMAS, isWidgetType,
-  type AppWidget, type DatePreset, type DateRangeValue, type FilterRef, type PageFilter, type RowCondition, type WidgetConfig, type WidgetType,
+  RELATIVE_PRESET_RE, type AppWidget, type DatePreset, type DateRangeValue, type FilterRef, type PageFilter, type RowCondition, type WidgetConfig, type WidgetType,
 } from './schema'
 
 /**
@@ -35,7 +36,15 @@ export interface WidgetCatalogEntry {
   bleed?: boolean
   /** Search keywords for the catalogue. */
   keywords?: string
+  /**
+   * The rule triggers this widget raises (F6: the one source for the Rules
+   * dialog's widget pickers, apps_rule_types and the registry test that
+   * each listed widget's component really raises it).
+   */
+  events?: readonly WidgetEvent[]
 }
+
+export { WIDGET_EVENTS, widgetsRaising, type WidgetEvent } from './widget-events'
 
 const entry = (e: WidgetCatalogEntry) => e
 type Size = Pick<WidgetCatalogEntry, 'w' | 'h' | 'minW' | 'maxW' | 'minH' | 'maxH' | 'tabletMinW'>
@@ -43,14 +52,14 @@ const size = (w: number, h: number, minW = 3, maxW = 12, minH = 3, maxH = 30): S
 const list = (e: Omit<WidgetCatalogEntry, 'gridGroup' | keyof Size>, s: Size): WidgetCatalogEntry => ({ ...e, gridGroup: 'list', ...s })
 const bare = (e: Omit<WidgetCatalogEntry, 'gridGroup' | keyof Size>, s: Size): WidgetCatalogEntry => ({ ...e, gridGroup: 'metric', ...s })
 
-export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
+const CATALOG_ENTRIES: readonly WidgetCatalogEntry[] = [
   entry({ type: 'actions', title: 'Buttons', description: 'Buttons that open a form, start a workflow, open a page, report, record or link, claim the next task, copy a link or set a filter — styled, with badges, confirmations and visibility rules.', icon: 'MousePointerClick', group: 'actions', gridGroup: 'list', w: 6, h: 2, minW: 2, maxW: 12, minH: 1, maxH: 10, tabletMinW: 2 }),
   list({ type: 'tiles', title: 'Tile menu', description: 'Icon tiles that open pages, forms, workflows, reports or links.', icon: 'LayoutGrid', group: 'navigation' }, size(12, 4, 3, 12, 2, 16)),
   list({ type: 'quick_search', title: 'Quick search', description: 'Search this app’s pages, forms, workflows, tables, reports and your tasks.', icon: 'Search', group: 'navigation' }, size(6, 3, 3, 12, 2, 12)),
   { type: 'nav_bar', title: 'Navigation bar', description: 'A menu docked flush to the left, right or top of the page: groups, nested items, badges, search, collapse to icons — the same navigation as the app menu.', icon: 'PanelLeft', group: 'navigation', gridGroup: 'metric', ...size(12, 1, 1, 12, 1, 30), bleed: true, keywords: 'sidebar menu rail docked' },
   bare({ type: 'page_header', title: 'Page header', description: 'Breadcrumb, the app’s icon and name, and the page title.', icon: 'PanelTop', group: 'navigation' }, size(12, 2, 4, 12, 1, 4)),
 
-  entry({ type: 'task_list', title: 'Task list', description: 'My tasks, a team queue, or tasks filtered by form, workflow, status or assignee — with claim, due / SLA indicators and a quick-view drawer.', icon: 'ListChecks', group: 'tasks', gridGroup: 'list', w: 6, h: 8, minW: 3, maxW: 12, minH: 4, maxH: 30, tabletMinW: 3 }),
+  entry({ type: 'task_list', title: 'Task list', description: 'My tasks, a team queue, or tasks filtered by form, workflow, status or assignee — with search, sort, an advanced filter panel (status, priority, due, people, process, SLA, run variables), claim, due / SLA indicators, a quick-view drawer, rows or a table, and Load more.', icon: 'ListChecks', group: 'tasks', gridGroup: 'list', w: 6, h: 8, minW: 3, maxW: 12, minH: 4, maxH: 30, tabletMinW: 3 }),
   list({ type: 'kanban', title: 'Kanban board', description: 'Tasks in columns by status, or data table rows in lanes by a column (deals by stage); drag a card to move it (contributors who may complete tasks / manage rows).', icon: 'Columns3', group: 'tasks', keywords: 'board status columns lanes pipeline stage' }, size(12, 10, 6, 12, 6, 30)),
   list({ type: 'task_calendar', title: 'Task calendar', description: 'Tasks on a month or week calendar by due date.', icon: 'CalendarDays', group: 'tasks', keywords: 'due dates' }, size(8, 10, 4, 12, 6, 30)),
   list({ type: 'my_workload', title: 'My workload', description: 'The viewer’s open, overdue, due-today and due-this-week tasks, and what they completed this week.', icon: 'BriefcaseBusiness', group: 'tasks' }, size(4, 4, 3, 12, 3, 10)),
@@ -75,7 +84,10 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
   list({ type: 'field_analytics', title: 'Field analytics', description: 'Answer distribution of a form’s choice fields (survey charts).', icon: 'ChartPie', group: 'forms', keywords: 'survey choice distribution' }, size(6, 8, 3, 12, 4, 24)),
 
   entry({ type: 'table_view', title: 'Data table / report', description: 'Rows of a data table, or a saved report, embedded read-only.', icon: 'Table', group: 'data', gridGroup: 'list', w: 12, h: 8, minW: 4, maxW: 12, minH: 4, maxH: 30, tabletMinW: 6 }),
+  list({ type: 'report_widget', title: 'Report widget', description: 'One chart, number card or table of a saved report, drawn as the report draws it and run with each viewer\'s own report access; filter it by static values, the logged-in user, dates or page filters.', icon: 'FileBarChart', group: 'data', keywords: 'report chart kpi dashboard workspace widget' }, size(6, 8, 2, 12, 3, 30)),
   list({ type: 'data_grid', title: 'Data grid', description: 'A data table as a grid with search, grouping and paging; contributors with Manage rows can edit cells.', icon: 'Sheet', group: 'data', keywords: 'editable spreadsheet' }, size(12, 10, 6, 12, 5, 30)),
+  list({ type: 'record_details', title: 'Record details', description: 'One record from an API reference (e.g. a Firestore document for the page’s ticket) in labelled sections: dates, badges, links, email, phone, images, copy buttons; can publish its fields to page variables for related lists.', icon: 'IdCard', group: 'data', keywords: 'detail record document profile firestore' }, size(6, 8, 3, 12, 3, 30)),
+  list({ type: 'conversation', title: 'Conversation', description: 'Messages from an API reference as a chat thread (sender, side by role, time, plain-text body, attachments) with an optional reply box (start a workflow or add a row), or a history timeline of events.', icon: 'MessageSquare', group: 'data', keywords: 'chat thread messages timeline history support reply composer' }, size(6, 10, 3, 12, 4, 30)),
   list({ type: 'card_view', title: 'Card view', description: 'Records as cards — from a data table (or one of its views), a report, or an API reference — with a card template, actions, search and paging.', icon: 'LayoutPanelTop', group: 'data', keywords: 'cards gallery api' }, size(12, 10, 3, 12, 4, 30)),
   list({ type: 'record_card', title: 'Record', description: 'One data table row as a detail card (fixed, or chosen by a page filter).', icon: 'IdCard', group: 'data' }, size(4, 6)),
   list({ type: 'filtered_list', title: 'Filtered list', description: 'Data table rows as a searchable list; click a row to filter the page.', icon: 'ListFilter', group: 'data' }, size(4, 8)),
@@ -103,13 +115,27 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
   { type: 'video', title: 'Video', description: 'A YouTube or Vimeo video, or an https:// video file.', icon: 'Video', group: 'content', gridGroup: 'metric', ...size(6, 7, 3, 12, 3, 20), bleed: true },
   { type: 'embed', title: 'Embed', description: 'Another site in a frame — only origins an admin allowed (Settings → Embedding).', icon: 'AppWindow', group: 'content', gridGroup: 'metric', ...size(6, 8, 3, 12, 3, 30), bleed: true, keywords: 'iframe' },
 
+  list({ type: 'custom_component', title: 'Custom component', description: 'A web component from the workspace library (Extensibility → Form controls): runs sandboxed, takes properties from fixed values or page variables, follows the app theme and sizes itself; its events set variables or filters and trigger rules.', icon: 'Puzzle', group: 'content', keywords: 'web component custom element extension plugin lit widget' }, size(6, 5, 2, 12, 2, 30)),
   bare({ type: 'divider', title: 'Divider', description: 'A line between parts of the page, with an optional label.', icon: 'Minus', group: 'layout' }, size(12, 1, 2, 12, 1, 2)),
   bare({ type: 'spacer', title: 'Spacer', description: 'Empty space.', icon: 'Space', group: 'layout' }, size(12, 1, 1, 12, 1, 8)),
   list({ type: 'tabs', title: 'Tabs', description: 'Group other widgets of the page into tabs.', icon: 'PanelsTopLeft', group: 'layout', keywords: 'container' }, size(12, 10, 4, 12, 4, 30)),
   list({ type: 'section', title: 'Collapsible section', description: 'Group other widgets under a heading that can be collapsed.', icon: 'ChevronsUpDown', group: 'layout', keywords: 'container accordion' }, size(12, 8, 4, 12, 2, 30)),
 
+  list({ type: 'input', title: 'Input', description: 'A text, number, date, choice or yes / no input bound to a variable: rules react when it changes, read it, and fill it with “Set a control’s value”.', icon: 'TextCursorInput', group: 'actions', keywords: 'control field textbox form variable' }, size(4, 2, 2, 12, 1, 6)),
+  list({ type: 'composer', title: 'Composer', description: 'A draft form beside a live preview from an API reference (an email, a push notification, an SMS): fields set variables, starters fill them, the preview follows; send it with a button.', icon: 'FilePen', group: 'actions', keywords: 'compose email message push sms preview draft' }, size(12, 8, 6, 12, 4, 20)),
   list({ type: 'agent_chat', title: 'Ask an agent', description: 'Chat with a chosen agent (people who may run agents).', icon: 'Bot', group: 'agents' }, size(6, 10, 3, 12, 6, 30)),
+  list({ type: 'agent_kpis', title: 'Agent insights: KPIs', description: 'Agent runs, people, success rate, average duration, tokens and estimated cost in USD for a period, with the change from the period before — for the viewer, their reports, the teams they lead or the whole workspace (as their access allows).', icon: 'Gauge', group: 'agents', keywords: 'agent usage insights ai analytics cost tokens runs kpi dashboard' }, size(12, 3, 3, 12, 2, 8)),
+  list({ type: 'agent_trend', title: 'Agent runs over time', description: 'Agent runs, tokens or cost per day, week or month, stacked by outcome, agent, entry point or model.', icon: 'ChartColumnStacked', group: 'agents', keywords: 'agent usage insights trend runs tokens cost over time' }, size(8, 7, 3, 12, 4, 16)),
+  list({ type: 'agent_breakdown', title: 'Agent usage breakdown', description: 'Top agents, use cases, entry points (workflow, API, MCP, app, chat), models or providers by runs, tokens or cost — as bars, a donut or a table.', icon: 'ChartPie', group: 'agents', keywords: 'agent usage insights top agents use cases models providers share' }, size(4, 7, 3, 12, 4, 16)),
+  list({ type: 'agent_leaderboard', title: 'Agent usage leaderboard', description: 'People or teams ranked by agent runs, tokens or cost (people only where the viewer may see them).', icon: 'Trophy', group: 'agents', keywords: 'agent usage insights leaderboard people teams ranking' }, size(6, 7)),
+  list({ type: 'agent_recent_runs', title: 'Recent agent runs', description: 'The latest agent runs in scope with outcome, entry point, model, tokens and cost; opens a run the viewer may see.', icon: 'History', group: 'agents', keywords: 'agent runs recent latest list' }, size(6, 7)),
 ]
+
+/** The catalogue, each entry with the rule triggers it raises (lib/apps/widget-events.ts). */
+export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = CATALOG_ENTRIES.map((e) => {
+  const events = WIDGET_EVENTS_BY_TYPE[e.type]
+  return events ? { ...e, events } : e
+})
 
 export const WIDGET_GROUP_LABELS: Record<WidgetGroup, string> = {
   actions: 'Actions', tasks: 'Tasks', sla: 'SLA & performance', workflows: 'Workflows', forms: 'Forms', data: 'Data', charts: 'Charts',
@@ -118,8 +144,11 @@ export const WIDGET_GROUP_LABELS: Record<WidgetGroup, string> = {
 
 const CATALOG = new Map<WidgetType, WidgetCatalogEntry>(WIDGET_CATALOG.map((e) => [e.type, e]))
 
+/** The entry for a widget type this version doesn't know (saved by a newer version): a resizable placeholder. */
+const UNKNOWN_ENTRY: Omit<WidgetCatalogEntry, 'type'> = { title: 'Widget from a newer version', description: 'This widget needs a newer version of UserTasks. It is kept as it is.', icon: 'LayoutGrid', group: 'content', gridGroup: 'list', w: 6, h: 4, minW: 1, maxW: 12, minH: 1, maxH: 30, tabletMinW: 1 }
+
 export function catalogEntry(type: WidgetType): WidgetCatalogEntry {
-  return CATALOG.get(type)!
+  return CATALOG.get(type) ?? { ...UNKNOWN_ENTRY, type }
 }
 
 /** The grid's view of one widget type (bounds + title). Bleed widgets draw no card. */
@@ -187,8 +216,9 @@ export function newWidget(type: WidgetType, taken: Iterable<string>): AppWidget 
  */
 export const FIT_CONTENT_TYPES: ReadonlySet<WidgetType> = new Set<WidgetType>([
   'actions', 'tiles', 'quick_search', 'task_list', 'my_workload', 'overdue_list', 'team_workload', 'sla', 'sla_breakdown', 'bottleneck',
-  'run_status', 'recent_failures', 'start_workflow', 'my_submissions', 'record_card', 'filtered_list', 'card_view', 'pivot',
-  'team_members', 'people_directory', 'recent', 'activity_feed', 'announcement', 'text', 'links',
+  'run_status', 'recent_failures', 'start_workflow', 'my_submissions', 'record_card', 'filtered_list', 'card_view', 'pivot', 'record_details',
+  'team_members', 'people_directory', 'recent', 'activity_feed', 'announcement', 'text', 'links', 'input', 'custom_component',
+  'agent_leaderboard', 'agent_recent_runs',
 ])
 export function fitsContent(type: WidgetType): boolean {
   return FIT_CONTENT_TYPES.has(type)
@@ -208,7 +238,7 @@ export function autoHeightCap(w: Pick<AppWidget, 'type' | 'h' | 'height' | 'max_
 }
 
 /** Data widgets show a title bar; untitled ones read better with a sensible one ("My tasks", "Team queue"). */
-const TITLE_EXEMPT: ReadonlySet<WidgetType> = new Set<WidgetType>(['metric', 'kpi', 'goal', 'gauge', 'form_embed'])
+const TITLE_EXEMPT: ReadonlySet<WidgetType> = new Set<WidgetType>(['metric', 'kpi', 'goal', 'gauge', 'form_embed', 'composer', 'agent_kpis'])
 export function needsTitle(type: WidgetType): boolean {
   return isDataWidget(type) && !TITLE_EXEMPT.has(type)
 }
@@ -240,6 +270,9 @@ export function autoTitle(widget: Pick<AppWidget, 'type' | 'config'>): string {
       const by = c.group_by === 'time' ? `per ${String(c.interval ?? 'day')}` : c.group_by === 'assignee' ? 'by person' : c.group_by === 'field' ? `by ${String(c.field ?? 'column')}` : `by ${String(c.group_by ?? 'status')}`
       return `${what} ${by}`
     }
+    case 'agent_trend': return `Agent ${c.measure === 'tokens' ? 'tokens' : c.measure === 'cost' ? 'cost' : 'runs'} per ${String(c.interval ?? 'day')}`
+    case 'agent_breakdown': return ({ agent: 'Top agents', use_case: 'Agent use cases', entry: 'Agent runs by entry point', model: 'Models used', provider: 'AI providers used', outcome: 'Agent run outcomes' } as Record<string, string>)[String(c.by ?? 'agent')] ?? 'Agent usage'
+    case 'agent_leaderboard': return c.by === 'team' ? 'Agent usage by team' : 'Agent usage by person'
     default: return catalogEntry(widget.type as WidgetType).title
   }
 }
@@ -258,9 +291,10 @@ export const DATA_WIDGET_TYPES: readonly WidgetType[] = [
   'sla_trend', 'sla_breakdown', 'cycle_time', 'bottleneck', 'throughput',
   'run_status', 'recent_failures', 'run_timeline',
   'submission_trend', 'my_submissions', 'field_analytics',
-  'data_grid', 'record_card', 'filtered_list', 'pivot', 'card_view',
-  'kpi', 'goal', 'gauge', 'heatmap',
+  'data_grid', 'record_card', 'filtered_list', 'pivot', 'card_view', 'record_details', 'conversation', 'composer',
+  'kpi', 'goal', 'gauge', 'heatmap', 'report_widget',
   'team_members', 'org_chart', 'people_directory', 'activity_feed',
+  'agent_kpis', 'agent_trend', 'agent_breakdown', 'agent_leaderboard', 'agent_recent_runs',
 ]
 export function isDataWidget(type: string): boolean {
   return isWidgetType(type) && DATA_WIDGET_TYPES.includes(type)
@@ -298,7 +332,7 @@ export function decodeFilterValue(kind: PageFilter['kind'], raw: string | null |
   if (raw === null || raw === undefined || raw === '') return null
   const value = raw.slice(0, 200)
   if (kind === 'date_range') {
-    if (PRESETS.includes(value)) return { preset: value as DatePreset }
+    if (PRESETS.includes(value) || RELATIVE_PRESET_RE.test(value)) return { preset: value as DatePreset }
     const m = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/.exec(value)
     return m ? { from: m[1] ?? null, to: m[2] ?? null } : null
   }
@@ -401,7 +435,19 @@ export function resolveDateRange(value: DateRangeValue | null | undefined, now: 
         return { from: new Date(Date.UTC(now.getUTCFullYear(), q - 3, 1)), to: new Date(Date.UTC(now.getUTCFullYear(), q, 1)) }
       }
       case 'this_year': return { from: new Date(Date.UTC(now.getUTCFullYear(), 0, 1)), to: new Date(Date.UTC(now.getUTCFullYear() + 1, 0, 1)), current: true }
-      default: return { from: null, to: null }
+      // The previous calendar month / year (not a rolling window).
+      case 'last_month': return { from: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)), to: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) }
+      case 'last_year': return { from: new Date(Date.UTC(now.getUTCFullYear() - 1, 0, 1)), to: new Date(Date.UTC(now.getUTCFullYear(), 0, 1)) }
+      default: {
+        // Relative presets: the last N days / weeks / months / years ("12w").
+        const m = /^([1-9]\d{0,2})([dwmy])$/.exec(String(value.preset))
+        if (!m) return { from: null, to: null }
+        const n = Number(m[1])
+        if (m[2] === 'd' || m[2] === 'w') return { from: new Date(now.getTime() - n * (m[2] === 'w' ? 7 : 1) * day), to: null }
+        const from = new Date(now)
+        if (m[2] === 'm') from.setUTCMonth(from.getUTCMonth() - n); else from.setUTCFullYear(from.getUTCFullYear() - n)
+        return { from, to: null }
+      }
     }
   }
   const from = value.from ? new Date(`${value.from.slice(0, 10)}T00:00:00Z`) : null
@@ -419,9 +465,21 @@ export function previousRange(range: ResolvedRange, now: Date = new Date()): Res
   return { from: new Date(range.from.getTime() - length), to: range.from }
 }
 
+/** A preset's label: the built-in one, else "Last 12 weeks" / "Last 6 months" for a relative preset. */
+export function datePresetLabel(preset: string): string {
+  if (preset in DATE_PRESET_LABELS) return DATE_PRESET_LABELS[preset as DatePreset]
+  const m = /^([1-9]\d{0,2})([dwmy])$/.exec(preset)
+  if (!m) return preset
+  const unit = { d: 'day', w: 'week', m: 'month', y: 'year' }[m[2] as 'd']
+  return m[1] === '1' ? `Last ${unit}` : `Last ${m[1]} ${unit}s`
+}
+
+/** A preset's short label for a segmented control ("12w", "This month"). */
+export const datePresetShort = (preset: string) => (RELATIVE_PRESET_RE.test(preset) ? preset : datePresetLabel(preset))
+
 export const DATE_PRESET_LABELS: Record<DatePreset, string> = {
   '7d': 'Last 7 days', '30d': 'Last 30 days', '90d': 'Last 90 days', '365d': 'Last 12 months',
-  this_month: 'This month', this_quarter: 'This quarter', last_quarter: 'Last quarter', this_year: 'This year', all: 'All time',
+  this_month: 'This month', last_month: 'Last month', this_quarter: 'This quarter', last_quarter: 'Last quarter', this_year: 'This year', last_year: 'Last year', all: 'All time',
 }
 
 /**

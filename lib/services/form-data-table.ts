@@ -46,6 +46,7 @@ import { isPlainObject } from '@/lib/utils/guards'
 import { getDb, hasPerm, isAnonymous, rateSubject, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
 import { formAuthors, requireDelegatedSourceAccess, requireOwnSourceAccess, RESTRICTED_SOURCE_MESSAGE, taskVouchers, type SourceGate } from './object-access-forms'
 import { serviceRoleClient } from './_shared'
+import { fixedInputNames } from '@/lib/integrations/identity-trust'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- task metadata and table rows are free-form JSON */
 
@@ -303,6 +304,8 @@ export async function callReference(db: AnySupabaseClient, tenantId: string, con
       expectedTenantId: tenantId,
       caller: { traceId: newTraceId(), callerType: 'form_lookup', callerId },
       readOnly: true,
+      // Template inputs carry form values: only mappings the designer fixed may choose who the call acts as (Firebase as_uid …).
+      inputTrust: { fixed: fixedInputNames(config.input_mappings) },
     })
     if ((result.status ?? 200) >= 400) throw new ServiceError('internal', 'The table\'s API is not available right now', { status: 502 })
     return result.data

@@ -32,7 +32,9 @@ import { Badge, StatusPill, Tag } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field } from "@/components/ui/field"
 import { Dialog as UIDialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog"
-import { JsonViewer } from "@/components/integrations/json-viewer"
+import { ResultView } from "@/components/integrations/result-view"
+import { NewReferenceWizard, type NewReferenceWizardProps } from "@/components/integrations/new-reference-wizard"
+import { canCreateFromRows } from "@/lib/integrations/new-reference"
 import { formatCount } from "@/lib/format/number"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -49,7 +51,11 @@ import { BulkTagsDialog, ObjectTagsDialog } from "@/components/ui/object-tags-di
 import { bulkDeleteWithJob, runInlineJob, useJobs } from "@/components/jobs/jobs-provider"
 import { ObjectsPanel } from "@/components/integrations/objects-panel"
 import { resolveStorageUrl } from "@/lib/storage/refs"
-import { isWriteReference } from "@/lib/custom-references/types"
+import { referenceChangesData } from '@/lib/integrations/reference-changes'
+import { displayReferenceName, isGeneratedObjectReference, isObjectReference, isObjectsIntegration, orderObjectReferences } from "@/lib/objects/model"
+
+/** The References tab group of object references (not an integration id). */
+const OBJECTS_GROUP = "__objects_group__"
 
 const typeIcons: Record<string, any> = {
   rest_api: Globe,
@@ -126,6 +132,9 @@ export function IntegrationsView({ description, actions, integrations, reference
   const [integrationToDelete, setIntegrationToDelete] = useState<{ id: string; name: string } | null>(null)
   const [integrationDeleting, setIntegrationDeleting] = useState(false)
   const [exportTarget, setExportTarget] = useState<{ id: string; name: string } | null>(null)
+  // "New reference" wizard: from the References tab (choose the integration) or a Test's rows.
+  const [wizard, setWizard] = useState<null | { integrationId?: string; initial?: NewReferenceWizardProps['initial'] }>(null)
+  const wizardIntegrations = useMemo(() => integrations.filter((i) => i.type !== 'database' && !isObjectsIntegration(i)).map((i) => ({ id: String(i.id), name: String(i.name) })), [integrations])
 
   function openRefTest(ref: any) {
     const defaults: Record<string, string> = {}
@@ -136,7 +145,8 @@ export function IntegrationsView({ description, actions, integrations, reference
   }
 
   async function runRefTest(ref: any) {
-    if (isWriteReference(ref) && !(await confirm({ title: `Run “${ref.name}” for real?`, description: 'It writes data. Running the test sends it for real with the integration’s credentials (recorded in the call log).', confirmLabel: 'Run test', destructive: true }))) return
+    const changes = referenceChangesData(ref)
+    if (changes && !(await confirm({ title: `Run “${ref.name}” for real?`, description: `It ${changes === 'destructive' ? 'is destructive (it deletes or changes access)' : 'changes data'}. Running the test does it for real with the integration’s credentials (recorded in the call log; needs Manage references).`, confirmLabel: 'Run test', destructive: true }))) return
     setTestLoading(true)
     setTestResult(null)
     try {
@@ -147,12 +157,18 @@ export function IntegrationsView({ description, actions, integrations, reference
           reference_id: ref.id,
           inputs: testInputs,
           // A reference without a captured/spec response model gets one from this test.
-          capture_schema: isWriteReference(ref) ? undefined : 'auto',
+          capture_schema: changes ? undefined : 'auto',
           // A write reference changes real data: only after the person confirms.
-          ...(isWriteReference(ref) ? { confirm_write: true } : {}),
+          ...(changes ? { confirm_write: true } : {}),
         }),
       })
-      setTestResult(await resp.json())
+      let result = await resp.json()
+      // The server found it would change data (by its method / operation): confirm, then run it for real.
+      if (resp.status === 409 && result?.code === 'confirm_write' && !changes && await confirm({ title: `Run “${ref.name}” for real?`, description: `${result.error ?? 'It changes data.'} Running the test does it for real (needs Manage references).`, confirmLabel: 'Run test', destructive: true })) {
+        const again = await fetch('/api/integrations/test-reference', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reference_id: ref.id, inputs: testInputs, confirm_write: true }) })
+        result = await again.json()
+      }
+      setTestResult(result)
     } catch (e: any) {
       setTestResult({ error: e.message })
     }
@@ -184,6 +200,8 @@ export function IntegrationsView({ description, actions, integrations, reference
   const filteredIntegrations = useMemo(() => {
     return integrations.filter((i) => {
       if (i.type === 'database') return false
+      // The internal integration that holds object references: objects are references in their own right.
+      if (isObjectsIntegration(i)) return false
       const matchesSearch = !search ||
         i.name.toLowerCase().includes(search.toLowerCase()) ||
         (i.config as any)?.base_url?.toLowerCase().includes(search.toLowerCase())
@@ -224,7 +242,7 @@ export function IntegrationsView({ description, actions, integrations, reference
   const integrationTypeOptions = useMemo(() => {
     const present = new Set<string>()
     integrations.forEach((integration) => {
-      if (integration.type && integration.type !== 'database') present.add(integration.type)
+      if (integration.type && integration.type !== 'database' && !isObjectsIntegration(integration)) present.add(integration.type)
     })
     return [...present].sort((a, b) => (typeLabels[a] ?? a).localeCompare(typeLabels[b] ?? b))
   }, [integrations])
@@ -248,7 +266,7 @@ export function IntegrationsView({ description, actions, integrations, reference
     for (const r of references) {
       const integ = r.integration as any
       if (integ?.id && !map.has(integ.id)) {
-        map.set(integ.id, { id: integ.id, name: integ.name, type: integ.type, count: 0 })
+        map.set(integ.id, { id: integ.id, name: isObjectsIntegration(integ) ? 'Objects' : integ.name, type: integ.type, count: 0 })
       }
       if (integ?.id) map.get(integ.id)!.count++
     }
@@ -256,15 +274,20 @@ export function IntegrationsView({ description, actions, integrations, reference
   }, [references])
 
   // References grouped by their integration (connector), each group collapsible.
+  // Objects: one "Objects" group (first), each object's own reference as a
+  // top-level row and the references "Generate references" made beneath it.
   const referenceGroups = useMemo(() => {
-    const groups = new Map<string, { id: string; name: string; integration: any; refs: any[] }>()
+    const groups = new Map<string, { id: string; name: string; integration: any; refs: any[]; objects?: boolean }>()
     for (const r of filteredReferences) {
       const integ = r.integration as any
-      const id = integ?.id ?? 'none'
-      if (!groups.has(id)) groups.set(id, { id, name: integ?.name ?? 'Unknown integration', integration: integ, refs: [] })
+      const objects = isObjectReference(r) || isObjectsIntegration(integ)
+      const id = objects ? OBJECTS_GROUP : integ?.id ?? 'none'
+      if (!groups.has(id)) groups.set(id, { id, name: objects ? 'Objects' : integ?.name ?? 'Unknown integration', integration: objects ? null : integ, refs: [], ...(objects ? { objects } : {}) })
       groups.get(id)!.refs.push(r)
     }
-    return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name))
+    const objectsGroup = groups.get(OBJECTS_GROUP)
+    if (objectsGroup) objectsGroup.refs = orderObjectReferences(objectsGroup.refs)
+    return [...groups.values()].sort((a, b) => Number(Boolean(b.objects)) - Number(Boolean(a.objects)) || a.name.localeCompare(b.name))
   }, [filteredReferences])
   const COLLAPSED_KEY = 'ut:integrations:collapsed-ref-groups'
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => {
@@ -387,6 +410,9 @@ export function IntegrationsView({ description, actions, integrations, reference
               aria-label="Search integrations and references"
               wrapperClassName="w-full max-w-xs"
             />
+            {activeTab === "references" && (
+              <Button size="sm" className="ml-auto" leadingIcon={<Plus />} onClick={() => setWizard({})} disabled={!wizardIntegrations.length} data-testid="references-new-reference">New reference</Button>
+            )}
             {activeTab === "integrations" && (
               <>
                 <Select
@@ -458,7 +484,7 @@ export function IntegrationsView({ description, actions, integrations, reference
             />
           )
         ) : integrationViewMode === 'cards' ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
             {sortedIntegrations.map((integration) => {
               const Icon = typeIcons[integration.type] ?? Globe
               const config = integration.config as any
@@ -643,7 +669,7 @@ export function IntegrationsView({ description, actions, integrations, reference
               <EmptyState
                 icon={Bookmark}
                 title="No references yet"
-                description="References are the reusable calls your workflows, forms and agents make. Add them from an integration's setup wizard."
+                description="References are the reusable calls your workflows, forms and agents make. Create one with New reference: call an operation, pick the part of the response and the columns."
               />
             )
           ) : (
@@ -729,7 +755,7 @@ export function IntegrationsView({ description, actions, integrations, reference
                 <TBody>
                   {referenceGroups.map((group) => {
                     const open = groupOpen(group.id)
-                    const GroupIcon = typeIcons[group.integration?.type] ?? Globe
+                    const GroupIcon = group.objects ? Box : typeIcons[group.integration?.type] ?? Globe
                     const groupIcon = resolveStorageUrl((group.integration?.config as any)?.icon_url)
                     const allInGroup = group.refs.every((r) => selectedRefs.has(r.id))
                     return (
@@ -757,12 +783,17 @@ export function IntegrationsView({ description, actions, integrations, reference
                             {group.integration?.id && (
                               <Button size="sm" variant="ghost" onClick={() => router.push(`/integrations/${group.integration.id}`)}>Open integration</Button>
                             )}
+                            {group.objects && (
+                              <Button size="sm" variant="ghost" onClick={() => setActiveTab("objects")} data-open-objects>Open Objects</Button>
+                            )}
                           </div>
                         </td>
                       </tr>
                   {open && group.refs.map((ref) => {
                     const integration = ref.integration as any
-                    const Icon = typeIcons[integration?.type] ?? Globe
+                    const isObject = isObjectReference(ref)
+                    const generated = isGeneratedObjectReference(ref)
+                    const Icon = isObject ? Box : typeIcons[integration?.type] ?? Globe
                     const refCustomIcon = resolveStorageUrl((integration?.config as any)?.icon_url || (ref.request_config as any)?.icon_url)
                     const inputs = (ref.inputs as any[]) ?? []
                     const outputs = (ref.outputs as any[]) ?? []
@@ -780,13 +811,16 @@ export function IntegrationsView({ description, actions, integrations, reference
                           />
                         </TD>
                         <TD className="max-w-0">
-                          <div className="flex min-w-0 items-center gap-2.5">
+                          <div className={cn("flex min-w-0 items-center gap-2.5", generated && "pl-6")} data-object-ref={isObject ? (generated ? "generated" : "object") : undefined}>
                             <span className="flex size-6 shrink-0 items-center justify-center rounded border border-border-subtle bg-subtle text-fg-muted" aria-hidden="true">
-                              {refCustomIcon ? <img src={refCustomIcon} alt="" className="size-4 object-contain" /> : <Icon className="size-3.5" />}
+                              {refCustomIcon && !isObject ? <img src={refCustomIcon} alt="" className="size-4 object-contain" /> : <Icon className="size-3.5" />}
                             </span>
                             <div className="min-w-0">
-                              <p className="truncate font-medium text-fg" title={ref.name}>{ref.name}</p>
-                              <p className="truncate text-xs text-fg-muted">{integration?.name ?? "Unknown integration"}</p>
+                              <p className="flex min-w-0 items-center gap-1.5 font-medium text-fg" title={ref.name}>
+                                <span className="truncate">{isObject ? displayReferenceName(ref) : ref.name}</span>
+                                {isObject && !generated && <Badge tone="info" data-object-badge>Object</Badge>}
+                              </p>
+                              <p className="truncate text-xs text-fg-muted">{isObject ? (generated ? "Generated from its object" : "Joins its sources into rows") : integration?.name ?? "Unknown integration"}</p>
                             </div>
                           </div>
                         </TD>
@@ -810,7 +844,9 @@ export function IntegrationsView({ description, actions, integrations, reference
                         <TDActions onClick={e => e.stopPropagation()}>
                           <IconButton size="sm" label={`Test ${ref.name}`} icon={<Play />} onClick={() => openRefTest(ref)} />
                           <IconButton size="sm" label="Usage and analytics" icon={<BarChart3 />} onClick={() => openUsage(ref.id)} />
-                          <IconButton size="sm" label={`Open ${integration?.name ?? 'integration'}`} icon={<ChevronRight />} onClick={() => router.push(`/integrations/${integration?.id}`)} />
+                          {isObject
+                            ? <IconButton size="sm" label="Open Objects" icon={<ChevronRight />} onClick={() => setActiveTab("objects")} />
+                            : <IconButton size="sm" label={`Open ${integration?.name ?? 'integration'}`} icon={<ChevronRight />} onClick={() => router.push(`/integrations/${integration?.id}`)} />}
                         </TDActions>
                       </TR>
                     )
@@ -833,15 +869,17 @@ export function IntegrationsView({ description, actions, integrations, reference
             return (
               <UIDialog open={Boolean(ref)} onOpenChange={(open) => { if (!open) setTestingRefId(null) }}>
                 {ref && (
-                  <DialogContent size="lg" title={`Test “${ref.name}”`} description={integration?.name}>
+                  <DialogContent size="wide" title={`Test “${displayReferenceName(ref)}”`} description={isObjectReference(ref) ? 'Object' : integration?.name}>
                     {confirmDialog}
                     <DialogBody className="space-y-4">
-                      <Card variant="inset" padding="sm" className="flex min-w-0 items-center gap-2">
+                      {!isObjectReference(ref) && <Card variant="inset" padding="sm" className="flex min-w-0 items-center gap-2">
                         <Tag mono>{config?.method ?? 'GET'}</Tag>
                         <code className="min-w-0 truncate font-mono text-xs text-fg">{baseUrl}{config?.path_template ?? ''}</code>
-                      </Card>
+                      </Card>}
+                      {/* Wide: the inputs on the left, the response beside them. */}
+                      <div className={cn('grid items-start gap-5', inputs.length > 0 && 'lg:grid-cols-[minmax(16rem,24rem)_minmax(0,1fr)]')}>
                       {inputs.length > 0 && (
-                        <div className="space-y-3">
+                        <div className="min-w-0 space-y-3">
                           <h3 className="text-ui font-medium text-fg">Inputs</h3>
                           {inputs.map((inp: any, idx: number) => (
                             <Field
@@ -859,16 +897,19 @@ export function IntegrationsView({ description, actions, integrations, reference
                           ))}
                         </div>
                       )}
-                      {testResult && (
+                      <div className="min-w-0">
+                      {testResult ? (
                         testResult.error ? (
                           <InlineNotice tone="danger" title={testResult.status ? `HTTP ${testResult.status}` : 'The test failed'} message={String(testResult.error)} />
                         ) : (
-                          <JsonViewer
-                            value={testResult.data}
-                            meta={testResult.status ? <Badge tone={testResult.status < 300 ? 'success' : 'danger'} className="num">{testResult.status}</Badge> : null}
-                          />
+                          <ResultView value={testResult.data} status={testResult.status ?? null} data-testid="ref-test-result" maxHeightClass="max-h-[min(62vh,44rem)]"
+                            actions={(table) => canCreateFromRows(ref, testResult.data) && integration?.id ? (
+                              <Button size="sm" variant="outline" onClick={() => setWizard({ integrationId: integration.id, initial: { referenceId: ref.id, rowsPath: table.rowsPath, sample: testResult.data, inputs: testInputs } })} data-create-from-rows>{table.mode === 'record' ? 'Create reference from this record' : 'Create reference from these rows'}</Button>
+                            ) : null} />
                         )
-                      )}
+                      ) : <p className="text-ui text-fg-muted">Run the test to see the response here.</p>}
+                      </div>
+                      </div>
                     </DialogBody>
                     <DialogFooter>
                       <Button variant="secondary" onClick={() => setTestingRefId(null)}>Close</Button>
@@ -881,6 +922,23 @@ export function IntegrationsView({ description, actions, integrations, reference
               </UIDialog>
             )
           })()}
+
+          {wizard && (
+            <NewReferenceWizard
+              integrationId={wizard.integrationId ?? null}
+              integrations={wizardIntegrations}
+              initial={wizard.initial}
+              onClose={() => setWizard(null)}
+              onSaved={(_id, name) => {
+                setWizard(null)
+                setTestingRefId(null)
+                setNotice({ tone: 'success', message: `Created "${name}".` })
+                queryClient.invalidateQueries({ queryKey: ['integrations'] })
+                queryClient.invalidateQueries({ queryKey: ['integration-references'] })
+                router.refresh()
+              }}
+            />
+          )}
 
           {/* Usage and analytics */}
           {(() => {
@@ -1109,7 +1167,7 @@ function McpServersPanel({ servers }: { servers: any[] }) {
           <EmptyState icon={Network} title="No MCP servers yet" description="Connect an external MCP server to give your AI agents more tools." action={{ label: 'Add server', onClick: () => setShowAdd(true) }} />
         )
       ) : viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {sortedServers.map((server: any) => (
             <Card key={server.id} padding="md" className="group flex flex-col gap-3">
               <div className="flex items-start gap-3">

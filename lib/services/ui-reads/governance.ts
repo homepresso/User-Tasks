@@ -32,16 +32,45 @@ const OVERVIEW_TYPES = ['workflow', 'data_table', 'form', 'agent', 'integration'
 
 const emptyDeps = (): AssetDeps => ({ workflows: [], tables: [], references: [], integrations: [], tasks: 0, submissions: 0, runs: 0 })
 
-/** Workflows whose nodes match — scanned here so the browser gets names, not every workflow's nodes. */
-async function workflowsUsing(db: any, matches: (config: any) => boolean): Promise<Dep[]> {
-  const { data: wfs } = await db.from('workflows').select('id, name, nodes')
+/** PostgREST quoted filter value (reserved characters and double quotes escaped). */
+function quotedFilterValue(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+/** Config values matched per query (keeps the filter URL short). */
+const WORKFLOWS_USING_CHUNK = 20
+
+/**
+ * Workflows with a node whose config has one of `keys` equal to one of
+ * `values` (e.g. referenceId / reference_id = a reference id). A JSON
+ * containment filter (`nodes @> [{"config":{key:value}}]`) evaluated by the
+ * database: names come back, never every workflow's nodes (the old scan read
+ * them all and was cut at 1,000 workflows; pen test SC-F9). RLS applies.
+ */
+export async function workflowsUsing(db: any, keys: string[], values: string[]): Promise<Dep[]> {
+  const ids = [...new Set(values.filter(Boolean))]
+  if (!ids.length || !keys.length) return []
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += WORKFLOWS_USING_CHUNK) chunks.push(ids.slice(i, i + WORKFLOWS_USING_CHUNK))
+  const pages = await Promise.all(chunks.map(async (chunk) => {
+    const filter = keys.flatMap((key) => chunk.map((value) => `nodes.cs.${quotedFilterValue(JSON.stringify([{ config: { [key]: value } }]))}`)).join(',')
+    const { data, error } = await db.from('workflows').select('id, name').or(filter)
+    if (error) throw new Error(error.message)
+    return (data ?? []) as Dep[]
+  }))
+  const seen = new Set<string>()
   const out: Dep[] = []
-  for (const wf of (wfs ?? []) as Array<{ id: string; name: string; nodes: unknown }>) {
-    const nodes = (wf.nodes as any[]) ?? []
-    if (nodes.some((n: any) => matches(n?.config))) out.push({ id: wf.id, name: wf.name })
+  for (const wf of pages.flat()) {
+    if (seen.has(wf.id)) continue
+    seen.add(wf.id)
+    out.push({ id: wf.id, name: wf.name })
   }
   return out
 }
+
+/** Node config keys naming an integration reference / a data table. */
+const REFERENCE_KEYS = ['referenceId', 'reference_id']
+const TABLE_KEYS = ['tableId', 'table_id']
 
 const tenantArgs = z.object({ tenantId: id })
 
@@ -104,9 +133,12 @@ export const reads = {
     args: NO_ARGS,
     perm: 'team.change_roles',
     run: async (ctx) => {
-      const { data } = await (getDb(ctx) as any).from('object_permissions').select('object_type, object_id')
+      // A creator's share (scope_share, Personal builder) doesn't restrict; before that column exists every grant does.
+      let { data, error } = await (getDb(ctx) as any).from('object_permissions').select('object_type, object_id, scope_share')
+      if (error && /scope_share/.test(String(error.message ?? ''))) ({ data } = await (getDb(ctx) as any).from('object_permissions').select('object_type, object_id'))
       const seen = new Set<string>()
-      return ((data ?? []) as { object_type: string; object_id: string }[]).filter((d) => {
+      return ((data ?? []) as { object_type: string; object_id: string; scope_share?: boolean }[]).filter((d) => {
+        if (d.scope_share === true) return false
         const key = `${d.object_type}:${d.object_id}`
         if (seen.has(key)) return false
         seen.add(key)
@@ -154,7 +186,7 @@ export const reads = {
       deps.references = ((refs ?? []) as Dep[]).map(({ id, name }) => ({ id, name }))
       const refIds = deps.references.map((r) => r.id)
       if (refIds.length > 0) {
-        deps.workflows = await workflowsUsing(db, (c) => refIds.includes(c?.referenceId ?? c?.reference_id))
+        deps.workflows = await workflowsUsing(db, REFERENCE_KEYS, refIds)
       }
       return deps
     },
@@ -168,7 +200,7 @@ export const reads = {
       const deps = emptyDeps()
       const { data: ref } = await (getDb(ctx) as any).from('integration_references').select('integration_id').eq('id', referenceId).maybeSingle()
       if (!ref || !(await canAccessObject(ctx, 'integration', ref.integration_id))) return deps
-      deps.workflows = await workflowsUsing(getDb(ctx), (c) => (c?.referenceId ?? c?.reference_id) === referenceId)
+      deps.workflows = await workflowsUsing(getDb(ctx), REFERENCE_KEYS, [referenceId])
       return deps
     },
   }),
@@ -183,7 +215,7 @@ export const reads = {
       if (!(await canAccessObject(ctx, 'data_table', tableId))) return deps
       const [{ count }, workflows] = await Promise.all([
         db.from('custom_table_rows').select('id', { count: 'exact', head: true }).eq('table_id', tableId),
-        workflowsUsing(db, (c) => (c?.tableId ?? c?.table_id) === tableId),
+        workflowsUsing(db, TABLE_KEYS, [tableId]),
       ])
       deps.submissions = count ?? 0 // reusing submissions as "rows"
       deps.workflows = workflows

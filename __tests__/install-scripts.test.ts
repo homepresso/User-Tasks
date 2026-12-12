@@ -107,6 +107,8 @@ describe('one-line installer scripts', () => {
     const cases: Array<[string, string, string]> = [
       ['0.1.0', '0.1.0', '0'], ['0.2.0', '0.1.9', '1'], ['0.1.10', '0.1.9', '1'], ['1.0.0', '1.0.0-rc.1', '1'],
       ['1.0.0-rc.1', '1.0.0', '-1'], ['0.9.9', '1.0.0', '-1'],
+      // 0.4.x → 1.0.0 is an upgrade, never a downgrade (numeric parts, not string order).
+      ['1.0.0', '0.4.7', '1'], ['0.4.7', '1.0.0', '-1'], ['1.0.0', '0.4.10', '1'], ['1.0.0', '0.10.0', '1'], ['1.0.1', '1.0.0', '1'],
     ]
     for (const [a, b, want] of cases) expect(wrapper(`version_cmp ${a} ${b}`).stdout.trim(), `${a} vs ${b}`).toBe(want)
     expect(wrapper('valid_version 1.2.3 && echo y; valid_version "1.2.3;x" || echo n').stdout.split('\n').slice(0, 2)).toEqual(['y', 'n'])

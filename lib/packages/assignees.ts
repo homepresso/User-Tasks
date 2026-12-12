@@ -30,6 +30,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- manifests are free-form JSON */
 
 import type { PackageRequirement, RequirementField } from './format'
+import { safePathSet } from '@/lib/safe-path'
 
 export type AssigneeKind = 'user' | 'team'
 export type AssigneeSlot = 'assignment' | 'escalation'
@@ -147,21 +148,8 @@ export function assigneeWrites(target: AssigneeTarget, field: Pick<RequirementFi
 
 /** Apply writes to one asset (in place; undefined removes the key). */
 export function writeAssignee(asset: any, writes: Array<{ path: Array<string | number>; value: unknown }>): void {
-  for (const { path, value } of writes) {
-    let node = asset
-    for (let i = 0; i < path.length - 1; i++) {
-      const seg = path[i] as any
-      if (node[seg] === null || typeof node[seg] !== 'object') {
-        if (value === undefined) { node = null; break }
-        node[seg] = typeof path[i + 1] === 'number' ? [] : {}
-      }
-      node = node[seg]
-    }
-    if (!node) continue
-    const leaf = path[path.length - 1] as any
-    if (value === undefined) delete node[leaf]
-    else node[leaf] = value
-  }
+  // lib/safe-path.ts: own properties only; `undefined` deletes and creates nothing.
+  for (const { path, value } of writes) safePathSet(asset, path, value)
 }
 
 /** Canonical value for a picked person / team (what the form sends). */

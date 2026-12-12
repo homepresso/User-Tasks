@@ -85,7 +85,7 @@ export async function allowPrivateHost(entry: unknown): Promise<{ ok: true; entr
   const { rateLimit } = await import('@/lib/rate-limit')
   if (!(await rateLimit(`infra:egress-allow:${user.id}`, { max: 10, windowMs: 60_000 })).ok) return { ok: false, error: 'Too many requests: wait a minute and try again.' }
   const { getDeploymentMode } = await import('@/lib/deployment')
-  if (getDeploymentMode() === 'cloud') return { ok: false, error: 'Private networks cannot be reached from the cloud edition.' }
+  if (getDeploymentMode() === 'cloud') return { ok: false, error: 'Private networks cannot be reached from the hosted sandbox.' }
   const { getInstanceSetting, setInstanceSetting } = await import('@/lib/config/instance-settings')
   const { EGRESS_PRIVATE_ALLOW_SETTING, withAllowEntry } = await import('@/lib/install/egress-server')
   const text = String(entry ?? '').trim()

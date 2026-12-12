@@ -20,6 +20,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { currentSigningKey, signingKeys } from "@/lib/config/signing"
+import { agentActingUserId } from "@/lib/agents/identity"
 
 /** How a run was started (`{{workflow_started_via}}`). */
 export type StartedVia =
@@ -354,4 +355,22 @@ export async function resolveQueuedInitiator(
     }
   }
   return { userId: null, via }
+}
+
+/* ── The run's signed-in person (reference calls) ─────────────────── */
+
+/**
+ * The signed-in person a run's reference calls act for (the Firebase
+ * connector's "Act as: signed-in person"): the person who completed the task
+ * that resumed this segment (the task row the engine loaded — actioned_by,
+ * never a task's submitted values), else the run's initiator as a Run Agent
+ * step's `act_as: initiator` resolves it (lib/agents/identity). null for runs
+ * no person started (webhooks, schedules, triggers, public forms).
+ */
+export function runActorUserId(variables: Record<string, unknown>, task?: Record<string, unknown> | null): string | null {
+  if (task && task.status === "completed") {
+    const completer = cleanUserId(task.actioned_by)
+    if (completer) return completer
+  }
+  return agentActingUserId(variables, { act_as: "initiator" })
 }

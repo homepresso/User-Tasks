@@ -169,9 +169,7 @@ export function GalleryBrowser({ items, cards, hero, heroFooter, featured, scope
   return (
     <>
       <section className="relative overflow-hidden border-b border-(color:--mkt-ink)/[0.06]">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,rgba(176,138,84,0.16),transparent_70%)]" />
-        <div aria-hidden="true" className="mkt-grid pointer-events-none absolute inset-0" />
-        <div className="relative mx-auto max-w-7xl px-4 pb-10 pt-8 sm:px-6 sm:pb-12 sm:pt-12">
+        <div className="s-container relative pb-10 pt-8 sm:pb-12 sm:pt-12">
           <div>{hero}</div>
           <form role="search" className="mt-8 max-w-2xl" onSubmit={(e) => { e.preventDefault(); document.getElementById("gallery-results")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }) }}>
             <label htmlFor="gallery-search" className="sr-only">{searchLabel}</label>
@@ -186,7 +184,7 @@ export function GalleryBrowser({ items, cards, hero, heroFooter, featured, scope
                 value={state.q}
                 onChange={(e) => update({ q: e.target.value })}
                 placeholder={placeholder}
-                className="h-14 w-full rounded-2xl border border-(color:--mkt-ink)/[0.12] bg-(color:--mkt-white) pl-12 pr-24 text-base text-(color:--mkt-ink) shadow-[0_12px_32px_-18px_rgba(27,25,22,0.35)] outline-none transition placeholder:text-(color:--mkt-subtle) focus:border-(color:--mkt-bronze)/60 focus:ring-4 focus:ring-(color:--mkt-gold)/20 [&::-webkit-search-cancel-button]:hidden"
+                className="h-14 w-full rounded-(--site-radius-lg) border border-(color:--site-line-strong) bg-(color:--site-bg) pl-12 pr-24 text-base text-(color:--site-fg) shadow-(--site-shadow-frame) outline-none transition placeholder:text-(color:--mkt-subtle) focus:border-(color:--mkt-bronze)/60 focus:ring-4 focus:ring-(color:--mkt-gold)/20 [&::-webkit-search-cancel-button]:hidden"
                 data-testid="gallery-search"
               />
               {state.q
@@ -211,7 +209,7 @@ export function GalleryBrowser({ items, cards, hero, heroFooter, featured, scope
       {featured && !filtered && <div data-testid="featured">{featured}</div>}
 
       <section id="gallery-results" aria-label="Results" className="scroll-mt-20">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-12">
+        <div className="s-container py-10 sm:py-12">
           <div className="grid gap-8 lg:grid-cols-[232px_minmax(0,1fr)]">
             <aside className="hidden lg:block">
               <div className="sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto pb-6">{filters}</div>

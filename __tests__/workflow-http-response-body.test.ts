@@ -81,7 +81,8 @@ describe('HTTP Request failure messages', () => {
     const node = { ...httpGet, config: { ...(httpGet as any).config, url: 'https://user:pw@api.example.com/x?api_key=SECRET123&q=1' } } as unknown as Node
     const ctx = makeCtx()
     const error = await __testing.executeNode(node, [node], [], ctx).catch((e: Error) => e)
-    expect(String((error as Error).message)).toMatch(/HTTP Request to https:\/\/api\.example\.com\/x\?… failed/)
+    expect(String((error as Error).message)).toMatch(/HTTP Request to https:\/\/api\.example\.com\/x\?api_key=\*\*\*&q=\*\*\* failed/) // V-3: query values masked (urlForRecord)
+    expect(String((error as Error).message)).not.toContain('SECRET123')
     expect(JSON.stringify(ctx.nodeResults)).not.toContain('SECRET123')
     expect(JSON.stringify(ctx.nodeResults)).not.toContain('pw@')
   })

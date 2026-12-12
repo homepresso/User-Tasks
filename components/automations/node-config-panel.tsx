@@ -1,5 +1,7 @@
 "use client"
 
+import { AGENT_PARAMETER_TYPE_LABELS, agentParameterSpecs, type AgentParameterSpec } from '@/lib/agents/parameters'
+import { cachedAgentParameters, parameterMappingWarnings, parameterMappingsOf } from '@/lib/agents/parameter-mappings'
 import { INSTANCE_ACTIONS, INSTANCE_ACTION_LABELS, INSTANCE_DATASETS } from '@/lib/instance-admin/schema'
 import { ExtensionNodeConfig } from './extension-node-config'
 import { AddTaskAttachmentConfig } from "@/components/task-attachments/add-task-attachment-config"
@@ -31,7 +33,7 @@ import { checkWorkflowIntegrity } from "@/lib/workflow-integrity"
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow-schema"
 import { nodeCatalogEntry, nodeColorCategory, nodeColorVar } from "@/lib/workflow-schema"
-import { Plus, X, ChevronDown, ChevronRight, Database, ArrowUp, ArrowDown, Settings2, SlidersHorizontal, Mail, Send, Paperclip, Globe, ListPlus, FileInput, ArrowRightFromLine, Workflow, Table2 } from "lucide-react"
+import { Plus, X, ChevronDown, ChevronRight, Database, ArrowUp, ArrowDown, Settings2, SlidersHorizontal, Mail, Send, Paperclip, Globe, ListPlus, FileInput, ArrowRightFromLine, Workflow, Table2, Eye } from "lucide-react"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { ConfigField, ConfigHint, ConfigOutputs, ConfigSection, InfoTip, configLabelClass } from "./config-section"
 import { joinSummary } from "@/lib/config-sections"
@@ -44,6 +46,7 @@ import { NodeFormSection } from '@/components/forms/node-form-section'
 import { normalizeTaskFields, valueFields } from '@/lib/task-field-schema'
 import { CallReferenceConfig } from "./call-reference-config"
 import { EmailTemplateMapping } from "./email-template-mapping"
+import { SendEmailPreviewDialog, workflowSampleVariables } from "./send-email-preview"
 import { TriggerFilterConfig } from "./trigger-filter-config"
 import { DocWordConfig, DocExcelConfig, DocPowerPointConfig } from "./doc-config-panels"
 import { DocumentActionConfig, isDocumentActionPanel } from "./document-action-panels"
@@ -60,7 +63,7 @@ import { DataPickerProvider, LoopItemsInput, type DataPickerContextValue } from 
 import { LoopCollectionPicker } from './loop-collection-picker'
 import { HttpResponseModelEditor } from './response-model-editor'
 import { AgentPinBadge } from './agent-pin-badge'
-import { sanitizeSvg as sanitizeIconSvg } from '@/lib/sanitize-svg'
+import { SvgImage } from '@/components/ui/svg-image'
 import { UserTaskConfig } from './user-task-config'
 import { useRoleOptions, useUserOptions } from './config-options'
 
@@ -191,7 +194,7 @@ function useAgentOptions() {
     queryKey: ['agents-for-config'],
     queryFn: async () => {
       const { data } = await serverRead('automations.agentOptions')
-      return (data ?? []) as { id: string; name: string; is_active: boolean; integration_id?: string | null; model?: string | null; version?: number | null; output_config?: { variables?: { name?: string; type?: string; description?: string }[] } | null }[]
+      return (data ?? []) as { id: string; name: string; is_active: boolean; integration_id?: string | null; model?: string | null; version?: number | null; output_config?: { variables?: { name?: string; type?: string; description?: string }[]; parameters?: unknown } | null }[]
     },
     staleTime: 60_000,
     ...PANEL_QUERY_DEFAULTS,
@@ -377,6 +380,10 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
     const nodeId = node.id
     return { groups, onInsertLoop: onInsertLoopBefore && node.type !== 'loop' ? (items: string) => onInsertLoopBefore(nodeId, items) : undefined }
   }, [allNodes, allEdges, node, workflowVariables, onInsertLoopBefore, linkedForms])
+
+  // Email previews (Send Email, notification templates): the workflow variables' defaults as sample values.
+  const emailSampleVariables = useMemo(() => workflowSampleVariables(workflowVariables), [workflowVariables])
+  const [emailPreviewOpen, setEmailPreviewOpen] = useState(false)
 
   // Data paths this step can read, forms first (email template auto-mapping).
   const templateCandidates = useMemo(() => (dataPicker?.groups ?? []).flatMap((g) => g.roots.map((r) => r.path)), [dataPicker])
@@ -1794,6 +1801,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 { value: "substring", label: "Substring" },
                 { value: "slug", label: "Slugify" },
                 { value: "reverse", label: "Reverse" },
+                { value: "html_to_text", label: "HTML to plain text" },
               ]}
             />
           </div>
@@ -2087,6 +2095,10 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 onChange={({ mappings, snapshot }) => batchUpdateConfig({ ...(mappings !== undefined ? { template_variables: Object.keys(mappings).length ? mappings : undefined } : {}), ...(snapshot !== undefined ? { _template_variables: snapshot } : {}) })}
                 candidates={templateCandidates}
                 extraVariables={extraVariables}
+                workflowId={workflowId}
+                sampleVariables={emailSampleVariables}
+                previewTo={node.config.to ?? null}
+                previewFrom={node.config.from ?? null}
               />
             )}
             <ConfigField label="To" bind="aria" hint="Separate several addresses with commas.">
@@ -2101,6 +2113,18 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 <VariableInput multiline rows={6} value={node.config.body ?? ""} onChange={(value) => updateConfig("body", value)} placeholder={"<h2>Task update</h2>\n<p>Task <strong>{{task.title}}</strong> has been {{task.status}}.</p>"} extraVariables={extraVariables} />
               </ConfigField>
             </>}
+            <div className="flex justify-end">
+              <Button type="button" size="sm" variant="secondary" leadingIcon={<Eye />} onClick={() => setEmailPreviewOpen(true)} disabled={!node.config.email_template_id && !node.config.subject && !node.config.body} data-send-email-preview="">Preview email</Button>
+            </div>
+            {emailPreviewOpen && (
+              <SendEmailPreviewDialog
+                open
+                onOpenChange={setEmailPreviewOpen}
+                config={{ email_template_id: node.config.email_template_id ?? null, template_variables: node.config.template_variables ?? null, to: node.config.to ?? null, from: node.config.from ?? null, reply_to: node.config.reply_to ?? null, subject: node.config.subject ?? null, body: node.config.body ?? null }}
+                workflowId={workflowId}
+                sampleVariables={emailSampleVariables}
+              />
+            )}
           </ConfigSection>
           <ConfigSection id="delivery" scope="send_email" title="Sender & attachments" icon={<Paperclip />} defaultOpen={Boolean(node.config.attachments)}
             summary={joinSummary(node.config.from ? `From ${node.config.from}` : 'Default sender', node.config.reply_to ? `reply to ${node.config.reply_to}` : '', node.config.attachments ? 'attachments' : 'no attachments')}>
@@ -2265,7 +2289,7 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
             Middleware workflows are synchronous system flows and cannot pause for a human <code className="text-primary-text">User Task</code>.
           </InlineNotice>
         ) : (
-          <UserTaskConfig key={node.id} config={node.config} onUpdate={updateConfig} onBatchUpdate={batchUpdateConfig} extraVariables={extraVariables} emailTemplates={emailTemplates} templateCandidates={templateCandidates}
+          <UserTaskConfig key={node.id} workflowId={workflowId} emailSampleVariables={emailSampleVariables} config={node.config} onUpdate={updateConfig} onBatchUpdate={batchUpdateConfig} extraVariables={extraVariables} emailTemplates={emailTemplates} templateCandidates={templateCandidates}
             formSection={<NodeFormSection variant="user_task" node={node} allNodes={allNodes ?? []} allEdges={allEdges ?? []} workflowVariables={workflowVariables} workflowId={workflowId} onPatch={batchUpdateConfig} onUpdateOtherNode={(id, config) => onUpdateNode(id, { config })} />} />
         )
       )}
@@ -2583,10 +2607,9 @@ export function NodeConfigPanel({ workflowId, node, onUpdateNode, allNodes, work
                 </label>
                 {node.config.node_icon_svg && (
                   <>
-                    <span
-                      className="inline-flex h-5 w-5 items-center justify-center overflow-hidden [&_svg]:h-4 [&_svg]:w-4"
-                      dangerouslySetInnerHTML={{ __html: sanitizeIconSvg(String(node.config.node_icon_svg)) ?? '' }}
-                    />
+                    <span className="inline-flex h-5 w-5 items-center justify-center overflow-hidden">
+                      <SvgImage svg={String(node.config.node_icon_svg)} mode="tint" className="h-4 w-4" />
+                    </span>
                     <button
                       type="button"
                       onClick={() => updateConfig('node_icon_svg', undefined)}
@@ -5540,6 +5563,50 @@ function UpdateDataTableConfig({ config, onUpdate, onBatchUpdate, extraVariables
 
 // ─── Run Agent Config ───────────────────────────────────────────────────────
 
+/** Run Agent → Parameters: one value / {{variable}} per declared parameter, with inline warnings. */
+export function RunAgentParameterMappings({ specs, mappings, onChange, extraVariables }: {
+  specs: AgentParameterSpec[]
+  mappings: unknown
+  onChange: (next: Record<string, string>) => void
+  extraVariables: { name: string; group: string }[]
+}) {
+  const current = parameterMappingsOf(mappings)
+  const warnings = parameterMappingWarnings(mappings, specs)
+  const mapped = specs.filter((s) => current[s.name]).length
+  return (
+    <div className="space-y-2" data-testid="run-agent-parameters">
+      <div className="flex items-baseline justify-between">
+        <label className={configLabelClass}>Parameters</label>
+        <span className="text-2xs text-fg-muted">{mapped} of {specs.length} mapped</span>
+      </div>
+      {specs.map((spec) => {
+        const warning = warnings.find((w) => w.key === spec.name)
+        return (
+          <div key={spec.name}>
+            <div className="mb-0.5 flex flex-wrap items-center gap-1">
+              <code className="font-mono text-2xs font-medium text-info">{spec.name}</code>
+              <span className="rounded bg-subtle px-1 py-0.5 text-2xs text-fg-muted">{AGENT_PARAMETER_TYPE_LABELS[spec.type]}</span>
+              {spec.required && spec.default === undefined && <span className="text-2xs text-danger">required</span>}
+            </div>
+            <VariableInput
+              value={current[spec.name] ?? ''}
+              onChange={(value) => { const next = { ...current }; if (value.trim()) next[spec.name] = value; else delete next[spec.name]; onChange(next) }}
+              placeholder={spec.default !== undefined ? `Default: ${typeof spec.default === 'string' ? spec.default : JSON.stringify(spec.default)}` : ['collection', 'file', 'files', 'record', 'object'].includes(spec.type) ? `{{variable}}` : (spec.label || spec.name)}
+              extraVariables={extraVariables}
+            />
+            {spec.description && <p className="mt-0.5 text-xs text-fg-muted">{spec.description}</p>}
+            {warning && <p role="alert" className="mt-0.5 text-xs text-warning">{warning.message}</p>}
+          </div>
+        )
+      })}
+      {warnings.filter((w) => !specs.some((s) => s.name === w.key)).map((w) => (
+        <p key={w.key} role="alert" className="text-xs text-warning">{w.message}</p>
+      ))}
+      <p className="text-xs text-fg-muted">A whole <code>{'{{variable}}'}</code> keeps its type (a list stays a list). Data table rows and records are read with the access of the person the run acts as. Use <code>{'{{params.name}}'}</code> in the prompt.</p>
+    </div>
+  )
+}
+
 function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workflowId, nodeId }: {
   workflowId?: string
   nodeId: string
@@ -5551,6 +5618,8 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
   const { data: agents } = useAgentOptions()
   const selectedAgent = agents?.find((a) => a.id === config.agent_id)
   const selectedAgentOutputs = useMemo(() => Array.isArray(selectedAgent?.output_config?.variables) ? selectedAgent!.output_config!.variables! : [], [selectedAgent])
+  // Declared parameters: the live agent's, else the snapshot cached on the node.
+  const agentParameters = useMemo(() => selectedAgent ? agentParameterSpecs(selectedAgent.output_config) : (cachedAgentParameters(config) ?? []), [selectedAgent, config])
 
   useEffect(() => {
     if (!selectedAgent) return
@@ -5567,6 +5636,9 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
     const updates: Record<string, any> = {}
     if (config.agent_name !== selectedAgent.name) updates.agent_name = selectedAgent.name
     if (currentOutputs !== nextSerialized) updates._agent_outputs = nextOutputs
+    // The declarations cached for save-time checks (validation can't query agents).
+    const nextParameters = agentParameterSpecs(selectedAgent.output_config)
+    if (JSON.stringify(config._agent_parameters ?? []) !== JSON.stringify(nextParameters)) updates._agent_parameters = nextParameters.length ? nextParameters : undefined
     if (Object.keys(updates).length > 0) onBatchUpdate(updates)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAgent, selectedAgentOutputs, config._agent_outputs, config.agent_name])
@@ -5592,6 +5664,8 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
             onBatchUpdate({
               agent_id: nextAgentId || undefined,
               agent_name: nextAgent?.name || undefined,
+              _agent_parameters: nextAgent && agentParameterSpecs(nextAgent.output_config).length ? agentParameterSpecs(nextAgent.output_config) : undefined,
+              parameter_mappings: undefined,
               _agent_outputs: Array.isArray(nextAgent?.output_config?.variables)
                 ? nextAgent!.output_config!.variables!
                     .map((item) => ({
@@ -5616,6 +5690,11 @@ function RunAgentConfig({ config, onUpdate, onBatchUpdate, extraVariables, workf
           onChange={(value) => onUpdate("user_message", value)}
           placeholder="What should this agent do? Use {{variables}} for dynamic values." extraVariables={extraVariables} />
       </div>
+
+      {agentParameters.length > 0 && (
+        <RunAgentParameterMappings specs={agentParameters} mappings={config.parameter_mappings} extraVariables={extraVariables}
+          onChange={(next) => onUpdate('parameter_mappings', Object.keys(next).length ? next : undefined)} />
+      )}
 
       {/* Files */}
       <div>

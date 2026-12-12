@@ -54,6 +54,27 @@ Controls are third-party code, so the defaults assume they are untrusted.
 > [!WARNING]
 > **Trusted controls.** An instance admin can mark a control *trusted* so it renders inline in the page (in a Shadow DOM, with the same contract) instead of in a frame — slightly faster, and it shares the page's fonts. A trusted control runs with the **full privileges of the signed-in user**: it can read the page and call the API as them. It is off by default; only trust code your organisation wrote and reviewed.
 
+## Use it in apps
+
+The same library serves forms and apps. Every enabled control is listed in the app builder's **Add widget** palette under **Plugins**, by its own name, icon and description — pick one and it is added preconfigured with its latest version; its settings can switch the plugin or version later. A manifest without \`targets\` works in both; add \`"targets": ["form"]\` to keep a control off app pages, or \`["app"]\` for a component that only makes sense on a page (an org map, a floor plan, a custom chart). With no plugins yet, the palette points you to **Extensibility → Form controls**.
+
+| In the widget settings | What it does |
+|---|---|
+| **Properties** | Each declared prop as a fixed value — or **from the page**: a variable, parameter, page filter, system value (the viewer, today…) or an expression. A bound prop is re-sent whenever its source changes. |
+| **Context it reads** | The manifest's \`context\` names mapped to page values, as \`context.fields\`. |
+| **Its value sets the variable** | Two-way: the variable is the component's \`value\`, and \`ut-change\` sets it (rules on *Parameter or variable changes* run). |
+| **When it raises an event** | For a declared event: set a variable or a page filter from the event's \`detail\` (a dot path, or the whole detail). Every event also triggers app rules: **When** *Custom component event* (choose the widget and, optionally, the event name), with \`{{event.name}}\`, \`{{event.detail}}\`, \`{{event.detail.<key>}}\` and \`{{event.value}}\`. |
+
+The component runs exactly as on a form — the same sandboxed frame, CSP, bridge checks, approved hosts and kill switch — with these differences: it is **never** rendered inline (an admin's *trusted* flag applies to forms only), the only capability it can use is \`network\` (lookups, files and reports belong to form fields), \`context.app\` carries \`{ id, slug, page, role }\`, and \`field_key\` is the widget id. It follows the app theme (the same \`--ut-*\` tokens) and its height: with **auto height** the card grows and shrinks with what the component reports; with a fixed height it scrolls inside the card. Disabled, deleted or form-only components show a short note in the widget instead of breaking the page; a component that navigates its own frame is stopped.
+
+\`\`\`js
+// In the component: tell the app a person was picked.
+this.dispatchEvent(new CustomEvent('ut-event', { bubbles: true, composed: true, detail: { name: 'node_selected', detail: { id: person.id, name: person.name } } }))
+// With @user-tasks/form-control: this.emitEvent('node_selected', { id: person.id, name: person.name })
+\`\`\`
+
+Agents building apps place it with \`{ type: "custom_component", config: { tag, version, props, bindings, context_map, value_variable, on_event } }\` (find them with **form_controls_list**, \`target: "app"\` — every control except form-only ones).
+
 ## Tutorial: a star rating with Lit
 
 You need Node.js 20 or later.
@@ -181,7 +202,8 @@ The source of truth is \`lib/forms/custom-controls/contract.ts\` (also exported 
 | \`entry\` | | The module file in a zip. Default: the only \`.js\` / \`.mjs\` file, or \`index.js\`. |
 | \`value\` | yes | \`{ type, schema?, default? }\` — what the field stores (see [value types](#value-types-and-downstream-data)). |
 | \`props\` | | Designer-editable properties: the properties panel (see below). Up to 50. |
-| \`events\` | | \`[{ name, description }]\` — extra events the control emits, for documentation only. |
+| \`events\` | | \`[{ name, description }]\` — extra events the control emits. On forms they are documentation only; as an [app widget](#use-it-in-apps) these are the only names it may raise with \`ut-event\` (letters, digits, \`_ . : -\`, starting with a letter). |
+| \`targets\` | | Where it can be placed. Absent: forms **and** apps. \`["form"]\`: forms only; \`["app"]\`: app widget only; \`["form", "app"]\`: both. Saving a form (designer, API, MCP, config import) that uses a version without \`"form"\` is refused with an error naming the field and control; a form saved before that shows the control as *not available*. See [Use it in apps](#use-it-in-apps). |
 | \`validation\` | | \`{ reports_validity: true }\` if the control dispatches \`ut-validity\`. |
 | \`size\` | | \`{ default_height, min_height, max_height, full_width }\` in px. The host keeps the frame between 24 and 2000 px whatever the manifest says. |
 | \`capabilities\` | | Host services it may request: \`lookup\`, \`files\`, \`network\`. |
@@ -240,6 +262,7 @@ Dispatch them on the element as \`CustomEvent\`s with \`bubbles: true, composed:
 | \`ut-validity\` | \`{ valid, message? }\` | The control's own validity changed (with \`validation.reports_validity\`). The message (up to 500 characters) is shown when the form validates. |
 | \`ut-resize\` | \`{ height }\` | Optional: the content height changed. The runtime also measures the element. |
 | \`ut-request\` | \`{ kind, payload, resolve, reject }\` | Ask the host for a service (below). Up to 8 in flight per control. |
+| \`ut-event\` | \`{ name, detail }\` | App widgets only: a named event the app acts on. \`name\` must be declared in \`events\`; \`detail\` is copied as plain JSON (16 KB at most); at most 20 a second. Forms refuse it. |
 
 ### Theme tokens
 

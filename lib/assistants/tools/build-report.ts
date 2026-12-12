@@ -113,6 +113,8 @@ export async function buildReport(items: BuiltItem[], deps: BuildReportDeps, sen
           }
           attention(it.name, `${w.severity === 'error' ? 'Cannot work: ' : ''}${w.node_label}: ${w.message}`, w.suggestion ? `Use ${w.suggestion} (workflows_update)` : 'Fix with workflows_update')
         }
+        // Readability (lib/workflow-readability): what the designer user would struggle to follow.
+        for (const r of arr(check?.readability).filter((x: any) => x?.severity === 'warning').slice(0, 5)) attention(it.name, `readability: ${r.message}`, String(r.hint ?? 'workflows_patch'))
         if (workflow && workflow.is_active !== true) report.not_live.push({ item: it.name, what: 'an inactive draft: nothing starts it yet', action: 'Publish and turn it on (workflows_publish) once the issues above are fixed' })
         if (deps.testRun && !arr(check?.warnings).some((w: any) => w?.severity === 'error') && !arr(check?.node_errors).length) {
           const t = await deps.testRun(it.id).catch((e: Error) => e instanceof SampleDataMissing ? (needsRows(it.name, e), null) : ({ status: 'error', errors: [e.message], steps: [], path: [], simulated: [], warnings: [], not_reached: [], variables: {}, run_id: null }) as AgentTestReport)

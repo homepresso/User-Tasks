@@ -86,6 +86,7 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
   // reusable task forms and form themes
   forms_create: 'forms.edit',
   forms_update: 'forms.edit',
+  forms_patch: 'forms.edit',
   forms_draft_save: 'forms.edit',
   forms_publish: 'forms.edit',
   forms_draft_discard: 'forms.edit',
@@ -135,23 +136,27 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
   org_unit_member_add: 'org.manage',
   org_unit_member_remove: 'org.manage',
   org_import: 'org.manage', // dry run included: it reads every member's attributes
-  // apps (update / pages: edit access is checked in the service — an editor of the app or apps.manage)
+  // apps: changing an app needs Build apps (apps.manage) — or being named as that app's editor, checked
+  // per call on the app the arguments name (OBJECT_GRANT_TOOLS below; the services check it again).
   apps_create: 'apps.manage',
   apps_delete: 'apps.manage',
-  apps_update: 'apps.view',
-  apps_page_create: 'apps.view',
-  apps_page_update: 'apps.view',
-  apps_page_delete: 'apps.view',
-  apps_pages_reorder: 'apps.view',
+  apps_update: 'apps.manage',
+  apps_media_upload: 'apps.manage',
+  apps_page_create: 'apps.manage',
+  apps_page_update: 'apps.manage',
+  apps_page_delete: 'apps.manage',
+  apps_pages_reorder: 'apps.manage',
   apps_access_grant: 'team.change_roles',
   apps_package: 'packages.manage',
+  // Using an app (a button's rule actions): its audience; the service checks the app role.
   apps_run_rule_action: 'apps.view',
-  // Apply an app spec: Build apps for a new app, edit access for an existing one (checked in lib/services/app-spec).
-  apps_apply_spec: 'apps.view',
-  // Drafts and publishing: edit access to the app is checked in lib/services/app-versions.
-  apps_publish: 'apps.view',
-  apps_draft_discard: 'apps.view',
-  apps_version_restore: 'apps.view',
+  apps_run_status: 'apps.view',
+  // Apply an app spec: Build apps for a new app, an editor of an existing one (app_id).
+  apps_apply_spec: 'apps.manage',
+  // Drafts and publishing: Build apps, or an editor of the app.
+  apps_publish: 'apps.manage',
+  apps_draft_discard: 'apps.manage',
+  apps_version_restore: 'apps.manage',
   // projects
   projects_create: 'projects.manage',
   projects_update: 'projects.manage',
@@ -213,13 +218,32 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
   tasks_viewers_add: 'tasks.view_own',
   tasks_viewers_remove: 'tasks.view_own',
   home_favorite_form: 'forms.submit',
+  home_favorite_app: 'apps.view',
+  home_favorite_apps_reorder: 'apps.view',
+  home_favorite_report: 'reports.view',
+  // The combined Favourites order (apps and reports; each kind filtered by its own access)
+  home_favorites_reorder: 'tasks.view_own',
   home_preferences: 'tasks.view_own',
   home_layout: 'tasks.view_own',
+  // Home report widgets: personal ones need report access (the service checks the report); the library is admins'
+  home_report_widget_add: 'reports.view',
+  home_report_widget_update: 'reports.view',
+  home_report_widget_remove: 'reports.view',
+  home_workspace_widget_share: 'settings.edit',
+  // Home agent insight widgets: the person's own; the data read enforces the insight scope rules
+  home_agent_widget_add: 'tasks.view_own',
+  home_agent_widget_update: 'tasks.view_own',
+  home_agent_widget_remove: 'tasks.view_own',
+  home_workspace_widget_update: 'settings.edit',
+  home_workspace_widget_remove: 'settings.edit',
+  home_workspace_widgets_reorder: 'settings.edit',
   tasks_complete_workflow: 'tasks.complete',
   // workflows (the catalog has no finer 'run' permission; execution control is
   // gated with 'activate' rather than left ungated)
   workflows_create: 'workflows.create',
   workflows_update: 'workflows.edit',
+  workflows_layout: 'workflows.edit',
+  workflows_patch: 'workflows.edit',
   workflows_publish: 'workflows.activate',
   workflows_toggle: 'workflows.activate',
   workflows_delete: 'workflows.delete',
@@ -273,6 +297,13 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
   query_settings_update: 'tasks.view_own',
   query_rollups_run: 'tasks.view_own',
   // tag colours (the workspace tag registry; audited in lib/services/tags)
+  // out of office / delegations: the service checks self / manager chain / tasks.manage_delegations
+  out_of_office_set: 'tasks.view_own',
+  out_of_office_clear: 'tasks.view_own',
+  delegations_create: 'tasks.view_own',
+  delegations_update: 'tasks.view_own',
+  delegations_delete: 'tasks.view_own',
+  delegations_reorder: 'tasks.view_own',
   tags_set_style: 'tags.manage',
   tags_reset_style: 'tags.manage',
   tags_rename: 'tags.manage',
@@ -355,6 +386,8 @@ export const READ_TOOL_PERMISSIONS: Record<string, Permission> = {
   agents_eval_runs_list: 'agents.view',
   agents_usage_get: 'agents.view',
   agents_workspace_usage_get: 'agents.view',
+  // agent insights: any member; the service decides the scope (own runs / reports / teams led / workspace)
+  agents_insights_get: 'tasks.view_own',
   // data
   data_tables_list: 'data.view',
   data_tables_get: 'data.view',
@@ -514,6 +547,15 @@ export const READ_TOOL_PERMISSIONS: Record<string, Permission> = {
   home_run_progress: 'tasks.view_own',
   home_submissions: 'forms.submit',
   home_favorite_forms: 'forms.submit',
+  home_favorite_apps: 'apps.view',
+  home_favorite_reports: 'reports.view',
+  home_favorites: 'tasks.view_own',
+  home_report_widgets: 'reports.view',
+  home_report_widget_data: 'reports.view',
+  home_workspace_widgets: 'settings.edit',
+  // agent insight widgets: anyone may see their own runs; wider scopes are checked per read (lib/services/agent-insights.ts)
+  home_agent_widgets: 'tasks.view_own',
+  home_agent_widget_data: 'tasks.view_own',
   // workspace theme: readable by any member (REST needs no permission);
   // tasks.view_own is the floor every role holds
   workspace_theme_get: 'tasks.view_own',
@@ -530,6 +572,11 @@ export const READ_TOOL_PERMISSIONS: Record<string, Permission> = {
   document_ocr_get: 'settings.view',
   // the service checks settings.view (self-hosted) or instance admin (cloud)
   query_settings_get: 'tasks.view_own',
+  // out of office / delegations: the service checks self / manager chain / tasks.manage_delegations
+  out_of_office_get: 'tasks.view_own',
+  out_of_office_away: 'tasks.view_own',
+  delegations_list: 'tasks.view_own',
+  delegations_get: 'tasks.view_own',
   // tags: readable by any member (usage counts only what the caller may view)
   tags_list: 'tasks.view_own',
   tags_settings_get: 'tasks.view_own',
@@ -568,6 +615,16 @@ export function requiredToolPermission(toolName: string): Permission | undefined
 // auditToolCall skips them so each mutation is audited exactly once.
 // Tests/executions are not audited by the services, so they stay here.
 export const AUDITED_IN_SERVICE: ReadonlySet<string> = new Set([
+  'home_workspace_widget_share',
+  'home_workspace_widget_update',
+  'home_workspace_widget_remove',
+  'home_workspace_widgets_reorder',
+  'out_of_office_set',
+  'out_of_office_clear',
+  'delegations_create',
+  'delegations_update',
+  'delegations_delete',
+  'delegations_reorder',
   'tags_set_style',
   'tags_reset_style',
   'tags_rename',
@@ -630,6 +687,7 @@ export const AUDITED_IN_SERVICE: ReadonlySet<string> = new Set([
   'importers_import',
   'forms_wizard_update',
   'forms_update',
+  'forms_patch',
   'forms_draft_save',
   'forms_publish',
   'forms_draft_discard',
@@ -658,6 +716,8 @@ export const AUDITED_IN_SERVICE: ReadonlySet<string> = new Set([
   'data_tables_delete',
   'workflows_create',
   'workflows_update',
+  'workflows_layout',
+  'workflows_patch',
   'workflows_publish',
   'workflows_delete',
   'workflows_toggle',
@@ -679,6 +739,7 @@ export const AUDITED_IN_SERVICE: ReadonlySet<string> = new Set([
   'org_import',
   'apps_create',
   'apps_update',
+  'apps_media_upload',
   'apps_delete',
   'apps_page_create',
   'apps_page_update',
@@ -846,6 +907,62 @@ export function checkToolPermission(ctx: McpContext, toolName: string): { conten
   if (!required) return mcpErr(`Forbidden: ${toolName} has no permission mapping`)
   if (ctxHasPermission(ctx, required)) return null
   return mcpErr(`Forbidden: this API key lacks the '${required}' permission required for ${toolName}`)
+}
+
+/**
+ * Writes that a per-object grant also allows when the caller lacks the
+ * tool's role permission — checked per call on the object the arguments
+ * name (checkToolObjectGrant), the services checking it again:
+ *  - workflow / form: an Edit grant on that workflow or form
+ *    (lib/services/design-access.ts) — for the signed-in person only, i.e.
+ *    the in-app Agent acting on their behalf (via 'agent'); API keys and
+ *    OAuth tokens keep exactly their permissions;
+ *  - app: being named as an editor of that app (lib/services/apps.ts) — any
+ *    credential acting as that person.
+ */
+export const OBJECT_GRANT_TOOLS: Readonly<Record<string, { object: 'workflow' | 'form' | 'app'; idArg: string }>> = {
+  workflows_update: { object: 'workflow', idArg: 'workflow_id' },
+  workflows_layout: { object: 'workflow', idArg: 'workflow_id' },
+  workflows_patch: { object: 'workflow', idArg: 'workflow_id' },
+  forms_update: { object: 'form', idArg: 'form_id' },
+  forms_patch: { object: 'form', idArg: 'form_id' },
+  forms_draft_save: { object: 'form', idArg: 'form_id' },
+  apps_update: { object: 'app', idArg: 'app_id' },
+  apps_media_upload: { object: 'app', idArg: 'app_id' },
+  apps_page_create: { object: 'app', idArg: 'app_id' },
+  apps_page_update: { object: 'app', idArg: 'app_id' },
+  apps_page_delete: { object: 'app', idArg: 'app_id' },
+  apps_pages_reorder: { object: 'app', idArg: 'app_id' },
+  apps_apply_spec: { object: 'app', idArg: 'app_id' },
+  apps_publish: { object: 'app', idArg: 'app_id' },
+  apps_draft_discard: { object: 'app', idArg: 'app_id' },
+  apps_version_restore: { object: 'app', idArg: 'app_id' },
+}
+
+/**
+ * The per-object path of the gate: true when the tool is in
+ * OBJECT_GRANT_TOOLS and the caller holds the grant on the object its
+ * arguments name. Never throws (false: the role permission's refusal stands).
+ */
+export async function checkToolObjectGrant(ctx: McpContext, toolName: string, args: any): Promise<boolean> {
+  const spec = OBJECT_GRANT_TOOLS[toolName]
+  if (!spec || !gatingActive(ctx) || !ctx.actingUserId || ctx.keyType !== 'user') return false
+  const id = typeof args?.[spec.idArg] === 'string' ? args[spec.idArg].trim() : ''
+  if (!id) return false
+  try {
+    const { fromMcpContext } = await import('@/lib/services/context')
+    const svc = fromMcpContext(ctx)
+    if (spec.object === 'app') {
+      const { loadApp } = await import('@/lib/services/apps')
+      await loadApp(svc, id, 'edit')
+      return true
+    }
+    if (ctx.via !== 'agent') return false
+    const { canDesignObject } = await import('@/lib/services/design-access')
+    return await canDesignObject(svc, spec.object, id)
+  } catch {
+    return false
+  }
 }
 
 /** Emit a fire-and-forget audit row for a successful mutation. No-op for reads/standalone. */

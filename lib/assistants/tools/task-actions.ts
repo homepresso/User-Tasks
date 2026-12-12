@@ -264,6 +264,7 @@ export function taskActionTools({ ctx, taskId = null, canAct, db: injected, next
 
   const tools: AssistantToolDef[] = [{
     name: 'task_get_form',
+    requires: { anyOf: ['tasks.view_own', 'tasks.view_all'] },
     description: 'Read a task\'s form and details: the header and description, every visible field (label, type, required, read-only, options, help text, value as saved or prefilled; secrets masked), the outcome buttons, which required fields are still empty, and whether the person can action it (directly, on behalf, queued). The panel shows it as a compact card. Call it when the person asks what a task or request contains, and always before completing a task.',
     parameters: { type: 'object', properties: { task_id: taskIdProp }, required: [] },
     mode: 'read',
@@ -325,6 +326,7 @@ export function taskActionTools({ ctx, taskId = null, canAct, db: injected, next
   tools.push(
     {
       name: 'task_save_form_values',
+      requires: { anyOf: ['tasks.complete'] },
       description: 'Save draft values into a task\'s form (like the task page\'s Save — nothing is submitted, the task stays open). Values: field key (or label) → value as text (numbers as digits, dates YYYY-MM-DD, yes/no true/false, a choice as its option). Only values the person gave you. Shown as a confirmation card first.',
       parameters: {
         type: 'object',
@@ -375,6 +377,7 @@ export function taskActionTools({ ctx, taskId = null, canAct, db: injected, next
     },
     {
       name: 'task_complete',
+      requires: { anyOf: ['tasks.complete'] },
       description: 'Complete (approve, decline…) a task with one of ITS outcomes, an optional comment (outcome note) and optional field values (key → value as text). Only when the person explicitly asked for this outcome. Checks the required fields first: if any are empty no card is shown and you get the list to ask for. Acting for someone else (their manager, a manager of the workflow, break-glass) needs on_behalf_note — ask the person for the reason. A queued task is accepted and completed in one step. Shown as a confirmation card; it runs only when the person confirms.',
       parameters: {
         type: 'object',
@@ -472,6 +475,7 @@ export function taskActionTools({ ctx, taskId = null, canAct, db: injected, next
     },
     {
       name: 'task_respond',
+      requires: { anyOf: ['tasks.complete'] },
       description: 'Respond to a queued task: accept it (it becomes theirs to work on), hold it (keep it queued for later) or decline it (it is cancelled). Hold and decline need a reason. Only when the person asked. Shown as a confirmation card first.',
       parameters: {
         type: 'object',

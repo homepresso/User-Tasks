@@ -184,7 +184,7 @@ export function ImportApiDialog({ open, onClose }: ImportApiDialogProps) {
 
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose() }}>
-      <DialogContent size="xl" className="max-w-3xl max-h-[80vh] rounded-2xl border border-border" aria-describedby={undefined}>
+      <DialogContent size="wide" className="rounded-2xl border border-border" aria-describedby={undefined}>
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 shrink-0" style={{ borderBottom: '1px solid var(--theme-surface-border)' }}>
           <div className="flex items-center gap-2">
@@ -348,7 +348,7 @@ export function ImportApiDialog({ open, onClose }: ImportApiDialogProps) {
                   </div>
                 </div>}
 
-                {!startEmpty && <div className="max-h-[280px] overflow-y-auto rounded-lg border border-border">
+                {!startEmpty && <div className="max-h-[min(50vh,36rem)] overflow-y-auto rounded-lg border border-border">
                   {parsed.references.map((ref, i) => {
                     if (refQuery.trim() && !`${ref.name} ${ref.method} ${ref.pathTemplate} ${ref.description ?? ''}`.toLowerCase().includes(refQuery.trim().toLowerCase())) return null
                     const isSelected = selectedRefs.has(i)

@@ -78,7 +78,7 @@ export function AppPackageDialog({ app, open, onOpenChange }: { app: { id: strin
 
   return (
     <Dialog open={open} onOpenChange={(next) => { onOpenChange(next); if (!next) { setDone(null); setError(null) } }}>
-      <DialogContent size="lg" title={`Package ${app.name}`} description="A signed .utpkg with the app and what it uses. Install it in another workspace from Settings → Packages.">
+      <DialogContent size="wide" title={`Package ${app.name}`} description="A signed .utpkg with the app and what it uses. Install it in another workspace from Settings → Packages.">
         <DialogBody>
           {error && <InlineNotice tone="error" message={error} className="mb-3" />}
           {done ? (

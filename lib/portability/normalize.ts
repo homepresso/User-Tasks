@@ -4,6 +4,7 @@
 import { normalizeReportConfig } from '@/lib/report-config'
 import { createDefaultNode, type NodeType } from '@/lib/workflow-schema'
 import { isObjectLike } from '@/lib/utils/guards'
+import { expandCronSchedule } from '@/lib/workflow-schedule'
 import { canonicalDataFilterOperator, canonicalDelay, canonicalFormatDate, canonicalModifyStringOperation } from '@/lib/workflow-node-handlers'
 
 export function cloneJson<T>(value: T): T {
@@ -207,7 +208,7 @@ export function canonicalizeNodeConfigShapes(type: string, config: Record<string
   return next
 }
 
-function normalizeWorkflowNodeConfig(type: string, config: Record<string, any>) {
+export function normalizeWorkflowNodeConfig(type: string, config: Record<string, any>) {
   const nextConfig = canonicalizeNodeConfigShapes(type, config)
 
   if (type === 'custom_activity' && !nextConfig.input_mappings && isObjectLike(nextConfig.inputs)) {
@@ -381,6 +382,8 @@ export function normalizeScaffoldWorkflow(workflow: any) {
   } else {
     triggerNode.config = { ...triggerNode.config, ...triggerConfig }
   }
+  // A schedule written as cron gets its explicit fields (the designer shows those).
+  for (const node of nodes) if (node.type === 'schedule') node.config = expandCronSchedule(node.config ?? {})
 
   const effectiveTrigger = nodes.find((node: any) => WORKFLOW_TRIGGER_TYPES.has(node.type))
   if (effectiveTrigger) {

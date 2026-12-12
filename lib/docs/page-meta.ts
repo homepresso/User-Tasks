@@ -28,6 +28,8 @@ import { GITHUB_CONNECTOR_PAGE } from './content/connector-github'
 import { AZURE_CONNECTOR_PAGE } from './content/azure-connector'
 import { AWS_CONNECTOR_PAGE } from './content/connector-aws'
 import { GCP_CONNECTOR_PAGE } from './content/connector-gcp'
+import { FIREBASE_CONNECTOR_PAGE } from './content/connector-firebase'
+import { ADDRESS_AUTOCOMPLETE_PAGE, AZURE_MAPS_CONNECTOR_PAGE, GOOGLE_MAPS_CONNECTOR_PAGE } from './content/address-autocomplete'
 import { BUILDING_BLOCK_PAGES } from './content/building-blocks'
 import { GOVERNANCE_PAGES } from './content/governance'
 import { AI_ASSISTANT_PAGES } from './content/ai-assistants'
@@ -60,6 +62,10 @@ const SOURCES: Array<[DocPageDef | DocPageDef[], string]> = [
   [GITHUB_CONNECTOR_PAGE, `${CONTENT}/connector-github.ts`],
   [AWS_CONNECTOR_PAGE, `${CONTENT}/connector-aws.ts`],
   [GCP_CONNECTOR_PAGE, `${CONTENT}/connector-gcp.ts`],
+  [FIREBASE_CONNECTOR_PAGE, `${CONTENT}/connector-firebase.ts`],
+  [GOOGLE_MAPS_CONNECTOR_PAGE, `${CONTENT}/address-autocomplete.ts`],
+  [AZURE_MAPS_CONNECTOR_PAGE, `${CONTENT}/address-autocomplete.ts`],
+  [ADDRESS_AUTOCOMPLETE_PAGE, `${CONTENT}/address-autocomplete.ts`],
   [GETTING_STARTED_PAGES, `${CONTENT}/getting-started.ts`],
   [WORKFLOW_PAGES, `${CONTENT}/workflows.ts`],
   [DOCUMENT_PAGES, `${CONTENT}/documents.ts`],

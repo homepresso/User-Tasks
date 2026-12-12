@@ -14,8 +14,8 @@
 import { executeReportPreview } from '@/lib/mcp/tools/reports'
 import { normalizeReportConfig } from '@/lib/report-config'
 import {
-  aggregateReportChart, chartFields, validTimeZone, windowStart,
-  type ReportChartResult, type ReportChartSpec,
+  aggregateReportChart, chartFields, resolveReportChartFormat, validTimeZone, windowStart,
+  type ReportChartResult, type ReportChartSpec, type ReportValueFormat,
 } from '@/lib/report-charts'
 import { getReportValue, type ReportConfig, type ReportFilter } from '@/lib/report-sources'
 import { limitValue } from '@/lib/limits/state'
@@ -89,8 +89,15 @@ export async function executeReportCharts(
       const preview = await executeReportPreview(supabase, tenantId, derived, options.scopedTableIds, options.permissions ?? null, { maxRows: cap + 1, actorId: options.actorId ?? null, access: options.access ?? null })
       const truncated = preview.data.length > cap
       const rows = truncated ? preview.data.slice(0, cap) : preview.data
+      // Value formats: the chart's own, else its measure column's (a data table column shown as currency).
+      const columnFormats = new Map<string, ReportValueFormat>()
+      for (const column of (preview as { available_columns?: Array<{ key: string; format?: ReportValueFormat }> }).available_columns ?? []) {
+        if (column?.format) columnFormats.set(column.key, column.format)
+      }
       for (const chart of group.charts) {
-        results.set(chart.id, aggregateReportChart(rows, chart, { timezone: tz, now, truncated, read: getReportValue }))
+        const result = aggregateReportChart(rows, chart, { timezone: tz, now, truncated, read: getReportValue })
+        const format = resolveReportChartFormat(chart, (key) => columnFormats.get(key))
+        results.set(chart.id, format ? { ...result, format } : result)
       }
     } catch (error: any) {
       for (const chart of group.charts) {

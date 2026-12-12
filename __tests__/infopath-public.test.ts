@@ -154,13 +154,13 @@ describe('public preview of the new mappings (site inspection sample)', () => {
 describe('the "Create these forms" path', () => {
   it('goes to the importer when signed in, sign-up first otherwise', () => {
     expect(importerHref(true)).toBe('/automations/forms?import=infopath')
-    expect(importerHref(false)).toBe('/start?next=infopath')
+    expect(importerHref(false)).toBe('/try?next=infopath')
   })
 
   it('sign-up only follows the known destination', async () => {
-    const { StartPage } = await import('@/components/marketing/start-page')
-    const withNext = renderToStaticMarkup(StartPage({ email: '', next: 'infopath' }))
-    expect(withNext).toContain('After sign-up your InfoPath form opens in the importer')
-    expect(renderToStaticMarkup(StartPage({ email: '' }))).not.toContain('start-infopath-note')
+    const { TryPage } = await import('@/components/site/try-page')
+    const withNext = renderToStaticMarkup(TryPage({ email: '', next: 'infopath' }))
+    expect(withNext).toContain('After you sign up, your InfoPath form opens in the importer')
+    expect(renderToStaticMarkup(TryPage({ email: '' }))).not.toContain('start-infopath-note')
   })
 })

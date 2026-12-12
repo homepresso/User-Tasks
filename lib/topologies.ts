@@ -444,5 +444,5 @@ export const DEPLOY_ANYWHERE = {
   slug: 'deploy-anywhere',
   title: 'Deploy anywhere: Supabase, your cloud, or fully on premises',
   eyebrow: 'Deploy anywhere',
-  description: 'Run UserTasks on Supabase, our recommended platform, with zero extra configuration. Whenever you\'re ready, move any infrastructure area — database, auth, storage, email, secrets and more — to AWS, Azure, Google Cloud or your own servers, one checked, reversible switch at a time.',
+  description: 'Run UserTasks on Supabase, our recommended platform, with zero extra configuration. Whenever you\'re ready, move any infrastructure area (database, auth, storage, email, secrets and more) to AWS, Azure, Google Cloud or your own servers, one checked, reversible switch at a time.',
 }

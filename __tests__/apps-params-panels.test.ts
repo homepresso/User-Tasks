@@ -81,13 +81,16 @@ describe('titles, axes, colours', () => {
     expect(displayFormTitle('Expense claim - Step two')).toBe('Expense claim - Step two')
     expect(humaniseIdentifier('EDIT_VIEW')).toBe('Edit')
   })
-  it('short axis labels; crowded axes rotate and thin', () => {
+  it('short axis labels; crowded axes thin (short labels stay level, long ones rotate)', () => {
     expect(shortLabel('2026-11-01')).toBe('Nov 1')
     expect(shortLabel('2026-11')).toBe('Nov 26')
     expect(axisLayout(5, 600, 6)).toEqual({ angle: 0, height: 24, interval: 0 })
     const crowded = axisLayout(60, 300, 6)
-    expect(crowded.angle).toBeLessThan(0)
+    expect(crowded.angle).toBe(0)
     expect(crowded.interval).toBeGreaterThan(0)
+    const long = axisLayout(60, 300, 14)
+    expect(long.angle).toBeLessThan(0)
+    expect(long.interval).toBeGreaterThan(0)
   })
   it('status colours are consistent; other groups take the palette in order', () => {
     expect(statusTone('completed')).toBe('done')

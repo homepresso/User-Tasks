@@ -58,7 +58,8 @@ describe('app config schemas', () => {
     const w = { id: 'a', type: 'heading', w: 12, h: 2, config: { text: 'Hi' } }
     expect(pageLayoutSchema.safeParse({ widgets: [w, w] }).success).toBe(false)
     const out = normalisePageLayout({ widgets: [w, w, { id: 'b', type: 'nope', w: 1, h: 1 }, { id: 'c', type: 'metric', w: 3, h: 3, config: { source: 'x' } }, { id: 'd', type: 'text', w: 4, h: 4 }] })
-    expect(out.widgets.map((x) => x.id)).toEqual(['a', 'd'])
+    // An unknown (newer) widget type is kept verbatim (rollback safety); a known type with a bad config is dropped.
+    expect(out.widgets.map((x) => x.id)).toEqual(['a', 'b', 'd'])
     expect(normalisePageLayout(null)).toEqual({ widgets: [] })
     expect(normalisePageLayout('junk')).toEqual({ widgets: [] })
   })

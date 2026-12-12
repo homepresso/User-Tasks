@@ -18,6 +18,7 @@
  * ("Send for real") — every real send is in the call log.
  */
 
+import { withConnectorCredentials } from '@/lib/connectors/secrets'
 import { getConnectorDefinition } from '@/lib/connectors/registry'
 import { templateHash } from '@/lib/connectors/reference-upgrade'
 import { connectorTemplateVars } from '@/lib/connectors/template-vars'
@@ -35,7 +36,7 @@ import { EgressBlockedError } from '@/lib/egress-guard'
 import { truncateForStorage } from '@/lib/truncate'
 import { hasPerm, requirePerm, ServiceError, type ServiceContext } from './context'
 import { requireObjectAccess, type ObjectCapability } from './object-access'
-import { dbError } from './_shared'
+import { dbError, serviceRoleClient } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- reference rows are free-form JSON */
 
@@ -66,8 +67,10 @@ async function settingCatalog(ctx: ServiceContext, integration: { id: string; ty
   else {
     const definition = getConnectorDefinition(String(integration.type))
     if (definition) {
-      const { data } = await ctx.supabase.from('tenant_connectors').select('config, credentials')
+      const { data: row } = await ctx.supabase.from('tenant_connectors').select('id, config')
         .eq('integration_id', integration.id).eq('tenant_id', ctx.tenantId).maybeSingle()
+      // Credentials are not granted to end users: loaded for this RLS-checked row (names only leave here).
+      const data = row ? (await withConnectorCredentials(ctx.tenantId, [row as any], () => serviceRoleClient(ctx)))[0] : null
       if (data) for (const key of Object.keys(connectorTemplateVars(definition, (data as any).config ?? {}, (data as any).credentials ?? {}))) names.add(key)
     }
   }
@@ -398,6 +401,12 @@ export async function previewCustomReference(ctx: ServiceContext, integrationId:
   const sendForReal = writes && built.config.source.type === 'operation' && input.send === true && input.confirm === 'send'
   if (writes && input.send === true && !sendForReal) throw ServiceError.validation('Confirm "Send for real" to send a write request')
   const writeMode: 'run' | 'dry_run' | undefined = writes && stage === 'shaped' ? (sendForReal ? 'run' : 'dry_run') : undefined
+  // A read kind built on an operation that changes data (a connector write / destructive template) never previews.
+  if (!writes) {
+    const { referenceChangesData, changesDataMessage } = await import('@/lib/integrations/reference-changes')
+    const changes = referenceChangesData({ request_config: built.request_config })
+    if (changes) throw ServiceError.validation(changesDataMessage(changes, 'a preview would run it for real; build a write kind instead'))
+  }
   const started = Date.now()
   try {
     const result = await runReference({
@@ -409,6 +418,8 @@ export async function previewCustomReference(ctx: ServiceContext, integrationId:
       expectedTenantId: ctx.tenantId,
       draft: { integrationId, inputs: built.inputs, request_config: built.request_config, sourceOnly: stage === 'source' },
       ...(writeMode ? { writeMode } : {}),
+      // A read kind over a connector operation previews read-only: the executor refuses a write / destructive template.
+      ...(!writes && (built.request_config as any)?.connector_template ? { readOnly: true } : {}),
     })
     const duration_ms = Date.now() - started
     const status = result.status ?? 200
@@ -420,6 +431,8 @@ export async function previewCustomReference(ctx: ServiceContext, integrationId:
         duration_ms,
         ...(result.error_message ? { error: String(result.error_message).slice(0, 300) } : {}),
         source_schema: ok ? captureResponseSample(null, body) : null,
+        // The body itself (bounded): the new reference wizard picks the level and columns from real rows and counts.
+        ...(ok ? { data: truncateForStorage(body, 256 * 1024) } : {}),
       }
     }
     return {
@@ -435,6 +448,7 @@ export async function previewCustomReference(ctx: ServiceContext, integrationId:
     }
   } catch (error: any) {
     if (error instanceof EgressBlockedError || error instanceof CustomReferenceError) throw ServiceError.validation(error.message)
+    if (error?.name === 'ReadOnlyReferenceError') throw ServiceError.validation(String(error.message))
     if (error instanceof ServiceError) throw error
     throw new ServiceError('internal', `The call failed: ${String(error?.message ?? 'unknown error').slice(0, 300)}`, { status: 502 })
   }

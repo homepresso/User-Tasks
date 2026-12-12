@@ -21,6 +21,7 @@ import { z } from 'zod'
 import { npsBand } from '@/lib/forms/survey/controls'
 import type { ReportFilter } from '@/lib/report-sources'
 import { isPlainObject } from '@/lib/utils/guards'
+import { formatCompactDigits, formatCount, formatCurrency, formatCurrencyCompact } from '@/lib/format/number'
 
 export const MAX_REPORT_CHARTS = 8
 /** Default rows a chart aggregates at most (newest first; instance limit reports.chart_row_cap); a larger result is flagged `truncated`. */
@@ -43,6 +44,27 @@ export const REPORT_CHART_BUCKET_LABELS: Record<ReportChartBucket, string> = {
 export const REPORT_CHART_MEASURE_LABELS: Record<ReportChartMeasureFn, string> = {
   count: 'Count', sum: 'Total', avg: 'Average', min: 'Lowest', max: 'Highest', nps: 'Net Promoter Score',
 }
+
+/* ── Value formats ───────────────────────────────────────────────────── */
+
+export const REPORT_VALUE_STYLES = ['number', 'currency', 'percent'] as const
+export type ReportValueStyle = (typeof REPORT_VALUE_STYLES)[number]
+export const REPORT_VALUE_STYLE_LABELS: Record<ReportValueStyle, string> = { number: 'Number', currency: 'Currency', percent: 'Percent' }
+
+/**
+ * How a chart's values read: a plain number, money in an ISO 4217 currency
+ * (default USD) or a percentage (the value is 0–100, e.g. the average of a
+ * 100 / 0 column), with optional fixed decimals and compact notation
+ * (1.2K, $8.94M). A chart without one inherits its measure column's format
+ * (a data table column shown as currency in the table's default view).
+ */
+export const reportValueFormatSchema = z.object({
+  style: z.enum(REPORT_VALUE_STYLES).default('number'),
+  currency: z.string().trim().regex(/^[A-Za-z]{3}$/, 'Currency is a 3-letter ISO 4217 code, e.g. USD').transform((c) => c.toUpperCase()).optional(),
+  decimals: z.number().int().min(0).max(6).optional(),
+  compact: z.boolean().optional(),
+})
+export type ReportValueFormat = z.infer<typeof reportValueFormatSchema>
 
 const FILTER_OPERATORS = ['eq', 'neq', 'gt', 'lt', 'gte', 'lte', 'like', 'ilike', 'in', 'is_null', 'is_not_null'] as const
 
@@ -78,6 +100,8 @@ export const reportChartSpecSchema = z.object({
   categories: z.array(z.string().max(200)).max(MAX_CHART_CATEGORIES).optional(),
   /** Categorical charts: order by value (largest first, default) or by label. */
   sort: z.enum(['value', 'label']).optional(),
+  /** How values read (number cards, axis, legend, tooltip); default: the measure column's format. */
+  format: reportValueFormatSchema.optional().describe('How values read: style number | currency | percent (0-100), currency (ISO 4217, default USD), decimals, compact (1.2K, $8.94M). Default: the measure column\'s format'),
 }).superRefine((spec, ctx) => {
   const needsField = spec.measure.fn !== 'count'
   if (needsField && !spec.measure.field) ctx.addIssue({ code: 'custom', path: ['measure', 'field'], message: `${REPORT_CHART_MEASURE_LABELS[spec.measure.fn]} needs a numeric column` })
@@ -178,18 +202,114 @@ export interface ReportChartResult {
   id: string
   type: ReportChartType
   title: string
+  /** The format the values read in: the chart's own, else its measure column's (none = plain numbers). */
+  format?: ReportValueFormat
   /** number cards */
   value?: number | null
   /** every other type, in display order */
   points?: ReportChartPoint[]
   /** heatmap: day of week (0 = Monday) × hour (0–23) */
   cells?: Array<{ dow: number; hour: number; value: number }>
+  /** Time buckets over bare calendar dates only ("2026-11-03"): the time zone does not change them. */
+  dates_only?: boolean
   /** rows the chart aggregated */
   rows: number
   /** more rows matched than REPORT_CHART_ROW_CAP: the newest were used */
   truncated: boolean
   timezone: string
   error?: string
+}
+
+/* ── Formatting values ───────────────────────────────────────────────── */
+
+const DEFAULT_REPORT_CURRENCY = 'USD'
+
+/**
+ * The format a chart's values read in: its own `format`, else (sum / avg /
+ * min / max) the measure column's, else none (plain numbers). Counts and NPS
+ * never inherit a column's currency.
+ */
+export function resolveReportChartFormat(spec: Pick<ReportChartSpec, 'format' | 'measure'>, columnFormat?: (key: string) => ReportValueFormat | undefined): ReportValueFormat | undefined {
+  if (spec.format) return spec.format
+  if (spec.measure.fn === 'count' || spec.measure.fn === 'nps' || !spec.measure.field) return undefined
+  return columnFormat?.(spec.measure.field)
+}
+
+/**
+ * One value as text: `$8,940,940`, `$8.94M`, `19,693.7`, `61.1%`, `1.2K`.
+ * Without a format: grouped, up to 2 decimals (NPS with a sign). `—` for missing values.
+ */
+export function formatReportValue(value: number | null | undefined, format?: ReportValueFormat | null, fn?: string): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (!format) {
+    const text = formatCount(value, { maxFractionDigits: 2 })
+    return fn === 'nps' && value > 0 ? `+${text}` : text
+  }
+  const { style, decimals, compact } = format
+  if (style === 'currency') {
+    const currency = format.currency ?? DEFAULT_REPORT_CURRENCY
+    if (compact) return formatCurrencyCompact(value, currency, { maxFractionDigits: decimals ?? 2 })
+    // Whole amounts and thousands read without cents ($19,694); small amounts keep them ($42.50).
+    return formatCurrency(value, currency, { maxFractionDigits: decimals ?? (Number.isInteger(value) || Math.abs(value) >= 1000 ? 0 : 2) })
+  }
+  if (style === 'percent') {
+    const digits = decimals ?? (Math.abs(value) >= 10 || Number.isInteger(value) ? 0 : 1)
+    return `${formatCount(value, { maxFractionDigits: digits })}%`
+  }
+  if (compact) return formatCompactDigits(value, decimals ?? 1)
+  return formatCount(value, { maxFractionDigits: decimals ?? 2 })
+}
+
+/** A value-axis tick: compact from 10,000 (`$4M`, `350K`), in the chart's format. */
+export function formatReportAxisValue(value: number, format?: ReportValueFormat | null): string {
+  const big = Math.abs(value) >= 10_000
+  if (format?.style === 'currency') {
+    const currency = format.currency ?? DEFAULT_REPORT_CURRENCY
+    return big ? formatCurrencyCompact(value, currency, { maxFractionDigits: 1 }) : formatCurrency(value, currency, { maxFractionDigits: Number.isInteger(value) ? 0 : 2 })
+  }
+  if (format?.style === 'percent') return `${formatCount(value, { maxFractionDigits: 1 })}%`
+  return big ? formatCompactDigits(value, 1) : formatCount(value, { maxFractionDigits: 2 })
+}
+
+/**
+ * A data table column's value format from a grid view column (lib/grid/column-model.ts):
+ * the currency control or a currency / percent / number display format. Undefined otherwise.
+ */
+export function reportFormatFromGridColumn(column: unknown): ReportValueFormat | undefined {
+  if (!isPlainObject(column)) return undefined
+  const options = isPlainObject(column.control_options) ? column.control_options : {}
+  const format = isPlainObject(column.format) ? column.format : null
+  const decimals = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 6 ? v : undefined)
+  const code = (v: unknown) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : undefined)
+  const clean = (f: ReportValueFormat): ReportValueFormat => Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as ReportValueFormat
+  if (format?.kind === 'currency') return clean({ style: 'currency', currency: code(format.currency) ?? DEFAULT_REPORT_CURRENCY, decimals: decimals(format.decimals) })
+  // Percent columns stored as 0–100 (a 0–1 fraction would need scaling, which a summary measure cannot know).
+  if (format?.kind === 'percent' && format.percent_source !== 'fraction') return clean({ style: 'percent', decimals: decimals(format.decimals) })
+  if (column.control === 'currency') return clean({ style: 'currency', currency: code(options.currency) ?? DEFAULT_REPORT_CURRENCY, decimals: decimals(options.decimals) })
+  if (format?.kind === 'number' || format?.kind === 'integer') {
+    const d = format.kind === 'integer' ? 0 : decimals(format.decimals)
+    return d === undefined ? undefined : { style: 'number', decimals: d }
+  }
+  return undefined
+}
+
+/**
+ * Value formats of a data table's columns, by column key, from its views
+ * (custom_tables.views): the default view's, then the others' for columns it leaves out.
+ */
+export function reportFormatsFromTableViews(views: unknown): Map<string, ReportValueFormat> {
+  const out = new Map<string, ReportValueFormat>()
+  if (!Array.isArray(views)) return out
+  const ordered = [...views.filter((v) => isPlainObject(v) && v.default === true), ...views.filter((v) => !(isPlainObject(v) && v.default === true))]
+  for (const view of ordered) {
+    if (!isPlainObject(view) || !Array.isArray(view.columns)) continue
+    for (const column of view.columns) {
+      if (!isPlainObject(column) || typeof column.key !== 'string' || out.has(column.key)) continue
+      const format = reportFormatFromGridColumn(column)
+      if (format) out.set(column.key, format)
+    }
+  }
+  return out
 }
 
 /* ── Time zones and buckets ──────────────────────────────────────────── */
@@ -234,6 +354,8 @@ export function zonedParts(date: Date, tz: string): { ymd: string; hour: number;
   for (const p of partsFormatter(tz).formatToParts(date)) parts[p.type] = p.value
   return { ymd: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) % 24, dow: WEEKDAYS.indexOf(parts.weekday) }
 }
+
+const BARE_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 function parseInstant(value: unknown): Date | null {
   if (value == null || value === '') return null
@@ -432,9 +554,13 @@ export function aggregateReportChart(rows: readonly unknown[], spec: ReportChart
     const bucket = dim.bucket
     const groups = new Map<string, unknown[]>()
     let used = 0
+    // Every value a bare calendar date: the time zone changes nothing (the viewer's note is left out).
+    let datesOnly = bucket !== 'hour_of_day'
     for (const row of scoped) {
-      const d = parseInstant(read(row, dim.field))
+      const raw = read(row, dim.field)
+      const d = parseInstant(raw)
       if (!d) continue
+      if (datesOnly && !(typeof raw === 'string' && BARE_DATE.test(raw.trim()))) datesOnly = false
       const key = bucketKey(d, bucket, tz)
       if (!groups.has(key)) groups.set(key, [])
       groups.get(key)!.push(row)
@@ -457,7 +583,7 @@ export function aggregateReportChart(rows: readonly unknown[], spec: ReportChart
       const group = groups.get(key) ?? []
       return { key, label: bucketLabel(key, bucket), value: group.length ? measure(group) : (spec.measure.fn === 'count' || spec.measure.fn === 'sum' ? 0 : null) }
     })
-    return { ...base, points, rows: used }
+    return { ...base, points, rows: used, ...(datesOnly && used > 0 ? { dates_only: true } : {}) }
   }
 
   // Categorical.

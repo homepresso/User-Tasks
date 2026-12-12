@@ -214,6 +214,15 @@ export const SOLUTION_PATTERNS: Record<string, unknown> = {
     ],
     in_workflow: 'Condition on {{form.summary_text}}; loop over {{form.next_actions}} ({{item}} is one item).',
   },
+  address_field: {
+    about: 'Address autocomplete (type address): suggestions from a Google Maps Platform or Azure Maps connector of the workspace (address.connector_id — find it with connectors_list; the key stays on the server). The value is the formatted address; the picked address is {{form.<key>_address}} = { formatted, line1, line2, city, region, postcode, country, country_code, lat, lng, place_id } (null when typed by hand). address.fill copies parts into other fields on pick; address.allow_manual: false requires a pick; address.public_lookup: true allows suggestions on public links.',
+    fields: [
+      { key: 'site_address', label: 'Site address', type: 'address', required: true, address: { connector_id: '<google_maps connector id>', countries: ['US'], fill: { city: 'city', postcode: 'zip' } } },
+      { key: 'city', label: 'City', type: 'text' },
+      { key: 'zip', label: 'ZIP', type: 'text' },
+    ],
+    in_workflow: 'Geocoded already: {{form.site_address_address.lat}}, {{form.site_address_address.lng}}; city {{form.site_address_address.city}}.',
+  },
   people_picker: {
     about: 'A person / group picker: type user with user_config { multiple?, allow_teams?, max? }. Without multiple / allow_teams the value is one user id (unchanged). With either it is an array of { kind: user|team, id, name } — ids checked against the workspace and names set by the server. Loop over it to assign one task per pick, or use {{item.id}} with {{item.kind}}. multi_choice display: checkboxes | listbox (InfoPath multiple-selection list box).',
     fields: [
@@ -273,7 +282,7 @@ export const SOLUTION_PATTERNS: Record<string, unknown> = {
       { id: 'count', title: 'Requests', type: 'number', measure: { fn: 'count' } },
       { id: 'by_status', title: 'By status', type: 'donut', dimension: { field: 'data_status' }, measure: { fn: 'count' } },
       { id: 'over_time', title: 'Over time', type: 'column', dimension: { field: 'created_at', bucket: 'week' }, measure: { fn: 'count' }, range_days: 90 },
-      { id: 'by_category', title: 'Spend by category', type: 'bar', dimension: { field: 'data_category' }, measure: { fn: 'sum', field: 'data_total' } },
+      { id: 'by_category', title: 'Spend by category', type: 'bar', dimension: { field: 'data_category' }, measure: { fn: 'sum', field: 'data_total' }, format: { style: 'currency', currency: 'USD' } },
     ] } },
   },
   package: { about: 'build_plan package option, after the person chose "Package this solution": every created item becomes one package (1.0.0), registered for one-click uninstall.', example: { name: 'Purchase requests', description: 'Purchase requests with line items, category admin, approval thresholds and reports', share: false } },
@@ -351,7 +360,7 @@ function formVocabularyBlock() {
 }
 
 /** Patterns that build forms (their answer carries the form vocabulary). */
-const FORM_PATTERNS: ReadonlySet<string> = new Set(['list_field', 'nested_list', 'repeating_section', 'rule_data_actions', 'cascading_options', 'form_logic', 'conditional_styling', 'text_controls', 'people_picker', 'image_field', 'signature_field', 'admin_form', 'line_items_grid'])
+const FORM_PATTERNS: ReadonlySet<string> = new Set(['list_field', 'nested_list', 'repeating_section', 'rule_data_actions', 'cascading_options', 'form_logic', 'conditional_styling', 'text_controls', 'people_picker', 'address_field', 'image_field', 'signature_field', 'admin_form', 'line_items_grid'])
 
 /** The reference answer's size budget (the tool's maxResultChars is 40,000, with room for the wrapper). */
 export const REFERENCE_BUDGET = 38_000
@@ -359,13 +368,14 @@ export const REFERENCE_BUDGET = 38_000
 export function nodeReferenceTool(deps: NodeReferenceDeps): AssistantToolDef {
   return {
     name: NODE_REFERENCE_TOOL,
+    requires: { none: 'a static reference of node types, item kinds and the tool arguments the person already has' },
     description: 'The canonical format to build with: for each workflow node type, its config keys, required settings, the variables it sets and a minimal example; for each item kind (form, data_table, decision_table, report, workflow, custom_action), the full arguments of its create tool; solution patterns (parent / child tables, config lookups, child rows as a List field with an Add button rule, the child-row loop, admin forms, report charts, packaging). Use this instead of reading existing workflows / forms to learn the format. Ask only for what you will use.',
     parameters: {
       type: 'object',
       properties: {
         types: { type: 'array', items: { type: 'string' }, description: 'Node types (from workflows_catalog), e.g. ["form_submitted", "user_task", "update_data_table", "condition", "send_email"]' },
         items: { type: 'array', items: { type: 'string', enum: Object.keys(ITEM_REFERENCE) }, description: 'Item kinds whose create arguments you need, e.g. ["form", "data_table", "decision_table"]' },
-        patterns: { type: 'array', items: { type: 'string', enum: PATTERN_NAMES }, description: 'Solution patterns (compact shapes): parent_child tables, config_lookup, list_field (child rows: inputs + Add button + add_list_row rule + List), child_rows_from_list (the workflow loop), nested_list (orders → lines: a List column of type list, the nested loop with parent_item), repeating_section (card-style multi-entry: any controls per item, per-item rules and cascades, the Loop that saves each item to a table — prefer it over a List for card-style entries, a List for tabular rows), rule_data_actions (buttons / rules that read, list, create, update, delete table rows or call an API reference, with outputs into fields, Lists and options), cascading_options (dependent drop-downs), image_field (a picture upload / a display image), signature_field (an electronic signature), form_logic (choice groups, List column / row validations, role and team conditions, cross-field checks), conditional_styling (set_style in always rules, List row_styles: colour fields, sections, rows and cells with theme tones), text_controls (rich text, text list, URL link text), people_picker (several people / teams, multi-select list box), admin_form, report_charts, package — "solution" for all; line_items_grid / child_rows_loop are legacy (editing existing grid forms only)' },
+        patterns: { type: 'array', items: { type: 'string', enum: PATTERN_NAMES }, description: 'Solution patterns (compact shapes): parent_child tables, config_lookup, list_field (child rows: inputs + Add button + add_list_row rule + List), child_rows_from_list (the workflow loop), nested_list (orders → lines: a List column of type list, the nested loop with parent_item), repeating_section (card-style multi-entry: any controls per item, per-item rules and cascades, the Loop that saves each item to a table — prefer it over a List for card-style entries, a List for tabular rows), rule_data_actions (buttons / rules that read, list, create, update, delete table rows or call an API reference, with outputs into fields, Lists and options), cascading_options (dependent drop-downs), image_field (a picture upload / a display image), signature_field (an electronic signature), form_logic (choice groups, List column / row validations, role and team conditions, cross-field checks), conditional_styling (set_style in always rules, List row_styles: colour fields, sections, rows and cells with theme tones), text_controls (rich text, text list, URL link text), people_picker (several people / teams, multi-select list box), address_field (Address autocomplete from a map connector: formatted address + city / postcode / lat / lng), admin_form, report_charts, package — "solution" for all; line_items_grid / child_rows_loop are legacy (editing existing grid forms only)' },
       },
     },
     mode: 'read',

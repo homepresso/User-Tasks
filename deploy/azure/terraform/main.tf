@@ -60,6 +60,8 @@ locals {
   app_env = merge(local.db_env, {
     DEPLOYMENT_MODE       = "self_hosted"
     APP_URL               = local.app_url
+    # Behind Container Apps ingress (appends X-Forwarded-For): lib/client-ip.ts.
+    TRUSTED_PROXY_HOPS    = "1"
     INSTANCE_ADMIN_EMAILS = var.instance_admin_emails
 
     AUTH_PROVIDER      = var.auth_provider

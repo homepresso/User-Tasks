@@ -2,11 +2,11 @@ import { extensionPermissionGroups, extensionPermissionsImpliedBy, hasExtensionI
 
 /* ── Permission keys ── */
 
-export const PERMISSION_PAYLOAD_VERSION = 22
+export const PERMISSION_PAYLOAD_VERSION = 23
 
 export const PERMISSION_KEYS = [
   'tasks.create', 'tasks.view_own', 'tasks.view_all', 'tasks.assign', 'tasks.complete',
-  'tasks.redirect', 'tasks.escalate', 'tasks.delete', 'tasks.manage_queue', 'tasks.complete_any',
+  'tasks.redirect', 'tasks.escalate', 'tasks.delete', 'tasks.manage_queue', 'tasks.complete_any', 'tasks.manage_delegations',
   'workflows.view', 'workflows.create', 'workflows.edit', 'workflows.activate',
   'workflows.delete', 'workflows.view_runs', 'workflows.view_queue', 'workflows.manage_runs',
   'forms.view', 'forms.edit', 'forms.delete', 'forms.submit', 'forms.wizard',
@@ -55,6 +55,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     { key: 'tasks.delete', label: 'Delete tasks', description: 'Soft-delete tasks' },
     { key: 'tasks.manage_queue', label: 'Manage queue', description: 'Manage the task queue' },
     { key: 'tasks.complete_any', label: 'Complete any task (break-glass)', description: 'Act on any workflow task on behalf of its assignee, with a note; audited. Owner and Admin by default' },
+    { key: 'tasks.manage_delegations', label: "Manage others' delegations and out of office", description: "Create, change and delete anyone's out of office, task delegations and routing rules in the workspace; audited, and the person is notified. Managers already can for the people below them in the reporting lines. Owner and Admin by default" },
   ]},
   { key: 'workflows', label: 'Workflows', permissions: [
     { key: 'workflows.view', label: 'View workflows', description: 'View workflow definitions' },
@@ -196,6 +197,23 @@ function extensionImpliers(permission: string): string[] {
  * build, and well-formed `ext.<id>.<key>` keys (an extension removed from the
  * build keeps its grants for when it returns).
  */
+/**
+ * Credential capabilities: not role permissions (no role grants them, and
+ * the OAuth `admin` scope doesn't include them). An API key carries one in
+ * its permission list; an OAuth token through its scope (`instance:admin`).
+ *  - instance.admin: the credential may reach the instance admin API
+ *    (/api/v1/instance/**) — and still only when its person is an instance
+ *    admin (pen test F-6). Granted only by an instance admin, never by default.
+ */
+export const CREDENTIAL_CAPABILITIES = ['instance.admin'] as const
+export type CredentialCapability = (typeof CREDENTIAL_CAPABILITIES)[number]
+
+/** The capabilities in a stored key permission list. */
+export function capabilitiesOf(permissions: unknown): CredentialCapability[] {
+  if (!Array.isArray(permissions)) return []
+  return CREDENTIAL_CAPABILITIES.filter((c) => permissions.includes(c))
+}
+
 export function isStorablePermission(key: string): boolean {
   return (PERMISSION_KEYS as readonly string[]).includes(key) || isExtensionPermission(key) || looksLikeExtensionPermission(key)
 }

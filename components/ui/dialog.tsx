@@ -23,13 +23,23 @@ export const Dialog = RadixDialog.Root
 export const DialogTrigger = RadixDialog.Trigger
 export const DialogClose = RadixDialog.Close
 
-export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'full'
+/**
+ * sm / md: confirms, renames, single-field prompts, simple pickers.
+ * lg / xl: short forms and previews.
+ * wide: configuration screens (builders, wizards, test dialogs, import and
+ * setup flows) — the screen's width less a 24px margin (at most 1800px), as
+ * tall as its content up to the screen less 24px, the body scrolling and the
+ * footer always in view. Lay its content out in columns; cap single inputs.
+ * full: the whole screen, fixed height (editors).
+ */
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'wide' | 'full'
 
 const WIDTH: Record<DialogSize, string> = {
   sm: 'w-[min(400px,calc(100vw-32px))]',
   md: 'w-[min(560px,calc(100vw-32px))]',
   lg: 'w-[min(720px,calc(100vw-32px))]',
   xl: 'w-[min(960px,calc(100vw-32px))]',
+  wide: 'w-[min(1800px,calc(100vw-48px))] [--ds-field-max:40rem]',
   full: 'h-[calc(100vh-48px)] w-[calc(100vw-48px)]',
 }
 
@@ -68,7 +78,7 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
       <RadixDialog.Content
         ref={ref}
         className={cn(
-          'ds-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-48px)] [transform:translate(-50%,-50%)] flex-col overflow-hidden',
+          'ds-dialog ds-dialog-sheet fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-48px)] [transform:translate(-50%,-50%)] flex-col overflow-hidden',
           'rounded-xl bg-elevated text-fg shadow-elev-3 outline-none',
           WIDTH[size],
           // Phones (< sm): a bottom sheet, full width, clear of the home indicator.

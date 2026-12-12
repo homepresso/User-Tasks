@@ -121,9 +121,10 @@ share packages from **/gallery/share**:
    **Report abuse**; a moderator can unlist a package at once.
 
 `/api/gallery/index` publishes Official + Community entries (`source: official | community`).
-Self-hosted instances read it from `GALLERY_INDEX_URL` (default
-`https://usertasks.com/api/gallery/index`, `off` for air-gapped installs) for **Browse gallery**,
-through their own server.
+Self-hosted instances read it from `GALLERY_INDEX_URL` for **Browse gallery**, through their own
+server. It is off unless set (self-hosted installs make no outbound calls by default); set
+`GALLERY_INDEX_URL=https://usertasks.com/api/gallery/index` to turn it on. Cloud mode defaults to
+that URL.
 
 ## Signing (maintainers)
 

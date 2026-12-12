@@ -15,6 +15,8 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | get definition | `GET /workflows/{id}/definition` | `workflows_get_definition` | `workflows definition` |  |
 | create | `POST /workflows` | `workflows_create` | `workflows create` |  |
 | update | `PATCH /workflows/{id}` | `workflows_update` | `workflows update` |  |
+| layout | `POST /workflows/{id}/layout` | `workflows_layout` | `workflows layout` | Tidy / move steps / sections / swimlanes; positions and groups only |
+| patch | `POST /workflows/{id}/patch` | `workflows_patch` | `workflows patch` | steps and connections by id, no full definition |
 | delete | `DELETE /workflows/{id}` | `workflows_delete` | `workflows delete` |  |
 | publish | `POST /workflows/{id}/publish` | `workflows_publish` | `workflows publish` |  |
 | activate | `POST /workflows/{id}/activate` | `workflows_toggle` | `workflows activate` |  |
@@ -130,6 +132,7 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | get | `GET /forms/{id}` | `forms_get` | `forms get` |  |
 | create | `POST /forms` | `forms_create` | `forms create` |  |
 | update | `PATCH /forms/{id}` | `forms_update` | `forms update` |  |
+| patch | `POST /forms/{id}/patch` | `forms_patch` | `forms patch` | layout and design in small steps (move fields, columns, sections, theme keys) |
 | delete | `DELETE /forms/{id}` | `forms_delete` | `forms delete` |  |
 | duplicate | `POST /forms/{id}/duplicate` | `forms_duplicate` | `forms duplicate` |  |
 | list versions | `GET /forms/{id}/versions` | `forms_versions` | `forms versions` |  |
@@ -327,6 +330,11 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | sources | `GET /reports/sources` | `reports_sources_list` | `reports sources` |  |
 | export | `GET /reports/{id}/export` | `reports_export` | `reports export` |  |
 | import | `POST /reports/import` | `reports_import` | `reports import` |  |
+| list favourites | `GET /home/favorite-reports` | `home_favorite_reports` | `home favorite-reports` | the caller's own, in their order; only reports they can see (names of others never returned) |
+| add favourite | `PUT /home/favorite-reports/{id}` | `home_favorite_report` | `home favorite-report` | needs access to the report (404 otherwise); at most 20 |
+| remove favourite | `DELETE /home/favorite-reports/{id}` | `home_favorite_report` | `home unfavorite-report` | works after access is lost |
+| side menu favourites (apps and reports) | `GET /home/favorites` | `home_favorites` | `home favorites-menu` | one order across both kinds |
+| reorder side menu favourites | `PUT /home/favorites/order` | `home_favorites_reorder` | `home reorder-favorites` | items app:<id> / report:<id> |
 
 ## Agents
 
@@ -343,6 +351,7 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | get run | `GET /agents/runs/{id}` | `agent_runs_get` | `agents run` | with the step trace |
 | usage | `GET /agents/{id}/usage` | `agents_usage_get` | `agents usage` | tokens and cost |
 | workspace usage | `GET /agents/usage` | `agents_workspace_usage_get` | `agents workspace-usage` | tokens, cost, budgets, prices; breakdowns with group_by (day, agent, model, profile, source, user) |
+| insights | `GET /agents/insights` | `agents_insights_get` | `agents insights` | runs, people, success rate, duration, tokens, USD cost; breakdowns, leaderboard, recent runs; scope me / reports / my_teams / team / workspace (server-checked) |
 | set prices / budgets | `PUT /agents/cost-settings` | `agents_cost_settings_update` | `agents cost-settings` |  |
 | list versions | `GET /agents/{id}/versions` | `agents_versions_list` | `agents versions` |  |
 | restore version | `POST /agents/{id}/versions/{version}/restore` | `agents_version_restore` | `agents restore` |  |
@@ -472,6 +481,7 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | package / export | `POST /apps/{id}/package` | `apps_package` | `apps package` | builds the app's signed .utpkg; install with POST /package-installs |
 | rules reference | `GET /apps/rule-types` | `apps_rule_types` | `apps rule-types` | triggers, actions, system variables, rule / parameter / variable JSON schemas |
 | run a rule's server action | `POST /apps/{id}/actions` | `apps_run_rule_action` | `apps run-action` | action read from the saved app; slot values only; governed, rate limited, audited |
+| background run outcome | `POST /apps/runs/status` | `apps_run_status` | `apps run-status` | by signed run ticket (the person who started it); only the saved rule's result variables; long poll |
 | search objects to bind | `GET /apps/spec/search` | `apps_search` | `apps search` | what the caller may see; apps.manage, or edit access to the given app |
 | object details | `GET /apps/spec/object` | `apps_object_details` | `apps object` | form fields and parameters, table columns and views, workflow trigger |
 | spec reference | `GET /apps/spec/reference` | `apps_spec_reference` | `apps spec-reference` | spec JSON schema, design guide, templates, widget one-liners, example |
@@ -479,6 +489,11 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | apply an app spec | `POST /apps/spec/apply` | `apps_apply_spec` | `apps apply` | whole app or change in one step; saved to the draft (publish: true publishes); nothing kept when a step fails; audited |
 | publish the draft | `POST /apps/{id}/publish` | `apps_publish` | `apps publish` | snapshot the draft as the next version; the audience sees it; audited |
 | discard the draft | `DELETE /apps/{id}/draft` | `apps_draft_discard` | `apps draft-discard` | back to the published version; audited |
+| list favourites | `GET /home/favorite-apps` | `home_favorite_apps` | `home favorite-apps` | the caller's own, in their order; only apps they can open |
+| add favourite | `PUT /home/favorite-apps/{id}` | `home_favorite_app` | `home favorite-app` | needs access to the app; at most 20 |
+| remove favourite | `DELETE /home/favorite-apps/{id}` | `home_favorite_app` | `home unfavorite-app` |  |
+| reorder favourites | `PUT /home/favorite-apps/order` | `home_favorite_apps_reorder` | `home reorder-favorite-apps` |  |
+| favourite menu state | `PATCH /home/favorite-apps/{id}` | `home_favorite_app` | `home expand-favorite-app` | expanded: the app's pages shown open in the side menu |
 | list versions | `GET /apps/{id}/versions` | `apps_versions` | `apps versions` | published versions, newest first |
 | get a version | `GET /apps/{id}/versions/{version}` | `apps_version_get` | `apps version` | immutable snapshot |
 | compare versions | `GET /apps/{id}/compare` | `apps_compare` | `apps compare` | draft / published / version numbers; default published → draft |
@@ -684,6 +699,28 @@ Every configurable resource can be listed, read, created, edited and deleted fro
 | update | — | — | — | a domain has nothing to edit: verify checks its TXT record, or remove it and claim another |
 | delete | `DELETE /workspace/domains/{id}` | `workspace_domains_remove` | `workspace-domains remove` | settings.edit |
 | verify | `POST /workspace/domains/{id}/verify` | `workspace_domains_verify` | `workspace-domains verify` | settings.edit; a domain is verified by at most one workspace |
+
+## Out of office
+
+| Operation | REST (`/api/v1`) | MCP tool | CLI (`usertasks …`) | Notes |
+|---|---|---|---|---|
+| list | — | — | — | one per person: get returns it (delegations list covers the people you manage) |
+| get | `GET /out-of-office` | `out_of_office_get` | `out-of-office get` | you by default; a manager for the people below them; tasks.manage_delegations for anyone |
+| create | — | — | — | set creates it the first time |
+| update | `PUT /out-of-office` | `out_of_office_set` | `out-of-office set` | on / off, dates, message, main delegate; moves / returns open tasks; audited, the person notified when someone else changes it |
+| delete | `DELETE /out-of-office` | `out_of_office_clear` | `out-of-office off` | turns it off (keeps the message and delegates for next time) |
+| away status | `GET /out-of-office/away` | `out_of_office_away` | `out-of-office away` | any member; who of some people is away now and who gets their tasks |
+
+## Delegations
+
+| Operation | REST (`/api/v1`) | MCP tool | CLI (`usertasks …`) | Notes |
+|---|---|---|---|---|
+| list | `GET /delegations` | `delegations_list` | `delegations list` | yours (as delegator or delegate); a manager also sees their reports', tasks.manage_delegations everyone's |
+| get | `GET /delegations/{id}` | `delegations_get` | `delegations get` |  |
+| create | `POST /delegations` | `delegations_create` | `delegations create` | a delegation or a routing rule (queue rule conditions); self / manager chain / tasks.manage_delegations; audited, the delegate notified |
+| update | `PATCH /delegations/{id}` | `delegations_update` | `delegations update` | send only what changes |
+| delete | `DELETE /delegations/{id}` | `delegations_delete` | `delegations delete` | untouched moved tasks go back (return_on_end) |
+| reorder | `POST /delegations/reorder` | `delegations_reorder` | `delegations reorder` | the order a person's rules are tried in |
 
 ## Tags
 

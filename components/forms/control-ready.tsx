@@ -96,7 +96,7 @@ export function ControlPrewarm({ fields }: { fields: TaskFieldDef[] }) {
     return () => window.clearTimeout(timer)
   }, [])
   const task = source?.kind === 'task' ? source.taskId : null
-  const urls = [...new Set(fields.filter((f) => f.type === 'custom' && f.custom).map((f) => frameUrl(f.custom!.tag, f.custom!.version, { task })))]
+  const urls = [...new Set(fields.filter((f) => f.type === 'custom' && f.custom).map((f) => frameUrl(f.custom!.tag, f.custom!.version, { task, target: 'form' })))]
   const todo = urls.filter((u) => !loaded.has(u)).slice(0, 6)
   if (!go || !todo.length) return null
   return (

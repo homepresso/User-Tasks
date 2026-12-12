@@ -20,6 +20,9 @@ import { createApp, deleteApp, updateApp } from "@/app/actions/apps"
 import type { AppLinks } from "@/lib/apps/links"
 import { COLOR_RE, DEFAULT_APP_NAV, NAV_STYLES, SLUG_RE, slugFrom, type AppDetail, type AppMenuItem, type AppNav, type AppRole, type AudienceEntry, type NavStyle, type PrincipalType } from "@/lib/apps/schema"
 import { cn } from "@/lib/utils"
+import { APP_RADII, RADIUS_PX } from "@/lib/apps/brand"
+import { HeaderBackgroundSettings, type HeaderPreviewApp } from "./header-background-settings"
+import { ColorRolesSettings } from "./color-roles-settings"
 import { AppIconTile } from "./app-icon"
 import { IconPicker } from "./icon-picker"
 import { MenuItemsEditor } from "./menu-editor"
@@ -207,7 +210,7 @@ export function AppSettingsSheet({ app, open, onOpenChange, onSaved, initialTab 
                 )}
               </div>
             )}
-            {tab === "navigation" && <NavSettings value={nav} onChange={setNav} />}
+            {tab === "navigation" && <NavSettings value={nav} onChange={setNav} appId={app.id} preview={{ name: basics.name, subtitle: basics.subtitle || basics.description, icon: basics.icon || null, color: COLOR_RE.test(basics.color) ? basics.color : null }} />}
             {tab === "audience" && (
               <div className="space-y-4">
                 <p className="text-sm text-fg-muted">People who can open this app (they also need Use apps, which every role has by default). <strong className="font-medium text-fg">Viewers</strong> see its pages, lists and charts; <strong className="font-medium text-fg">contributors</strong> can also use its buttons — open forms, start workflows, claim tasks. Both only ever see and do what their own permissions allow: an app never grants access.</p>
@@ -428,7 +431,9 @@ function NavThumb({ style }: { style: NavStyle }) {
   )
 }
 
-function NavSettings({ value, onChange }: { value: AppNav; onChange: (v: AppNav) => void }) {
+const RADIUS_LABELS = Object.fromEntries(APP_RADII.map((r) => [r, `${{ sm: "Subtle", md: "Rounded", lg: "Soft" }[r]} (${RADIUS_PX[r].card}px)`])) as Record<(typeof APP_RADII)[number], string>
+
+function NavSettings({ value, onChange, appId, preview }: { value: AppNav; onChange: (v: AppNav) => void; appId: string; preview: HeaderPreviewApp }) {
   const set = (patch: Partial<AppNav>) => onChange({ ...value, ...patch })
   return (
     <div className="space-y-4" data-nav-settings>
@@ -453,15 +458,37 @@ function NavSettings({ value, onChange }: { value: AppNav; onChange: (v: AppNav)
           <Switch checked={value.show_icon} onCheckedChange={(v) => set({ show_icon: v })} label="App icon" />
           <Switch checked={value.show_title} onCheckedChange={(v) => set({ show_title: v })} label="Title" />
           <Switch checked={value.show_subtitle} onCheckedChange={(v) => set({ show_subtitle: v })} label="Subtitle" />
+          <Switch checked={value.show_refresh !== false} onCheckedChange={(v) => set({ show_refresh: v ? undefined : false })} label="Refresh button" title="Reloads every widget on the page (past the API reference cache) and runs “Page refreshed” rules." data-app-show-refresh />
         </div>
+        {value.show_title && (
+          <Field label="Header title" optional description="Show a different title in the header than the app name (the name stays in menus, Favourites and search). Empty: the name.">
+            <Input value={value.header_title ?? ""} placeholder={preview.name || "The app name"} maxLength={120} onChange={(e) => set({ header_title: e.target.value || null })} onBlur={(e) => set({ header_title: e.target.value.trim() || null })} data-app-header-title-input />
+          </Field>
+        )}
+        <HeaderBackgroundSettings appId={appId} app={preview} value={value} onChange={set} />
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Header style"><Select size="sm" value={value.header_style} onChange={(e) => set({ header_style: e.target.value as AppNav["header_style"] })} options={[{ value: "plain", label: "Plain" }, { value: "colored", label: "App colour" }, { value: "banner", label: "Image banner" }]} /></Field>
           <Field label="Density"><Select size="sm" value={value.density} onChange={(e) => set({ density: e.target.value as AppNav["density"] })} options={[{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }]} /></Field>
         </div>
-        {value.header_style === "banner" && <Field label="Banner image (https:// or /path)"><Input size="sm" value={value.banner_url ?? ""} onChange={(e) => set({ banner_url: e.target.value.trim() || null })} /></Field>}
         <Field label="Around the app"><Select size="sm" value={value.shell} onChange={(e) => set({ shell: e.target.value as AppNav["shell"] })} options={[{ value: "full", label: "The UserTasks shell (sidebar and top bar)" }, { value: "app_only", label: "App only (fills the window)" }]} /></Field>
         {value.shell === "full" && <Switch checked={value.collapse_shell_menu} onCheckedChange={(v) => set({ collapse_shell_menu: v })} label="Collapse the UserTasks menu in this app" title="The side menu folds to its icons while the app is open; people can still expand it." />}
       </fieldset>
+      <fieldset className="space-y-2" data-brand-settings>
+        <legend className="mb-1 text-ui font-medium text-fg">Brand</legend>
+        <p className="text-2xs text-fg-muted">The app colour (General) is the accent. A second colour leads the charts after it and colours “accent” badges; corners round every card and button.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Second colour">
+            <div>
+            <div className="flex items-center gap-1.5">
+              <span className="size-7 shrink-0 rounded-md border border-border" style={{ background: value.secondary_color && COLOR_RE.test(value.secondary_color) ? value.secondary_color : "transparent" }} aria-hidden />
+              <Input size="sm" value={value.secondary_color ?? ""} placeholder="#rrggbb (optional)" aria-label="Second colour" onChange={(e) => set({ secondary_color: e.target.value.trim() || null })} data-brand-secondary />
+            </div>
+            {value.secondary_color && !COLOR_RE.test(value.secondary_color) && <p className="mt-1 text-xs text-danger">Use a #rrggbb colour.</p>}
+            </div>
+          </Field>
+          <Field label="Corners"><Select size="sm" value={value.radius} onChange={(e) => set({ radius: e.target.value as AppNav["radius"] })} options={APP_RADII.map((r) => ({ value: r, label: RADIUS_LABELS[r] }))} data-brand-radius /></Field>
+        </div>
+      </fieldset>
+      <ColorRolesSettings accent={preview.color} value={value} onChange={set} />
     </div>
   )
 }

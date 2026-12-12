@@ -21,7 +21,7 @@ import type { ButtonAction, OpenMode, OpenModeKind } from './schema'
 export const MAX_PANELS = 5
 
 export type PanelTarget =
-  | { t: 'page'; slug: string; filters?: Record<string, string>; /** Page parameters passed by the opener (lib/apps/variables.ts). */ params?: Record<string, string> }
+  | { t: 'page'; slug: string; filters?: Record<string, string>; /** Page parameters passed by the opener (lib/apps/variables.ts). */ params?: Record<string, string>; /** Another app (its slug): always opens there (navigates), with the viewer's access to it. */ app?: string }
   | { t: 'form'; id: string; params?: Record<string, string> }
   | { t: 'report'; id: string }
   | { t: 'record'; table: string; row?: string | null }
@@ -82,7 +82,7 @@ export function parseSavedSize(raw: string | null): { w: number; h: number } | n
 export function targetOf(action: ButtonAction): PanelTarget | null {
   switch (action.kind) {
     case 'new_submission': return { t: 'form', id: action.form_id }
-    case 'open_page': return { t: 'page', slug: action.page_slug, ...(action.filters && Object.keys(action.filters).length ? { filters: action.filters } : {}) }
+    case 'open_page': return { t: 'page', slug: action.page_slug, ...(action.filters && Object.keys(action.filters).length ? { filters: action.filters } : {}), ...(action.app ? { app: action.app } : {}) }
     case 'open_report': return { t: 'report', id: action.report_id }
     case 'open_record': return { t: 'record', table: action.table_id, row: action.row_id ?? null }
     case 'start_workflow': return { t: 'workflow', id: action.workflow_id }

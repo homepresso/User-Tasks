@@ -90,3 +90,32 @@ export async function uploadWorkspaceThemeFont(form: FormData): Promise<{ ok: tr
     return failure(error, 'Could not upload the font. Please try again.', 'uploadWorkspaceThemeFont')
   }
 }
+
+/** The workspace's saved themes (any member). `available: false` until migration 20270207100000 is applied. */
+export async function listSavedWorkspaceThemes(): Promise<{ ok: true; themes: workspaceTheme.SavedWorkspaceTheme[]; available: boolean } | ActionError> {
+  try {
+    const result = await workspaceTheme.listSavedWorkspaceThemes(await fromSession())
+    return { ok: true, ...result }
+  } catch (error) {
+    return failure(error, 'Could not load the saved themes.', 'listSavedWorkspaceThemes')
+  }
+}
+
+/** Save the designer draft as a new saved theme (settings.edit); the applied theme is unchanged. */
+export async function saveWorkspaceThemeAs(theme: WorkspaceTheme, name: string): Promise<{ ok: true; saved: workspaceTheme.SavedWorkspaceTheme } | ActionError> {
+  try {
+    return { ok: true, saved: await workspaceTheme.saveWorkspaceThemeAs(await fromSession(), { theme, name }) }
+  } catch (error) {
+    return failure(error, 'Could not save the theme. Please try again.', 'saveWorkspaceThemeAs')
+  }
+}
+
+/** Delete a saved theme (settings.edit). */
+export async function deleteSavedWorkspaceTheme(id: string): Promise<{ ok: true } | ActionError> {
+  try {
+    await workspaceTheme.deleteSavedWorkspaceTheme(await fromSession(), id)
+    return { ok: true }
+  } catch (error) {
+    return failure(error, 'Could not delete the saved theme.', 'deleteSavedWorkspaceTheme')
+  }
+}

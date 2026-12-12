@@ -29,7 +29,7 @@ function makeCtx(variables: Record<string, any>, rowData: Record<string, any>) {
   } as any
 }
 
-const node = { id: 'n1', type: 'update_data_table', label: 'Get Invoice', position: { x: 0, y: 0 }, config: { table_id: 'tbl-1', operation: 'get', row_id: 'row-1' } } as any
+const node = { id: 'n1', type: 'update_data_table', label: 'Get Invoice', position: { x: 0, y: 0 }, config: { table_id: 'tbl-1', operation: 'get', row_id: '0e8d0000-0000-4000-8000-0000000000a1' } } as any
 
 describe('data table get → run variables', () => {
   it('does not overwrite workflow inputs or engine variables with same-named columns', async () => {
@@ -59,5 +59,23 @@ describe('data table get → run variables', () => {
     const again = makeCtx(ctx.variables, { status: 'void' })
     await __testing.executeNode(node, [node], [], again)
     expect(again.variables.status).toBe('void')
+  })
+})
+
+describe('data table row ids', () => {
+  it('a got row carries row_id and _row_id (the uuid), even when the table has id / row_id columns', async () => {
+    const ctx = makeCtx({ _workflow_inputs: [] }, { id: 42, row_id: 'mine', status: 'paid' })
+    await __testing.executeNode(node, [node], [], ctx)
+    expect(ctx.variables.row._row_id).toBe('row-1')
+    expect(ctx.variables.row.id).toBe(42)
+    expect(ctx.variables.row_id).toBe('row-1')
+  })
+
+  it('an auto-number id given as row_id is refused with the hint, not a database uuid error', async () => {
+    const ctx = makeCtx({ _workflow_inputs: [] }, {})
+    const bad = { ...node, config: { ...node.config, row_id: '{{n}}' } }
+    ctx.variables.n = 7
+    await __testing.executeNode(bad, [bad], [], ctx).catch(() => {})
+    expect(String(ctx.nodeResults.n1.error)).toMatch(/row_id "7" is not a row id: use the row's uuid.*_row_id/)
   })
 })

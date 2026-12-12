@@ -25,7 +25,7 @@ describe('createTask fan-out', () => {
     const db = createFakeSupabase({
       users: [{ id: 'me', tenant_id: 'ta', current_tenant_id: 'ta', email: 'me@x.test' }, ...people.map((id) => ({ id, tenant_id: 'ta', email: `${id}@x.test` }))],
       tasks: [], notifications: [], task_assignees: [], user_memberships: [],
-    })
+    }, { authUserId: 'me' })
     db.rpcs.create_task_with_subtasks = () => ({ data: { task: { id: 'task-1' } } })
     fake.current = db
     const form = new FormData()
@@ -47,7 +47,7 @@ describe('createTask fan-out', () => {
     const db = createFakeSupabase({
       users: [{ id: 'me', tenant_id: 'ta', current_tenant_id: 'ta', email: 'me@x.test' }, { id: 'peer', tenant_id: 'ta', email: 'peer@x.test' }],
       tasks: [], notifications: [], task_assignees: [], user_memberships: [],
-    })
+    }, { authUserId: 'me' })
     const rpc = vi.fn(() => ({ data: { task: { id: 'task-1' } } }))
     db.rpcs.create_task_with_subtasks = rpc
     fake.current = db
@@ -62,7 +62,7 @@ describe('createTask fan-out', () => {
   })
 
   it('refuses a malformed assignee list', async () => {
-    fake.current = createFakeSupabase({ users: [{ id: 'me', tenant_id: 'ta', current_tenant_id: 'ta' }], tasks: [], notifications: [], task_assignees: [], user_memberships: [] })
+    fake.current = createFakeSupabase({ users: [{ id: 'me', tenant_id: 'ta', current_tenant_id: 'ta' }], tasks: [], notifications: [], task_assignees: [], user_memberships: [] }, { authUserId: 'me' })
     const form = new FormData()
     form.set('title', 'T')
     form.set('assignee_ids', JSON.stringify({ 0: 'me' }))

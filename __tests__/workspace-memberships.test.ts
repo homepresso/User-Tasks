@@ -41,7 +41,8 @@ describe('memberships with an unreadable workspace', () => {
     expect(() => switcherLabel(raw, 'tenant-gone')).not.toThrow()
     expect(switcherLabel(raw, 'tenant-gone')).toEqual({ kind: 'unavailable' })
     expect(switcherLabel(raw, 'tenant-a')).toMatchObject({ kind: 'workspace', membership: { id: 'mb1' } })
-    expect(switcherLabel(raw, null)).toEqual({ kind: 'all' })
+    // No current workspace stored: the home workspace (the combined view is retired).
+    expect(switcherLabel(raw, null)).toMatchObject({ kind: 'workspace', membership: { id: 'mb1' } })
     // While memberships load, the neutral label is shown.
     expect(switcherLabel(undefined, 'tenant-a')).toEqual({ kind: 'all' })
   })

@@ -15,6 +15,14 @@ export const CONTROL_HEIGHT: Record<ControlSize, string> = {
 }
 
 /**
+ * Widest a single-line control (Input, Select) grows: the CSS variable
+ * --ds-field-max, unset (no cap) unless a container sets it — the wide dialog
+ * and the settings column do, so fields stay readable on wide screens. A
+ * max-w-* class passed in wins (tailwind-merge).
+ */
+export const fieldMaxClass = "max-w-[var(--ds-field-max,none)]"
+
+/**
  * Shared look of text-like controls (Input, Select, Textarea, picker
  * triggers): input background, 1px input border, radius sm, 13px text,
  * border-strong on hover, the global focus ring, danger border when
@@ -49,13 +57,13 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
         ref={ref}
         type={type}
         size={htmlSize}
-        className={cn(controlClass, CONTROL_HEIGHT[size], "px-2.5", size === "lg" && "px-3 text-sm", leading != null && "pl-8", trailing != null && "pr-8", className)}
+        className={cn(controlClass, leading == null && trailing == null && fieldMaxClass, CONTROL_HEIGHT[size], "px-2.5", size === "lg" && "px-3 text-sm", leading != null && "pl-8", trailing != null && "pr-8", className)}
         {...props}
       />
     )
     if (leading == null && trailing == null) return input
     return (
-      <div className={cn("relative flex w-full items-center", wrapperClassName)}>
+      <div className={cn("relative flex w-full items-center", fieldMaxClass, wrapperClassName)}>
         {leading != null && (
           <span className="pointer-events-none absolute left-2.5 inline-flex text-fg-muted [&>svg]:size-4" aria-hidden="true">{leading}</span>
         )}

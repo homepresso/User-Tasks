@@ -42,7 +42,7 @@ export function EgressPolicyCard({ summary }: { summary: EgressPolicySummary }) 
           <dd><Entries items={summary.httpAllow} empty="None: connectors must use HTTPS (loopback excepted)." /></dd>
         </dl>
       )}
-      {summary.ignoredInCloud && <p className="text-xs" style={muted}>An allowlist is configured but ignored in the cloud edition.</p>}
+      {summary.ignoredInCloud && <p className="text-xs" style={muted}>An allowlist is configured but ignored in the hosted sandbox.</p>}
       {summary.allowAllPrivate && (
         <p className="text-xs" style={{ color: 'var(--status-progress)' }}>
           ALLOW_PRIVATE_EGRESS=true opens every private range to connectors. Prefer the allowlist, which names the hosts and networks you mean.

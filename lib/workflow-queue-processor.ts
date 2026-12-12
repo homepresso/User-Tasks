@@ -1,14 +1,67 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- RPCs added by migrations newer than database.types.ts */
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { getServiceDb } from "@/lib/providers/db"
+import { getServiceDb, LONG_DB_TIMEOUT_MS } from "@/lib/providers/db"
 import { executeWorkflow, recoverRunFromCheckpoint, releaseUnstartedResume, resumeTimedPause } from "@/lib/workflow-engine"
 import { queueWorkerContext } from "@/lib/process-queue"
 import { runUnderLease } from "@/lib/workflow-lease-context"
 import { runQueuedResume } from "@/lib/workflow-resume-queue"
 import { QUEUED_INITIATOR_KEY, resolveQueuedInitiator } from "@/lib/workflow-initiator"
 import { ENGINE_CALL_KEY, ENGINE_CALL_TRIGGER_TYPE, runEngineCall } from "@/lib/processing/dispatch"
-import { limitValue } from '@/lib/limits/state'
+import { limitValue, readOverridesSnapshot } from '@/lib/limits/state'
 import { queueJobFinished, queueJobStarted } from '@/lib/processing/process-stats'
+
+/**
+ * Jobs one workspace may have in progress across every processor (instance
+ * limit workflows.max_jobs_per_workspace; pen test SC-F5). A positive limit
+ * is used as is. 0 = automatic: no cap while the instance has one active
+ * workspace (the usual on-prem install: a cap would only slow its own queue),
+ * otherwise half the processor concurrency, at least 2, so one workspace's
+ * long jobs leave slots for the others.
+ */
+export function jobsPerWorkspaceCap(activeWorkspaces = 2): number {
+  const value = limitValue("workflows.max_jobs_per_workspace")
+  if (value > 0) return value
+  if (activeWorkspaces <= 1) return 0
+  return automaticJobsPerWorkspace(workflowConcurrency())
+}
+
+/** The automatic per-workspace cap for a processor concurrency. */
+export function automaticJobsPerWorkspace(concurrency: number): number {
+  return Math.max(2, Math.ceil(Math.max(1, concurrency) / 2))
+}
+
+const WORKSPACE_COUNT_TTL_MS = 5 * 60_000
+let workspaceCount: { value: number; at: number } | null = null
+
+/** Active (not deleted) workspaces, 0, 1 or 2 meaning "more than one"; cached per process for 5 minutes. */
+async function activeWorkspaceCount(supabase: SupabaseClient): Promise<number> {
+  if (workspaceCount && Date.now() - workspaceCount.at < WORKSPACE_COUNT_TTL_MS) return workspaceCount.value
+  try {
+    const { data, error } = await (supabase as any).from("tenants").select("id").is("deleted_at", null).limit(2)
+    // Unreadable: treat as one workspace (no automatic cap) and retry next time.
+    if (error || !Array.isArray(data)) return 1
+    workspaceCount = { value: data.length, at: Date.now() }
+    return workspaceCount.value
+  } catch {
+    return 1
+  }
+}
+
+export function resetWorkspaceCountForTests(): void {
+  workspaceCount = null
+}
+
+/** Workspace overrides of workflows.max_jobs_per_workspace (tenant id → cap), for claim_jobs. */
+export function jobsPerWorkspaceOverrides(): Record<string, number> | null {
+  const byTenant = readOverridesSnapshot()?.byTenant
+  if (!byTenant) return null
+  const out: Record<string, number> = {}
+  for (const [tenantId, values] of byTenant) {
+    const cap = values.get("workflows.max_jobs_per_workspace")
+    if (typeof cap === "number" && Number.isFinite(cap) && cap > 0) out[tenantId] = Math.floor(cap)
+  }
+  return Object.keys(out).length ? out : null
+}
 
 /** Jobs run at the same time by one processor invocation (env WORKFLOW_CONCURRENCY). */
 export function workflowConcurrency(): number {
@@ -52,11 +105,47 @@ type JobResult = Record<string, unknown>
  * migration is applied, else claim_next_job one at a time.
  */
 async function claimJobs(supabase: SupabaseClient, workerId: string, limit: number, state: ClaimState): Promise<Job[]> {
+  return deferSuspended(supabase, workerId, await claimRunnable(supabase, workerId, limit, state))
+}
+
+/** A suspended workspace's job is checked again after this long (restoring the workspace lets it run then). */
+const SUSPENDED_RETRY_MS = 15 * 60_000
+
+/**
+ * Jobs of workspaces scheduled for deletion (tenants.deleted_at set) do not
+ * run: they go back to pending, due again in 15 minutes, without spending an
+ * attempt. A purge deletes them with the workspace.
+ */
+async function deferSuspended(supabase: SupabaseClient, workerId: string, jobs: Job[]): Promise<Job[]> {
+  if (!jobs.length) return jobs
+  const tenantIds = [...new Set(jobs.map((j) => j.tenant_id).filter(Boolean))]
+  const { data, error } = await (supabase as any).from("tenants").select("id").in("id", tenantIds).not("deleted_at", "is", null)
+  if (error || !data?.length) return jobs
+  const suspended = new Set((data as Array<{ id: string }>).map((t) => t.id))
+  const held = jobs.filter((j) => suspended.has(j.tenant_id))
+  const later = new Date(Date.now() + SUSPENDED_RETRY_MS).toISOString()
+  await Promise.all(held.map((j) =>
+    (supabase as any).from("workflow_queue")
+      .update({ status: "pending", locked_at: null, locked_by: null, lease_expires_at: null, scheduled_for: later, attempts: Math.max(0, Number((j as any).attempts ?? 1) - 1) })
+      .eq("id", j.id).eq("locked_by", workerId)
+      .then(() => {}, () => {}),
+  ))
+  return jobs.filter((j) => !suspended.has(j.tenant_id))
+}
+
+async function claimRunnable(supabase: SupabaseClient, workerId: string, limit: number, state: ClaimState): Promise<Job[]> {
   if (state.batchRpc) {
+    // The workspace count only matters for the automatic cap (limit 0).
+    const cap = !state.tenantCaps ? 0
+      : limitValue("workflows.max_jobs_per_workspace") > 0 ? jobsPerWorkspaceCap()
+      : jobsPerWorkspaceCap(await activeWorkspaceCount(supabase))
+    const overrides = state.tenantCaps ? jobsPerWorkspaceOverrides() : null
+    state.capActive = cap > 0 || !!overrides
     const { data, error } = await (supabase.rpc as any)("claim_jobs", {
       p_worker_id: workerId,
       p_limit: limit,
       ...(state.leases ? { p_lease_seconds: state.leaseSeconds } : {}),
+      ...(cap > 0 || overrides ? { p_tenant_cap: cap > 0 ? cap : null, p_tenant_caps: overrides } : {}),
     })
     if (!error) {
       // Run in claim order (the RPC's RETURNING order is not guaranteed).
@@ -67,10 +156,15 @@ async function claimJobs(supabase: SupabaseClient, workerId: string, limit: numb
       )
     }
     if (error.code !== "PGRST202") return []
+    // Before migration 20270218110000 claim_jobs has no tenant cap arguments.
+    if (state.tenantCaps && (cap > 0 || overrides)) {
+      state.tenantCaps = false
+      return claimRunnable(supabase, workerId, limit, state)
+    }
     // Before migration 20270124090000 claim_jobs has no lease argument.
     if (state.leases) {
       state.leases = false
-      return claimJobs(supabase, workerId, limit, state)
+      return claimRunnable(supabase, workerId, limit, state)
     }
     state.batchRpc = false
   }
@@ -83,10 +177,10 @@ async function claimJobs(supabase: SupabaseClient, workerId: string, limit: numb
   return jobs
 }
 
-type ClaimState = { batchRpc: boolean; leases: boolean; leaseSeconds: number; fenced: boolean }
+type ClaimState = { batchRpc: boolean; leases: boolean; leaseSeconds: number; fenced: boolean; /** Pass the per-workspace jobs cap (claim_jobs p_tenant_cap, migration 20270218110000). */ tenantCaps?: boolean; /** A cap was passed on the last claim (more may be claimable after a job finishes). */ capActive?: boolean }
 
 function newClaimState(): ClaimState {
-  return { batchRpc: true, leases: true, leaseSeconds: leaseSeconds(), fenced: true }
+  return { batchRpc: true, leases: true, leaseSeconds: leaseSeconds(), fenced: true, tenantCaps: true }
 }
 
 const MISSING_FUNCTION = new Set(["PGRST202", "42883"])
@@ -419,7 +513,7 @@ export async function processWorkflowQueueBatch(options?: {
   concurrency?: number
   budgetMs?: number
 }) {
-  const supabase = getServiceDb()
+  const supabase = getServiceDb({ timeoutMs: LONG_DB_TIMEOUT_MS }) // background: longer request timeout
 
   const maxJobs = Math.max(1, Math.floor(options?.batchSize ?? 10))
   const workerId = options?.workerId ?? `worker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -476,7 +570,13 @@ export async function processWorkflowQueueBatch(options?: {
         start(pending.shift()!)
       }
       if (!running.size && !(worker.kicked && started < maxJobs)) break
-      if (running.size) await Promise.race(running)
+      if (running.size) {
+        await Promise.race(running)
+        // A short claim may only mean a workspace was at its jobs-in-progress
+        // cap (claim_jobs p_tenant_cap): a finished job frees room, so claim
+        // again instead of ending the batch with that workspace's jobs due.
+        if (claimState.tenantCaps && claimState.capActive) queueEmpty = false
+      }
     }
 
     // Stopped with work left (budget spent, or batch_size reached on a full claim).
@@ -569,7 +669,7 @@ export function startLeaseKeeper(
  * unstarted ones back. Same claim / run / fence code as the batch above.
  */
 export function createWorkflowJobRunner(workerId: string) {
-  const supabase = getServiceDb()
+  const supabase = getServiceDb({ timeoutMs: LONG_DB_TIMEOUT_MS }) // background: longer request timeout
   const state = newClaimState()
   const leases = new Map<string, JobLease>()
   const keeper = startLeaseKeeper(supabase, workerId, leases, state)

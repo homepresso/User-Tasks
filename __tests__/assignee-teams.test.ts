@@ -217,16 +217,24 @@ describe('picker markup', () => {
 
 describe('API parity', () => {
   const spec = JSON.parse(readFileSync(join(process.cwd(), 'packages/sdk/openapi.json'), 'utf8'))
+  // Shared schemas are hoisted into components/schemas: inline $refs to search the JSON.
+  const resolved = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(resolved)
+    if (!value || typeof value !== 'object') return value
+    const ref = (value as { $ref?: string }).$ref
+    if (ref?.startsWith('#/components/schemas/')) return resolved(spec.components.schemas[ref.slice('#/components/schemas/'.length)])
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolved(v)]))
+  }
 
   it('GET /teams documents search, origin and limit, and origin on team objects', () => {
     const op = spec.paths['/teams'].get
     const params = Object.fromEntries((op.parameters ?? []).map((p: any) => [p.name, p]))
     expect(Object.keys(params)).toEqual(expect.arrayContaining(['search', 'origin', 'limit']))
     expect(params.origin.schema.enum).toEqual([...TEAM_ORIGINS])
-    const json = JSON.stringify(op.responses['200'])
+    const json = JSON.stringify(resolved(op.responses['200']))
     expect(json).toContain('origin_label')
     expect(json).toContain('external_id')
-    expect(JSON.stringify(spec.paths['/teams/{id}'].get.responses['200'])).toContain('origin_label')
+    expect(JSON.stringify(resolved(spec.paths['/teams/{id}'].get.responses['200']))).toContain('origin_label')
   })
 
   it('the SDK and the CLI were regenerated with the filters', () => {

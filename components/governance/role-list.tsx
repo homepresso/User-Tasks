@@ -22,7 +22,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { permissionGroupsWithExtensions } from '@/lib/permissions'
 import { plural } from '@/lib/format/plural'
 import { createRole, updateRole, deleteRole } from '@/app/actions/governance'
-import { RoleEditor } from './role-editor'
+import { RoleEditor, type RoleEditorData } from './role-editor'
+import { describeAssetScope } from '@/lib/asset-scope'
 import { BulkAssignUsersDialog } from './bulk-assign-users-dialog'
 import { RetentionPolicyAssignment } from './retention-policy-assignment'
 import { useQueryClient } from '@tanstack/react-query'
@@ -50,6 +51,7 @@ export function RoleList({ roles, users }: Props) {
   const [localRoles, setLocalRoles] = useState(roles)
   const [editingRole, setEditingRole] = useState<any | null>(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [template, setTemplate] = useState<'personal_builder' | undefined>(undefined)
   const [deleting, setDeleting] = useState<string | null>(null)
   // Which role's bulk-manage dialog is open, if any (one dialog for every row).
   const [bulkRoleId, setBulkRoleId] = useState<string | null>(null)
@@ -138,7 +140,7 @@ export function RoleList({ roles, users }: Props) {
     setDeleting(null)
   }
 
-  async function handleSave(data: { name: string; description: string; permissions: string[] }, roleId?: string) {
+  async function handleSave(data: RoleEditorData, roleId?: string) {
     if (roleId) {
       await updateRole(roleId, data)
     } else {
@@ -146,6 +148,7 @@ export function RoleList({ roles, users }: Props) {
     }
     setEditingRole(null)
     setShowCreate(false)
+    setTemplate(undefined)
     router.refresh()
   }
 
@@ -200,7 +203,8 @@ export function RoleList({ roles, users }: Props) {
         </span>
         <div className="ml-auto flex items-center gap-2">
           <ImportConfigButton onImported={() => { void queryClient.invalidateQueries({ queryKey: ['governance'] }); router.refresh() }} />
-          <Button leadingIcon={<Plus />} onClick={() => setShowCreate(true)}>New role</Button>
+          <Button variant="secondary" leadingIcon={<Plus />} onClick={() => { setTemplate('personal_builder'); setShowCreate(true) }}>New personal builder</Button>
+          <Button leadingIcon={<Plus />} onClick={() => { setTemplate(undefined); setShowCreate(true) }}>New role</Button>
         </div>
       </div>
 
@@ -237,6 +241,7 @@ export function RoleList({ roles, users }: Props) {
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="truncate font-medium text-fg" title={role.name}>{role.name}</span>
                         {role.is_system && <Tag>System</Tag>}
+                        {role.asset_scope === 'own_and_shared' && <Tag title={describeAssetScope('own_and_shared', role.permissions ?? [])}>Personal builder</Tag>}
                       </div>
                       {role.description && <p className="truncate text-xs text-fg-muted" title={role.description}>{role.description}</p>}
                     </div>
@@ -286,8 +291,9 @@ export function RoleList({ roles, users }: Props) {
       {(editingRole || showCreate) && (
         <RoleEditor
           role={editingRole}
+          template={editingRole ? undefined : template}
           onSave={handleSave}
-          onClose={() => { setEditingRole(null); setShowCreate(false) }}
+          onClose={() => { setEditingRole(null); setShowCreate(false); setTemplate(undefined) }}
         />
       )}
 
@@ -365,6 +371,16 @@ function RoleSheet({ role, userCount, onOpenChange, onEdit, onManage }: {
               </div>
               <p className="num text-ui text-fg-muted">{userCount === 0 ? 'Nobody is assigned to this role yet.' : `${plural(userCount, 'person', 'people')} in this role.`}</p>
             </section>
+
+            {role.asset_scope === 'own_and_shared' && (
+              <section className="space-y-2 border-t border-border-subtle pt-6" data-role-sheet-scope>
+                <h3 className="text-sm font-semibold text-fg">Asset scope</h3>
+                <p className="text-ui text-fg">{describeAssetScope('own_and_shared', role.permissions ?? [])}</p>
+                <p className="text-xs text-fg-muted">
+                  People with this role see and build only what they create and what is shared with them{role.can_share ? ', and can share what they create with people and teams' : ''}. Owners and admins are never limited.
+                </p>
+              </section>
+            )}
 
             <section className="space-y-2 border-t border-border-subtle pt-6">
               <h3 className="text-sm font-semibold text-fg">Retention policy</h3>

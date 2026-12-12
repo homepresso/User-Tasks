@@ -199,7 +199,7 @@ export function McpSettingsView({ apiKeys, tenantSlug, mcpServers, toolCategorie
   }
 
   return (
-    <div className="space-y-8 max-w-3xl">
+    <div className="space-y-8">
       {confirmDialog}
       <div className="flex items-center gap-3">
         <Link href="/settings" className="p-1.5 rounded-lg hover:bg-subtle transition-colors text-fg-muted">

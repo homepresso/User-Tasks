@@ -34,13 +34,14 @@ import { registerWorkspaceSsoTools } from './tools/workspace-sso'
 import { registerWorkspaceDomainTools } from './tools/workspace-domains'
 import { registerDocumentOcrTools } from './tools/document-ocr'
 import { registerTagTools } from './tools/tags'
+import { registerDelegationTools } from './tools/delegations'
 import { registerConfigTools } from './tools/config'
 import { registerPackageTools } from './tools/packages'
 import { registerOrgTools } from './tools/org'
 import { registerProjectTools } from './tools/projects'
 import { registerAppTools } from './tools/apps'
 import { registerExtensionTools } from './tools/extensions'
-import { checkToolPermission, auditToolCall } from './authz'
+import { checkToolPermission, checkToolObjectGrant, auditToolCall } from './authz'
 
 export interface McpContext {
   tenantId: string
@@ -105,6 +106,7 @@ const TOOL_REGISTRARS: Array<{ label: string; register: ToolRegistrar }> = [
   { label: 'document_ocr', register: registerDocumentOcrTools },
   { label: 'query_settings', register: registerQuerySettingsTools },
   { label: 'tags', register: registerTagTools },
+  { label: 'delegations', register: registerDelegationTools },
   { label: 'config', register: registerConfigTools },
   { label: 'packages', register: registerPackageTools },
   { label: 'extensions', register: registerExtensionTools },
@@ -200,7 +202,8 @@ export class McpToolServer {
     const guardedHandler = async (args: any) => {
       if (ctx) {
         const denied = checkToolPermission(ctx, name)
-        if (denied) return denied
+        // An object's own grant (an Edit grant through the Agent, an app's editors) also allows some writes.
+        if (denied && !(await checkToolObjectGrant(ctx, name, args))) return denied
       }
       const result = await handler(args)
       if (ctx) auditToolCall(ctx, name, args, result)
@@ -300,6 +303,18 @@ interface ToolCatalog {
   tools: Tool[]
   /** Input validators (z.object of each tool's raw shape), as McpServer builds them. */
   inputSchemas: Map<string, AnyObjectSchema>
+  /** The argument names each tool takes (unknown ones are rejected, never silently dropped). */
+  inputKeys: Map<string, ReadonlySet<string>>
+}
+
+/**
+ * Top-level argument names a tool doesn't take. Zod objects strip unknown
+ * keys, so a misnamed argument (widgets for layout.widgets) used to return
+ * success while storing nothing; tools/call rejects them instead.
+ */
+export function unknownToolArguments(keys: ReadonlySet<string>, args: unknown): string[] {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return []
+  return Object.keys(args).filter((k) => !keys.has(k))
 }
 
 let toolCatalog: ToolCatalog | null = null
@@ -317,9 +332,11 @@ export function getMcpToolCatalog(): ToolCatalog {
   registerToolModules(server, { tenantId: '', supabase: null })
   const tools: Tool[] = []
   const inputSchemas = new Map<string, AnyObjectSchema>()
+  const inputKeys = new Map<string, ReadonlySet<string>>()
   for (const { name, description, schema } of server.getToolShapes()) {
     const inputSchema = objectFromShape(schema as ZodRawShapeCompat)
     inputSchemas.set(name, inputSchema)
+    inputKeys.set(name, new Set(Object.keys(schema)))
     tools.push({
       name,
       title: undefined,
@@ -331,7 +348,7 @@ export function getMcpToolCatalog(): ToolCatalog {
     } as Tool)
   }
   toolCatalogBuilds += 1
-  toolCatalog = { tools, inputSchemas }
+  toolCatalog = { tools, inputSchemas, inputKeys }
   return toolCatalog
 }
 
@@ -394,6 +411,11 @@ export function createMcpProtocolServer(ctx: McpContext): Server {
       const handler = bound.getHandler(name)
       if (!inputSchema || !handler) {
         throw new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`)
+      }
+      const takes = catalog.inputKeys.get(name) ?? new Set<string>()
+      const unknown = unknownToolArguments(takes, request.params.arguments)
+      if (unknown.length) {
+        throw new McpError(ErrorCode.InvalidParams, `Input validation error: tool ${name} does not take ${unknown.map((k) => `"${k}"`).join(', ')} — nothing was changed. It takes: ${[...takes].join(', ') || '(no arguments)'}.`)
       }
       const parsed = await safeParseAsync(inputSchema, request.params.arguments)
       if (!parsed.success) {

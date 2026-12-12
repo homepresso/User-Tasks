@@ -235,7 +235,7 @@ const VALUE_SCHEMAS: Record<ValueKind, z.ZodType> = {
   tags: list(z.string().trim().min(1).max(100)),
 }
 
-const conditionSchema = z.object({
+export const conditionSchema = z.object({
   field: z.enum(QUEUE_FIELDS),
   op: z.enum(QUEUE_OPS),
   value: z.unknown().optional(),

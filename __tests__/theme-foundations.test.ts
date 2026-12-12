@@ -57,6 +57,13 @@ describe('fonts', () => {
   })
 })
 
+describe('new-workspace default theme', () => {
+  it('Onyx (seeded for new workspaces) and Gallery (platform fallback) start in light mode, not the OS setting', () => {
+    expect(presetToWorkspaceTheme('onyx')!.meta.mode).toBe('light')
+    expect(presetToWorkspaceTheme('basecamp')!.meta.mode).toBe('light')
+  })
+})
+
 describe('Gallery and Atelier follow the device into dark', () => {
   it.each(['basecamp', 'trailside'])('%s has its own dark palette on a dark canvas', (id) => {
     const t = presetToWorkspaceTheme(id)!
@@ -134,8 +141,8 @@ describe('density', () => {
 })
 
 describe('design-system tokens', () => {
-  it('globals.css declares DS_DERIVED_VARS on :root and on form-theme / preview scopes', () => {
-    const start = globals.indexOf(':root, [data-form-theme], [data-ds-scope] {')
+  it('globals.css declares DS_DERIVED_VARS on :root and on form-theme / preview / top bar scopes', () => {
+    const start = globals.indexOf(':root, [data-form-theme], [data-ds-scope], .themed-topbar {')
     expect(start).toBeGreaterThan(0)
     const block = globals.slice(start, globals.indexOf('}', start))
     for (const [k, v] of Object.entries(DS_DERIVED_VARS)) expect(block, k).toContain(`${k}: ${v};`)
@@ -195,7 +202,9 @@ describe('globals.css', () => {
 
   it('has no dot texture by default and honours reduced motion', () => {
     expect(globals).toContain('--theme-canvas-image: none;')
-    expect(globals).toContain('--theme-sidebar-image: none;')
+    // The default (UserTasks) sidebar is a plain near-black gradient: no dots.
+    expect(globals).toContain('--theme-sidebar-image: linear-gradient(180deg, #0B0E13 0%, #12161D 100%);')
+    expect(globals).not.toMatch(/--theme-(sidebar|topbar|canvas)-image: [^;]*radial-gradient\(circle/)
     expect(globals).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*--ds-dur-base: 0ms/)
   })
 })

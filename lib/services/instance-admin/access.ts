@@ -61,10 +61,21 @@ function viaOf(ctx: ServiceContext, override?: InstanceAdmin['via']): InstanceAd
   return 'api'
 }
 
-/** May this caller even be considered (a person, not a tenant key / anonymous / the Agent)? */
+/** Credentials (not a signed-in session): they need the instance.admin capability (pen test F-6). */
+const CREDENTIAL_AUTH = new Set(['api_key', 'oauth', 'mcp'])
+
+/**
+ * May this caller even be considered (a person, not a tenant key /
+ * anonymous / the Agent)? An API key, OAuth token or MCP credential also
+ * needs the dedicated `instance.admin` capability — a person's ordinary
+ * workspace key never reaches the instance admin API, whatever its
+ * permissions (pen test F-6). A signed-in session of an instance admin needs
+ * nothing more.
+ */
 export function eligibleCaller(ctx: ServiceContext): string | null {
   if (!ctx || !ctx.actorId || !UUID_RE.test(ctx.actorId)) return null
   if (ctx.authKind === 'anonymous' || ctx.keyType === 'tenant' || ctx.via === 'agent') return null
+  if (CREDENTIAL_AUTH.has(String(ctx.authKind)) && !(ctx.capabilities ?? []).includes('instance.admin')) return null
   return ctx.actorId
 }
 

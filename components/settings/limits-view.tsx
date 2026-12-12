@@ -98,16 +98,16 @@ export function LimitsSettings({ initial, vercel }: { initial: Data; vercel: boo
   const warned = data.limits.filter((l) => l.warnings.length > 0).length
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="space-y-6">
       <div>
         <Link href="/settings" className="inline-flex items-center gap-1 text-sm mb-2" style={muted}><ArrowLeft size={14} /> Settings</Link>
         <h1 className="text-2xl font-semibold">Limits</h1>
-        <p className="text-sm mt-1" style={muted}>
+        <p className="text-sm mt-1 max-w-[72ch]" style={muted}>
           Every operational limit of this instance — upload sizes, import rows and cells, data table caps, workflow, agent and API limits — with
           its current value, default and safe range. Changes take effect without a redeploy, on every server within about 30 seconds, and are
           recorded in the instance admin audit trail. The safe range is a hard ceiling (memory, platform and database limits).
         </p>
-        <p className="text-xs mt-2" style={muted}>
+        <p className="text-xs mt-2 max-w-[100ch]" style={muted}>
           Which value applies: a value pinned with <code>LIMITS_PINNED</code> → a workspace override → the instance setting here → the
           environment variable → the default. Also: <code>usertasks-admin limits</code> and <code>/api/v1/instance/limits</code>.{' '}
           <Link href="/docs/self-hosting/limits" className="inline-flex items-center gap-1 underline"><BookOpen size={12} /> Limits reference</Link>
@@ -132,6 +132,8 @@ export function LimitsSettings({ initial, vercel }: { initial: Data; vercel: boo
 
       {groups.length === 0 && <p className="text-sm" style={muted}>No limit matches.</p>}
 
+      {/* Wide screens: the categories side by side. */}
+      <div className="grid items-start gap-6 2xl:grid-cols-2">
       {groups.map((group) => (
         <section key={group.category} className="rounded-xl border" style={card} aria-label={LIMIT_CATEGORY_LABELS[group.category]}>
           <h2 className="text-base font-semibold px-4 pt-3 pb-1">{LIMIT_CATEGORY_LABELS[group.category]}</h2>
@@ -144,6 +146,7 @@ export function LimitsSettings({ initial, vercel }: { initial: Data; vercel: boo
           </ul>
         </section>
       ))}
+      </div>
 
       <Overrides rows={data.overrides} workspace={workspace} />
       <HistoryTable rows={data.history} />

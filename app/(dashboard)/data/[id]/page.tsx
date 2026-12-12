@@ -215,7 +215,7 @@ export default function CustomTablePage({
       )}
 
       {!mobile && activeTab === 'access' && (
-        <TabPanel idBase="data-table" value="access" className="max-w-4xl space-y-8">
+        <TabPanel idBase="data-table" value="access" className="space-y-8">
           <section className="space-y-3">
             <div>
               <h2 className="text-base font-semibold text-fg">Permissions</h2>

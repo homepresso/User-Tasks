@@ -46,6 +46,9 @@ import documentsTestRun from '@/public/screenshots/documents-test-run.webp'
 import documentsCompare from '@/public/screenshots/documents-compare.webp'
 import documentsCompareReport from '@/public/screenshots/documents-compare-report.webp'
 import formsDesigner from '@/public/screenshots/forms-designer.webp'
+import formsPreview from '@/public/screenshots/forms-preview.webp'
+import appsRevenueCrm from '@/public/screenshots/apps-revenue-crm.webp'
+import reportsDashboard from '@/public/screenshots/reports-dashboard.webp'
 import formsLabel from '@/public/screenshots/forms-label.webp'
 import formsLookup from '@/public/screenshots/forms-lookup.webp'
 import formsButtons from '@/public/screenshots/forms-buttons.webp'
@@ -183,6 +186,9 @@ export const SCREENSHOTS: Record<ScreenshotName, StaticImageData> = {
   'documents-compare': documentsCompare,
   'documents-compare-report': documentsCompareReport,
   'forms-designer': formsDesigner,
+  'forms-preview': formsPreview,
+  'apps-revenue-crm': appsRevenueCrm,
+  'reports-dashboard': reportsDashboard,
   'forms-label': formsLabel,
   'forms-lookup': formsLookup,
   'forms-buttons': formsButtons,

@@ -39,6 +39,16 @@ export const INSTANCE_DATASETS = [
   'licences',
   'audit',
   'workspace_audit',
+  // A workspace's asset inventory: names and operational metadata, never content (one dataset per kind; give workspace_id).
+  'inventory_workflows',
+  'inventory_forms',
+  'inventory_data_tables',
+  'inventory_apps',
+  'inventory_reports',
+  'inventory_agents',
+  'inventory_integrations',
+  'inventory_packages',
+  'inventory_email_templates',
 ] as const
 export type InstanceDataset = (typeof INSTANCE_DATASETS)[number]
 
@@ -49,6 +59,16 @@ export interface InstanceColumn {
 }
 
 const c = (key: string, label: string, type: InstanceColumn['type'] = 'text'): InstanceColumn => ({ key, label, type })
+
+/**
+ * Every inventory row: what the asset is called and who made it, when. No
+ * link to open it: there is no on-behalf viewing (instance admins never
+ * see a workspace as its members do).
+ */
+const inventoryHead: readonly InstanceColumn[] = [c('id', 'ID'), c('workspace_id', 'Workspace ID'), c('name', 'Name')]
+const inventoryTail: readonly InstanceColumn[] = [
+  c('created_by', 'Created by'), c('created_by_email', 'Created by (email)'), c('created_at', 'Created', 'date'), c('updated_at', 'Updated', 'date'),
+]
 
 /** Columns of every dataset: the whole response shape (nothing else is ever returned). */
 export const INSTANCE_DATASET_COLUMNS: Record<InstanceDataset, readonly InstanceColumn[]> = {
@@ -127,6 +147,7 @@ export const INSTANCE_DATASET_COLUMNS: Record<InstanceDataset, readonly Instance
   ],
   assets: [
     c('workspace_id', 'Workspace ID'), c('kind', 'Kind'), c('label', 'Asset'), c('count', 'Count', 'number'), c('active', 'Active', 'number'),
+    c('bytes', 'Size', 'bytes'),
   ],
   health: [
     c('workspace_id', 'Workspace ID'), c('workspace', 'Workspace'), c('runs_7d', 'Runs (7 days)', 'number'),
@@ -158,7 +179,69 @@ export const INSTANCE_DATASET_COLUMNS: Record<InstanceDataset, readonly Instance
     c('id', 'ID'), c('created_at', 'When', 'date'), c('workspace_id', 'Workspace ID'), c('object_type', 'Object type'),
     c('action', 'Action'), c('actor', 'Actor'), c('on_behalf', 'On behalf', 'boolean'),
   ],
+  inventory_workflows: [
+    ...inventoryHead, c('status', 'Status'), c('version', 'Published version', 'number'), c('draft_changes', 'Unpublished changes', 'boolean'),
+    c('trigger_type', 'Trigger'), c('steps', 'Boxes on canvas', 'number'), c('actions', 'Actions', 'number'), c('action_breakdown', 'Actions by kind'),
+    c('last_run_at', 'Last run', 'date'), c('runs_30d', 'Runs (30 days)', 'number'),
+    c('errors_30d', 'Failed runs (30 days)', 'number'), ...inventoryTail,
+  ],
+  inventory_forms: [
+    ...inventoryHead, c('status', 'Status'), c('version', 'Version', 'number'), c('fields', 'Fields', 'number'), c('pages', 'Pages', 'number'),
+    c('public_link', 'Public link', 'boolean'),
+    c('submissions', 'Submissions', 'number'), c('last_submission_at', 'Last submission', 'date'), ...inventoryTail,
+  ],
+  inventory_data_tables: [
+    ...inventoryHead, c('slug', 'Slug'), c('rows', 'Rows', 'number'), c('columns', 'Columns', 'number'), ...inventoryTail,
+  ],
+  inventory_apps: [
+    ...inventoryHead, c('slug', 'Slug'), c('status', 'Status'), c('published_version', 'Published version', 'number'),
+    c('published_at', 'Published', 'date'), c('pages', 'Pages', 'number'), c('widgets', 'Widgets', 'number'),
+    c('audience', 'Audience entries', 'number'), ...inventoryTail,
+  ],
+  inventory_reports: [
+    ...inventoryHead, c('type', 'Category'), c('status', 'Status'), c('last_run_at', 'Last run', 'date'), ...inventoryTail,
+  ],
+  inventory_agents: [
+    ...inventoryHead, c('type', 'Model'), c('status', 'Status'), c('version', 'Version', 'number'), ...inventoryTail,
+  ],
+  inventory_integrations: [
+    ...inventoryHead, c('type', 'Type'), c('connector', 'Connector'), c('status', 'Status'), c('last_test_status', 'Last test'),
+    c('last_tested_at', 'Last tested', 'date'), ...inventoryTail,
+  ],
+  inventory_packages: [
+    ...inventoryHead, c('type', 'Kind'), c('version', 'Version'), c('source', 'Source'), c('status', 'Status'), ...inventoryTail,
+  ],
+  inventory_email_templates: [
+    ...inventoryHead, c('is_default', 'Default', 'boolean'), ...inventoryTail,
+  ],
 }
+
+/** The asset inventory datasets (instance admins, one workspace at a time; each view is recorded in the instance admin trail). */
+export const INSTANCE_INVENTORY_DATASETS = [
+  'inventory_workflows', 'inventory_forms', 'inventory_data_tables', 'inventory_apps', 'inventory_reports',
+  'inventory_agents', 'inventory_integrations', 'inventory_packages', 'inventory_email_templates',
+] as const satisfies readonly InstanceDataset[]
+export type InstanceInventoryDataset = (typeof INSTANCE_INVENTORY_DATASETS)[number]
+
+/** URL kind (/instance/workspaces/{id}/assets/{kind}) → dataset. */
+export const INSTANCE_INVENTORY_KINDS: Record<string, InstanceInventoryDataset> = {
+  workflows: 'inventory_workflows',
+  forms: 'inventory_forms',
+  'data-tables': 'inventory_data_tables',
+  apps: 'inventory_apps',
+  reports: 'inventory_reports',
+  agents: 'inventory_agents',
+  integrations: 'inventory_integrations',
+  packages: 'inventory_packages',
+  'email-templates': 'inventory_email_templates',
+}
+
+export function isInstanceInventoryDataset(value: unknown): value is InstanceInventoryDataset {
+  return typeof value === 'string' && (INSTANCE_INVENTORY_DATASETS as readonly string[]).includes(value)
+}
+
+/** The instance admin trail's action for viewing a workspace's asset inventory (a read: never in the workspace's own audit log). */
+export const INVENTORY_VIEW_ACTION = 'inventory.view'
 
 /** A workspace in one line, for headers: "conca · 1 member · owners: ada@example.com". */
 export function workspaceSummary(w: { slug?: unknown; members?: unknown; owners?: unknown }): string {
@@ -234,6 +317,13 @@ export const INSTANCE_ACTIONS = [
   'extend_trial',
   'reactivate_licence',
   'resume_paused_runs',
+  'schedule_workspace_deletion',
+  'restore_workspace',
+  'purge_workspace',
+  'force_delete_workspace',
+  'remove_user_from_workspace',
+  'delete_user',
+  'force_delete_user',
 ] as const
 export type InstanceAction = (typeof INSTANCE_ACTIONS)[number]
 
@@ -250,7 +340,19 @@ export const INSTANCE_ACTION_LABELS: Record<InstanceAction, string> = {
   extend_trial: 'Extend trial / licence',
   reactivate_licence: 'Reactivate licence',
   resume_paused_runs: 'Resume licence-paused runs',
+  schedule_workspace_deletion: 'Delete workspace (scheduled)',
+  restore_workspace: 'Restore workspace',
+  purge_workspace: 'Purge workspace now',
+  force_delete_workspace: 'Force delete workspace',
+  remove_user_from_workspace: 'Remove person from workspace',
+  delete_user: 'Delete person everywhere',
+  force_delete_user: 'Force delete person',
 }
+
+/** Destructive actions (typed confirmation; force variants also need DELETE and an acknowledgement). */
+export const INSTANCE_DESTRUCTIVE_ACTIONS: readonly InstanceAction[] = [
+  'schedule_workspace_deletion', 'purge_workspace', 'force_delete_workspace', 'remove_user_from_workspace', 'delete_user', 'force_delete_user',
+]
 
 const reason = z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(1000)
 const uuid = z.string().uuid()
@@ -259,6 +361,11 @@ const extension = z.string().trim().regex(/^[a-z][a-z0-9-]{0,62}$/, 'An extensio
 
 /** Every action needs a reason; `idempotency_key` makes a retry return the first result. */
 const base = { reason, idempotency_key: z.string().trim().min(8).max(200).optional() }
+
+const confirmText = z.string().trim().min(1, 'Type the confirmation').max(320)
+const typedDelete = z.string().trim().refine((v) => v === 'DELETE', 'Type DELETE to confirm')
+const acknowledged = z.preprocess((v) => v === 'true' || v === 'on' ? true : v, z.literal(true, { message: 'Tick the acknowledgement: this cannot be undone' }))
+const flag = z.preprocess((v) => v === 'true' ? true : v === 'false' ? false : v, z.boolean())
 
 export const INSTANCE_ACTION_INPUTS = {
   unlock_user: z.object({ ...base, user_id: uuid }).strict(),
@@ -274,6 +381,22 @@ export const INSTANCE_ACTION_INPUTS = {
     .refine((v) => v.days !== undefined || v.ends_at !== undefined, 'Give days or ends_at'),
   reactivate_licence: z.object({ ...base, workspace_id: uuid, extension_id: extension }).strict(),
   resume_paused_runs: z.object({ ...base, workspace_id: uuid, extension_id: extension.optional() }).strict(),
+  /** Suspend now, purge after grace_days (30 by default, 7–90). Paid / legal-hold workspaces need override_checks. */
+  // The deletion actions find the workspace by the typed slug when no workspace_id comes (a form opened on its own).
+  schedule_workspace_deletion: z.object({
+    ...base, workspace_id: uuid.optional(), confirm_slug: confirmText, grace_days: z.coerce.number().int().min(7).max(90).default(30),
+    override_checks: flag.optional(),
+  }).strict(),
+  restore_workspace: z.object({ ...base, workspace_id: uuid.optional(), confirm_slug: confirmText.optional() }).strict()
+    .refine((v) => v.workspace_id !== undefined || v.confirm_slug !== undefined, { message: 'Give the workspace (its address / slug)', path: ['confirm_slug'] }),
+  /** Purge a SCHEDULED (suspended) workspace now, without waiting for its grace period. */
+  purge_workspace: z.object({ ...base, workspace_id: uuid.optional(), confirm_slug: confirmText, acknowledge: acknowledged }).strict(),
+  /** Suspend and purge at once: no grace period, no paid / legal-hold checks; finishes a stuck purge. */
+  force_delete_workspace: z.object({ ...base, workspace_id: uuid.optional(), confirm_slug: confirmText, confirm: typedDelete, acknowledge: acknowledged }).strict(),
+  remove_user_from_workspace: z.object({ ...base, workspace_id: z.string({ message: 'Open this from the workspace or a membership: no workspace was given' }).uuid(), user_id: z.string({ message: 'No person was given' }).uuid(), force: flag.optional() }).strict(),
+  delete_user: z.object({ ...base, user_id: uuid.optional(), confirm_email: confirmText }).strict(),
+  /** Also when they are a workspace's last owner. */
+  force_delete_user: z.object({ ...base, user_id: uuid.optional(), confirm_email: confirmText, confirm: typedDelete, acknowledge: acknowledged }).strict(),
 } satisfies Record<InstanceAction, z.ZodType>
 
 export type InstanceActionInput<A extends InstanceAction> = z.output<(typeof INSTANCE_ACTION_INPUTS)[A]>

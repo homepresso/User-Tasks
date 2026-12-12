@@ -116,6 +116,12 @@ export const githubConnector: ConnectorDefinition = {
       helpText: 'For the GitHub webhook trigger: the secret set on the GitHub webhook. Deliveries are verified with X-Hub-Signature-256.',
     },
   ],
+  webhook: {
+    path: '/api/webhooks/github/{integration_id}?hook=<workflow webhook slug>',
+    secretField: 'webhook_secret',
+    note: 'For Webhook-triggered workflows: add it as a webhook on the repository or organization (content type application/json, add &events=push,pull_request to filter) with the same Webhook secret.',
+    docsPath: '/docs/integrations/github',
+  },
   referenceTemplates: GITHUB_REFERENCE_TEMPLATES,
   buildIntegrationConfig: (config, credentials) => {
     const apiBase = normalizeGitHubApiBase(config.server_url)

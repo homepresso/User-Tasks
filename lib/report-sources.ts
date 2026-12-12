@@ -1,6 +1,7 @@
 /* Report source definitions — maps data sources to their queryable columns */
 
-import type { ReportChartSpec } from "./report-charts";
+import { displayReferenceName, isObjectReference } from "@/lib/objects/model";
+import { reportFormatsFromTableViews, type ReportChartSpec, type ReportValueFormat } from "./report-charts";
 
 export interface ReportColumn {
   key: string;
@@ -10,6 +11,8 @@ export interface ReportColumn {
   join?: string;
   /** Picker group (workflow variable columns: "Workflow inputs", a task form, a step). */
   group?: string;
+  /** How its values read in summary charts (a data table column shown as currency, …); charts inherit it. */
+  format?: ReportValueFormat;
 }
 
 export interface ReportSourceInput {
@@ -110,6 +113,13 @@ export interface ReportConfig {
   date_range?: { field: string; preset?: string; from?: string; to?: string };
   row_limit?: number;
   /**
+   * API reference sources: rows read from the reference (its row limit for
+   * this report) — at most the reference's own row limit (Row limit in the
+   * reference designer, default 1,000) and the workspace ceiling. Default:
+   * the reference's limit. row_limit still caps the rows shown.
+   */
+  source_max_rows?: number;
+  /**
    * Drill-down configuration. When set, each row in the table view becomes
    * a clickable link that navigates to a detail page. The template is a
    * string with {column_name} placeholders that get substituted with the
@@ -197,6 +207,7 @@ export function referenceToSource(reference: {
   }> | null;
   outputs?: Array<{ name?: string; type?: string }> | null;
   integration?: { id?: string; name?: string | null } | null;
+  request_config?: unknown;
 }): ReportSource {
   const columns: ReportColumn[] = [];
   const seen = new Set<string>();
@@ -231,9 +242,12 @@ export function referenceToSource(reference: {
   return {
     key: `${REFERENCE_REPORT_SOURCE_PREFIX}${reference.id}`,
     table: "__integration_reference__",
-    label: reference.integration?.name
-      ? `${reference.integration.name}: ${reference.name ?? "Reference"}`
-      : (reference.name ?? "Reference"),
+    // An object's reference reads "Objects: Customers", never the internal integration.
+    label: isObjectReference(reference as { request_config?: any })
+      ? `Objects: ${displayReferenceName(reference as { name?: string | null; request_config?: any }) || "Object"}`
+      : reference.integration?.name
+        ? `${reference.integration.name}: ${reference.name ?? "Reference"}`
+        : (reference.name ?? "Reference"),
     description: reference.description ?? undefined,
     category: "Integration References",
     select: "*",
@@ -852,7 +866,8 @@ export const REPORT_SOURCES: ReportSource[] = [
     table: "tenant_connectors",
     label: "Connectors",
     category: "Integrations",
-    select: "*, integration:integrations(id, name)",
+    // Never "*": credentials are not granted to end users (migration 20270216100000).
+    select: "id, tenant_id, connector_key, display_name, integration_id, config, is_enabled, last_tested_at, last_test_status, last_test_message, created_by, created_at, updated_at, integration:integrations(id, name)",
     defaultSort: { field: "created_at", direction: "desc" },
     columns: [
       { key: "id", label: "ID", type: "text" },
@@ -1290,7 +1305,10 @@ export function customTableToSource(table: {
   id: string;
   name: string;
   columns: any[];
+  /** Saved grid views (custom_tables.views): currency / number formats the columns inherit. */
+  views?: unknown;
 }): ReportSource {
+  const formats = reportFormatsFromTableViews(table.views);
   const cols: ReportColumn[] = [
     { key: "id", label: "Row ID", type: "text" },
     { key: "created_at", label: "Created", type: "date" },
@@ -1298,10 +1316,12 @@ export function customTableToSource(table: {
   ];
   for (const c of table.columns ?? []) {
     // Data is stored as JSONB — columns appear as data->key
+    const format = formats.get(String(c.key || c.name));
     cols.push({
       key: `data_${c.key || c.name}`,
       label: c.name,
       type: CUSTOM_COL_TYPE_MAP[c.type] ?? "text",
+      ...(format ? { format } : {}),
     });
   }
   return {

@@ -497,7 +497,7 @@ export async function importManifest(params: ImportManifestParams) {
         }))
 
         // The object's own reference, built as the app builds it (lib/objects/shape).
-        const objectReference = (objectId: string, remappedSources: any[]) => loadObjectReferenceShape(supabase, tenantId, objectId, remappedSources)
+        const objectReference = (objectId: string, remappedSources: any[]) => loadObjectReferenceShape(supabase, tenantId, objectId, remappedSources, objectDef.config ?? {})
 
         // Composite objects have no direct id-map entry: they resolve through
         // their generated reference. When that reference is already mapped to
@@ -703,6 +703,8 @@ export async function importManifest(params: ImportManifestParams) {
             description: role.description ?? null,
             permissions: role.permissions ?? [],
             is_system: false,
+            // Personal builder roles (lib/asset-scope.ts); absent = unchanged / 'all'.
+            ...(role.asset_scope === 'own_and_shared' || role.asset_scope === 'all' ? { asset_scope: role.asset_scope, can_share: role.asset_scope === 'own_and_shared' && role.can_share === true } : {}),
             retention_policy_id: role.retention_policy_id ? (idMaps.retention_policy[role.retention_policy_id] ?? role.retention_policy_id) : null,
           },
         })

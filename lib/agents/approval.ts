@@ -28,6 +28,7 @@ import type { AgentPendingApproval, AgentResult } from '@/lib/agent-executor'
 import { normalizeAgentOutputConfig } from '@/lib/agent-knowledge'
 import { recordAgentRun, type AgentCallerType } from '@/lib/agent-run-service'
 import { forStorage } from './safety'
+import { recordDelegatedAssignments, routeAssignee } from '@/lib/tasks/delegation-server'
 
 export const AGENT_APPROVAL_EVENT_PREFIX = 'agentappr_'
 /** Workflow event id a Run Agent step waits on (approval / queued mode). */
@@ -85,6 +86,21 @@ export interface AgentPausedContext {
   workflow?: AgentWorkflowLink | null
   max_duration_ms?: number
   max_iterations?: number
+  /** The starting credential's ceiling, kept for the resume (lib/agents/ceiling.ts). */
+  ceiling?: import('./ceiling').CredentialCeiling | null
+  /** The run's resolved parameters (read_parameter after the resume); left out when larger than 1 MB. */
+  parameter_values?: Record<string, unknown> | null
+}
+
+/** Parameter values kept on a paused run: no file bytes, at most 1 MB (else left out: read_parameter then says so). */
+function pausedParameterValues(values: Record<string, unknown> | null | undefined): { parameter_values?: Record<string, unknown> } {
+  if (!values || !Object.keys(values).length) return {}
+  const strip = (v: unknown): unknown => (v && typeof v === 'object' && !Array.isArray(v) && typeof (v as any).content_base64 === 'string'
+    ? { name: (v as any).name, mime_type: (v as any).mime_type }
+    : Array.isArray(v) ? v.map(strip) : v)
+  const out = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, strip(v)]))
+  try { if (JSON.stringify(out).length > 1024 * 1024) return {} } catch { return {} }
+  return { parameter_values: out }
 }
 
 function describeArgs(args: Record<string, unknown>): string {
@@ -118,6 +134,8 @@ export async function pauseForApproval(params: {
   initiatedBy?: string | null
   /** agent_runs.context (e.g. the workflow data summary). */
   context?: Record<string, unknown> | null
+  ceiling?: import('./ceiling').CredentialCeiling | null
+  parameterValues?: Record<string, unknown> | null
 }): Promise<{ runId: string | null; taskId: string | null; eventId: string }> {
   const { db, tenantId, agent, result } = params
   if (result.status !== 'awaiting_approval' || !result.pending || !result.state) throw new Error('Run is not waiting for approval')
@@ -135,6 +153,8 @@ export async function pauseForApproval(params: {
     workflow: params.workflow ?? null,
     max_duration_ms: params.maxDurationMs,
     max_iterations: params.maxIterations,
+    ...(params.ceiling ? { ceiling: params.ceiling } : {}),
+    ...pausedParameterValues(params.parameterValues),
   }
   // The state keeps the raw arguments: they are what will run once approved.
   paused.state = { ...result.state }
@@ -151,6 +171,15 @@ export async function pauseForApproval(params: {
   let assigneeId: string | null = approval.assignee_user_id
   const teamId: string | null = assigneeId ? null : approval.assignee_team_id
   if (!assigneeId && !teamId) assigneeId = agent.created_by ?? params.actingUserId ?? null
+  // Out of office / delegation: the reviewer may have delegated their tasks
+  // (never to the person the agent acts for: they would approve their own request).
+  const routed = assigneeId
+    ? await routeAssignee(db, {
+        tenantId, userId: assigneeId, blockedIds: [params.actingUserId],
+        facts: { source: 'workflow', origins: ['agent'], priority: 'high', workflow_id: params.workflow?.workflow_id ?? null, assigned_by_user_id: null, assignment: 'individual', is_subtask: false, tags: [] },
+      })
+    : null
+  if (routed?.move && routed.userId) assigneeId = routed.userId
 
   const toolLabel = result.pending.tool
   const description = [
@@ -192,6 +221,7 @@ export async function pauseForApproval(params: {
   if (runId && taskId) {
     await (db as any).from('agent_runs').update({ paused_context: { ...paused, approval_task_id: taskId } }).eq('id', runId).eq('tenant_id', tenantId)
   }
+  if (routed?.move && taskId) await recordDelegatedAssignments(db, { tenantId, taskId, title: `Approve ${toolLabel}`, moves: [routed.move], actorId: null })
   if (assigneeId && taskId) {
     await (db as any).from('notifications').insert({
       user_id: assigneeId, tenant_id: tenantId, type: 'task_assigned',

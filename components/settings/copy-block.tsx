@@ -8,7 +8,7 @@ export function CopyBlock({ text, label = 'Copy command' }: { text: string; labe
   const [copied, setCopied] = useState(false)
   return (
     <div className="relative">
-      <pre className="rounded-lg p-3 pr-10 text-xs whitespace-pre-wrap break-all" style={{ backgroundColor: 'var(--theme-topbar)', color: 'var(--theme-topbar-text)' }}>{text}</pre>
+      <pre className="rounded-lg p-3 pr-10 text-xs whitespace-pre-wrap break-all" style={{ backgroundColor: 'var(--theme-input-bg)', color: 'var(--theme-card-text)' }}>{text}</pre>
       <button
         type="button"
         className="absolute right-2 top-2"

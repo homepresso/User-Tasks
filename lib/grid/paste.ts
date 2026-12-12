@@ -11,6 +11,7 @@
  */
 
 import type { CellChange } from './edit-all'
+import { toCsvText } from '@/lib/csv-writer'
 
 export const PASTE_LIMITS = {
   /** Cells one paste may write. */
@@ -48,11 +49,8 @@ export function parseClipboardTable(text: string): string[][] {
 
 /** Rows of values as clipboard text (copy out of the grid): tabs between cells, quotes where needed. */
 export function toClipboardTable(rows: unknown[][]): string {
-  const cell = (v: unknown) => {
-    const s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
-    return /[\t\n"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  return rows.map((r) => r.map(cell).join('\t')).join('\n')
+  // The shared writer (lib/csv-writer.ts) as TSV; no formula guard — the grid's own copy / paste round trip keeps values as typed.
+  return toCsvText(rows, { delimiter: '\t', lineEnd: '\n', guard: false })
 }
 
 export type DateOrder = 'dmy' | 'mdy'

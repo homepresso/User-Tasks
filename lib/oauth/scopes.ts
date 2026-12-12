@@ -15,7 +15,7 @@ const READ_WRITE_MAP: Record<string, { read: string[]; write: string[] }> = {
   tasks: {
     read: ['tasks.view_own', 'tasks.view_all'],
     // Submitting a reusable form is doing work, like completing a task.
-    write: ['tasks.create', 'tasks.assign', 'tasks.complete', 'tasks.redirect', 'tasks.escalate', 'tasks.delete', 'tasks.manage_queue', 'forms.submit'],
+    write: ['tasks.create', 'tasks.assign', 'tasks.complete', 'tasks.redirect', 'tasks.escalate', 'tasks.delete', 'tasks.manage_queue', 'tasks.manage_delegations', 'forms.submit'],
   },
   workflows: {
     // Reusable forms are workflow building blocks.
@@ -82,9 +82,11 @@ const CONFIG_SETTINGS = { read: ['settings.view'], write: ['settings.edit'] }
  * UserTasks CLI) may request. Dynamic or tenant-registered apps can never
  * obtain them — /register drops/rejects them and /authorize refuses them.
  */
-export const FIRST_PARTY_ONLY_SCOPES: string[] = ['keys:write']
+export const FIRST_PARTY_ONLY_SCOPES: string[] = ['keys:write', 'instance:admin']
 const FIRST_PARTY_ONLY_MAP: Record<string, string[]> = {
   'keys:write': ['settings.view', 'settings.manage_api_keys'],
+  // A capability, not workspace permissions (lib/permissions CREDENTIAL_CAPABILITIES; pen test F-6).
+  'instance:admin': [],
 }
 
 /**
@@ -149,6 +151,7 @@ export const SCOPE_DESCRIPTIONS: Record<string, string> = {
   'config:read': 'Export workspace configuration (workflows, rules, tables, integrations, agents, reports) and read packages',
   'config:write': 'Import and update workspace configuration (workflows, rules, tables, integrations, agents, reports), and author and install packages',
   'keys:write': 'Create and revoke API keys on your behalf',
+  'instance:admin': 'Use the UserTasks instance admin API (instance admins only)',
   mcp: 'Connect via MCP (Model Context Protocol)',
   admin: 'Full administrative access to the workspace API',
 }

@@ -63,6 +63,22 @@ function num(value: unknown, fallback: number, min: number): number {
   return Number.isFinite(n) && n >= min ? n : fallback
 }
 
+/**
+ * Must a self-service account (no proven invitation) confirm its address
+ * before it can sign in? Yes unless the instance explicitly turned
+ * `require_email_confirmation` off (AUTH_REQUIRE_EMAIL_CONFIRMATION=false:
+ * self-hosts without mail). Every provider and the beta sign-up ask this
+ * (pen test DYN-03). Failures to read the setting mean "required".
+ */
+export async function emailConfirmationRequired(): Promise<boolean> {
+  try {
+    const { getProviderConfig } = await import('@/lib/config')
+    return authSettings((await getProviderConfig('auth')).options ?? {}).requireEmailConfirmation
+  } catch {
+    return true
+  }
+}
+
 export function authSettings(options: Record<string, unknown>): AuthSettings {
   return {
     allowSignup: bool(options.allow_signup, false),

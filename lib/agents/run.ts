@@ -3,18 +3,21 @@
  * run, pause for approval, and — for a Run Agent step that waits (approval
  * or queued mode) — resume the workflow with the agent's variables.
  */
+import { ceilingFromJson, type CredentialCeiling } from './ceiling'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { executeAgent, type AgentResult, type ApprovalDecision, type ExecuteAgentOptions } from '@/lib/agent-executor'
 import { agentOutputPrefix, type NormalizedAgentOutputConfig } from '@/lib/agent-knowledge'
 import { recordAgentRun, type AgentCallerType } from '@/lib/agent-run-service'
 import { pauseForApproval, type AgentPausedContext, type AgentWorkflowLink } from './approval'
-import { buildAgentRun, checkDailyBudget, loadAgentForRun, type LoadedAgent } from './prepare'
+import { AgentRunError, buildAgentRun, checkDailyBudget, loadAgentForRun, type LoadedAgent } from './prepare'
 import { dbBlackboard, type RunBlackboard } from './blackboard'
 import type { WorkflowDataSummary } from './workflow-data'
 import { reportAgentError } from './error-trigger-dispatch'
 import { agentFailureReason } from './error-trigger'
 import { technicalSummary } from './errors'
 import { mergeAgentContexts, normalizeAgentContext, type AgentContext, type FactWriter, type SharedMessage } from './shared-context'
+import type { PreparedAgentParameters } from './parameter-resolve'
+import type { ParametersSummary } from './parameters'
 
 /** The live blackboard of a Run Agent step's run (Share context on, saved run), else none. */
 export function workflowBlackboard(db: SupabaseClient, tenantId: string, link: AgentWorkflowLink | null | undefined): RunBlackboard | undefined {
@@ -46,6 +49,8 @@ export interface RunAgentParams {
   queueJobId?: string | null
   /** Skip the daily-budget check (resumes: the run was already admitted). */
   skipBudget?: boolean
+  /** The starting credential's ceiling (API key / OAuth token): tools never exceed it (lib/agents/ceiling.ts). */
+  ceiling?: CredentialCeiling | null
   /** Continue a paused run. */
   resume?: { runId: string; paused: AgentPausedContext; decision: ApprovalDecision }
   /** Persist the run (default true; evals record their own). */
@@ -65,6 +70,14 @@ export interface RunAgentParams {
    * `context.workflow_data`; the block itself is not stored).
    */
   workflowData?: { text: string; summary: WorkflowDataSummary } | null
+  /**
+   * The agent's typed parameters, validated and resolved as the caller at
+   * the entry point (lib/agents/parameter-resolve.ts prepareAgentParameters).
+   * The agent gets the Parameters block, `{{params.x}}` in its instructions
+   * and prompt, the files attached and read_parameter for large values. The
+   * run stores them redacted and capped (`context.parameters`).
+   */
+  parameters?: PreparedAgentParameters | null
 }
 
 export interface RunAgentOutcome {
@@ -87,19 +100,23 @@ export async function runAgent(params: RunAgentParams): Promise<RunAgentOutcome>
       ? { maxIterations: params.resume.paused.max_iterations, maxDurationMs: params.resume.paused.max_duration_ms }
       : params.overrides,
     traceId: params.traceId ?? null, signal: params.signal,
+    // A resumed run keeps the ceiling it started with.
+    ceiling: params.ceiling ?? ceilingFromJson(params.resume?.paused.ceiling) ?? null,
   })
   if (!params.skipBudget && !params.resume) await checkDailyBudget(db, tenantId, agentId, prepared.outputConfig)
 
   const link = params.workflow ?? params.resume?.paused.workflow ?? null
   const blackboard = params.blackboard === null ? undefined : (params.blackboard ?? workflowBlackboard(db, tenantId, link))
-  const result = await executeAgent(prepared.config, params.message, {
+  const withParams = await applyParameters(params, prepared)
+  const result = await executeAgent(prepared.config, withParams.message, {
     ...prepared.options,
     blackboard,
     factWriter: writerOf(link),
     onEvent: params.onEvent,
     sharedContext: params.sharedContext,
     history: params.history,
-    attachments: params.attachments,
+    attachments: withParams.attachments,
+    ...(withParams.executor ? { parameters: withParams.executor } : {}),
     ...(params.workflowData?.text && !params.resume ? { workflowContext: params.workflowData.text } : {}),
     signal: params.signal,
     stream: Boolean(params.stream && params.onEvent),
@@ -128,7 +145,9 @@ export async function runAgent(params: RunAgentParams): Promise<RunAgentOutcome>
   if (params.record === false) return { result, runId: params.resume?.runId ?? null, outputConfig: prepared.outputConfig, model: prepared.config.model, provider }
 
   const workflow = params.workflow ?? params.resume?.paused.workflow ?? null
-  const runContext = params.workflowData?.summary ? { workflow_data: params.workflowData.summary } : null
+  const runContext = params.workflowData?.summary || withParams.stored
+    ? { ...(params.workflowData?.summary ? { workflow_data: params.workflowData.summary } : {}), ...(withParams.stored ? { parameters: withParams.stored } : {}) }
+    : null
   const actingUserId = params.resume?.paused.acting_user_id ?? params.actingUserId
   const callerType = params.resume?.paused.caller_type ?? params.callerType
   const traceId = params.resume?.paused.trace_id ?? params.traceId ?? null
@@ -140,6 +159,8 @@ export async function runAgent(params: RunAgentParams): Promise<RunAgentOutcome>
       runId: params.resume?.runId ?? null, queueJobId: params.queueJobId ?? null,
       maxDurationMs: prepared.options.maxDurationMs, maxIterations: prepared.config.maxIterations,
       provider, agentVersion, initiatedBy: params.initiatedBy ?? null, context: runContext,
+      ceiling: prepared.runtime.ceiling ?? null,
+      parameterValues: withParams.executor?.values ?? params.resume?.paused.parameter_values ?? null,
     })
     return { result, runId: paused.runId, outputConfig: prepared.outputConfig, model: prepared.config.model, provider, approval: { taskId: paused.taskId, eventId: paused.eventId } }
   }
@@ -195,6 +216,63 @@ export async function reportAgentNotConfigured(db: SupabaseClient, input: { tena
     workflowId: w?.workflow_id ?? null, runId: w?.run_id || null, stepLabel: w?.node_label ?? null, stepId: w?.node_id ?? null,
     userId: input.userId ?? null, depth: w?.agent_error_depth ?? 0, test: Boolean(w?.test),
   })
+}
+
+/**
+ * The parameters' part of a run: placeholders rendered into the
+ * instructions and the prompt, the Parameters block, read_parameter for
+ * large values, file parameters attached (with read_attached_file), and
+ * what the run stores. A resumed run gets its values back from the paused
+ * context (read_parameter keeps working); the block is already in its
+ * conversation.
+ */
+async function applyParameters(params: RunAgentParams, prepared: Awaited<ReturnType<typeof buildAgentRun>>): Promise<{
+  message: string
+  attachments: RunAgentParams['attachments']
+  executor: NonNullable<ExecuteAgentOptions['parameters']> | null
+  stored: { summary: ParametersSummary; values: unknown } | null
+}> {
+  const mod = await import('./parameters')
+  const resumed = params.resume?.paused.parameter_values
+  if (params.resume) {
+    if (!resumed) return { message: params.message, attachments: params.attachments, executor: null, stored: null }
+    const specs = mod.agentParameterSpecs(params.loaded.agent.output_config)
+    addTool(prepared, mod.READ_PARAMETER_TOOL)
+    return { message: params.message, attachments: params.attachments, executor: { text: '', specs, values: resumed }, stored: null }
+  }
+  const p = params.parameters
+  if (!p) return { message: params.message, attachments: params.attachments, executor: null, stored: null }
+  const { specs, values } = p
+  const block = mod.parametersBlock(specs, values)
+  prepared.config.systemPrompt = mod.renderParameterPlaceholders(prepared.config.systemPrompt, specs, values)
+  const message = mod.renderParameterPlaceholders(params.message, specs, values)
+  if (mod.needsReadParameter(specs, values)) addTool(prepared, mod.READ_PARAMETER_TOOL)
+  let attachments = params.attachments
+  const fileValues = mod.parameterFileValues(specs, values)
+  if (fileValues.length) {
+    const { loadRunAgentFilesWithSummary } = await import('./files')
+    const loaded = await loadRunAgentFilesWithSummary(fileValues, params.tenantId, params.loaded)
+    attachments = {
+      parts: [...(params.attachments?.parts ?? []), ...loaded.attachments.parts],
+      files: [...(params.attachments?.files ?? []), ...loaded.attachments.files],
+    }
+    const { AGENT_FILE_LIMITS } = await import('@/lib/agent-files')
+    if (attachments.files.length > AGENT_FILE_LIMITS.maxFiles) throw new AgentRunError(`Too many files for one run (${attachments.files.length}; at most ${AGENT_FILE_LIMITS.maxFiles} with the step's Files)`)
+    const { BUILTIN_TOOL_DEFS } = await import('@/lib/agent-tool-defs')
+    const reader = BUILTIN_TOOL_DEFS.find((t) => t.name === 'read_attached_file')
+    if (reader) addTool(prepared, reader as unknown as typeof mod.READ_PARAMETER_TOOL)
+  }
+  return {
+    message, attachments,
+    executor: { text: block.text, specs, values },
+    stored: { summary: mod.summarizeParameters(specs, values, block), values: mod.parametersForStorage(values) },
+  }
+}
+
+function addTool(prepared: Awaited<ReturnType<typeof buildAgentRun>>, tool: { id: string; type: 'builtin'; name: string; description: string; inputSchema?: unknown }) {
+  if (prepared.config.tools.some((t) => t.name === tool.name)) return
+  const { category: _c, ...def } = tool as typeof tool & { category?: string }
+  prepared.config.tools = [...prepared.config.tools, def as (typeof prepared.config.tools)[number]]
 }
 
 /** Load + run in one step (REST / console callers). */

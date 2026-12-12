@@ -23,6 +23,8 @@ export const AUDIT_OBJECT_TYPE_LABELS: Record<string, string> = {
   team: 'Team',
   role: 'Role',
   member: 'Member',
+  out_of_office: 'Out of office',
+  delegation: 'Delegation',
   org_unit: 'Org unit',
   project: 'Project',
   org: 'Organization',

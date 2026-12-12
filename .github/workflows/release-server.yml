@@ -4,11 +4,19 @@ name: Release server
 #
 #   1. the release gates (release-gates.yml) and the multi-arch image
 #      (image.yml → ghcr.io/homepresso/usertasks:<version>), in parallel;
-#   2. the one-line installer's release (npm run release:bundle): the bundle
-#      pinning the image digest just pushed, install.sh / install.ps1,
-#      release.json, SHA256SUMS signed with the release key (ed25519, the
-#      RELEASE_SIGNING_KEY secret) and again keyless with Sigstore (cosign), the
-#      image signed keyless too;
+#   2. the one-line installer's release, in three jobs so the release key
+#      never shares a machine with npm packages:
+#      installer          (no secrets, read-only token) npm run release:bundle --
+#                         create --unsigned: the bundle pinning the image digest
+#                         just pushed and the dependency images' digests,
+#                         install.sh / install.ps1, release.json, SHA256SUMS;
+#      installer-sign     (no checkout, no npm, no token permissions; the
+#                         RELEASE_SIGNING_KEY secret) checks the files against
+#                         SHA256SUMS, the pinned digests and the embedded key,
+#                         then signs SHA256SUMS with OpenSSL (ed25519, the same
+#                         64 bytes release:bundle writes);
+#      installer-publish  (no release key) SHA256SUMS signed again keyless with
+#                         Sigstore (cosign), the image signed keyless too, and
 #   3. a DRAFT GitHub release with those assets and the notes from
 #      deploy/install/RELEASE_NOTES.template.md. Review it, add the highlights
 #      and publish it by hand: only then does `releases/latest` (what the
@@ -16,9 +24,13 @@ name: Release server
 #
 # Secrets: RELEASE_SIGNING_KEY (ed25519 private key, PEM; its public half must
 # be committed in deploy/install/release-key.pub.pem and embedded in the
-# installers: npm run release:bundle -- set-key). GITHUB_TOKEN does the rest.
-# Run by hand (workflow_dispatch) for a dry run: everything but the image push
-# and the release, with a throwaway key when the secret is absent.
+# installers: npm run release:bundle -- set-key), only in installer-sign, which
+# runs in the `release-signing` environment: keep the secret there (with
+# required reviewers / tag-only deployment rules) rather than at repository
+# level. GITHUB_TOKEN does the rest. Every action is pinned by commit SHA
+# (Dependabot updates them). Run by hand (workflow_dispatch) for a dry run:
+# everything but the image push and the release; signed with a throwaway key
+# when the secret is absent. A release is never signed without the image digest.
 
 on:
   push:
@@ -52,29 +64,32 @@ jobs:
       latest: true
 
   installer:
-    name: Installer release (bundle, checksums, signatures)
+    name: Installer release (bundle, checksums; unsigned)
     needs: [gates, image]
     if: ${{ always() && !github.event.repository.fork && (github.event_name == 'workflow_dispatch' || (needs.gates.result == 'success' && needs.image.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # No secrets and a read-only token: the npm packages this job installs never
+    # see the release key (it is used only by installer-sign).
     permissions:
-      contents: write   # the draft release
-      packages: write   # cosign signature next to the image
-      id-token: write   # Sigstore keyless signing
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       IMAGE: ghcr.io/homepresso/usertasks
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # No lifecycle scripts: nothing here needs them (tsx, the type-free release script).
+      - run: npm ci --ignore-scripts
 
       - name: Version
         id: version
@@ -92,55 +107,158 @@ jobs:
 
       - name: Shell checks (installers and wrapper)
         run: |
-          shellcheck -s sh deploy/install/install.sh deploy/install/usertasks scripts/install-e2e.sh
+          shellcheck -s sh deploy/install/install.sh deploy/install/usertasks deploy/bundle/bundle.sh scripts/install-e2e.sh
           pwsh -NoProfile -Command '$e=$null; foreach ($f in "deploy/install/install.ps1","deploy/install/usertasks.ps1") { [System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e) | Out-Null; if ($e) { $e; exit 1 } }'
 
-      - name: Build the installer release
+      - name: Build the installer release (unsigned)
+        shell: bash
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          args=(create --unsigned --version "$VERSION" --image "${IMAGE}:${VERSION}" --out dist/release)
+          [[ -n "$DIGEST" ]] && args+=(--image-digest "$DIGEST")
+          [[ -n "$PREVIOUS" ]] && args+=(--previous "$PREVIOUS")
+          npm run release:bundle -- "${args[@]}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-unsigned-${{ steps.version.outputs.version }}
+          path: dist/release/v${{ steps.version.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  installer-sign:
+    name: Sign the installer release (release key; no checkout, no npm)
+    needs: [image, installer]
+    if: ${{ always() && !github.event.repository.fork && needs.installer.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job with the release key. It runs nothing from the repository or
+    # npm: the checks and the signature below are OpenSSL and coreutils.
+    environment: release-signing
+    permissions: {}
+    env:
+      VERSION: ${{ needs.installer.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-unsigned-${{ needs.installer.outputs.version }}
+          path: release
+
+      - name: Check what will be signed
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::bad version $VERSION"; exit 1; }
+          b="usertasks-${VERSION}.tar.gz"
+          # Exactly the release files, each listed once in SHA256SUMS, intact.
+          want=$(printf '%s\n' install.ps1 install.sh release.json "$b" | sort)
+          have=$(awk '{ print $2 }' SHA256SUMS | sort)
+          [[ "$have" == "$want" ]] || { echo "::error::SHA256SUMS lists an unexpected set of files"; exit 1; }
+          sha256sum --strict -c SHA256SUMS
+          extra=$(ls -A | grep -vxF -e SHA256SUMS -e RELEASE_NOTES.md -e release-key.pub.pem -e install.ps1 -e install.sh -e release.json -e "$b" || true)
+          [[ -z "$extra" ]] || { echo "::error::unexpected files in the release: $extra"; exit 1; }
+          [[ ! -e SHA256SUMS.sig ]] || { echo "::error::already signed"; exit 1; }
+          # Never signed without the image digest the image job pushed (release.json and the bundle's manifest).
+          manifest=$(tar -xOzf "$b" "usertasks-${VERSION}/manifest.json")
+          pinned=$(printf '%s\n' "$manifest" | sed -n 's/^  "imageDigest": "\(sha256:[0-9a-f]\{64\}\)",$/\1/p')
+          listed=$(sed -n 's/^  "imageDigest": "\(sha256:[0-9a-f]\{64\}\)",$/\1/p' release.json)
+          deps=$(printf '%s\n' "$manifest" | grep -cE '^    "[A-Z][A-Z0-9_]*_IMAGE=[^" ]+@sha256:[0-9a-f]{64} ' || true)
+          if [[ -z "$DIGEST" || "$pinned" != "$DIGEST" || "$listed" != "$DIGEST" || "$deps" -lt 1 ]]; then
+            if [[ "$DRY_RUN" == "true" ]]; then echo "::notice::dry run: the release does not pin an image digest (no image was pushed)"
+            else echo "::error::refusing to sign: the release must pin the pushed image digest ($DIGEST) and the dependency images (manifest: '${pinned}', release.json: '${listed}', dependency images: ${deps})"; exit 1; fi
+          fi
+
+      - name: Sign SHA256SUMS (ed25519, OpenSSL)
         shell: bash
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-          DIGEST: ${{ needs.image.outputs.digest }}
-          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
-          args=(create --version "${{ steps.version.outputs.version }}" --image "${IMAGE}:${{ steps.version.outputs.version }}" --out dist/release)
-          [[ -n "$DIGEST" ]] && args+=(--image-digest "$DIGEST")
-          [[ -n "$PREVIOUS" ]] && args+=(--previous "$PREVIOUS")
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          throwaway=0
           if [[ -z "$RELEASE_SIGNING_KEY" ]]; then
             [[ "$DRY_RUN" == "true" ]] || { echo "::error::RELEASE_SIGNING_KEY is not set"; exit 1; }
-            args+=(--local)
+            echo "::warning::dry run without RELEASE_SIGNING_KEY: signed with a throwaway key"
+            openssl genpkey -algorithm ed25519 -out "$key"; throwaway=1
+          else
+            # From the environment into a private file (never on a command line); "\n" escapes allowed.
+            printf '%s\n' "$RELEASE_SIGNING_KEY" | sed 's/\\n/\n/g' > "$key"
           fi
-          npm run release:bundle -- "${args[@]}"
-          npm run release:bundle -- verify "dist/release/v${{ steps.version.outputs.version }}" \
-            --public-key "dist/release/v${{ steps.version.outputs.version }}/release-key.pub.pem"
-          rm -f dist/release/THROWAWAY-signing-key.pem
+          unset RELEASE_SIGNING_KEY
+          openssl pkey -in "$key" -noout -text 2>/dev/null | grep -q '^ED25519 Private-Key' || { echo "::error::the signing key is not an ed25519 private key"; exit 1; }
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/signer.pub.pem"
+          der() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -d' ' -f1; }
+          signer=$(der "$RUNNER_TEMP/signer.pub.pem")
+          # The key must be the committed release key: the one in release-key.pub.pem and embedded in both installers.
+          for f in release/release-key.pub.pem release/install.sh release/install.ps1; do
+            sed -n '/-----BEGIN PUBLIC KEY-----/,/-----END PUBLIC KEY-----/p' "$f" > "$RUNNER_TEMP/embedded.pem"
+            if [[ "$(der "$RUNNER_TEMP/embedded.pem" 2>/dev/null || true)" != "$signer" ]]; then
+              if [[ "$throwaway" == 1 ]]; then echo "::notice::dry run: $f carries the release key, not the throwaway key"
+              else echo "::error::$f does not carry the key RELEASE_SIGNING_KEY signs with (release-bundle set-key updates it)"; exit 1; fi
+            fi
+          done
+          openssl pkeyutl -sign -inkey "$key" -rawin -in release/SHA256SUMS -out release/SHA256SUMS.sig
+          [[ "$(wc -c < release/SHA256SUMS.sig)" -eq 64 ]] || { echo "::error::unexpected signature size"; exit 1; }
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/signer.pub.pem" -rawin -in release/SHA256SUMS -sigfile release/SHA256SUMS.sig
+          printf 'Signer fingerprint: %s\n' "$(openssl pkey -pubin -in "$RUNNER_TEMP/signer.pub.pem" -outform DER | sha256sum | cut -c1-32 | sed 's/../&:/g; s/:$//')"
 
-      - uses: sigstore/cosign-installer@v3
-
-      - name: Sign keyless (Sigstore)
-        if: ${{ env.DRY_RUN != 'true' }}
-        shell: bash
-        env:
-          DIGEST: ${{ needs.image.outputs.digest }}
-        run: |
-          dir="dist/release/v${{ steps.version.outputs.version }}"
-          cosign sign-blob --yes --bundle "$dir/SHA256SUMS.sigstore.json" "$dir/SHA256SUMS"
-          echo "${{ secrets.GITHUB_TOKEN }}" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
-          cosign sign --yes "${IMAGE}@${DIGEST}"
-
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer-release-${{ steps.version.outputs.version }}
-          path: dist/release/v${{ steps.version.outputs.version }}/
+          name: installer-release-${{ needs.installer.outputs.version }}
+          path: release/
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Draft GitHub release
-        if: ${{ env.DRY_RUN != 'true' }}
+  installer-publish:
+    name: Sigstore signatures and the draft release
+    needs: [image, installer, installer-sign]
+    if: ${{ always() && !github.event.repository.fork && needs.installer-sign.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # the draft release
+      packages: write   # cosign signature next to the image
+      id-token: write   # Sigstore keyless signing
+    env:
+      IMAGE: ghcr.io/homepresso/usertasks
+      VERSION: ${{ needs.installer.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-release-${{ needs.installer.outputs.version }}
+          path: release
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+
+      - name: Sign keyless (Sigstore)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
-          v="${{ steps.version.outputs.version }}"
-          dir="dist/release/v${v}"
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no image digest"; exit 1; }
+          cosign sign-blob --yes --bundle release/SHA256SUMS.sigstore.json release/SHA256SUMS
+          printf '%s' "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Draft GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          v="$VERSION"
+          dir="release"
           gh release create "v${v}" --draft --verify-tag --title "UserTasks ${v}" --notes-file "$dir/RELEASE_NOTES.md" \
             "$dir/usertasks-${v}.tar.gz" "$dir/install.sh" "$dir/install.ps1" "$dir/release.json" \
             "$dir/SHA256SUMS" "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS.sigstore.json" "$dir/release-key.pub.pem"

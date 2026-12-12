@@ -115,6 +115,11 @@ export async function recordSuccessfulLogin(userId: string, db: AuthDb = authDb(
   )
 }
 
+/** A sign-in without the password (an emailed link): the sign-in time only; a password lockout stays as it is. */
+export async function recordLinkSignIn(userId: string, db: AuthDb = authDb()): Promise<void> {
+  await db.query(`UPDATE app_auth.credentials SET last_sign_in_at = now(), updated_at = now() WHERE user_id = $1`, [userId])
+}
+
 export async function setPasswordHash(userId: string, passwordHash: string, db: AuthDb = authDb()): Promise<void> {
   await db.query(
     `UPDATE app_auth.credentials

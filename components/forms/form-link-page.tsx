@@ -7,6 +7,7 @@ import { EmbedFrame } from './embed-frame'
 import { StandaloneForm } from './standalone-form'
 import type { AnonymousFormPage } from '@/lib/services/anonymous-forms'
 import { AssistantHost } from '@/components/assistants/assistant-host'
+import { FORM_PAGE_HOST_CLASS } from '@/lib/forms/form-theme'
 
 /**
  * A form link page for a signed-in member (/f/<id> and /form/<system name>
@@ -58,7 +59,7 @@ export async function MemberFormPage({ formId, query, embed, userId, trusted = f
 /** The bare page of a form link: the canvas and the outer padding (dropped when embedded). */
 export function FormLinkLayout({ children }: { children: React.ReactNode }) {
   return (
-    <main className="min-h-screen bg-bg px-4 py-8 text-fg sm:py-12" data-form-link-layout>
+    <main className={`min-h-screen bg-bg px-4 py-8 text-fg sm:py-12 ${FORM_PAGE_HOST_CLASS}`} data-form-link-layout>
       {children}
     </main>
   )

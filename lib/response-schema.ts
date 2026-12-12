@@ -299,6 +299,24 @@ function ensureItems(node: SchemaNode): SchemaNode {
 }
 
 /**
+ * Where a declared output reads from, relative to the response. An explicit
+ * path wins. Several outputs can't all be "the whole response": connector
+ * catalogues declare top-level fields by name with no path (Firebase Read
+ * Document: exists, id, path, data, row …; S3 list: contents, key_count …), so
+ * when more than one output has no path, an empty path means the name. One
+ * unpathed output on its own is still the whole response.
+ */
+export function outputPathFor(outputs: OutputLike[] | null | undefined, output: OutputLike | null | undefined): string {
+  const rawPath = String(output?.path ?? '').trim()
+  if (rawPath) return rawPath
+  const name = String(output?.name ?? '').trim()
+  if (!name) return ''
+  const list = Array.isArray(outputs) ? outputs : []
+  const unpathed = list.filter((o) => !String(o?.path ?? '').trim() && o?.name).length
+  return unpathed > 1 ? name : ''
+}
+
+/**
  * A partial model from a reference's declared outputs ({ name, path, type }):
  * `data.customer.name` → nested objects, `items[0].sku` / `items.0.sku` / `[].col`
  * → arrays of objects. An empty path means the output is the whole response.
@@ -308,14 +326,10 @@ export function schemaFromOutputs(outputs: OutputLike[] | null | undefined): Sch
   if (list.length === 0) return null
   const root: SchemaNode = { type: 'any' }
   let touched = false
-  // Several outputs can't all be "the whole response": connector catalogues
-  // declare top-level fields by name with no path (S3 list: contents,
-  // common_prefixes, key_count …), so an empty path then means the name.
-  const unpathed = list.filter((output) => !String(output?.path ?? '').trim() && output?.name).length
   for (const output of list) {
     const type = outputType(output?.type)
-    const rawPath = String(output?.path ?? '').trim()
-    const segments = splitPath(rawPath || (unpathed > 1 && output?.name ? String(output.name) : ''))
+    // An empty path is the name when several outputs have none (outputPathFor).
+    const segments = splitPath(outputPathFor(list, output))
     if (segments.length === 0) {
       // Whole response.
       if (root.type === 'any' && type !== 'any') root.type = type
@@ -541,6 +555,19 @@ export function valueAtPath(value: unknown, path: string): unknown {
     cursor = segment === '[]' ? cursor?.[0] : cursor[segment]
   }
   return cursor
+}
+
+/**
+ * The value a reference output maps from: the response at the output's path
+ * (outputPathFor). An empty path, "$" or "." is the whole response ("$.a.b"
+ * reads a.b); a path the response doesn't have is null — never the whole
+ * response, so an error_text output of a call that succeeded stays empty.
+ */
+export function referenceOutputValue(response: unknown, path: string | null | undefined): unknown {
+  const p = String(path ?? '').trim()
+  if (!p || p === '$' || p === '.') return response
+  const value = valueAtPath(response, p.startsWith('$.') ? p.slice(2) : p)
+  return value === undefined ? null : value
 }
 
 export function countSchemaFields(node: SchemaNode | null | undefined): number {

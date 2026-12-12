@@ -28,7 +28,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Loader2, Plus,
 import { AutocompleteSelect } from '@/components/ui/autocomplete-select'
 import { VariableInput } from '@/components/automations/variable-input'
 import { serverRead } from '@/lib/server-read'
-import { isWriteReference, referencePickerHint } from '@/lib/custom-references/types'
+import { isWriteReference, referencePickerOption } from '@/lib/custom-references/types'
 import { referenceResponseSchema, type ResponseSchema, type SchemaNode } from '@/lib/response-schema'
 import {
   detectRowArrays, explainApiError, humanizeLabel, parseApiAddress, responseView, sampleRows, suggestInputMappings,
@@ -203,7 +203,7 @@ export function ApiSourcePicker({ mode, referenceId, onReference, mappings, onMa
 
   const options = (references as any[])
     .filter((r) => !isWriteReference(r) || String(r.id) === referenceId)
-    .map((r) => ({ value: String(r.id), label: String(r.name), hint: referencePickerHint(r) }))
+    .map((r) => referencePickerOption(r))
   const href = settingsHref(reference)
 
   function choose(id: string, list: any[] = references as any[]) {

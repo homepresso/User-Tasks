@@ -18,7 +18,7 @@ import { normalizeOperator } from '@/lib/conditions'
 import { PACKAGE_SECTIONS } from '@/lib/packages/build'
 import { brokenPageLinks } from '@/lib/apps/references'
 import { pageFilterSchema, pageLayoutSchema } from '@/lib/apps/schema'
-import { cleanAppIconSvg } from '@/lib/apps/icon-svg'
+import { cleanIconAsset } from '@/lib/portability/apps'
 import { scanAssetReferences } from '@/lib/portability/dependencies'
 import { isUuid } from '@/lib/portability/plan'
 import { scrubSecretsForExport, SECRET_PLACEHOLDER } from '@/lib/portability/scrub'
@@ -360,7 +360,7 @@ export function validateGallerySource(source: GallerySource, options: { communit
   for (const [index, app] of (assets.apps ?? []).entries()) {
     const path = `${slug}/assets/${source.paths.apps?.[index] ?? 'apps'}`
     if (Object.hasOwn(app ?? {}, 'audience') || Object.hasOwn(app ?? {}, 'editors')) issues.push({ path, message: 'apps never carry an audience or editors (the installer chooses them)' })
-    for (const icon of Array.isArray(app?.icons) ? app.icons : []) if (!cleanAppIconSvg(String(icon?.svg ?? ''))) issues.push({ path, message: `icon "${icon?.name ?? icon?.id}" is not a safe SVG` })
+    for (const icon of Array.isArray(app?.icons) ? app.icons : []) if (!cleanIconAsset(icon)) issues.push({ path, message: `icon "${icon?.name ?? icon?.id}" is not a safe SVG, PNG or WebP icon` })
     // Every page's layout (widgets, rules, parameters) and filters as the app service checks them on install.
     for (const page of Array.isArray(app?.pages) ? app.pages : []) {
       const where = `page "${page?.slug ?? page?.title ?? '?'}"`

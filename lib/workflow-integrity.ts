@@ -27,6 +27,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- workflow JSON is untyped here */
 
+import { cachedAgentParameters, parameterMappingWarnings } from './agents/parameter-mappings'
+import type { AgentParameterSpec } from './agents/parameters'
 import { NODE_CATALOG } from './workflow-schema'
 import { getBranchLabels, isErrorEdge } from './workflow-branches'
 import { validateWorkflowWiring, type WiringInput, type WiringWarning } from './workflow-wiring'
@@ -232,6 +234,8 @@ export interface CatalogItem {
   /** Decision tables. */
   inputs?: Array<{ key: string; label?: string; type?: string }>
   outputs?: Array<{ key: string; label?: string; type?: string }>
+  /** Agents: declared parameters (output_config.parameters). */
+  parameters?: AgentParameterSpec[]
   /** Teams: active members (0 = nobody receives a team task). People: an active member of the workspace. */
   members?: number
 }
@@ -248,6 +252,12 @@ export interface IntegrityCatalog {
   planned?: Set<string>
   /** Active members of the workspace and how many have no manager (for manager assignments). */
   people?: { members: number; without_manager: number }
+  /**
+   * Ids that exist but the caller may not see (object grants: restricted
+   * data tables, agents, references of restricted integrations). Treated as
+   * unchecked: neither "missing" nor described (no name, no columns).
+   */
+  restricted?: Set<string>
 }
 
 const KIND_NOUN: Record<DependencyKind, string> = {
@@ -319,6 +329,7 @@ export function workflowReferenceWarnings(input: ReferenceInput): WiringWarning[
   const item = (kind: DependencyKind, id: string): CatalogItem | null | undefined => {
     // undefined: not checked; null: does not exist.
     if (catalog?.planned?.has(id)) return catalog.items[kind]?.get(id) ?? undefined
+    if (catalog?.restricted?.has(id)) return undefined
     if (!catalog?.checked.has(kind)) return undefined
     return catalog.items[kind]?.get(id) ?? null
   }
@@ -405,6 +416,13 @@ export function workflowReferenceWarnings(input: ReferenceInput): WiringWarning[
         for (const k of Object.keys(map)) if (!keys.includes(k)) out.push(issue(node, 'reference', `input_mappings names "${k}", which "${dt.name}" does not take (inputs: ${keys.join(', ')})`, { key: `input_mappings.${k}`, suggestion: closest(k, keys) ?? undefined }))
         for (const k of keys) if (!String(map[k] ?? '').trim()) out.push(issue(node, 'reference', `decision input "${k}" is not mapped: rules on it never match — set input_mappings.${k}`, { key: `input_mappings.${k}` }))
       }
+    }
+
+    // Run Agent: parameter mappings against the agent's declarations.
+    if (node.type === 'run_agent' && typeof c.agent_id === 'string') {
+      const agent = UUID.test(c.agent_id) ? item('agent', c.agent_id) : undefined
+      const specs = agent?.parameters ?? (agent ? [] : cachedAgentParameters(c))
+      if (specs) for (const w of parameterMappingWarnings(c.parameter_mappings, specs)) out.push(issue(node, 'reference', w.message, { key: `parameter_mappings.${w.key}` }))
     }
 
     // A Form submitted trigger must name its form; a User Task's form must exist (checked above).

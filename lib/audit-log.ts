@@ -13,6 +13,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { privilegedDb } from '@/lib/providers/db/user-scoped'
 
 export type AuditObjectType =
   | 'workflow'
@@ -53,6 +54,8 @@ export type AuditObjectType =
   | 'team_request'
   | 'app'
   | 'tag'
+  | 'delegation'
+  | 'out_of_office'
 
 export type AuditAction =
   | 'create'
@@ -96,7 +99,9 @@ export async function writeAudit(params: WriteAuditParams): Promise<void> {
     const { supabase, tenantId, actorId, objectType, objectId, action, summary, diff, metadata } = params
     if (!tenantId || !objectType || !objectId || !action) return
 
-    const { error } = await (supabase as any).from('object_audit_log').insert({
+    // End users may not write the audit log (migration 20270216100100): a
+    // session client is swapped for the service role; actor_id is the caller's.
+    const { error } = await (privilegedDb(supabase) as any).from('object_audit_log').insert({
       tenant_id: tenantId,
       actor_id: actorId,
       object_type: objectType,

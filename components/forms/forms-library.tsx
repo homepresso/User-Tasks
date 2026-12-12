@@ -75,10 +75,12 @@ export function FormsLibrary() {
   const canEdit = can('forms.edit')
   const canWizard = can('forms.wizard')
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [choosing, setChoosing] = useState(false)
   const canDelete = can('forms.delete')
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'forms' | 'themes'>('forms')
+  // ?tab=themes opens the Themes tab (links from Settings → Theme and "+ New → Form theme").
+  const [tab, setTab] = useState<'forms' | 'themes'>(() => (searchParams.get('tab') === 'themes' ? 'themes' : 'forms'))
   const [search, setSearch] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [tagsTarget, setTagsTarget] = useState<null | { id: string; name: string; tags: string[] }>(null)
@@ -91,7 +93,7 @@ export function FormsLibrary() {
   const [submissionsOf, setSubmissionsOf] = useState<FormListItem | null>(null)
   const [qrOf, setQrOf] = useState<FormListItem | null>(null)
   const [exportOf, setExportOf] = useState<FormListItem | null>(null)
-  const [themeEditing, setThemeEditing] = useState<ThemeEditing | null>(null)
+  const [themeEditing, setThemeEditing] = useState<ThemeEditing | null>(() => (searchParams.get('tab') === 'themes' && searchParams.get('new_theme') === '1' && can('forms.edit') ? { id: null, name: '', ref: { source: 'custom', overrides: {} } } : null))
   const canSubmit = can('forms.submit')
 
   const { data, isLoading } = useQuery({
@@ -143,7 +145,6 @@ export function FormsLibrary() {
   // Deep links from the header search box: ?q= filters the list,
   // ?submissions=<id> its submissions, ?details=<id> its Details. (?open=<id>
   // and ?new=1 are redirected to the designer page by the route.)
-  const searchParams = useSearchParams()
   const handledLink = useRef<string | null>(null)
   useEffect(() => {
     const link = searchParams.toString()
@@ -425,6 +426,22 @@ const SAMPLE_FIELDS: TaskFieldDef[] = [
 ]
 const SAMPLE_LAYOUT = { rows: [{ columns: 1, cells: [{ field_key: 'details', span: 1 }] }, { columns: 2, cells: [{ field_key: 'full_name', span: 1 }, { field_key: 'amount', span: 1 }] }, { columns: 2, cells: [{ field_key: 'category', span: 1 }, { field_key: 'agree', span: 1 }] }] }
 
+/**
+ * The name of a form theme saved as a copy (B2): the edited name when it was
+ * changed, else "Name (copy)"; " (2)", " (3)"… while it is taken.
+ */
+export function formThemeCopyName(edited: string, original: string | null, taken: readonly string[]): string {
+  const trimmed = edited.trim()
+  const base = (trimmed && trimmed !== original ? trimmed : `${trimmed || original || 'Form theme'} (copy)`).slice(0, 120)
+  const used = new Set(taken.map((n) => n.trim().toLowerCase()))
+  if (!used.has(base.toLowerCase())) return base
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base.slice(0, 120 - ` (${i})`.length)} (${i})`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+  return base
+}
+
 function FormThemesTab({ themes, canEdit, canDelete, onNotice, editing, setEditing }: {
   themes: Array<SavedFormTheme & { description: string | null; updated_at: string }>
   canEdit: boolean
@@ -443,11 +460,15 @@ function FormThemesTab({ themes, canEdit, canDelete, onNotice, editing, setEditi
 
   return (
     <div className="space-y-3" data-testid="form-themes">
+      <p className="text-xs text-fg-muted">
+        Form themes adjust the workspace theme for forms.{' '}
+        <Link href="/settings/theme" className="text-primary-text hover:underline" data-link-workspace-theme>Workspace theme →</Link>
+      </p>
       {themes.length === 0 ? (
         <EmptyState icon={Palette} title="No form themes yet" description="A form theme is a small set of overrides on the workspace theme — accent, background, text, radius, font, density, labels and a header. Save one here or from the designer's Theme tab."
           action={canEdit ? { label: 'Create form theme', onClick: () => setEditing({ id: null, name: '', ref: { source: 'custom', overrides: {} } }) } : undefined} />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {themes.map((theme) => {
             const light = theme.overrides.colors?.light ?? {}
             const swatches = [light.accent, light.background, light.text, theme.overrides.header?.banner_color].filter(Boolean)
@@ -476,7 +497,7 @@ function FormThemesTab({ themes, canEdit, canDelete, onNotice, editing, setEditi
       )}
 
       <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open) setEditing(null) }}>
-        <DialogContent size="xl" title={editing?.id ? 'Edit form theme' : 'New form theme'} onInteractOutside={(e) => e.preventDefault()} className="h-[min(88vh,820px)]" data-testid="form-theme-editor">
+        <DialogContent size="wide" title={editing?.id ? 'Edit form theme' : 'New form theme'} onInteractOutside={(e) => e.preventDefault()} className="h-[min(88vh,820px)]" data-testid="form-theme-editor">
           {editing && (
             <div className="mt-4 flex min-h-0 flex-1 border-t border-border-subtle">
               <div className="w-80 shrink-0 space-y-3 overflow-y-auto border-r border-border-subtle p-4">
@@ -498,6 +519,19 @@ function FormThemesTab({ themes, canEdit, canDelete, onNotice, editing, setEditi
           <DialogFooter>
             {blocking.length > 0 && <p className="mr-auto text-xs text-danger" role="alert">{blocking.join('; ')}</p>}
             <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
+            {editing?.id && (
+              // B2: keep the saved theme as it is and save the edits as a new form theme.
+              <Button variant="secondary" disabled={!editing.name.trim() || busy || blocking.length > 0} data-action="save-theme-as-new" onClick={() => runSave(async () => {
+                if (!editing) return
+                const original = themes.find((t) => t.id === editing.id)
+                const name = formThemeCopyName(editing.name, original?.name ?? null, themes.map((t) => t.name))
+                const result = await createFormTheme({ name, overrides: overrides ?? {} })
+                if (!result.ok) { onNotice({ tone: 'error', message: result.error }); return }
+                onNotice({ tone: 'success', message: `Saved "${result.data.name}" as a new form theme` })
+                setEditing(null)
+                await queryClient.invalidateQueries({ queryKey: ['form-themes'] })
+              })}>Save as new theme</Button>
+            )}
             <Button loading={busy} disabled={!editing?.name.trim() || busy || blocking.length > 0} data-action="save-theme" onClick={() => runSave(async () => {
               if (!editing) return
               const result = editing.id

@@ -26,6 +26,7 @@ import { buildImportState, exportRows, IMPORT_FIELDS, planImport, type PlanOutpu
 import { ensureOrgUnits, syncUnitMemberships, unitPathKey } from '@/lib/org/import-units'
 import { loadOrgSnapshot } from '@/lib/org/load'
 import { requirePerm, ServiceError, type ServiceContext } from './context'
+import { mayAddToTeam, SELF_ADD_MESSAGE } from './teams'
 import { audit, dbError, serviceRoleClient } from './_shared'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped rows */
@@ -199,6 +200,7 @@ export async function applyOrgCsvImport(ctx: ServiceContext, input: OrgImportInp
         teamsCreated++
       }
       if (inTeam.has(`${teamId}:${op.user_id}`)) continue
+      if (!mayAddToTeam(ctx, op.user_id)) { fail(rowNo, `Not added to team "${name}": ${SELF_ADD_MESSAGE}`); continue }
       const { error } = await (db as any).from('user_teams').insert({ team_id: teamId, user_id: op.user_id, role: 'member' })
       if (error && !/duplicate|unique/i.test(error.message ?? '')) { fail(rowNo, `Not added to team "${name}": ${error.message}`); continue }
       inTeam.add(`${teamId}:${op.user_id}`)

@@ -161,14 +161,16 @@ describe('the default status rule', () => {
     expect(explicitStatusList(['todo'], true, open)).toEqual(['todo', 'completed', 'cancelled'])
   })
 
-  it('the old Following "Hide completed" is gone — one Show completed control on every list', () => {
+  it('the old Following "Hide completed" is gone — one Show completed control on every list (Home: the status filter)', () => {
     const tracker = read('app/(dashboard)/tasks/assigned/page.tsx')
     expect(tracker).not.toContain('data-hide-completed')
     expect(tracker).toContain('hideCompleted: !statusFilter.showCompleted')
     for (const file of ['app/(dashboard)/tasks/assigned/page.tsx', 'app/(dashboard)/tasks/team/page.tsx', 'app/(dashboard)/tasks/page.tsx']) {
       expect(read(file), file).toContain('<StatusFilterControls')
     }
-    expect(read('components/home/home-tabs.tsx')).toContain('data-show-completed')
+    // Home's My tasks: the shared task list toolbar, its status filter starting on open, active work ("In progress").
+    expect(read('components/home/home-tabs.tsx')).toContain('<TaskListToolbar')
+    expect(read('components/home/home-tabs.tsx')).toContain('status: [...IN_PROGRESS_STATUSES]')
   })
 })
 

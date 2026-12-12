@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient, getCachedUser } from '@/lib/supabase/server'
+import { requireSessionTenantId } from '@/lib/acting-tenant'
 import { revalidatePath } from 'next/cache'
 import type { ReportConfig } from '@/lib/report-sources'
 import { getUserPermissions, requirePermission } from '@/lib/permissions-server'
@@ -18,9 +19,7 @@ async function getAuthContext() {
   const supabase = await createClient()
   const user = await getCachedUser()
   if (!user) throw new Error('Not authenticated')
-  const { data: profile } = await supabase.from('users').select('current_tenant_id, tenant_id').eq('id', user.id).single()
-  const tenantId = profile?.current_tenant_id ?? profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant')
+  const tenantId = await requireSessionTenantId(supabase)
   return { supabase, userId: user.id, tenantId }
 }
 

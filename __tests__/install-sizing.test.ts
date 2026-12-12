@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { hostSizeFor, SMALL_HOST_ENV, sizingEnv, smallHostEnvFile } from '@/lib/install/sizing'
+import { hostSizeFor, LARGE_HOST_ENV, largeHostEnvFile, SMALL_HOST_ENV, sizingEnv, smallHostEnvFile } from '@/lib/install/sizing'
 import { flagsLayer, mergeProfileLayers, presetProfile, profileToConfig, validateProfile, type Profile } from '@/lib/install/profile'
 
 const ROOT = path.resolve(__dirname, '..')
@@ -22,11 +22,13 @@ function valid(input: unknown): Profile {
 const server = (extra: Record<string, unknown> = {}) => mergeProfileLayers(presetProfile('server'), { app: { url: 'https://tasks.example.com', encryptionKey: 'a'.repeat(64) } }, extra)
 
 describe('host size', () => {
-  it('is small below 6 GB of Docker memory, standard otherwise or when unknown', () => {
+  it('is small below 6 GB of Docker memory, large from 14 GB, standard otherwise or when unknown', () => {
     expect(hostSizeFor(3.8 * GB)).toBe('small')
     expect(hostSizeFor(5.9 * GB)).toBe('small')
     expect(hostSizeFor(6 * GB)).toBe('standard')
-    expect(hostSizeFor(16 * GB)).toBe('standard')
+    expect(hostSizeFor(13.9 * GB)).toBe('standard')
+    expect(hostSizeFor(14 * GB)).toBe('large')
+    expect(hostSizeFor(64 * GB)).toBe('large')
     expect(hostSizeFor(0)).toBe('standard')
     expect(hostSizeFor(Number.NaN)).toBe('standard')
   })
@@ -36,8 +38,13 @@ describe('host size', () => {
     expect(sizingEnv('standard')).toEqual({})
   })
 
-  it('deploy/compose/small-host.env is up to date', () => {
+  it('large: 10 workflow jobs at a time, a 20-connection pool, Postgres buffers 2 GB', () => {
+    expect(sizingEnv('large')).toMatchObject({ WORKFLOW_CONCURRENCY: '10', DATABASE_POOL_MAX: '20', POSTGRES_SHARED_BUFFERS: '2GB' })
+  })
+
+  it('deploy/compose/small-host.env and large-host.env are up to date', () => {
     expect(readFileSync(path.join(ROOT, 'deploy/compose/small-host.env'), 'utf8')).toBe(smallHostEnvFile())
+    expect(readFileSync(path.join(ROOT, 'deploy/compose/large-host.env'), 'utf8')).toBe(largeHostEnvFile())
   })
 })
 
@@ -46,6 +53,12 @@ describe('install profile: sizing', () => {
     const { env, notes } = profileToConfig(valid(server({ sizing: { host: 'small' } })))
     for (const [k, v] of Object.entries(SMALL_HOST_ENV)) expect(env[k], k).toBe(v)
     expect(notes.join(' ')).toMatch(/Small host/)
+  })
+
+  it('sizing.host=large writes the large-host environment', () => {
+    const { env, notes } = profileToConfig(valid(server({ sizing: { host: 'large' } })))
+    for (const [k, v] of Object.entries(LARGE_HOST_ENV)) expect(env[k], k).toBe(v)
+    expect(notes.join(' ')).toMatch(/Large host/)
   })
 
   it('standard (or no sizing) leaves the compose defaults', () => {
@@ -89,7 +102,7 @@ describe('docker-compose.yml memory sizing', () => {
 
   it('every small-host variable is one docker-compose.yml or the app reads', () => {
     const appVars = new Set(['WORKFLOW_CONCURRENCY', 'DATABASE_POOL_MAX'])
-    for (const key of Object.keys(SMALL_HOST_ENV)) {
+    for (const key of [...Object.keys(SMALL_HOST_ENV), ...Object.keys(LARGE_HOST_ENV)]) {
       if (appVars.has(key)) continue
       expect(text.includes(`\${${key}:-`), key).toBe(true)
     }

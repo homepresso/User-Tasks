@@ -14,12 +14,14 @@
  */
 import { writeLifecycleEvent } from '@/lib/lifecycle-events'
 import { acceptanceForAssignee } from '@/lib/tasks/queue-rules-server'
+import { blockedFromTask, recordDelegatedAssignments, routeAssignee, runStarterOf } from '@/lib/tasks/delegation-server'
 import { QUEUE_TASK_COLUMNS, queueFactsFromTask } from '@/lib/tasks/queue-rules'
 import { canAccessTaskAsUser } from '@/lib/api-key-permissions'
 import { findOpenWorkflowTaskForEvent, USER_TASK_EVENT_MESSAGE } from '@/lib/task-authz'
 import { isServiceError, type ServiceContext } from '@/lib/services/context'
 import type { NormalizedAgentOutputConfig } from '@/lib/agent-knowledge'
 import { AgentToolError, requireActingPermission, type AgentToolRuntime, type ToolResult } from './runtime'
+import { ceilingAllowsWorkflow, type CredentialCeiling } from '@/lib/agents/ceiling'
 
 /** Permission the acting person needs per action ([] = read; `write` = needs a person). */
 export const ACTION_PERMISSIONS: Record<string, { perms: readonly string[]; write: boolean }> = {
@@ -36,8 +38,9 @@ export const ACTION_PERMISSIONS: Record<string, { perms: readonly string[]; writ
 
 export const ACTION_TOOL_NAMES = Object.keys(ACTION_PERMISSIONS)
 
-function canAccessWorkflowForAgent(outputConfig: NormalizedAgentOutputConfig, workflowId: string) {
+function canAccessWorkflowForAgent(outputConfig: NormalizedAgentOutputConfig, workflowId: string, ceiling?: CredentialCeiling | null) {
   if (!outputConfig.workflow_access) return false
+  if (!ceilingAllowsWorkflow(ceiling, workflowId)) return false
   if (outputConfig.workflow_scope.mode !== 'selected') return true
   return outputConfig.workflow_scope.workflow_ids.includes(workflowId)
 }
@@ -52,7 +55,7 @@ async function taskForAgent(runtime: AgentToolRuntime, taskId: string) {
   }
   const { data: task } = await db
     .from('tasks')
-    .select(`id, status, completed_at, assignee_id, event_id, allow_reassign, allow_escalate, ${QUEUE_TASK_COLUMNS}`)
+    .select(`id, status, completed_at, assignee_id, event_id, allow_reassign, allow_escalate, allow_delegate, workflow_run_id, ${QUEUE_TASK_COLUMNS}`)
     .eq('id', taskId)
     .eq('tenant_id', tenantId)
     .is('deleted_at', null)
@@ -166,7 +169,7 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
     case 'escalate_task':
     case 'redirect_task': {
       const taskId = str(args.task_id)
-      const target = str(action === 'escalate_task' ? args.escalate_to : args.redirect_to)
+      let target = str(action === 'escalate_task' ? args.escalate_to : args.redirect_to)
       const reason = str(args.reason)
       if (!target) throw new AgentToolError(`${action === 'escalate_task' ? 'escalate_to' : 'redirect_to'} is required`)
       const task = await taskForAgent(runtime, taskId)
@@ -175,6 +178,13 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
       if (action === 'redirect_task' && task.allow_reassign !== true) throw new AgentToolError('Redirect is not enabled for this task', 403)
       if (action === 'escalate_task' && task.allow_escalate === false) throw new AgentToolError('Escalation is not enabled for this task', 403)
       await requireTenantMember(runtime, target, 'The new assignee')
+      // Out of office / delegation: the person picked may have delegated their tasks.
+      const routed = await routeAssignee(db, {
+        tenantId, userId: target, actorId: actingUserId ?? null,
+        facts: queueFactsFromTask(task, { assignedBy: actingUserId ?? null, origins: ['agent', action === 'escalate_task' ? 'escalation' : 'redirect'] }),
+        allowDelegate: task.allow_delegate !== false, blockedIds: blockedFromTask(task, [await runStarterOf(db, task)]),
+      })
+      if (routed.move && routed.userId) target = routed.userId
       // The new assignee's queue rules: Queued (pending) or added (accepted).
       const acceptance = await acceptanceForAssignee(db, target,
         queueFactsFromTask(task, { assignedBy: actingUserId ?? null, origins: ['agent', action === 'escalate_task' ? 'escalation' : 'redirect'] }),
@@ -186,6 +196,7 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
         supabase: db, tenantId, taskId, eventType: action === 'escalate_task' ? 'task_escalated' : 'task_redirected', actorId: actingUserId,
         metadata: { to_user_id: target, reason: reason || null, source: 'agent' },
       })
+      if (routed.move) await recordDelegatedAssignments(db, { tenantId, taskId, title: task.title ?? null, moves: [routed.move], actorId: actingUserId ?? null })
       return action === 'escalate_task' ? { escalated: true, task_id: taskId, escalated_to: target } : { redirected: true, task_id: taskId, redirected_to: target }
     }
 
@@ -193,7 +204,7 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
       if (!outputConfig.workflow_access) throw new AgentToolError('Workflow access is disabled for this agent', 403)
       const workflowId = str(args.workflow_id)
       if (!workflowId) throw new AgentToolError('workflow_id is required')
-      if (!canAccessWorkflowForAgent(outputConfig, workflowId)) throw new AgentToolError('Workflow is not in this agent’s approved workflow scope', 403)
+      if (!canAccessWorkflowForAgent(outputConfig, workflowId, runtime.ceiling)) throw new AgentToolError('Workflow is not in this agent’s approved workflow scope', 403)
       const { data: workflow } = await db.from('workflows').select('id, name, is_active, published_version_id').eq('id', workflowId).eq('tenant_id', tenantId).maybeSingle()
       if (!workflow) throw new AgentToolError('Workflow not found', 404)
       if (!workflow.is_active) throw new AgentToolError('Workflow is not active')
@@ -213,7 +224,7 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
       if (!runId) throw new AgentToolError('run_id is required')
       const { data: run } = await db.from('workflow_runs').select('id, workflow_id, status, error, started_at, completed_at, title').eq('id', runId).eq('tenant_id', tenantId).maybeSingle()
       if (!run) throw new AgentToolError('Workflow run not found', 404)
-      if (!canAccessWorkflowForAgent(outputConfig, String(run.workflow_id ?? ''))) throw new AgentToolError('Workflow run is not in this agent’s approved workflow scope', 403)
+      if (!canAccessWorkflowForAgent(outputConfig, String(run.workflow_id ?? ''), runtime.ceiling)) throw new AgentToolError('Workflow run is not in this agent’s approved workflow scope', 403)
       return { run }
     }
 
@@ -225,7 +236,7 @@ export async function runActionTool(runtime: AgentToolRuntime, action: string, a
       const { data: run } = await db.from('workflow_runs').select('id, workflow_id, event_id')
         .eq('event_id', eventId).eq('tenant_id', tenantId).in('status', ['waiting_for_event', 'paused']).maybeSingle()
       if (!run) throw new AgentToolError('No waiting workflow found for this event_id. It may have already been completed or cancelled.', 404)
-      if (!canAccessWorkflowForAgent(outputConfig, String(run.workflow_id ?? ''))) throw new AgentToolError('Workflow is not in this agent’s approved workflow scope', 403)
+      if (!canAccessWorkflowForAgent(outputConfig, String(run.workflow_id ?? ''), runtime.ceiling)) throw new AgentToolError('Workflow is not in this agent’s approved workflow scope', 403)
       const { isAgentManagedEvent, AGENT_EVENT_MESSAGE } = await import('@/lib/agents/approval')
       if (isAgentManagedEvent(eventId)) throw new AgentToolError(AGENT_EVENT_MESSAGE, 409)
       const { isMediaManagedEvent, MEDIA_EVENT_MESSAGE } = await import('@/lib/media/jobs')

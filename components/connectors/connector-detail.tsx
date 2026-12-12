@@ -16,7 +16,7 @@ import { updateConnector, disableConnector, reenableConnector, deleteConnector, 
 import { runInlineJob, useJobs } from "@/components/jobs/jobs-provider"
 import type { ConnectorDefinition } from "@/lib/connectors/registry"
 import { getConnectorUiCopy } from "@/lib/connectors/ui"
-import { getConnectorFieldErrors, getMissingConnectorFields } from "@/lib/connectors/form-state"
+import { connectorFormSync, credentialFieldState, getConnectorFieldErrors, getMissingConnectorFields } from "@/lib/connectors/form-state"
 import { runConnectorPreflight } from "@/lib/connectors/preflight"
 import { InlineNotice } from "@/components/ui/inline-notice"
 import { ExportAssetButton } from "@/components/shared/config-transfer"
@@ -49,17 +49,30 @@ interface DetailProps {
     last_test_message: string | null
     integration_id: string | null
     display_name?: string | null
+    updated_at?: string | null
   }
   liveReferences?: LiveReference[]
   onClose: () => void
   onUpdated: () => void
+  /** After a save: refresh the connector list, keeping this screen open on the saved values. */
+  onSaved?: () => void
   onAddInstance?: () => void
 }
 
-export function ConnectorDetail({ definition, connector, liveReferences = [], onClose, onUpdated, onAddInstance }: DetailProps) {
+export function ConnectorDetail({ definition, connector, liveReferences = [], onClose, onUpdated, onSaved, onAddInstance }: DetailProps) {
   const esignInfo = esignProviderForConnector(definition.key)
   const [credentials, setCredentials] = useState<Record<string, any>>(connector.credentials ?? {})
   const [config, setConfig] = useState<Record<string, any>>(connector.config ?? {})
+  // The row the form's values came from (its updated_at) and whether they were edited since:
+  // a newer row (the list refetched after a save or an API / MCP change) replaces unedited values.
+  const [loadedAt, setLoadedAt] = useState<string | null>(connector.updated_at ?? null)
+  const [dirty, setDirty] = useState(false)
+  const sync = connectorFormSync(loadedAt, connector.updated_at, dirty)
+  if (sync === 'adopt') {
+    setLoadedAt(connector.updated_at ?? null)
+    setConfig(connector.config ?? {})
+    setCredentials(connector.credentials ?? {})
+  }
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ status: string; message: string; hint?: string } | null>(
@@ -106,9 +119,13 @@ export function ConnectorDetail({ definition, connector, liveReferences = [], on
   async function handleSave() {
     setSaving(true)
     try {
-      await updateConnector(connector.id, config, credentials)
+      const result = await updateConnector(connector.id, config, credentials, loadedAt)
+      // The screen now shows the saved values: Test uses them, and a list refetch with this row is not "newer".
+      setLoadedAt(result?.updated_at ?? loadedAt)
+      setDirty(false)
       setNotice({ tone: 'success', message: 'Connector saved.' })
-      onUpdated()
+      if (onSaved) onSaved()
+      else onUpdated()
     } catch (e: any) {
       setNotice({ tone: 'error', message: `Failed to save: ${e.message}` })
     }
@@ -169,7 +186,12 @@ export function ConnectorDetail({ definition, connector, liveReferences = [], on
   return (
     // The shared Dialog primitive: focus trap, Esc, focus return, dialog role named by the title below.
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent size="md" className="max-w-lg rounded-2xl" aria-describedby={undefined}>
+      <DialogContent size="wide" className="rounded-2xl" aria-describedby={undefined}>
+        {sync === 'stale' && (
+          <div className="px-6 pt-4">
+            <InlineNotice tone="warning" message="This connector was changed elsewhere since you opened it. Saving is refused so your edits don’t overwrite that change: close and reopen it to see the saved values." />
+          </div>
+        )}
         {notice && (
           <div className="px-6 pt-4">
             <InlineNotice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} />
@@ -208,7 +230,7 @@ export function ConnectorDetail({ definition, connector, liveReferences = [], on
         </div>
 
         {/* Body */}
-        <div className="px-6 py-5 max-h-[60vh] overflow-y-auto space-y-5">
+        <div className="px-6 py-5 min-h-0 flex-1 overflow-y-auto space-y-5">
           {/* Credentials */}
           <div>
             <h3 className="text-xs font-semibold mb-2 text-fg">
@@ -217,7 +239,8 @@ export function ConnectorDetail({ definition, connector, liveReferences = [], on
             <ConnectorFieldRenderer
               fields={definition.credentialFields}
               values={credentials}
-              onChange={(key, value) => setCredentials(prev => ({ ...prev, [key]: value }))}
+              onChange={(key, value) => { setDirty(true); setCredentials(prev => ({ ...prev, [key]: value })) }}
+              editing
             />
           </div>
 
@@ -228,7 +251,8 @@ export function ConnectorDetail({ definition, connector, liveReferences = [], on
               <ConnectorFieldRenderer
                 fields={definition.fields}
                 values={config}
-                onChange={(key, value) => setConfig(prev => ({ ...prev, [key]: value }))}
+                onChange={(key, value) => { setDirty(true); setConfig(prev => ({ ...prev, [key]: value })) }}
+                editing
               />
             </div>
           )}
@@ -251,6 +275,27 @@ export function ConnectorDetail({ definition, connector, liveReferences = [], on
               )}
             </div>
           )}
+
+          {definition.webhook && connector.integration_id && (() => {
+            const hook = definition.webhook
+            const secretState = hook.secretField ? credentialFieldState(credentials[hook.secretField]) : null
+            const secretLabel = definition.credentialFields.find(f => f.key === hook.secretField)?.label.replace(/\s*\(optional\)\s*$/i, '') ?? 'Webhook secret'
+            return (
+              <div className="rounded-xl border p-3 space-y-1 border-border bg-bg" data-testid="connector-webhook-url">
+                <p className="text-xs font-semibold text-fg">Webhook URL</p>
+                <code className="block text-2xs break-all text-fg">
+                  {`${typeof window !== 'undefined' ? window.location.origin : ''}${hook.path.replace('{integration_id}', connector.integration_id)}`}
+                </code>
+                {hook.note && <p className="text-2xs text-fg-muted">{hook.note}</p>}
+                {secretState && (
+                  <p className="text-2xs text-fg" data-testid="connector-webhook-secret-state">
+                    {secretLabel}: {secretState === 'stored' ? 'set' : secretState === 'entered' ? 'new value entered (save to keep it)' : 'not set — deliveries are refused until you set it'} under {uiCopy.credentialTitle} above.
+                    {hook.docsPath && <> <a href={hook.docsPath} className="underline text-primary-text">Setup</a></>}
+                  </p>
+                )}
+              </div>
+            )
+          })()}
 
           {esignInfo && connector.integration_id && (
             <div className="rounded-xl border p-3 space-y-1 border-border bg-bg" data-testid="esign-webhook-url">

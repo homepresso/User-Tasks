@@ -36,7 +36,7 @@ import { decideRetry, providerWaitMs, retryPolicy, type RetryPolicy } from './ag
 import { SAFETY_PREAMBLE, forStorage, redactString, wrapUntrusted } from './agents/safety'
 import { modelFetch } from './egress-guard'
 import { modelEgressMessageFor } from './agents/model-egress'
-import { withWorkflowData } from './agents/workflow-data'
+import { withContextBlocks } from './agents/parameters'
 import { ChatStreamAssembler, SseParser, StreamProviderError, type StreamDelta } from './agents/stream'
 import { fromMessagesResponse } from './agents/anthropic-messages'
 import { blockingErrors, extractJsonObject, outputInstruction, repairMessage, validateOutputs, type OutputVariableSpec } from './agents/outputs'
@@ -273,6 +273,13 @@ export interface ExecuteAgentOptions {
    * Not part of the stored input message.
    */
   workflowContext?: string
+  /**
+   * The agent's typed parameters (lib/agents/parameters.ts): `text` is the
+   * Parameters block put in the user turn (after any workflow context,
+   * before the task); `specs` / `values` back the read_parameter tool.
+   * Not part of the stored input message.
+   */
+  parameters?: { text: string; specs: import('./agents/parameters').AgentParameterSpec[]; values: Record<string, unknown> }
 }
 
 /** Characters of one tool result the model sees. */
@@ -594,6 +601,7 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
   const factWriters: Record<string, FactWriter> = resume ? { ...(resume.state.fact_writers ?? {}) } : { ...(sharedContext?.fact_writers ?? {}) }
   const builtinContext = {
     facts, factWriters, attachments: attachments?.files ?? [],
+    ...(options.parameters ? { parameters: { specs: options.parameters.specs, values: options.parameters.values } } : {}),
     blackboard: options.blackboard, writer: options.factWriter, signal, deadline,
   }
   const shareFacts = Boolean(sharedContext || options.blackboard || resume?.state.facts)
@@ -628,7 +636,8 @@ export async function executeAgent(config: AgentConfig, userMessage: string, opt
         messages.push({ role: turn.role, content: String(turn.content).slice(0, 20_000) })
       }
     }
-    const userText = withWorkflowData(options.workflowContext, userMessage)
+    // Workflow data, then the parameters, before the task (neither: the message as is).
+    const userText = withContextBlocks([options.workflowContext, options.parameters?.text], userMessage)
     messages.push({ role: 'user', content: attachments?.parts.length ? [{ type: 'text', text: userText }, ...attachments.parts] : userText })
   }
 

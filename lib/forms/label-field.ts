@@ -53,6 +53,7 @@
  * label must give the same value for the same inputs). Pure and isomorphic.
  */
 
+import { escapeRegExp } from '@/lib/safe-regex'
 import { isPlainObject } from '@/lib/utils/guards'
 import { FUNCTION_CATALOG, evaluateFunction } from '@/lib/expression-functions'
 import { normalizeCellFormat, formatCellValue, type CellFormat, type FormattedCell } from '@/lib/formatting/cell-format'
@@ -327,7 +328,7 @@ export function plainNumber(text: string): number | null {
 }
 
 /** Evaluate a label's formula in a scope (labelScope). Never throws. */
-export function evaluateLabelExpression(body: string | undefined, scope: Record<string, unknown>, options: { allow?: ReadonlySet<string> } = {}): LabelEvaluation {
+export function evaluateLabelExpression(body: string | undefined, scope: Record<string, unknown>, options: { allow?: ReadonlySet<string>; /** Keep a list of rows or a record as it is (app variables), bounded — labels refuse them. */ structured?: boolean } = {}): LabelEvaluation {
   const formula = expressionBody(body ?? '')
   if (!formula) return { value: null }
   if (formula.length > LABEL_LIMITS.expression) return { value: null, error: `The expression is longer than ${LABEL_LIMITS.expression} characters` }
@@ -349,8 +350,18 @@ export function evaluateLabelExpression(body: string | undefined, scope: Record<
   if (typeof raw === 'string' && raw === stripped && !/^\s*(["']).*\1\s*$/.test(stripped)) {
     return { value: null, error: 'The expression could not be worked out — check the names and operators', ms }
   }
+  if (options.structured && raw !== null && typeof raw === 'object') {
+    // A list of rows / a record for a list / record variable: kept, within a size budget.
+    let size = Infinity
+    try { size = JSON.stringify(raw).length } catch { /* circular: refused below */ }
+    if (size <= STRUCTURED_MAX) return { value: raw, ms }
+    return { value: null, error: `The result is too large to keep (over ${STRUCTURED_MAX.toLocaleString('en-US')} characters) — keep part of it`, ms }
+  }
   return { ...settle(raw), ms }
 }
+
+/** Largest list / record an app expression keeps (JSON characters). */
+export const STRUCTURED_MAX = 200_000
 
 /** A raw result as a label value: numbers finite, lists joined, rows refused, text bounded. */
 function settle(raw: unknown): LabelEvaluation {
@@ -689,7 +700,7 @@ export function inferLabelFormat(field: Pick<FormatSourceField, 'key' | 'label_c
     // A List / Repeating section's stored total (<key>_total_<column>, <key>_avg_<column>).
     for (const c of fields) {
       if (!(c.list || c.repeating_section)) continue
-      const m = new RegExp(`^${c.key}_(?:total|avg)_(\\w+)$`).exec(key)
+      const m = new RegExp(`^${escapeRegExp(c.key)}_(?:total|avg)_(\\w+)$`).exec(key)
       const code = m ? childCurrency(c, m[1]) : null
       if (code) codes.add(code)
     }

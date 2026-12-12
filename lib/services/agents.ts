@@ -20,14 +20,17 @@
  * Deletes go through the deletion queue on every surface (referencing
  * workflows are deactivated first).
  */
+import { credentialCeiling } from '@/lib/agents/ceiling'
 import { BUILTIN_TOOL_DEFS, type AgentTool } from '@/lib/agent-tool-defs'
 import { normalizeAgentOutputConfig } from '@/lib/agent-knowledge'
 import { deactivateWorkflowsReferencingAgent } from '@/lib/agent-references'
 import { AGENT_CAPS } from '@/lib/agents/prepare'
 import { referenceRisk, riskRequiresApproval } from '@/lib/connectors/reference-risk'
 import { normalizeExpectations } from '@/lib/agents/evals'
+import { AgentParameterError, normalizeAgentParameters } from '@/lib/agents/parameters'
+import { prepareAgentParameters, preparedForJob, type PreparedAgentParameters } from '@/lib/agents/parameter-resolve'
 import { hasPerm, requirePerm, ServiceError, type AnySupabaseClient, type ServiceContext } from './context'
-import { deniedObjectIds, requireObjectAccess, type ObjectCapability } from './object-access'
+import { deniedObjectIds, requireObjectAccess, type ObjectCapability, applyIdFilter } from './object-access'
 import { audit, dbError, queueDeletion, resolvePage, serviceRoleClient, syncChange, type PageInput } from './_shared'
 import { agentTrialView } from './agent-trial'
 
@@ -114,6 +117,9 @@ export async function validateAgentFields(db: AnySupabaseClient, tenantId: strin
   }
 
   if ('output_config' in out) {
+    // Parameters (typed inputs): every declaration must be valid — a save never drops one silently.
+    const declared = normalizeAgentParameters((out.output_config as any)?.parameters)
+    if (declared.errors.length) throw ServiceError.validation(`Parameters: ${declared.errors.slice(0, 5).join('; ')}`, { parameters: declared.errors })
     const config = normalizeAgentOutputConfig(out.output_config ?? {})
     const ids = async (table: string, list: string[]) => {
       if (list.length === 0) return list
@@ -133,6 +139,13 @@ export async function validateAgentFields(db: AnySupabaseClient, tenantId: strin
       if (config.data_access.grants.length === 0) config.data_access = { mode: 'none', table_ids: [], grants: [] }
     }
     config.knowledge.table_ids = await ids('custom_tables', config.knowledge.table_ids)
+    // A record / collection parameter's table must be a table of this workspace.
+    const paramTables = [...new Set((config.parameters ?? []).map((p) => p.table_id).filter((id): id is string => Boolean(id)))]
+    if (paramTables.length) {
+      const found = new Set(await ids('custom_tables', paramTables))
+      const missing = (config.parameters ?? []).find((p) => p.table_id && !found.has(p.table_id))
+      if (missing) throw ServiceError.validation(`Parameter "${missing.name}": table_id is not a data table of this workspace`)
+    }
     config.workflow_scope.workflow_ids = await ids('workflows', config.workflow_scope.workflow_ids)
     config.task_scope.workflow_ids = await ids('workflows', config.task_scope.workflow_ids)
     config.task_scope.team_ids = await ids('teams', config.task_scope.team_ids)
@@ -277,7 +290,35 @@ async function agentBindings(db: AnySupabaseClient, tenantId: string, fields: Re
  * who may run the agent, so only someone with a grant on it may ADD it (it
  * was already there: unchanged). Owners / admins bypass (object-access).
  */
+/**
+ * An agent's table grants act for whoever runs it (and, with no acting
+ * person, on the agent creator's say-so: pen test SURF-AG-3), so granting an
+ * agent table access needs the saver to hold it: a new or widened read grant
+ * (or knowledge table) needs data.view, insert / update / delete need
+ * data.manage_rows. Unchanged grants pass, so other editors can still save.
+ */
+export function agentGrantPermissionsNeeded(before: unknown, after: unknown): string[] {
+  const norm = (c: unknown) => normalizeAgentOutputConfig(c && typeof c === 'object' ? c : {})
+  const was = norm(before)
+  const now = norm(after)
+  const need = new Set<string>()
+  const prev = new Map(was.data_access.grants.map((g) => [g.table_id, g]))
+  for (const g of now.data_access.grants) {
+    const p = prev.get(g.table_id)
+    if (g.read && !p?.read) need.add('data.view')
+    if ((g.insert && !p?.insert) || (g.update && !p?.update) || (g.delete && !p?.delete)) need.add('data.manage_rows')
+  }
+  if (now.data_access.mode === 'all' && was.data_access.mode !== 'all') { need.add('data.view'); need.add('data.manage_rows') }
+  const knownBefore = new Set(was.knowledge?.table_ids ?? [])
+  if ((now.knowledge?.table_ids ?? []).some((id: string) => !knownBefore.has(id))) need.add('data.view')
+  return [...need].sort()
+}
+
 async function assertAgentBindingsAllowed(ctx: ServiceContext, db: AnySupabaseClient, fields: Record<string, any>, existing: Record<string, any> | null): Promise<void> {
+  if (fields.output_config !== undefined) {
+    const missing = agentGrantPermissionsNeeded(existing?.output_config ?? null, fields.output_config).filter((p) => !hasPerm(ctx, p))
+    if (missing.length) throw ServiceError.forbidden(`Giving this agent that data access needs the ${missing.join(' and ')} permission${missing.length > 1 ? 's' : ''} yourself`)
+  }
   const next = await agentBindings(db, ctx.tenantId, fields)
   if (!next.integrations.size && !next.tables.size) return
   const before = existing ? await agentBindings(db, ctx.tenantId, { integration_id: existing.integration_id, tools: existing.tools, output_config: normalizeAgentOutputConfig(existing.output_config) }) : { integrations: new Set<string>(), tables: new Set<string>() }
@@ -405,18 +446,52 @@ export async function restoreAgentVersion(ctx: ServiceContext, agentId: string, 
 
 /* ── Runs / queue ── */
 
-export async function enqueueAgentRun(ctx: ServiceContext, agentId: string, input: { message: string; shared_context?: unknown; max_iterations?: unknown }) {
+/** Where a queued run came from, recorded as the run's caller_type (agent insights: entry point). */
+export const QUEUED_RUN_VIA = ['api', 'mcp', 'app_widget'] as const
+
+/** An agent parameter problem as the service error the surfaces return (400, or 403 / 404 for a reference the caller can't read). */
+export function parameterServiceError(error: AgentParameterError): ServiceError {
+  const details = { parameters: error.errors }
+  if (error.status === 403) return new ServiceError('forbidden', error.message, { details })
+  if (error.status === 404) return new ServiceError('not_found', error.message, { details })
+  return ServiceError.validation(error.message, details)
+}
+
+/**
+ * The agent's parameters as passed by the caller: validated against its
+ * declarations and resolved with the caller's access (lib/agents/parameter-resolve).
+ * `queued`: inline files are stored and passed by reference.
+ */
+export async function prepareCallerParameters(ctx: ServiceContext, db: AnySupabaseClient, agent: Record<string, any>, submitted: unknown, options: { queued?: boolean } = {}): Promise<PreparedAgentParameters | null> {
+  try {
+    return await prepareAgentParameters(db as any, agent, submitted, { ctx, source: 'external', storeInlineFiles: Boolean(options.queued) })
+  } catch (error) {
+    if (error instanceof AgentParameterError) throw parameterServiceError(error)
+    throw error
+  }
+}
+
+export async function enqueueAgentRun(ctx: ServiceContext, agentId: string, input: { message: string; shared_context?: unknown; max_iterations?: unknown; via?: (typeof QUEUED_RUN_VIA)[number]; parameters?: unknown }) {
   requirePerm(ctx, 'agents.test')
   const message = String(input.message ?? '')
   if (!message.trim()) throw ServiceError.validation('message is required')
   const db = await serviceRoleClient(ctx)
   const agent = await loadAgentFor(ctx, db, agentId, 'execute')
   if (agent.is_active === false) throw ServiceError.validation('Agent is inactive')
+  // Typed parameters: checked and resolved as the caller now; the job keeps the values (files by reference).
+  const parameters = preparedForJob(await prepareCallerParameters(ctx, db, agent, input.parameters, { queued: true }))
   const { data, error } = await (db as any).from('agent_queue').insert({
     agent_id: agentId, tenant_id: ctx.tenantId, input_message: message.slice(0, 100_000),
     shared_context: input.shared_context && typeof input.shared_context === 'object' ? input.shared_context : null,
     created_by: ctx.actorId, status: 'pending', kind: 'run',
-    options: { acting_user_id: ctx.actorId, ...(input.max_iterations !== undefined ? { max_iterations: input.max_iterations } : {}) },
+    options: {
+      acting_user_id: ctx.actorId,
+      ...(input.via && (QUEUED_RUN_VIA as readonly string[]).includes(input.via) ? { caller_type: input.via } : {}),
+      ...(input.max_iterations !== undefined ? { max_iterations: input.max_iterations } : {}),
+      ...(parameters ? { parameters } : {}),
+      // The queuing credential's ceiling travels with the job (pen test SURF-AG-1).
+      ...(credentialCeiling(ctx) ? { ceiling: credentialCeiling(ctx) } : {}),
+    },
   }).select('id, status, created_at').single()
   if (error) throw dbError(error)
   const { kickAgentQueueProcessor } = await import('@/lib/process-queue')
@@ -447,7 +522,7 @@ export async function listAgentRuns(ctx: ServiceContext, filters: { agentId?: st
   if (filters.callerType) q = q.eq('caller_type', filters.callerType)
   // Security trimming: runs of restricted agents the caller has no grant on.
   const denied = await deniedObjectIds(ctx, 'agent', 'view')
-  if (denied.size) q = q.not('agent_id', 'in', `(${[...denied].join(',')})`)
+  q = applyIdFilter(q, denied, 'agent_id')
   q = page.offset > 0 ? q.range(page.offset, page.offset + (page.limit ?? 50) - 1) : q.limit(page.limit ?? 50)
   const { data, count, error } = await q
   if (error) throw dbError(error)
@@ -662,24 +737,49 @@ export async function listEvalCases(ctx: ServiceContext, agentId: string) {
   return { cases: data ?? [] }
 }
 
-export async function saveEvalCase(ctx: ServiceContext, agentId: string, input: { id?: string | null; name?: string; input_message?: string; expected?: unknown; is_active?: boolean }) {
+export async function saveEvalCase(ctx: ServiceContext, agentId: string, input: { id?: string | null; name?: string; input_message?: string; expected?: unknown; is_active?: boolean; parameters?: unknown }) {
   requirePerm(ctx, 'agents.edit')
   const db = await serviceRoleClient(ctx)
-  await loadAgentFor(ctx, db, agentId, 'edit')
+  const agent = await loadAgentFor(ctx, db, agentId, 'edit')
   const name = String(input.name ?? '').trim().slice(0, 200)
   const message = String(input.input_message ?? '')
   if (!name) throw ServiceError.validation('name is required')
   if (!message.trim()) throw ServiceError.validation('input_message is required')
-  const row = { name, input_message: message.slice(0, 50_000), expected: normalizeExpectations(input.expected), is_active: input.is_active !== false, updated_at: new Date().toISOString() }
+  // Parameter values: their shapes are checked against the agent's declarations now (references and files resolve when the case runs, as the person running the suite).
+  let parameters: Record<string, unknown> | null | undefined
+  if (input.parameters !== undefined) {
+    if (input.parameters === null || (typeof input.parameters === 'object' && !Array.isArray(input.parameters) && !Object.keys(input.parameters as object).length)) parameters = null
+    else {
+      const { agentParameterSpecs, coerceAgentParameters, formatParameterErrors } = await import('@/lib/agents/parameters')
+      const checked = coerceAgentParameters(agentParameterSpecs(agent.output_config), input.parameters)
+      if (!checked.ok) throw ServiceError.validation(`Test case parameters: ${formatParameterErrors(checked.errors)}`, { parameters: checked.errors })
+      parameters = input.parameters as Record<string, unknown>
+      if (JSON.stringify(parameters).length > 2 * 1024 * 1024) throw ServiceError.validation('Test case parameters are larger than 2 MB')
+    }
+  }
+  const row: Record<string, unknown> = {
+    name, input_message: message.slice(0, 50_000), expected: normalizeExpectations(input.expected), is_active: input.is_active !== false, updated_at: new Date().toISOString(),
+    ...(parameters !== undefined ? { parameters } : {}),
+  }
+  // Until migration 20270222110000 is applied there is no parameters column: a case with parameters says so; one without saves as before.
+  const missingColumn = (error: any) => error && (error.code === 'PGRST204' || error.code === '42703') && /parameters/.test(String(error.message ?? ''))
+  const withoutParameters = (error: any) => {
+    if (parameters) throw ServiceError.validation('Test case parameters need database migration 20270222110000_agent_eval_case_parameters — ask an administrator to apply it')
+    const { parameters: _p, ...rest } = row
+    void error
+    return rest
+  }
   if (input.id) {
-    const { data, error } = await (db as any).from('agent_eval_cases').update(row).eq('id', input.id).eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).select('*').maybeSingle()
+    let { data, error } = await (db as any).from('agent_eval_cases').update(row).eq('id', input.id).eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).select('*').maybeSingle()
+    if (missingColumn(error)) ({ data, error } = await (db as any).from('agent_eval_cases').update(withoutParameters(error)).eq('id', input.id).eq('tenant_id', ctx.tenantId).eq('agent_id', agentId).select('*').maybeSingle())
     if (error) throw dbError(error)
     if (!data) throw ServiceError.notFound('Test case not found')
     return { case: data }
   }
   const { count } = await (db as any).from('agent_eval_cases').select('id', { count: 'exact', head: true }).eq('tenant_id', ctx.tenantId).eq('agent_id', agentId)
   if ((count ?? 0) >= 100) throw ServiceError.validation('An agent can have at most 100 test cases')
-  const { data, error } = await (db as any).from('agent_eval_cases').insert({ ...row, tenant_id: ctx.tenantId, agent_id: agentId, created_by: ctx.actorId }).select('*').single()
+  let { data, error } = await (db as any).from('agent_eval_cases').insert({ ...row, tenant_id: ctx.tenantId, agent_id: agentId, created_by: ctx.actorId }).select('*').single()
+  if (missingColumn(error)) ({ data, error } = await (db as any).from('agent_eval_cases').insert({ ...withoutParameters(error), tenant_id: ctx.tenantId, agent_id: agentId, created_by: ctx.actorId }).select('*').single())
   if (error) throw dbError(error)
   return { case: data }
 }

@@ -15,3 +15,17 @@ supabase/.temp
 deploy/compose/.state
 scripts/screenshots/.out
 .usertasks-first-login
+# Build outputs and anything secret-shaped never enter the build context
+# (release and bundle outputs hold signing keys and GBs of images).
+dist
+*.pem
+!deploy/aws/rds-global-bundle.pem
+!deploy/install/release-key.pub.pem
+*.key
+*.p12
+*.pfx
+*.licence
+*.dump
+.github
+.DS_Store
+__tests__/.install-scripts-*

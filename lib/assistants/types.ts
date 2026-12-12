@@ -147,6 +147,21 @@ export interface FormCapabilityAccess extends CapabilityAccess {
   all_forms: boolean
 }
 
+/** Settings → Agent → "API references": off (default), read only, or read and write (with confirmation). */
+export const API_REFERENCES_MODES = ['off', 'read', 'read_write'] as const
+export type ApiReferencesMode = (typeof API_REFERENCES_MODES)[number]
+
+/** The setting's choices as Settings → Agent shows them (one-line explanations). */
+export const API_REFERENCE_OPTIONS: ReadonlyArray<{ value: ApiReferencesMode; label: string; hint: string }> = [
+  { value: 'off', label: 'Off', hint: 'The Agent never calls API references (default). It tells people an admin can turn this on.' },
+  { value: 'read', label: 'Read only', hint: 'Runs only calls that can only read: references a connector declares read-only, or hand-built ones that only read (GET, SELECT…). Anything else is refused before it is sent.' },
+  { value: 'read_write', label: 'Read and write (with confirmation)', hint: 'Also calls that change data — each after the person confirms a card showing the call; destructive ones need typed confirmation.' },
+]
+
+export function normalizeApiReferencesMode(raw: unknown): ApiReferencesMode {
+  return (API_REFERENCES_MODES as readonly unknown[]).includes(raw) ? raw as ApiReferencesMode : 'off'
+}
+
 /**
  * The Agent's settings (stored in assistant_settings.capabilities, version 2).
  * One switch and one access list; what a person can do is governed by their
@@ -163,6 +178,18 @@ export interface AgentSettings extends CapabilityAccess {
    * Off: the action tools are not offered; reading a task's form still works.
    */
   task_actions?: boolean
+  /**
+   * "API references" (lib/assistants/tools/api-references.ts): may the Agent
+   * call the workspace's integration references for the person?
+   *  - off (default; absent = off): no reference tool exists;
+   *  - read: list and run references that can only read (a connector
+   *    reference declared read, or a hand-built one that only reads);
+   *  - read_write: also references that change data, each behind a
+   *    confirmation card (destructive ones need typed confirmation).
+   * Always only references the person may run themselves (Test integrations
+   * + the integration's Execute access).
+   */
+  api_references?: ApiReferencesMode
   /**
    * "Let importers use AI for hard PDFs": the PDF form importer may send a PDF's
    * content to this workspace's AI provider when the person ticks "Use AI for the
@@ -205,6 +232,8 @@ export interface AssistantLimits {
    * the call that would pass it, resumably ("say continue").
    */
   max_request_tokens: number
+  /** Steps (model calls) per Agent request; 0 = no step limit (the timeout, token budget and a 200-step safety ceiling still apply). */
+  max_request_steps: number
 }
 
 /**
@@ -411,6 +440,61 @@ export interface ScreenInfo {
   path?: string | null
 }
 
+/**
+ * An app page as it is on the person's screen (lib/assistants/screen-context.ts), sent with each message while an
+ * app page is open (components/apps/agent-screen.ts): which app and page, the CURRENT filter / parameter / variable
+ * values (what the page's widget reads send), the record the page is about, selections and active tabs.
+ * Untrusted (from the browser): the model reads it as data; the read_screen tool re-reads every widget as the person.
+ */
+export interface AppScreenPage {
+  app_id: string
+  app_name: string
+  app_slug: string
+  page_id: string
+  page_slug: string
+  page_title: string
+  /** Opened in a panel / drawer over another page. */
+  in_panel?: boolean
+  /** Editors previewing the draft (the same version the page reads). */
+  draft?: boolean
+  as_role?: 'viewer' | 'contributor' | null
+  /** Page filter values by filter id (text, a date-range preset, or { from, to }). */
+  filters: Record<string, string | { preset: string } | { from?: string | null; to?: string | null } | null>
+  /** Filter labels by id. */
+  filter_labels?: Record<string, string>
+  /** Page / app parameter values. */
+  params?: Record<string, string | null>
+  /** App and page variable values (text, shortened). */
+  variables?: Record<string, string | null>
+  /** The scoped values widget reads bind to (var.x / param.x / sys.user.id …), as the page sends them. */
+  bindings?: Record<string, string | null>
+  /** The record the page is about (a record_details / record_card widget bound to a filter), from what it loaded. */
+  record?: { widget_id: string; widget_title?: string | null; key: Record<string, string | null>; title: string | null; subtitle?: string | null; fields?: Array<{ label: string; value: string }> } | null
+  /** The last clicked row / card / segment per widget (its value and a few fields). */
+  selected?: Array<{ widget_id: string; widget_title?: string | null; value: string | null; row?: Record<string, string> }>
+  /** Tabs widgets: the tab open now. */
+  tabs?: Array<{ widget_id: string; widget_title?: string | null; index: number; label: string }>
+  /** Widgets a page rule hid (not on screen). */
+  hidden?: string[]
+}
+
+export interface AppScreenContext {
+  page: AppScreenPage
+  /** App pages open in panels over it (top last). */
+  panels?: AppScreenPage[]
+  /** Other open panels and drawers (a form, a record, a task…), described in a few words. */
+  open?: string[]
+}
+
+/** Something a non-app screen has open beside its main item (a data table row drawer…). */
+export interface ScreenFocus {
+  kind: 'data_row' | 'run' | 'report' | 'record'
+  id: string
+  /** The table / report / workflow it belongs to. */
+  parent_id?: string | null
+  title?: string | null
+}
+
 /** The admin page the person is on (settings, team, roles…), for starters and the model's context. */
 export const ADMIN_AREAS = ['team', 'roles', 'org', 'theme', 'retention', 'email_templates', 'sign_in_page', 'integrations', 'usage', 'activity', 'invitations', 'settings'] as const
 export type AdminArea = (typeof ADMIN_AREAS)[number]
@@ -427,6 +511,10 @@ export interface ChatRequest {
     screen?: ScreenInfo | null
     /** The admin page on screen (null elsewhere). */
     admin?: { area: AdminArea } | null
+    /** An app page on screen: its values, record, selections (null elsewhere). */
+    app_screen?: AppScreenContext | null
+    /** A row drawer or similar open on a non-app screen. */
+    focus?: ScreenFocus | null
   }
   /** The person's decision on a write the Agent asked to make. */
   decision?: { tool_call_id: string; approved: boolean; ticket?: string | null } | null
@@ -557,7 +645,9 @@ export type AssistantEvent =
 /** Designer tools that change something (confirmation first, drafts only). */
 export const DESIGNER_WRITE_TOOLS = [
   'workflows_create', 'workflows_update',
-  'forms_create', 'forms_update', 'forms_publish',
+  // Small edits for workflows / forms of any size (lib/services/workflow-patch, form-patch): layout, steps by id, form design.
+  'workflows_layout', 'workflows_patch',
+  'forms_create', 'forms_update', 'forms_patch', 'forms_publish',
   'data_tables_create', 'data_tables_update_schema',
   'decision_tables_create', 'decision_tables_update',
   'workflow_activities_create', 'workflow_activities_update',

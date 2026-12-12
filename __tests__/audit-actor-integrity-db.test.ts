@@ -1,11 +1,11 @@
 /**
  * Audit trail integrity against a LOCAL Supabase stack (migration
- * 20270130090000_audit_actor_integrity): a signed-in member can still append
- * to object_audit_log / permission_audit_log / lifecycle_events (the app
- * writes them with the caller's session), but cannot put another person's
- * id in actor_id, and cannot update, delete or truncate the history. The
- * service role keeps writing whatever actor it is given (workers,
- * instance-admin on-behalf actions).
+ * 20270130090000_audit_actor_integrity, then 20270216100100 for pen test
+ * F-9): a signed-in member can no longer write object_audit_log /
+ * permission_audit_log / lifecycle_events at all (42501), nor update, delete
+ * or truncate the history. The app writes them with the service role
+ * (privilegedDb) and the caller's id as actor; the service role keeps
+ * whatever actor it is given (workers, instance-admin on-behalf actions).
  *
  * End users are simulated the way PostgREST does it (SET ROLE +
  * request.jwt.claims); everything runs in one transaction that is rolled back.
@@ -70,35 +70,50 @@ describe.skipIf(!DB_URL)('audit trail integrity (local stack)', () => {
     await db.end()
   })
 
-  it('object_audit_log: a member writing in the owner\'s name gets their own id', async () => {
-    const actor = await as(VIEWER, async () => {
-      const { rows } = await db.query(
-        `INSERT INTO public.object_audit_log (tenant_id, actor_id, object_type, object_id, action, summary)
-         VALUES ($1, $2, 'api_key', 'k1', 'delete', 'forged') RETURNING actor_id`, [T, OWNER])
-      return rows[0].actor_id
+  // Pen test F-9 (migration 20270216100100): end users no longer write the audit and log tables at all —
+  // not even in their own name. The app writes them through privilegedDb() (the service role), with the
+  // caller's id as actor (lib/audit-log.ts writeAudit; __tests__/privileged-db.test.ts).
+  const refusedCode = async (sql: string, params: unknown[] = []) => {
+    await db.query('SAVEPOINT stmt')
+    try {
+      await db.query(sql, params)
+      await db.query('RELEASE SAVEPOINT stmt')
+      return null
+    } catch (e) {
+      await db.query('ROLLBACK TO SAVEPOINT stmt')
+      return (e as { code?: string }).code ?? 'error'
+    }
+  }
+
+  it('object_audit_log: a member cannot insert, whether in the owner\'s name, their own, or none (42501)', async () => {
+    await as(VIEWER, async () => {
+      for (const actor of [OWNER, VIEWER, null]) {
+        expect(await refusedCode(
+          `INSERT INTO public.object_audit_log (tenant_id, actor_id, object_type, object_id, action, summary)
+           VALUES ($1, $2, 'api_key', 'k1', 'delete', 'forged')`, [T, actor])).toBe('42501')
+      }
     })
-    expect(actor).toBe(VIEWER)
   })
 
-  it('object_audit_log: a null actor from a session becomes the caller', async () => {
-    const actor = await as(VIEWER, async () => {
-      const { rows } = await db.query(
-        `INSERT INTO public.object_audit_log (tenant_id, actor_id, object_type, object_id, action) VALUES ($1, NULL, 'task', 't1', 'update') RETURNING actor_id`, [T])
-      return rows[0].actor_id
+  it('permission_audit_log and lifecycle_events: members cannot insert either (42501)', async () => {
+    await as(VIEWER, async () => {
+      expect(await refusedCode(
+        `INSERT INTO public.permission_audit_log (tenant_id, actor_id, action, target_user_id) VALUES ($1, $2, 'role_assigned', $3)`, [T, OWNER, VIEWER])).toBe('42501')
+      expect(await refusedCode(
+        `INSERT INTO public.lifecycle_events (tenant_id, task_id, actor_id, event_type) VALUES ($1, $2, $3, 'created')`, [T, TASK, VIEWER])).toBe('42501')
     })
-    expect(actor).toBe(VIEWER)
   })
 
-  it('permission_audit_log and lifecycle_events: same rule', async () => {
-    const [perm, life] = await as(VIEWER, async () => {
-      const p = await db.query(
-        `INSERT INTO public.permission_audit_log (tenant_id, actor_id, action, target_user_id) VALUES ($1, $2, 'role_assigned', $3) RETURNING actor_id`, [T, OWNER, VIEWER])
-      const l = await db.query(
-        `INSERT INTO public.lifecycle_events (tenant_id, task_id, actor_id, event_type) VALUES ($1, $2, $3, 'created') RETURNING actor_id`, [T, TASK, OWNER])
-      return [p.rows[0].actor_id, l.rows[0].actor_id]
-    })
-    expect(perm).toBe(VIEWER)
-    expect(life).toBe(VIEWER)
+  it('the privileged writer records the caller as actor (what writeAudit sends for a session)', async () => {
+    await db.query('SAVEPOINT svc')
+    await db.query(setRoleSql('service_role', caps))
+    const { rows } = await db.query(
+      `INSERT INTO public.object_audit_log (tenant_id, actor_id, object_type, object_id, action) VALUES ($1, $2, 'task', 't1', 'update') RETURNING actor_id`, [T, VIEWER])
+    const life = await db.query(
+      `INSERT INTO public.lifecycle_events (tenant_id, task_id, actor_id, event_type) VALUES ($1, $2, $3, 'created') RETURNING actor_id`, [T, TASK, VIEWER])
+    await db.query('ROLLBACK TO SAVEPOINT svc')
+    expect(rows[0].actor_id).toBe(VIEWER)
+    expect(life.rows[0].actor_id).toBe(VIEWER)
   })
 
   it('the service role keeps the actor it is given (workers, on-behalf actions)', async () => {

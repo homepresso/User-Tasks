@@ -1,16 +1,16 @@
 /**
- * /sharepoint (the paid SharePoint Server extension) and the Solutions menu:
+ * /sharepoint (the paid SharePoint Server extension) and the Migrate menu:
  * the page is listed everywhere public pages are, both migration pages show
- * up in the desktop AND the mobile menu, every Microsoft claim links to a
+ * up in the desktop AND the phone menu and the footer, every Microsoft claim links to a
  * Microsoft page, the price is stated in USD, and internal links resolve.
  */
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SiteHeader } from '@/components/marketing/site-header'
+import { SiteFooter, SiteNav } from '@/components/site'
 import { SharePointPage } from '@/components/marketing/sharepoint-page'
 import { getDocPage } from '@/lib/docs/registry'
-import { GUIDES, SOLUTIONS_BY_USE_CASE } from '@/lib/marketing-nav'
+import { MIGRATE_MENU } from '@/lib/site-copy'
 import { SHAREPOINT_PAGE } from '@/lib/marketing-pages'
 import { PUBLIC_PAGES } from '@/lib/seo/public-pages'
 import { getUseCase } from '@/lib/use-cases'
@@ -45,32 +45,22 @@ describe('SharePoint solution page', () => {
   })
   afterEach(() => vi.unstubAllEnvs())
 
-  it('is a public product page, next to InfoPath in Solutions and in the footer guides', () => {
+  it('is a public product page, first in the Migrate group, next to InfoPath', () => {
     expect(PUBLIC_PAGES.find((page) => page.path === '/sharepoint')).toMatchObject({ group: 'product', updated: SHAREPOINT_PAGE.updated })
-    const hrefs = SOLUTIONS_BY_USE_CASE.map((item) => item.href)
-    expect(hrefs.indexOf('/infopath') - hrefs.indexOf('/sharepoint')).toBe(1)
-    expect(GUIDES.some((guide) => guide.href === '/sharepoint')).toBe(true)
+    const hrefs = MIGRATE_MENU.map((item) => item.href)
+    expect(hrefs.slice(0, 2)).toEqual(['/sharepoint', '/infopath'])
   })
 
-  it('shows SharePoint and InfoPath in the desktop Solutions menu and the mobile menu', () => {
-    const html = renderToStaticMarkup(createElement(SiteHeader, { repoUrl: null }))
-    const desktop = html.slice(html.indexOf('id="mkt-menu-solutions"'), html.indexOf('id="mkt-menu-resources"'))
-    const mobile = html.slice(html.indexOf('id="mkt-mobile-menu"'))
+  it('shows SharePoint and InfoPath in the desktop Migrate menu, the phone menu and the footer', () => {
+    const html = renderToStaticMarkup(createElement(SiteNav))
+    const desktop = html.slice(html.indexOf('class="s-nav-links"'), html.indexOf('class="s-nav-right"'))
+    const mobile = html.slice(html.indexOf('id="s-mobile-menu"'))
+    const footer = renderToStaticMarkup(createElement(SiteFooter))
     for (const href of ['/sharepoint', '/infopath']) {
       expect(desktop, `desktop ${href}`).toContain(`href="${href}"`)
       expect(mobile, `mobile ${href}`).toContain(`href="${href}"`)
+      expect(footer, `footer ${href}`).toContain(`href="${href}"`)
     }
-  })
-
-  it('features InfoPath and SharePoint workflow replacement as boxes right below Product on mobile', () => {
-    const html = renderToStaticMarkup(createElement(SiteHeader, { repoUrl: null }))
-    const mobile = html.slice(html.indexOf('id="mkt-mobile-menu"'))
-    const featured = mobile.slice(mobile.indexOf('data-mobile-featured-solutions'))
-    const boxes = featured.slice(0, featured.indexOf('</ul>'))
-    expect(boxes).toContain('href="/sharepoint"')
-    expect(boxes).toContain('href="/infopath"')
-    // Directly after the Product tiles, before the Solutions list.
-    expect(mobile.indexOf('data-mobile-featured-solutions')).toBeLessThan(mobile.indexOf('>Solutions<'))
   })
 
   it('states the price in USD, cites Microsoft and links only to pages that exist', () => {

@@ -47,6 +47,13 @@ export interface ReleaseManifest {
   migrations: { count: number; latest: string | null }
   /** Oldest version `usertasks upgrade` may start from (null: any). */
   minimumUpgradeFrom: string | null
+  /**
+   * The third-party images docker-compose.yml runs, pinned by digest, one line each:
+   * `<ENV>=<name:tag@sha256:index> linux/amd64=<manifest>,<config> linux/arm64=<manifest>,<config>`
+   * (scripts/image-pins.ts dependencyImageLines). Signed with the rest of the release:
+   * the offline bundles check every image they load against these digests.
+   */
+  dependencyImages?: string[]
 }
 
 export function buildManifest(input: {
@@ -57,12 +64,16 @@ export function buildManifest(input: {
   migrations: string[]
   createdAt?: Date
   minimumUpgradeFrom?: string | null
+  dependencyImages?: string[]
 }): ReleaseManifest {
   const version = assertVersion(input.version)
   if (input.imageDigest && !DIGEST_RE.test(input.imageDigest)) throw new Error(`image digest must be sha256:<64 hex>, got ${input.imageDigest}`)
   const image = input.image ?? `${RELEASE_IMAGE_REPO}:${version}`
   if (/\s|"/.test(image)) throw new Error(`invalid image reference: ${image}`)
   const sql = input.migrations.filter((m) => m.endsWith('.sql')).sort()
+  for (const line of input.dependencyImages ?? []) {
+    if (!DEPENDENCY_LINE_RE.test(line)) throw new Error(`not a pinned dependency image line: ${line}`)
+  }
   return {
     schema: 1,
     version,
@@ -72,7 +83,17 @@ export function buildManifest(input: {
     ...(input.gitCommit ? { gitCommit: input.gitCommit } : {}),
     migrations: { count: sql.length, latest: sql.length ? sql[sql.length - 1].replace(/\.sql$/, '') : null },
     minimumUpgradeFrom: input.minimumUpgradeFrom ?? null,
+    ...(input.dependencyImages?.length ? { dependencyImages: input.dependencyImages } : {}),
   }
+}
+
+/** One `dependencyImages` line (what the wrappers parse with sed / a regex). */
+export const DEPENDENCY_LINE_RE = /^[A-Z][A-Z0-9_]*_IMAGE=[a-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}( linux\/(amd64|arm64)=sha256:[0-9a-f]{64},sha256:[0-9a-f]{64})+$/
+
+/** A release is only signed with its image pinned: refuses otherwise (the dry run's throwaway key excepted). */
+export function assertSignable(m: ReleaseManifest): void {
+  if (!m.imageDigest || !DIGEST_RE.test(m.imageDigest)) throw new Error(`refusing to sign release ${m.version} without an image digest (--image-digest sha256:…)`)
+  if (!m.dependencyImages?.length) throw new Error(`refusing to sign release ${m.version} without its dependency image digests`)
 }
 
 /**

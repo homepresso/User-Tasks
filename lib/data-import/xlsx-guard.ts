@@ -140,6 +140,7 @@ function entryData(buf: Buffer, entry: ZipEntry): Buffer {
 
 const ROW_RE = /<(?:[A-Za-z_][\w.-]*:)?row[\s>/]/g
 const CELL_RE = /<(?:[A-Za-z_][\w.-]*:)?c[\s>/]/g
+const STRING_ITEM_RE = /<(?:[A-Za-z_][\w.-]*:)?si[\s>/]/g
 const TAIL = 32
 
 function countMatches(re: RegExp, text: string, after: number): number {
@@ -157,13 +158,26 @@ export async function assertXlsxWithinLimits(bytes: Uint8Array, limits: Readonly
   const entries = readEntries(buf)
   let inflatedTotal = 0
   let cells = 0
+  let strings = 0
   for (const entry of entries) {
     const isSheet = /^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name)
+    // Shared strings: ExcelJS keeps one value per <si> (the streaming reader
+    // caches them all), so they get the cell budget too — a real workbook
+    // never has more distinct strings than cells (pen test 2026-12-09 IMP-6:
+    // 128 MB of one-letter strings passed the guard).
+    const isStrings = /^xl\/sharedStrings\.xml$/i.test(entry.name)
     let rows = 0
     let tail = ''
     const scan = (chunk: Buffer) => {
       inflatedTotal += chunk.length
       if (inflatedTotal > limits.maxInflatedBytes) throw new TooBig(`The workbook is too large once unpacked (over ${Math.round(limits.maxInflatedBytes / 1048576)} MB). Split it into smaller files or save it as CSV.`)
+      if (isStrings) {
+        const text = tail + chunk.toString('latin1')
+        strings += countMatches(STRING_ITEM_RE, text, tail.length)
+        tail = text.slice(-TAIL)
+        if (strings > limits.maxCells) throw new TooBig(`The workbook has more than ${limits.maxCells.toLocaleString('en-US')} text values. Split it into smaller files or save it as CSV.`)
+        return
+      }
       if (!isSheet) return
       const text = tail + chunk.toString('latin1')
       rows += countMatches(ROW_RE, text, tail.length)
@@ -193,7 +207,13 @@ export async function assertXlsxWithinLimits(bytes: Uint8Array, limits: Readonly
       throw error
     }
   }
+  // Every shared string a real workbook keeps is used by a cell: far more
+  // strings than cells is padding for the reader's string cache (IMP-6).
+  if (strings > cells + SHARED_STRINGS_SLACK) throw new ImportFileError(`The workbook has ${strings.toLocaleString('en-US')} text values but only ${cells.toLocaleString('en-US')} cells. Save it again from Excel or as CSV.`)
 }
+
+/** Unused shared strings tolerated (Excel keeps a few after edits). */
+const SHARED_STRINGS_SLACK = 10_000
 
 /** What ExcelJS's streaming reader does not keep about a sheet: merged ranges, and formula cells whose cached result is a boolean or an error. */
 export interface SheetExtras {

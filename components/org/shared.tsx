@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge, type Tone } from '@/components/ui/badge'
 import { columnClass, thClass, type ColumnKind } from '@/components/ui/table'
@@ -32,6 +32,79 @@ export function PersonChip({ person, sub, size = 'sm', className }: { person: Pe
         <span className="block truncate text-sm font-medium text-fg">{personName(person)}</span>
         {(sub ?? person.job_title) ? <span className="block truncate text-xs text-fg-muted">{sub ?? person.job_title}</span> : null}
       </span>
+    </span>
+  )
+}
+
+/* ── Side-sheet anatomy (person and org unit sheets) ──
+ * Inside <SheetContent>, a <DialogBody> (the sheet's 24px gutter, scrolling)
+ * holding SheetSections: a sentence-case heading like the other sheets
+ * (governance role sheet, row details), an optional count, then the content.
+ * Rows that open something (PersonRow) bleed into the gutter on hover so
+ * their text stays on the gutter line.
+ */
+
+export function SheetSection({ title, count, action, children, testId }: { title: string; count?: number; action?: ReactNode; children: ReactNode; testId?: string }) {
+  return (
+    <section className="space-y-2" data-sheet-section={testId}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-fg">
+          {title}
+          {count !== undefined && <span className="num ml-1.5 font-normal text-fg-muted">{count}</span>}
+        </h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** "None" style line in a section. */
+export function SectionEmpty({ children }: { children: ReactNode }) {
+  return <p className="text-ui text-fg-subtle">{children}</p>
+}
+
+/** Label / value pairs (two columns; one on phones). Empty values read "Not set". */
+export function FieldGrid({ fields }: { fields: Array<{ label: string; value: ReactNode }> }) {
+  return (
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 min-[420px]:grid-cols-2">
+      {fields.map((f) => (
+        <div key={f.label} className="min-w-0">
+          <dt className="text-xs text-fg-muted">{f.label}</dt>
+          <dd className="mt-0.5 truncate text-ui text-fg" title={typeof f.value === 'string' ? f.value : undefined}>
+            {f.value === null || f.value === undefined || f.value === '' ? <span className="text-fg-subtle">Not set</span> : f.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** A person you can open (sheet lists): avatar, name, title, a chevron on hover. */
+export function PersonRow({ person, sub, onOpen, trailing }: { person: PersonLike; sub?: ReactNode; onOpen?: (id: string) => void; trailing?: ReactNode }) {
+  const body = (
+    <>
+      <PersonChip person={person} sub={sub} className="flex-1" />
+      {trailing}
+      {onOpen && <ChevronRight className="size-4 shrink-0 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />}
+    </>
+  )
+  if (!onOpen) return <div className="-mx-2 flex min-w-0 items-center gap-2 px-2 py-1.5">{body}</div>
+  return (
+    <button type="button" onClick={() => onOpen(person.id)} title={personName(person)}
+      className="group -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+      {body}
+    </button>
+  )
+}
+
+/** "Acme Ltd › Operations › " before a name: muted, truncating, the full path as a tooltip. */
+export function PathName({ path, name }: { path: readonly string[]; name: string }) {
+  const full = [...path, name].join(' › ')
+  return (
+    <span className="min-w-0 truncate text-ui" title={full}>
+      {path.length > 0 && <span className="text-fg-muted">{path.join(' › ')} › </span>}
+      <span className="text-fg">{name}</span>
     </span>
   )
 }

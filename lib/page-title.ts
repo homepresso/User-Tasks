@@ -120,6 +120,7 @@ export const ROUTES: readonly RouteEntry[] = [
   { pattern: '/settings', label: 'Settings' },
   { pattern: '/settings/theme', label: 'Theme' },
   { pattern: '/settings/tags', label: 'Tags' },
+  { pattern: '/settings/out-of-office', label: 'Out of office' },
   { pattern: '/settings/governance', label: 'Governance' },
   { pattern: '/settings/invitations', label: 'Invitations' },
   { pattern: '/settings/api-keys', label: 'API keys' },

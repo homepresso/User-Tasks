@@ -22,11 +22,11 @@ export function betaSignupChirp(f: BetaSignupFacts, baseUrl: string = publicBase
   const row = (label: string, value: string | null | undefined) =>
     value ? `<p><strong>${label}:</strong> ${escapeHtml(value)}</p>` : ''
   return {
-    title: `New beta signup — ${f.company}`,
-    body: `${f.fullName} (${f.email}) signed up ${f.company} for the beta.`,
-    url: `${baseUrl}/start`,
+    title: `New sandbox sign-up: ${f.company}`,
+    body: `${f.fullName} (${f.email}) created a Try UserTasks sandbox for ${f.company}.`,
+    url: `${baseUrl}/try`,
     detail:
-      '<h2>New beta signup</h2>' +
+      '<h2>New sandbox sign-up</h2>' +
       row('Name', f.fullName) +
       row('Email', f.email) +
       row('Company', f.company) +

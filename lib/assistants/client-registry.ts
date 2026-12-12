@@ -14,7 +14,7 @@
  * Client-safe; no React import beyond the hooks below.
  */
 import { useEffect, useSyncExternalStore } from 'react'
-import type { AssistantEvent, DesignerContext, FormSnapshot } from './types'
+import type { AppScreenContext, AppScreenPage, AssistantEvent, DesignerContext, FormSnapshot, ScreenFocus } from './types'
 
 export type AssistantSurface =
   | { kind: 'form'; formId: string; title?: string | null }
@@ -26,13 +26,38 @@ export interface FormBridge {
   apply: (key: string, value: unknown) => { ok: true } | { ok: false; reason: string }
 }
 
+/**
+ * An app page on screen (components/apps/agent-screen.ts): `snapshot` is read when a message is sent (the values
+ * as they are at that moment); `chip` is the short record title for the "Looking at" chip (null until it loads).
+ */
+export interface AppScreenBridge {
+  snapshot: () => AppScreenPage | null
+  chip: string | null
+  /** Opened in a panel over another page. */
+  inPanel: boolean
+  /** Other panels open over the page (a form, a record, a task…), in a few words. */
+  open?: () => string[]
+}
+
+/** The app screen for a request: the main page, the app pages in panels over it and the other open panels (null: no app page). */
+export function appScreenContext(): AppScreenContext | null {
+  const { page, panels } = currentAppScreens()
+  const main = page?.snapshot() ?? null
+  if (!main) return null
+  const over = panels.map((p) => p.snapshot()).filter((p): p is AppScreenPage => !!p)
+  const open = page?.open?.() ?? []
+  return { page: main, ...(over.length ? { panels: over } : {}), ...(open.length ? { open } : {}) }
+}
+
 interface State {
   surfaces: Array<{ id: number; surface: AssistantSurface }>
   bridges: Array<{ id: number; bridge: FormBridge }>
   designer: Array<{ id: number; context: DesignerContext }>
+  screens: Array<{ id: number; bridge: AppScreenBridge }>
+  focus: Array<{ id: number; focus: ScreenFocus }>
 }
 
-let state: State = { surfaces: [], bridges: [], designer: [] }
+let state: State = { surfaces: [], bridges: [], designer: [], screens: [], focus: [] }
 let nextId = 1
 const listeners = new Set<() => void>()
 
@@ -64,6 +89,38 @@ export function registerDesignerContext(context: DesignerContext): () => void {
   return () => set({ ...state, designer: state.designer.filter((d) => d.id !== id) })
 }
 
+/** An app page registers how to read its current values; `setChip` updates its chip (the record title once it loads). */
+export function registerAppScreen(bridge: AppScreenBridge): { unregister: () => void; setChip: (chip: string | null) => void } {
+  const id = nextId++
+  set({ ...state, screens: [...state.screens, { id, bridge }] })
+  return {
+    unregister: () => set({ ...state, screens: state.screens.filter((s) => s.id !== id) }),
+    setChip: (chip) => {
+      const cur = state.screens.find((s) => s.id === id)
+      if (!cur || cur.bridge.chip === chip) return
+      set({ ...state, screens: state.screens.map((s) => (s.id === id ? { id, bridge: { ...s.bridge, chip } } : s)) })
+    },
+  }
+}
+
+/** The app pages on screen: the main page (the latest not in a panel) and the panel pages over it (oldest first). */
+export function currentAppScreens(): { page: AppScreenBridge | null; panels: AppScreenBridge[] } {
+  const all = state.screens.map((s) => s.bridge)
+  const main = [...all].reverse().find((b) => !b.inPanel) ?? null
+  return { page: main, panels: all.filter((b) => b.inPanel) }
+}
+
+/** A non-app screen's open row / record (a data table row drawer…). */
+export function registerScreenFocus(focus: ScreenFocus): () => void {
+  const id = nextId++
+  set({ ...state, focus: [...state.focus, { id, focus }] })
+  return () => set({ ...state, focus: state.focus.filter((f) => f.id !== id) })
+}
+
+export function currentScreenFocus(): ScreenFocus | null {
+  return state.focus.length ? state.focus[state.focus.length - 1].focus : null
+}
+
 /** The latest form bridge (null: no form on screen). */
 export function currentFormBridge(): FormBridge | null {
   return state.bridges.length ? state.bridges[state.bridges.length - 1].bridge : null
@@ -72,6 +129,7 @@ export function currentFormBridge(): FormBridge | null {
 const getSurface = () => (state.surfaces.length ? state.surfaces[state.surfaces.length - 1].surface : null)
 const getDesigner = () => (state.designer.length ? state.designer[state.designer.length - 1].context : null)
 const getHasForm = () => state.bridges.length > 0
+const getScreens = () => state.screens
 
 export function useCurrentSurface(): AssistantSurface | null {
   return useSyncExternalStore(subscribe, getSurface, () => null)
@@ -79,6 +137,23 @@ export function useCurrentSurface(): AssistantSurface | null {
 
 export function useRegisteredDesignerContext(): DesignerContext | null {
   return useSyncExternalStore(subscribe, getDesigner, () => null)
+}
+
+/** The registered app pages (for the "Looking at" chip). */
+export function useRegisteredAppScreens(): ReadonlyArray<{ id: number; bridge: AppScreenBridge }> {
+  return useSyncExternalStore(subscribe, getScreens, getNoScreens)
+}
+const NO_SCREENS: ReadonlyArray<{ id: number; bridge: AppScreenBridge }> = []
+const getNoScreens = () => NO_SCREENS
+
+/** A screen says what it has open beside its main item (a data table row drawer). */
+export function useScreenFocus(focus: ScreenFocus | null) {
+  const key = focus ? JSON.stringify(focus) : ''
+  useEffect(() => {
+    if (!focus) return
+    return registerScreenFocus(focus)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the focus's JSON
+  }, [key])
 }
 
 export function useHasFormBridge(): boolean {

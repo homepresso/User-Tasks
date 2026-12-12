@@ -156,10 +156,28 @@ describe('remote community index (self-hosted Browse gallery)', () => {
     expect(accepted[0].author?.url).toBeNull()
   })
 
-  it('reads GALLERY_INDEX_URL (default usertasks.com, off, https only)', () => {
-    expect(galleryIndexUrl(undefined)).toBe(DEFAULT_GALLERY_INDEX_URL)
-    expect(galleryIndexUrl('off')).toBeNull()
-    expect(galleryIndexUrl('http://intranet/gallery')).toBeNull()
-    expect(galleryIndexUrl('https://gallery.example.com/api/gallery/index')).toBe('https://gallery.example.com/api/gallery/index')
+  it('reads GALLERY_INDEX_URL (unset: usertasks.com in cloud, off self-hosted; off; https only)', () => {
+    expect(galleryIndexUrl(undefined, 'cloud')).toBe(DEFAULT_GALLERY_INDEX_URL)
+    expect(galleryIndexUrl(undefined, 'self_hosted')).toBeNull()
+    expect(galleryIndexUrl('  ', 'self_hosted')).toBeNull()
+    expect(galleryIndexUrl('off', 'cloud')).toBeNull()
+    expect(galleryIndexUrl('http://intranet/gallery', 'self_hosted')).toBeNull()
+    // An explicit URL turns it on in either mode.
+    expect(galleryIndexUrl(DEFAULT_GALLERY_INDEX_URL, 'self_hosted')).toBe(DEFAULT_GALLERY_INDEX_URL)
+    expect(galleryIndexUrl('https://gallery.example.com/api/gallery/index', 'self_hosted')).toBe('https://gallery.example.com/api/gallery/index')
+  })
+
+  it('the process default follows DEPLOYMENT_MODE', () => {
+    const prev = { mode: process.env.DEPLOYMENT_MODE, url: process.env.GALLERY_INDEX_URL }
+    try {
+      delete process.env.GALLERY_INDEX_URL
+      process.env.DEPLOYMENT_MODE = 'self_hosted'
+      expect(galleryIndexUrl()).toBeNull()
+      process.env.DEPLOYMENT_MODE = 'cloud'
+      expect(galleryIndexUrl()).toBe(DEFAULT_GALLERY_INDEX_URL)
+    } finally {
+      if (prev.mode === undefined) delete process.env.DEPLOYMENT_MODE; else process.env.DEPLOYMENT_MODE = prev.mode
+      if (prev.url === undefined) delete process.env.GALLERY_INDEX_URL; else process.env.GALLERY_INDEX_URL = prev.url
+    }
   })
 })

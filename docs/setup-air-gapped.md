@@ -5,9 +5,17 @@ connected machine, carry it across, verify it, load it and install with
 Docker Compose or Kubernetes. Nothing in UserTasks calls out at runtime (no
 SaaS, CDN or telemetry; the app's own fonts and scripts are in the image, the
 docs site is served by the app at `/docs`), and the release gate proves the
-whole path on a host that can't reach the internet. The one optional
-download is Google Fonts chosen in a theme or form — turn it off and
+whole path on a host that can't reach the internet. The two optional
+downloads, Google Fonts chosen in a theme or form and the community gallery
+index, are off by default on a self-hosted instance; leave them unset and
 pre-seed the fonts you want ([Google Fonts](#google-fonts)).
+
+| Optional download | Default (self-hosted) | Turn it back on |
+|---|---|---|
+| Google Fonts | off | `FONTS_REMOTE=on` (or `instance.fonts_remote` = `true`) |
+| Community gallery index | off | `GALLERY_INDEX_URL=<index URL>`, e.g. an internal mirror |
+
+See [Outbound calls](/docs/self-hosting#outbound-calls-off-by-default).
 
 ## What's in the bundle
 
@@ -31,18 +39,19 @@ Official UserTasks bundles are signed with the **UserTasks Release** key:
 
 | | |
 |---|---|
-| Fingerprint | `27:ca:1b:9e:57:19:b9:5b:ba:94:95:97:c5:f4:6c:bf` |
-| Public key (SPKI, base64) | `MCowBQYDK2VwAyEAQ4OS8ZHckZhX8gsyyP67TxZlpVhKW+QvhSEDROj7Ha8=` |
+| Fingerprint | `cb:bb:05:85:25:9a:d7:2d:28:2e:e8:f5:5c:f2:6c:14` |
+| Public key (SPKI, base64) | `MCowBQYDK2VwAyEANqX67SGhI6zK+8mbj86CjQ+IOQFoQ8x8axnlt7S8fbU=` |
 
-`bundle verify` must report this fingerprint for a bundle you downloaded from usertasks.com or the GitHub releases.
+This is the key in `deploy/install/release-key.pub.pem` and built into
+`install.sh` and `install.ps1`. `bundle verify` must report this fingerprint for a bundle you downloaded from usertasks.com or the GitHub releases.
 
 ## 1. Build it (connected machine)
 
 ```bash
-docker build --build-arg TYPECHECK=true -t usertasks:0.1.0 .
+docker build --build-arg TYPECHECK=true -t usertasks:1.0.0 .
 npm ci
-npm run bundle -- create --image usertasks:0.1.0 --signing-key ~/keys/usertasks-bundle.pem
-#   dist/bundle/usertasks-bundle-0.1.0-linux-amd64.tar (+ .sha256)
+npm run bundle -- create --image usertasks:1.0.0 --signing-key ~/keys/usertasks-bundle.pem
+#   dist/bundle/usertasks-bundle-1.0.0-linux-amd64.tar (+ .sha256)
 #   signer fingerprint: 3f:9a:…
 ```
 
@@ -62,13 +71,17 @@ page, a ticket, a phone call).
 ## 2. Verify it (offline host)
 
 ```bash
-tar -xf usertasks-bundle-0.1.0-linux-amd64.tar && cd usertasks-bundle-0.1.0-linux-amd64
+tar -xf usertasks-bundle-1.0.0-linux-amd64.tar && cd usertasks-bundle-1.0.0-linux-amd64
 ./bundle.sh verify --fingerprint 3f:9a:…
 ```
 
 It checks every file against `SHA256SUMS`, that no file was added, that
 `SHA256SUMS.sig` is a valid signature by `signing-key.pub.pem`, and that
-the key is the one you expect. With Node.js: `npm run bundle -- verify <tar or dir> --fingerprint …`.
+the key is the one you expect. `--fingerprint` is required (or
+`USERTASKS_BUNDLE_FINGERPRINT`): the key shipped inside the bundle proves
+nothing by itself. A passed check writes `.verified` (the SHA-256 of
+`SHA256SUMS` and the fingerprint); `load`, `up` and `smoke` refuse to run
+without it, or if `SHA256SUMS` changed since. With Node.js: `npm run bundle -- verify <tar or dir> --fingerprint …`.
 
 ## 3. Load the images
 
@@ -77,9 +90,22 @@ the key is the one you expect. With Node.js: `npm run bundle -- verify <tar or d
 ./bundle.sh load --registry registry.corp.example/usertasks --push  # and into your registry
 ```
 
+`load` checks each image file against the signed `SHA256SUMS` again, then
+checks every loaded image's ID against the digests that `images/images.txt`
+(covered by the signature) pins: the image index, and the platform's
+manifest and config. An image that doesn't match is refused. Dependency
+images are carried by tag (`postgres:16-alpine`), because `docker load`
+on Docker's classic image store drops registry digests; `up` and `smoke`
+point Compose at those verified local tags.
+
 `--registry` tags every image under the prefix (its own registry host
 dropped: `quay.io/keycloak/keycloak:26.0` → `registry.corp.example/usertasks/keycloak/keycloak:26.0`),
-which is what the Helm chart's `global.imageRegistry` expects.
+which is what the Helm chart's `global.imageRegistry` expects. The chart's
+default image references are pinned by digest (`name:tag@sha256:…`), and a
+push to your registry gives each image a new manifest digest, so `load
+--push` prints the `--set <component>.image=<registry>/<name>@sha256:…`
+values to pass to Helm (or set `<component>.image` to the plain tag in your
+values file, if your registry is trusted).
 
 ## 4a. Run it with Docker Compose
 
@@ -102,9 +128,9 @@ cluster for anything you keep.
 
 ```bash
 ./bundle.sh load --registry registry.corp.example/usertasks --push
-helm install usertasks charts/usertasks-0.1.0.tgz -n usertasks --create-namespace \
+helm install usertasks charts/usertasks-1.0.0.tgz -n usertasks --create-namespace \
   -f my-values.yaml --set global.imageRegistry=registry.corp.example/usertasks \
-  --set image.repository=usertasks --set image.tag=0.1.0 --wait --wait-for-jobs
+  --set image.repository=usertasks --set image.tag=1.0.0 --wait --wait-for-jobs
 ```
 
 Start `my-values.yaml` from the chart's `examples/onprem.yaml` (your
@@ -133,11 +159,12 @@ Themes and forms can use any Google Fonts family. Browsers never contact
 Google: the app serves each font from its own `/fonts/g/…` route, downloading
 it from `fonts.googleapis.com` / `fonts.gstatic.com` the first time it is
 needed and keeping it in the storage provider (bucket `task-files`, prefix
-`google-fonts/`). On an isolated network turn the download off and bring the
-fonts you want with you:
+`google-fonts/`), but only when `FONTS_REMOTE=on`; on a self-hosted instance
+the download is off by default. On an isolated network leave it off and
+bring the fonts you want with you:
 
-1. Set `FONTS_REMOTE=off` in the app environment (the instance setting
-   `instance.fonts_remote` = `false` does the same; the environment wins).
+1. Leave `FONTS_REMOTE` unset (or set it to `off`; the instance setting
+   `instance.fonts_remote` = `false` does the same, and the environment wins).
    The pickers then list only fonts already stored, and a page
    that names any other Google font draws it in a similar system font
    (sans serif, serif, handwriting or monospace by the family's category).
@@ -184,7 +211,7 @@ with Docker (Linux, macOS or Windows; it does not need UserTasks installed):
 
 ```bash
 curl -fsSL https://usertasks.com/install.sh | sh -s -- --bundle-download --licence usertasks.licence
-# → usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar (+ .sha256)
+# → usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar (+ .sha256)
 #   --platform linux/arm64 for an Arm host, --version <x.y.z> for an older release, --out <file>
 ```
 
@@ -205,9 +232,9 @@ The bundle holds:
 On the offline host (Docker installed), with the bundle and your licence:
 
 ```bash
-sha256sum usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar   # compare with the .sha256 from the connected machine
-tar -xOf usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64/release/install.sh > install.sh
-sh install.sh --bundle usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar --licence usertasks.licence
+sha256sum usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar   # compare with the .sha256 from the connected machine
+tar -xOf usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64/release/install.sh > install.sh
+sh install.sh --bundle usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar --licence usertasks.licence
 ```
 
 `install.sh --bundle` checks the bundle's checksums, verifies the UserTasks
@@ -237,12 +264,12 @@ can't be reached until the parts are joined). Then point the installer at
 the folder (or at the `.parts.json` file):
 
 ```bash
-sh install.sh --bundle ./usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64/ --licence usertasks.licence
-usertasks upgrade --bundle ./usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64/   # upgrades
+sh install.sh --bundle ./usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64/ --licence usertasks.licence
+usertasks upgrade --bundle ./usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64/   # upgrades
 ```
 
 ```powershell
-& .\install.ps1 -Bundle .\usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64\ -Licence .\usertasks.licence
+& .\install.ps1 -Bundle .\usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64\ -Licence .\usertasks.licence
 ```
 
 Before it unpacks anything, the installer checks the list's signature
@@ -264,13 +291,13 @@ An installer from before parts support can still use the bundle once you
 join it by hand. The result is the original bundle, byte for byte:
 
 ```bash
-cat usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar.part-* > usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar
-sha256sum usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar   # compare with the .sha256
+cat usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar.part-* > usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar
+sha256sum usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar   # compare with the .sha256
 ```
 
 ```powershell
-cmd /c copy /b "usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar.part-001+usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar.part-002" usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar
-(Get-FileHash usertasks-edition-enterprise-0.4.0-ent.2-linux-amd64.tar).Hash   # compare with the .sha256
+cmd /c copy /b "usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar.part-001+usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar.part-002" usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar
+(Get-FileHash usertasks-edition-enterprise-1.0.0-ent.2-linux-amd64.tar).Hash   # compare with the .sha256
 ```
 
 **Upgrades**: make a newer bundle the same way, carry it over, and run

@@ -90,6 +90,17 @@ export interface ConnectorDefinition {
   fields: ConnectorField[]
   credentialFields: ConnectorField[]
   /**
+   * Inbound webhook (change triggers). The connector's edit screen shows the
+   * URL to register with the provider ({integration_id} is filled in) and
+   * whether `secretField` (a credential field) is set, with a link to it.
+   */
+  webhook?: {
+    path: string
+    secretField?: string
+    note?: string
+    docsPath?: string
+  }
+  /**
    * Optional OAuth 2.0 client preset. When present, the generic OAuth2 auth
    * form can prefill authorize_url / token_url / scopes so the tenant only has
    * to supply client_id + client_secret. Purely additive metadata — it does
@@ -186,6 +197,8 @@ import { stabilityAiConnector } from './definitions/stability-ai'
 import { githubConnector } from './definitions/github'
 import { azureConnector } from './azure/definition'
 import { gcpConnector } from './definitions/gcp'
+import { googleMapsConnector } from './definitions/google-maps'
+import { azureMapsConnector } from './definitions/azure-maps'
 
 export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   slackConnector,
@@ -252,6 +265,8 @@ export const CONNECTOR_CATALOG: ConnectorDefinition[] = [
   githubConnector,
   azureConnector,
   gcpConnector,
+  googleMapsConnector,
+  azureMapsConnector,
 ]
 
 /** A built-in connector, or one an extension in the build defines (`ext.<id>.<key>`). */

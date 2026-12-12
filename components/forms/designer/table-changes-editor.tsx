@@ -1,6 +1,6 @@
 'use client'
 
-import { customKindOf, isWriteReference, KIND_INFO, referencePickerHint } from '@/lib/custom-references/types'
+import { customKindOf, isWriteReference, KIND_INFO, referencePickerOption } from '@/lib/custom-references/types'
 import { mapRowColumnsToInputs } from '@/lib/custom-references/write'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -197,7 +197,7 @@ export function TableChangesEditor({ config: raw, fields, onChange, testId = 'ta
           <div>
             <Label>API reference / connector operation</Label>
             <AutocompleteSelect value={config.reference_id ?? ''} placeholder="Choose a reference…"
-              options={(references as any[]).map((r) => ({ value: String(r.id), label: String(r.name), hint: referencePickerHint(r) }))}
+              options={(references as any[]).map((r) => referencePickerOption(r))}
               onChange={(v) => { const ref = (references as any[]).find((r) => r.id === v); set({ reference_id: v || undefined, integration_id: ref?.integration?.id ? String(ref.integration.id) : undefined, inputs: undefined }) }} />
           </div>
           {isWriteReference(reference) && (

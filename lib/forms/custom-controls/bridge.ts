@@ -12,7 +12,10 @@
  *   3. shape: `ut === BRIDGE_VERSION`, the frame's random channel id, a
  *      known type, and a payload of the right shape and size;
  *   4. capability: a `request` must name a kind the control's manifest
- *      declared AND the host granted.
+ *      declared AND the host granted;
+ *   5. events: an `event` (app widgets only) must name one of the events the
+ *      host expects (the manifest's declared `events`); a form passes none,
+ *      so a form control's events are always refused.
  *
  * Pure: the React host (components/forms/custom-control-field.tsx) feeds
  * events through acceptFrameMessage and acts on the result.
@@ -20,7 +23,7 @@
 
 import { isPlainObject } from '@/lib/utils/guards'
 import {
-  BRIDGE_LIMITS, BRIDGE_VERSION, CONTROL_REQUEST_KINDS, REQUEST_CAPABILITY,
+  BRIDGE_LIMITS, BRIDGE_VERSION, CONTROL_EVENT_NAME_RE, CONTROL_REQUEST_KINDS, REQUEST_CAPABILITY,
   type ControlCapability, type ControlRequestKind, type FrameMessage, type HostMessage, type ControlState,
 } from './contract'
 
@@ -46,14 +49,32 @@ export interface FrameExpectation {
    * runtime then passes the app origin here. Sandboxed frames: 'null'.
    */
   origin?: string
+  /**
+   * App widgets: the event names this instance may raise (`ut-event`).
+   * Absent or empty (forms): every `event` message is refused.
+   */
+  events?: readonly string[]
 }
 
 export type FrameMessageResult =
   | { ok: true; message: FrameMessage }
-  | { ok: false; reason: 'source' | 'origin' | 'shape' | 'channel' | 'capability' | 'size'; detail?: string }
+  | { ok: false; reason: 'source' | 'origin' | 'shape' | 'channel' | 'capability' | 'size' | 'event'; detail?: string }
 
 function jsonSize(value: unknown): number {
   try { return JSON.stringify(value)?.length ?? 0 } catch { return Infinity }
+}
+
+const INVALID = Symbol('invalid')
+
+/** A value as plain JSON data (a copy: no prototypes, functions, buffers or cycles); undefined → null. */
+function plainJson(value: unknown): unknown {
+  if (value === undefined) return null
+  try {
+    const text = JSON.stringify(value)
+    return text === undefined ? null : JSON.parse(text)
+  } catch {
+    return INVALID
+  }
 }
 
 function clampText(value: unknown, max: number = BRIDGE_LIMITS.messageLength): string | undefined {
@@ -93,6 +114,14 @@ export function acceptFrameMessage(event: FrameMessageCheck, expect: FrameExpect
       return { ok: true, message: { ...base, type: 'focus-exit', direction: data.direction } }
     case 'error':
       return { ok: true, message: { ...base, type: 'error', message: clampText(data.message) ?? 'The control failed to load' } }
+    case 'event': {
+      if (typeof data.name !== 'string' || !CONTROL_EVENT_NAME_RE.test(data.name)) return { ok: false, reason: 'shape' }
+      if (!expect.events?.includes(data.name)) return { ok: false, reason: 'event', detail: data.name }
+      const detail = plainJson(data.detail)
+      if (detail === INVALID) return { ok: false, reason: 'shape' }
+      if (jsonSize(detail) > BRIDGE_LIMITS.eventBytes) return { ok: false, reason: 'size' }
+      return { ok: true, message: { ...base, type: 'event', name: data.name, detail } }
+    }
     case 'request': {
       const kind = data.kind as ControlRequestKind
       if (!(CONTROL_REQUEST_KINDS as readonly unknown[]).includes(kind)) return { ok: false, reason: 'shape' }
@@ -150,4 +179,19 @@ export function clampFrameHeight(reported: number, size: { min_height?: number; 
   const min = Math.max(BRIDGE_LIMITS.minHeight, size?.min_height ?? BRIDGE_LIMITS.minHeight)
   const max = Math.min(BRIDGE_LIMITS.maxHeight, size?.max_height ?? BRIDGE_LIMITS.maxHeight)
   return Math.round(Math.min(max, Math.max(min, reported)))
+}
+
+/**
+ * A sliding one-second window for `event` messages (app widgets): true while
+ * the instance is within BRIDGE_LIMITS.eventsPerSecond, false for the excess
+ * (dropped — a runaway component can't flood the app's rules).
+ */
+export function eventRateLimiter(perSecond: number = BRIDGE_LIMITS.eventsPerSecond): (now?: number) => boolean {
+  const times: number[] = []
+  return (now = Date.now()) => {
+    while (times.length && now - times[0] >= 1000) times.shift()
+    if (times.length >= perSecond) return false
+    times.push(now)
+    return true
+  }
 }

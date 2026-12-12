@@ -39,6 +39,8 @@ function uid(key: string): string {
 }
 const TENANT = { A: uid('tenant:A'), B: uid('tenant:B') }
 const USER = { A: uid('user:a'), B: uid('user:b') }
+/** A member of workspace A with no data permission (custom_rows_select needs one: pen test, 20270216100200). */
+const NO_DATA = uid('user:no-data')
 const ORDERS = { A: uid('orders:A'), B: uid('orders:B') }
 const LINES_A = uid('lines:A')
 const O1 = uid('o1')
@@ -77,6 +79,7 @@ const prevCache = process.env.CACHE_PROVIDER
 describe.skipIf(!DB_URL)('data table grouping and child records (local DB, RLS)', () => {
   const db = new Client({ connectionString: DB_URL })
   let ctx: ServiceContext
+  let noDataCtx: ServiceContext
   const read = async (name: string, args: unknown) => {
     const res = await runUiRead(ctx, { name, args })
     if (!res.ok) throw new Error(`${name}: ${JSON.stringify(res)}`)
@@ -107,12 +110,23 @@ describe.skipIf(!DB_URL)('data table grouping and child records (local DB, RLS)'
       await db.query('DELETE FROM public.user_memberships WHERE user_id = $1', [USER[k]])
       await db.query('UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1', [USER[k], TENANT[k]])
       await db.query('INSERT INTO public.user_memberships (user_id, tenant_id, role, is_home) VALUES ($1, $2, $3, true)', [USER[k], TENANT[k], 'owner'])
+      // Reading table rows needs a data permission through a role (20270216100200).
+      const role = uid(`role:data:${k}`)
+      await db.query(`INSERT INTO public.roles (id, tenant_id, name, slug, permissions, is_system) VALUES ($1, $2, 'Data reader', $3, ARRAY['data.view'], false)`, [role, TENANT[k], `grp-data-${k.toLowerCase()}`])
+      await db.query('INSERT INTO public.user_roles (tenant_id, user_id, role_id) VALUES ($1, $2, $3)', [TENANT[k], USER[k], role])
       await db.query('INSERT INTO public.custom_tables (id, tenant_id, name, slug, columns, child_relations) VALUES ($1, $2, $3, $4, $5, $6)', [
         ORDERS[k], TENANT[k], 'Orders', `orders-${k.toLowerCase()}`,
         JSON.stringify([{ key: 'order_no', name: 'Order No', type: 'text' }, { key: 'status', name: 'Status', type: 'select' }, { key: 'total', name: 'Total', type: 'number' }]),
         JSON.stringify(k === 'A' ? [{ id: 'r_lines', table_id: LINES_A, lookup_column: 'order' }] : []),
       ])
     }
+    // NO_DATA: an active member of A whose only role grants no data permission.
+    await db.query(`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES ($1, 'grp-nodata@iso.test', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`, [NO_DATA])
+    await db.query('DELETE FROM public.user_memberships WHERE user_id = $1', [NO_DATA])
+    await db.query('UPDATE public.users SET tenant_id = $2, current_tenant_id = $2 WHERE id = $1', [NO_DATA, TENANT.A])
+    await db.query('INSERT INTO public.user_memberships (user_id, tenant_id, role, is_home, is_active) VALUES ($1, $2, $3, true, true)', [NO_DATA, TENANT.A, 'member'])
+    await db.query(`INSERT INTO public.roles (id, tenant_id, name, slug, permissions, is_system) VALUES ($1, $2, 'Task worker', 'grp-tasks-a', ARRAY['tasks.view_own'], false)`, [uid('role:tasks:A'), TENANT.A])
+    await db.query('INSERT INTO public.user_roles (tenant_id, user_id, role_id) VALUES ($1, $2, $3)', [TENANT.A, NO_DATA, uid('role:tasks:A')])
     await db.query('INSERT INTO public.custom_tables (id, tenant_id, name, slug, columns) VALUES ($1, $2, $3, $4, $5)', [
       LINES_A, TENANT.A, 'Order lines', 'order-lines-a', JSON.stringify([{ key: 'order', name: 'Order', type: 'lookup', lookup: { sourceTableId: ORDERS.A, sourceColumn: 'Order No' } }, { key: 'qty', name: 'Qty', type: 'number' }]),
     ])
@@ -130,6 +144,9 @@ describe.skipIf(!DB_URL)('data table grouping and child records (local DB, RLS)'
     const pgq = createPgQuery({ pool: savepointPool(db), maxRows: 1000 })
     const client = pgq.client({ role: 'authenticated', claims: { sub: USER.A, role: 'authenticated', aud: 'authenticated' } })
     ctx = { db: client as any, supabase: client as any, tenantId: TENANT.A, actorId: USER.A, permissions: null, authKind: 'session', source: 'ui' }
+    const noDataClient = pgq.client({ role: 'authenticated', claims: { sub: NO_DATA, role: 'authenticated', aud: 'authenticated' } })
+    // permissions: null — no app-side check, so only RLS decides what this member sees.
+    noDataCtx = { db: noDataClient as any, supabase: noDataClient as any, tenantId: TENANT.A, actorId: NO_DATA, permissions: null, authKind: 'session', source: 'ui' }
   }, 60_000)
 
   afterAll(async () => {
@@ -147,6 +164,23 @@ describe.skipIf(!DB_URL)('data table grouping and child records (local DB, RLS)'
     expect(res.groups).toEqual(buildGroupTree(groupRowsInMemory(orderRows, ['status', 'region'], ['total']), 2))
     expect(JSON.stringify(res)).not.toContain('5000')
     expect((await read('data.rowGroups', { tableId: ORDERS.B, groupBy: ['status'] })).groups).toEqual([])
+  })
+
+  it('a member without a data permission sees no rows of their own workspace\'s table (RLS custom_rows_select)', async () => {
+    const res = await runUiRead(noDataCtx, { name: 'data.rowGroups', args: { tableId: ORDERS.A, groupBy: ['status'], sum: ['total'] } })
+    const total = res.ok ? (res.data as any).total : 0
+    const groups = res.ok ? (res.data as any).groups : []
+    expect(total).toBe(0)
+    expect(groups).toEqual([])
+    await db.query('SAVEPOINT nodata')
+    try {
+      await db.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: NO_DATA, role: 'authenticated' })])
+      await db.query('SET LOCAL ROLE authenticated')
+      const { rows } = await db.query('select count(*)::int n from public.custom_table_rows where table_id = $1', [ORDERS.A])
+      expect(rows[0].n).toBe(0)
+    } finally {
+      await db.query('ROLLBACK TO SAVEPOINT nodata')
+    }
   })
 
   it('reads a group\'s rows (and search / sort) through data_table_rows_page, like the in-memory filter', async () => {

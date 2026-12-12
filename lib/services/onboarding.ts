@@ -25,7 +25,7 @@ import {
 import { KITCHEN_SINK_NAME } from '@/lib/kitchen-sink/build'
 import { DIRECTORY_CONNECTOR_KEYS } from '@/lib/directory-sync/connection'
 import type { Permission } from '@/lib/permissions'
-import { betaWelcomeOn } from '@/lib/onboarding/beta'
+import { isCloud } from '@/lib/deployment'
 import { feedbackAvailable } from './feedback'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- untyped service-role client and JSON columns */
@@ -39,8 +39,8 @@ export interface OnboardingState {
   joined_at: string | null
   settings: OnboardingSettings
   agent_available: boolean
-  /** The welcome carries the beta lines (USERTASKS_BETA; lib/onboarding/beta.ts). */
-  beta: boolean
+  /** The hosted Try UserTasks sandbox (cloud mode): the welcome frames the workspace as an evaluation. */
+  sandbox: boolean
   /** "Send feedback" can be delivered on this instance. */
   feedback_available: boolean
   stored: StoredOnboarding
@@ -185,7 +185,7 @@ export async function getOnboardingState(ctx: ServiceContext): Promise<Onboardin
     joined_at: joinedAt,
     settings: onboardingSettingsFrom(tenantRes.data.settings),
     agent_available: agentAvailable,
-    beta: betaWelcomeOn(),
+    sandbox: isCloud(),
     feedback_available: feedbackAvailable(),
     stored,
     items: items.map((i) => ({ id: i.id, done: done[i.id] === true })),

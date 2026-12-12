@@ -1,22 +1,27 @@
 import type { McpToolServer } from '../server'
 import { loadRunTasksForRun } from '@/lib/services/run-tasks'
 import { z } from 'zod'
-import { fromMcpContext, type ServiceContext } from '@/lib/services/context'
+import { fromMcpContext, hasPerm, type ServiceContext } from '@/lib/services/context'
+import { applyIdFilter, canAccessObject, deniedObjectIds } from '@/lib/services/object-access'
 import * as workflowService from '@/lib/services/workflows'
 import { actOnWorkflowRun, listLiveInstances, migrateInstances } from '@/lib/services/workflow-runs'
 import { applyScope, resolveRunScope, runInScope, runScopeFilter } from '@/lib/services/run-visibility'
 import type { McpContext } from '../server'
 import { mcpOk, mcpErr } from '../server'
 import { messageOf } from './_util'
-import { getWorkflowInputs, startWorkflow } from '@/lib/services/workflow-start'
+import { getWorkflowInputs, queuedRunId, startWorkflow } from '@/lib/services/workflow-start'
 import { canAccessWorkflow } from '@/lib/api-key-permissions'
 import { fullNodeCatalog } from '@/lib/workflow-schema'
+import { NODE_LEVEL_OPTIONS_DOC, USER_TASK_FIELD_TYPES_DOC } from '@/lib/mcp/workflow-node-docs'
 import { validateWorkflow } from '@/lib/workflow-validation'
-import { MCP_BUILD_ORDER_SENTENCE, MCP_CORE_TOOL_DESCRIPTIONS, MCP_WORKFLOW_RECIPES_GUIDANCE } from '@/lib/mcp/descriptions'
+import { MCP_BUILD_ORDER_SENTENCE, MCP_CORE_TOOL_DESCRIPTIONS, MCP_READABILITY_GUIDANCE, MCP_WORKFLOW_RECIPES_GUIDANCE } from '@/lib/mcp/descriptions'
 import { normalizeScaffoldWorkflow } from '@/lib/portability/normalize'
 import { isObjectLike } from '@/lib/utils/guards'
 import { workflowWiringWarnings, type PlannedItems } from '@/lib/services/workflow-wiring'
 import { collectWorkflowDependencyIds, integrityErrors } from '@/lib/workflow-integrity'
+import { workflowLayoutBodyShape, workflowPatchBodyShape } from '@/lib/api-schemas/workflows'
+import { layoutWorkflowDraft, patchWorkflowDraft } from '@/lib/services/workflow-patch'
+import { unplacedNodeIds } from '@/lib/workflow-readability'
 
 const TRIGGER_TYPES = new Set([
   'task_created',
@@ -60,7 +65,17 @@ const TRIGGER_LABELS: Record<string, string> = {
   manual: 'Manual Trigger',
 }
 
+/** Readability tips (lib/workflow-readability): what the designer user would struggle to follow. */
+const READABILITY_NEXT_STEP = 'readability lists what would make the workflow hard to follow in the designer (generic labels, no description, no sections, unlabelled paths…). Fix each with the hinted call (workflows_patch / workflows_layout) so the designer user can see how it flows.'
+const LAYOUT_ARG = z.enum(['auto', 'keep']).optional().describe('Omitted (recommended): the server tidies a missing or overlapping layout and keeps deliberate positions. auto: always Tidy. keep: positions as sent.')
+const withNextSteps = (result: { warnings?: Array<{ severity?: string }>; readability?: Array<{ severity: string }> }) => ({
+  ...(result.warnings?.some((w) => w.severity !== 'info') ? { next_step: WARNINGS_NEXT_STEP } : {}),
+  ...(result.readability?.some((c) => c.severity === 'warning') ? { readability_next_step: READABILITY_NEXT_STEP } : {}),
+})
+
 const WARNINGS_NEXT_STEP = 'The workflow was saved, but warnings lists problems: steps or outcomes with no path, ids or columns that do not exist (severity error: it cannot work and will not publish), references that will be blank, config keys the engine ignores. Apply each suggestion (workflows_update) and re-check with workflows_validate.'
+
+const unplacedNodeIds_ = (nodes: unknown) => (Array.isArray(nodes) ? unplacedNodeIds(nodes) : [])
 
 function parseJsonArg<T>(value: string | undefined, fieldName: string): T | null | { error: string } {
   if (!value) return null
@@ -100,33 +115,71 @@ function isUuidLike(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
 }
 
-async function findDependencyCandidates(supabase: any, tenantId: string, type: string, hint: string) {
+/**
+ * What the caller's object grants hide from dependency checks: restricted
+ * data tables, agents and references of restricted integrations are never
+ * named or offered as candidates; people and roles need View members (the
+ * directory permission the UI pickers use). Fails closed.
+ */
+export interface DependencyAccess {
+  tables: Set<string> | null
+  agents: Set<string> | null
+  integrations: Set<string> | null
+  directory: boolean
+}
+
+export async function dependencyAccessFor(svc: ServiceContext): Promise<DependencyAccess> {
+  const [tables, agents, integrations] = await Promise.all([
+    deniedObjectIds(svc, 'data_table', 'view').catch(() => null),
+    deniedObjectIds(svc, 'agent', 'view').catch(() => null),
+    deniedObjectIds(svc, 'integration', 'view').catch(() => null),
+  ])
+  return { tables, agents, integrations, directory: hasPerm(svc, 'team.view_members') }
+}
+
+/** May the caller see this row of `type` (by grants)? */
+export function dependencyVisible(access: DependencyAccess, type: string, row: { id?: unknown; integration_id?: unknown }): boolean {
+  const id = String(row?.id ?? '')
+  if (type === 'data_table') return access.tables !== null && !access.tables.has(id)
+  if (type === 'agent') return access.agents !== null && !access.agents.has(id)
+  if (type === 'reference') return access.integrations !== null && !access.integrations.has(String(row?.integration_id ?? ''))
+  if (type === 'user' || type === 'role') return access.directory
+  return true
+}
+
+async function findDependencyCandidates(supabase: any, tenantId: string, type: string, hint: string, access: DependencyAccess) {
   const configs: Record<string, { table: string; select: string; label: (row: any) => string; order?: string }> = {
     workflow: { table: 'workflows', select: 'id, name', label: (row) => row.name ?? row.id, order: 'name' },
     data_table: { table: 'custom_tables', select: 'id, name', label: (row) => row.name ?? row.id, order: 'name' },
-    reference: { table: 'integration_references', select: 'id, name', label: (row) => row.name ?? row.id, order: 'name' },
+    reference: { table: 'integration_references', select: 'id, name, integration_id', label: (row) => row.name ?? row.id, order: 'name' },
     agent: { table: 'agents', select: 'id, name', label: (row) => row.name ?? row.id, order: 'name' },
     decision_table: { table: 'decision_tables', select: 'id, name', label: (row) => row.name ?? row.id, order: 'name' },
     workflow_activity: { table: 'custom_workflow_activities', select: 'id, name, key', label: (row) => row.key ? `${row.name} (${row.key})` : (row.name ?? row.id), order: 'name' },
     retention_policy: { table: 'retention_policies', select: 'id, name, policy_mode', label: (row) => row.name ? `${row.name}${row.policy_mode ? ` (${row.policy_mode})` : ''}` : row.id, order: 'name' },
     team: { table: 'teams', select: 'id, name', label: (row) => row.name ?? row.id, order: 'name' },
-    user: { table: 'users', select: 'id, display_name, email', label: (row) => row.display_name ? `${row.display_name}${row.email ? ` (${row.email})` : ''}` : (row.email ?? row.id), order: 'display_name' },
+    // People: members of this workspace only (users.tenant_id is the home workspace).
+    user: { table: 'user_memberships', select: 'user_id, users!user_memberships_user_id_fkey(display_name, email)', label: (row) => { const u = row.users ?? {}; return u.display_name ? `${u.display_name}${u.email ? ` (${u.email})` : ''}` : (u.email ?? row.id) } },
     role: { table: 'roles', select: 'id, name, slug', label: (row) => row.slug ? `${row.name} (${row.slug})` : (row.name ?? row.id), order: 'name' },
   }
   const config = configs[type]
   if (!config) return []
+  // People and roles are directory data: only with View members.
+  if ((type === 'user' || type === 'role') && !access.directory) return []
 
   let query = (supabase as any)
     .from(config.table)
     .select(config.select)
     .eq('tenant_id', tenantId)
-    .limit(25)
+    .limit(50)
+  if (type === 'user') query = query.eq('is_active', true)
   if (config.order) query = query.order(config.order)
   const { data } = await query
-  const rows = data ?? []
+  const rows = ((data ?? []) as any[])
+    .map((row) => (type === 'user' ? { ...row, id: row.user_id } : row))
+    .filter((row) => dependencyVisible(access, type, row))
   const needle = !isUuidLike(hint) ? hint.trim().toLowerCase() : ''
   const filtered = needle
-    ? rows.filter((row: any) => Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(needle)))
+    ? rows.filter((row: any) => config.label(row).toLowerCase().includes(needle) || String(row.id ?? '').toLowerCase().includes(needle))
     : rows
   return filtered.slice(0, 5).map((row: any) => ({ id: row.id, label: config.label(row) }))
 }
@@ -279,8 +332,9 @@ async function checkWorkflowDependencies(params: {
   nodes: any[]
   triggerType: string
   triggerConfig: any
+  access: DependencyAccess
 }) {
-  const { supabase, tenantId, nodes, triggerType, triggerConfig } = params
+  const { supabase, tenantId, nodes, triggerType, triggerConfig, access } = params
   // The shared collector (lib/workflow-integrity.ts) — forms and email templates are checked by workflows_validate.
   const refs = collectWorkflowDependencyIds(nodes, triggerType, triggerConfig)
   const checks: DependencyCheckResult[] = []
@@ -292,12 +346,16 @@ async function checkWorkflowDependencies(params: {
   ) {
     const ids = [...bucket.keys()]
     if (!ids.length) return
-    const { data } = await (supabase as any)
-      .from(table)
-      .select('id')
-      .eq('tenant_id', tenantId)
-      .in('id', ids)
-    const found = new Set((data ?? []).map((row: any) => row.id))
+    // People: active members of this workspace (not users whose home workspace this is).
+    const { data } = type === 'user'
+      ? await (supabase as any).from('user_memberships').select('user_id').eq('tenant_id', tenantId).eq('is_active', true).in('user_id', ids)
+      : await (supabase as any)
+        .from(table)
+        .select('id')
+        .eq('tenant_id', tenantId)
+        .in('id', ids)
+    // A restricted object the caller can't see exists: it is reported as found (by id only, never named).
+    const found = new Set((data ?? []).map((row: any) => (type === 'user' ? row.user_id : row.id)))
     for (const id of ids) {
       const source = (bucket.get(id) ?? []).join(', ')
       const ok = found.has(id)
@@ -308,7 +366,7 @@ async function checkWorkflowDependencies(params: {
         source,
         message: ok ? undefined : `${type} ${id} was not found in this tenant`,
         remediation: ok ? undefined : dependencyRemediation(type, id, source),
-        candidate_matches: ok ? undefined : await findDependencyCandidates(supabase, tenantId, type, id),
+        candidate_matches: ok ? undefined : await findDependencyCandidates(supabase, tenantId, type, id, access),
       })
     }
   }
@@ -333,7 +391,18 @@ async function checkWorkflowDependencies(params: {
 
 export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
   const { tenantId, supabase } = ctx
+  // The caller's grants (the person for the Agent / OAuth / user keys; the key's scopes for tenant keys).
+  const svc = () => fromMcpContext(ctx)
   const scopedWorkflowIds = ctx.scopes?.workflow_ids ?? []
+  /**
+   * Why this caller may not use the workflow (null = may): the credential's
+   * workflow allowlist, then the asset scope — a Personal builder only
+   * reaches their own workflows and the ones shared with them (not found).
+   */
+  const workflowRefusal = async (workflowId: string): Promise<string | null> => {
+    if (!canAccessWorkflow({ ...ctx, success: true } as any, workflowId)) return 'This API key is not allowed to access that workflow'
+    return (await canAccessObject(svc(), 'workflow', workflowId, 'view')) ? null : 'Workflow not found'
+  }
 
   server.tool('workflows_catalog', 'List workflow trigger types, node types, and MCP guidance for prompt-building workflows end to end.', {}, async () => {
     // Built-in nodes plus the nodes and triggers of the extensions in this build (ext.<id>.<key>).
@@ -381,8 +450,9 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     nodes: z.string().optional().describe('JSON string array of proposed workflow nodes'),
     edges: z.string().optional().describe('JSON string array of proposed workflow edges'),
   }, async (args) => {
-    if (args.workflow_id && !canAccessWorkflow({ ...ctx, success: true } as any, args.workflow_id)) {
-      return mcpErr('This API key is not allowed to access that workflow')
+    if (args.workflow_id) {
+      const refused = await workflowRefusal(args.workflow_id)
+      if (refused) return mcpErr(refused)
     }
 
     const parsedTriggerConfig = parseJsonArg<any>(args.trigger_config, 'trigger_config')
@@ -395,7 +465,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     let existing: any = null
     if (args.workflow_id) {
       const { data, error } = await supabase.from('workflows')
-        .select('id, trigger_type, trigger_config, nodes, edges, user_variables')
+        .select('id, description, trigger_type, trigger_config, nodes, edges, user_variables')
         .eq('id', args.workflow_id)
         .eq('tenant_id', tenantId)
         .single()
@@ -422,15 +492,17 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
       triggerChecks.push('Trigger node has no outgoing edge to the first activity')
     }
 
+    const access = svc()
     const dependencyResult = await checkWorkflowDependencies({
       supabase,
       tenantId,
       nodes,
       triggerType,
       triggerConfig,
+      access: await dependencyAccessFor(access),
     })
 
-    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: existing?.user_variables, trigger_type: triggerType, trigger_config: triggerConfig })
+    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: existing?.user_variables, trigger_type: triggerType, trigger_config: triggerConfig }, { access })
     const issues = [
       ...(middlewareViolation ? [middlewareViolation] : []),
       ...triggerChecks,
@@ -476,8 +548,9 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     trigger_config: z.string().optional().describe('JSON string of the trigger config (data_table_event table, workflow_error workflows…)'),
     planned: z.string().optional().describe('JSON object of items the same build creates later, by the ids the nodes use for them: { tables: [{ id, name, columns }], forms: [{ id, name, fields, layout }], decision_tables: [{ id, name, inputs, outputs }], workflows: [{ id, name }] } — checked as if they existed'),
   }, async (args) => {
-    if (args.workflow_id && !canAccessWorkflow({ ...ctx, success: true } as any, args.workflow_id)) {
-      return mcpErr('This API key is not allowed to access that workflow')
+    if (args.workflow_id) {
+      const refused = await workflowRefusal(args.workflow_id)
+      if (refused) return mcpErr(refused)
     }
     if (!args.workflow_id && !args.nodes) return mcpErr('Give workflow_id or nodes')
     const parsedNodes = parseJsonArg<any[]>(args.nodes, 'nodes')
@@ -490,7 +563,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     let existing: any = null
     if (args.workflow_id) {
       const { data, error } = await supabase.from('workflows')
-        .select('id, trigger_type, trigger_config, nodes, edges, user_variables')
+        .select('id, description, trigger_type, trigger_config, nodes, edges, user_variables')
         .eq('id', args.workflow_id)
         .eq('tenant_id', tenantId)
         .single()
@@ -520,7 +593,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     if (parsedTriggerConfig && 'error' in parsedTriggerConfig) return mcpErr(parsedTriggerConfig.error)
     const planned = parseJsonArg<PlannedItems>(args.planned, 'planned')
     if (planned && 'error' in planned) return mcpErr(String((planned as { error: string }).error))
-    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: userVariables, trigger_type: triggerType, trigger_config: parsedTriggerConfig ?? existing?.trigger_config ?? {} }, { planned: planned as PlannedItems | null })
+    const warnings = await workflowWiringWarnings(supabase, tenantId, { nodes, edges, user_variables: userVariables, trigger_type: triggerType, trigger_config: parsedTriggerConfig ?? existing?.trigger_config ?? {} }, { planned: planned as PlannedItems | null, access: svc() })
     // severity "error" (no edges, a missing table / form / template, a placeholder id): the workflow cannot work and won't publish.
     const blocking = integrityErrors(warnings)
     return mcpOk({
@@ -530,6 +603,8 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
       warning_count: warnings.length - blocking.length,
       node_errors: validation.nodeErrors,
       warnings,
+      // What would make it hard to follow in the designer (never blocks).
+      readability: workflowService.readabilityOf({ description: existing ? (existing.description ?? null) : undefined, nodes, edges, user_variables: userVariables, trigger_config: parsedTriggerConfig ?? existing?.trigger_config ?? {} }),
     })
   })
 
@@ -568,6 +643,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
       nodes: patchedNodes,
       triggerType,
       triggerConfig: patchedTriggerConfig,
+      access: await dependencyAccessFor(svc()),
     })
 
     return mcpOk({
@@ -591,6 +667,8 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
       .order('updated_at', { ascending: false })
       .limit(Math.min(args.limit ?? 50, 200))
     if (scopedWorkflowIds.length > 0) query = query.in('id', scopedWorkflowIds)
+    // Personal builder: only their own workflows and the ones shared with them.
+    query = applyIdFilter(query, await deniedObjectIds(svc(), 'workflow'))
     if (args.active !== undefined) query = query.eq('is_active', args.active)
     const { data, error } = await query
     if (error) return mcpErr(error.message)
@@ -601,7 +679,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     workflow_id: z.string().describe('Workflow ID'),
     include_runs: z.boolean().optional().describe('Include up to 10 recent run history entries'),
   }, async (args) => {
-    if (!canAccessWorkflow({ ...ctx, success: true } as any, args.workflow_id)) return mcpErr('This API key is not allowed to access that workflow')
+    { const refused = await workflowRefusal(args.workflow_id); if (refused) return mcpErr(refused) }
     const { data: wf, error } = await supabase.from('workflows')
       .select('id, name, description, is_active, trigger_type, trigger_config, nodes, edges, user_variables, swimlanes, published_version_id, run_count, last_run_at, tags, created_at, updated_at')
       .eq('id', args.workflow_id).eq('tenant_id', tenantId).single()
@@ -629,7 +707,7 @@ export function registerWorkflowTools(server: McpToolServer, ctx: McpContext) {
     return mcpOk({ ...wf, recent_runs: runs, ...(runsNote ? { recent_runs_note: runsNote } : {}) })
   })
 
-  server.tool('workflows_create', `Create a workflow with trigger, nodes, edges, and user variables.
+  server.tool('workflows_create', `Create a workflow with trigger, nodes, edges, and user variables. ${MCP_READABILITY_GUIDANCE.workflow}
 
 TRIGGER TYPES:
 - task_created, task_received, task_submitted, task_updated, task_completed, task_rejected
@@ -653,7 +731,7 @@ TRIGGER CONFIG EXAMPLES:
 - retention_policy_executed: {"policy_scope":"all","action_types":["purge"]} or {"policy_scope":"specific","policy_ids":["policy-id"],"action_types":["purge"]}
 - webhook_received: {"path":"optional-custom-path","method":"POST","require_api_key":false}
 - middleware_received: {"path":"optional-custom-path","method":"POST","require_api_key":false,"input_schema":[{"name":"customerId","type":"string","required":true}]}
-- schedule: {"cron":"0 9 * * 1","timezone":"UTC"}
+- schedule (the schedule trigger node's config; trigger_config is merged into it): {"schedule_mode":"weekly","day_of_week":1 (0 = Sunday … 6),"time_of_day":"09:00","timezone":"Pacific/Auckland"} — modes: every_minutes (interval_minutes), hourly (minute_of_hour 0-59), daily (time_of_day "HH:MM" 24h), weekly (time_of_day, day_of_week), monthly (time_of_day, day_of_month 1-31, clamped to the month's last day), once (run_at ISO datetime); timezone is IANA (default UTC). A simple cron is accepted and expanded to these fields: {"cron":"0 9 * * 1","timezone":"UTC"} (forms "*/N * * * *", "M * * * *", "M H * * *", "M H * * D", "M H D * *"; anything else is refused with "Schedule cron … can't be used"). With no schedule the workflow never runs ("Schedule not configured").
 - esign_event: {"integration_id":"<e-sign integration id, empty = any>","events":["envelope_completed","recipient_signed","envelope_declined","envelope_voided","envelope_expired","envelope_sent","recipient_viewed"]}
 - agent_error: {"sources":["workflow","agent_run","system_agent"] (empty = all),"agent_ids":["<agent id>"],"profile_ids":["<Agent profile id or default>"] (agents and/or profiles; empty = any),"error_kinds":["rate_limited","out_of_credit","key_rejected","model_unavailable","provider_down","timeout_network","context_too_long","content_policy","not_configured","tools_unsupported","other"] (empty = all),"min_severity":"warning"|"error"|"critical","max_per_window":3,"window_minutes":5} — fires once an agent fails for good (after retries; never on a stop); run variables {{agent_error_kind}}, {{agent_error_message}}, {{agent_error_summary}}, {{agent_error_agent_name}}, {{agent_error_workflow_name}}, {{agent_error_suppressed}} … and {{agent_error.*}}
 - workflow_error: {"workflow_id":"optional-specific-workflow-id"}
@@ -676,34 +754,50 @@ USER VARIABLES: Define workflow-scoped variables via user_variables. Set them wi
 
 WARNINGS: the response lists \`warnings\` [{ node_id, node_label, kind, message, suggestion }] — references that will be blank at run time (e.g. {{full_name}} after a form_submitted trigger → {{form.full_name}}; a bare User Task field → {{task_data.<key>}}) and config keys the engine ignores (e.g. output_var on update_data_table → output_row_id_var). The workflow is saved anyway: apply each suggestion with workflows_update and re-check with workflows_validate until warnings is empty.
 
+${NODE_LEVEL_OPTIONS_DOC}
+
 NODE TYPES AND CONFIGS:
+- set_title: { title: "Order {{order_id}} for {{customer_name}}" (REQUIRED; {{expressions}} resolved) } names this run (shown in the run list / queue) → {{_title}}
+- decision_table: { decision_table_id: "<decision table id>" (REQUIRED), input_mappings: { <table input key>: "{{expression}}" } } evaluates the table (first matching rule) → each output key of the matched rule becomes a variable ({{<output key>}} and {{<prefix>_<output key>}}), plus {{outputs}} (object of all outputs), {{matched}} (true|false), {{rule_id}}, {{rule_label}}; inputs not mapped are blank. A missing decision_table_id skips the step.
 - set_variable: { assignments: [{ name: "var_name" (REQUIRED, unique in the node), expression: "{{some.value}}" (REQUIRED) }, { name: "other", expression: "{{=var_name * 2}}" }] } sets several variables in one node, in order (a later row can use an earlier one; a failing row fails the node naming the variable). The single form { name, expression } is still accepted.
 - set_sla: { sla_label: "First response", mode: "relative"|"exact", amount: 4, unit: "hours"|"days"|"weeks"|"minutes", due_at: "{{some_date}}" (used when mode is exact), warning_mode: "relative"|"exact", warning_amount: 1, warning_unit: "hours"|"days"|"weeks"|"minutes", warning_at: "{{warning_date}}" (used when warning_mode is exact) }
 - condition: { branches: [{ label: "Approved", logic: "and"|"or" (lowercase), rules: [{ field: "{{var}}", operator: "equals"|"not_equals"|"contains"|"not_contains"|"gt"|"lt"|"gte"|"lte"|"starts_with"|"ends_with"|"in"|"matches"|"is_empty"|"is_not_empty"|"is_true"|"is_false" (lowercase; is_true/is_false treat true/"true"/1/"yes" as true and false/"false"/0/""/missing as false), value: "approved" }] }], has_else: true }. IMPORTANT: every branch.label must appear as the label on an outgoing edge from the condition node so the engine can route to it — edge label matching is case-insensitive. If has_else is true an edge labelled "Else" routes the no-match path. Empty branches (no rules with a non-empty field) are skipped.
-- update_data_table: { table_id, operation: "insert"|"update"|"get"|"list"|"delete", row_id: "{{row_id}}", column_values: { col: "{{expr}}" }, apply_retention_policy: true|false, retention_policy_id: "policy-id or {{variable}}" (only used when apply_retention_policy is true on insert/update), filters: [{ column: "status", operator: "eq"|"neq"|"gt"|"gte"|"lt"|"lte"|"like"|"ilike"|"starts_with"|"ends_with"|"is_null"|"not_null", value: "approved" }] (like / ilike = contains), sort_column: "created_at", sort_direction: "asc"|"desc", limit: 100, offset: 0, output_row_id_var: "row_id" (insert / update / get: the row id → {{row_id}}; NOT output_var), output_row_var: "row" (get), output_rows_var: "rows" (list), output_count_var: "count" (list) }
-- user_task: { task_title: "Approve {{name}}" (REQUIRED), task_description: "...", assignee_id: "user-id" (REQUIRED for individual), task_priority: "medium", outcomes: ["approved","rejected"], assignment_type: "individual"|"team"|"aad_group", team_id: "team-id" (REQUIRED if team), aad_group_id: "<Entra group object id>" (REQUIRED if aad_group; only when Entra ID directory sync is connected — find ids with directory_entra_groups_search), aad_group_name, aad_group_mode: "claim"|"everyone" (claim: anyone in the group can claim one task; everyone: collaborative task for every member, completion_rule applies), aad_include_nested: true|false (default true), SEVERAL ASSIGNEES (any number, any mix; replaces assignment_type/assignee_id/team_id/aad_* when set): assignees: [{ type: "user", id: "<user id>" }, { type: "variable", value: "{{form.approvers}}" } (a user id, an email, or an array / comma list of them), { type: "team", id: "<team id>" }, { type: "role", id: "<role id or slug, e.g. manager>" }, { type: "directory_group", id: "<Entra group id>" }, { type: "initiator_manager" }, { type: "everyone" } (every active member of the workspace), { type: "all_teams" }], assignees_mode: "claim" (default: one task, the first person to claim it gets it) | "everyone" (one shared task, each person responds, completion_rule decides: first_response, all_complete, consensus with min_responses, unanimous, custom — or task_rules, below); one resolved person is an ordinary individual task, a list of one team an ordinary team task, due_date_mode: "relative", due_offset_amount: 3, due_offset_unit: "days", queue_behaviour: "rules"|"queue"|"add" (optional; default "rules" follows the assignee's queue rules, "queue" always waits for them to accept, "add" always goes straight to their tasks), fields: [{ key: "amount", label: "Amount", type: "number", required: true }, { key: "category", label: "Category", type: "choice", options: ["A","B"] }] }. FIELDS: when the assignee must capture data beyond an outcome, list it in fields (type text|number|date|boolean|choice; choice needs options; keys must be unique; optional default may use {{variables}}). Values are stored on the task as task.data.<key> and are available after the node as {{task_data.<key>}} (the LATEST completed User Task's values) and {{<prefix>_task_data.<key>}} (this task's, kept after later tasks; <prefix> = the node label in snake_case, e.g. "HR approval" → {{hr_approval_task_data.comment}}). Outcome: {{outcome}} / {{<prefix>_outcome}}; comment: {{outcome_notes}}; who completed it: {{completed_by}} (user id), {{completed_by_name}}, {{completed_by_email}}. Never reference a task field bare ({{comment}}): it is blank. PREFILL: field_values: { <field key>: "{{expression}}" } fills the task's form fields when the task is created (over each field's default; works for a linked form_id without changing the saved form). Read-only display fields (e.g. the request being approved) need a value from field_values or a field default, e.g. field_values: { full_name: "{{form.full_name}}", start_date: "{{form.start_date}}" }, or the assignee sees them blank. Complete via tasks_complete_workflow with values: { <key>: value }. Tasks that only need an outcome button can omit fields. TASK RULES (assignees_mode "everyone"; replaces completion_rule): task_rules: { groups: [{ id: "legal", label: "Legal", any_of: [{ type: "user"|"role"|"team"|"directory_group", id }, { type: "job_title", value: "Director", match: "equals"|"contains" }, { type: "starter_manager", level: 1, up_to: false }, { type: "people_manager" }, { type: "variable", value: "{{form.approvers}}" }], weight: 1 }], decisions: ordered, first that holds decides (a veto = listed first): [{ outcome: "Rejected", when: { type: "threshold", outcome: "Rejected", count: 1, group: "legal" } }, { outcome: "Approved", when: { type: "and"|"or", all|any: [conditions] } }]; conditions: { type: "threshold", outcome: "<outcome>" | "*" (any one outcome; decision outcome "$met"), count: N | percent: 60 | fraction: "majority"|"two_thirds"|"three_quarters"|"all", of: "eligible"|"votes", quorum: N, weighted: true, group: "<group id>" } | { type: "plurality", quorum: N|"all", strict: true } (decision outcome "$leading") | { type: "all_responded", group }; stages (optional, in order): [{ label, groups: [group ids], pass: condition }], stages_outcome: "Approved"; options: { decide: "when_met"|"when_certain"|"when_all_responded", abstain_outcomes: ["No opinion"], abstain_in_base: false, allow_change: true, overlap: "each_group"|"once", self_approval: "allow"|"not_counted"|"blocked", requester: "{{form.requester_email}}", redirects: "inherit"|"own", late_joiners: "count"|"ignore", departed: "keep_votes"|"drop_votes", on_impossible: { action: "wait"|"outcome", outcome, at_start: "warn"|"fail_step" }, on_tie: { action: "outcome_order"|"latest"|"outcome"|"wait", outcome }, deadline: { action: "none"|"outcome"|"best_effort"|"escalate", outcome, escalate_to: [qualifiers], escalation_decides: true } }. Group members are picked among the assignees (put them on the assignees list). After the step: {{rule_decision.condition}}, {{rule_decision.summary}}. See /docs/tasks/task-rules.
+- update_data_table: { table_id, operation: "insert"|"update"|"get"|"list"|"delete", row_id: "{{row_id}}", column_values: { col: "{{expr}}" }, apply_retention_policy: true|false, retention_policy_id: "policy-id or {{variable}}" (only used when apply_retention_policy is true on insert/update), filters: [{ column: "status", operator: "eq"|"neq"|"gt"|"gte"|"lt"|"lte"|"like"|"ilike"|"starts_with"|"ends_with"|"is_null"|"not_null", value: "approved" }] (like / ilike = contains), sort_column: "created_at", sort_direction: "asc"|"desc", limit: 100, offset: 0, output_row_id_var: "row_id" (insert / update / get: the row id → {{row_id}}; NOT output_var), output_row_var: "row" (get), output_rows_var: "rows" (list), output_count_var: "count" (list) }. ROW IDS: every row from get / list carries row_id and _row_id = the row's uuid (what update / delete take as row_id: {{row._row_id}}, {{=FIRST(rows)._row_id}}) plus its columns; a table's own "id" column is its AUTO-NUMBER, not the row id (a non-uuid row_id is refused with this hint). To address a row by a column value use row_match_field + row_match_value.
+- user_task: { task_title: "Approve {{name}}" (REQUIRED), task_description: "...", assignee_id: "user-id" (REQUIRED for individual), task_priority: "low"|"medium"|"high"|"critical"|"none" or "{{variable}}" (resolved at run time, case-insensitive, "urgent" = critical, anything else = medium with a warning; default medium), outcomes: ["approved","rejected"], assignment_type: "individual"|"team"|"aad_group", team_id: "team-id" (REQUIRED if team), aad_group_id: "<Entra group object id>" (REQUIRED if aad_group; only when Entra ID directory sync is connected — find ids with directory_entra_groups_search), aad_group_name, aad_group_mode: "claim"|"everyone" (claim: anyone in the group can claim one task; everyone: collaborative task for every member, completion_rule applies), aad_include_nested: true|false (default true), SEVERAL ASSIGNEES (any number, any mix; replaces assignment_type/assignee_id/team_id/aad_* when set): assignees: [{ type: "user", id: "<user id>" }, { type: "variable", value: "{{form.approvers}}" } (a user id, an email, or an array / comma list of them), { type: "team", id: "<team id>" }, { type: "role", id: "<role id or slug, e.g. manager>" }, { type: "directory_group", id: "<Entra group id>" }, { type: "initiator_manager" }, { type: "everyone" } (every active member of the workspace), { type: "all_teams" }], assignees_mode: "claim" (default: one task, the first person to claim it gets it) | "everyone" (one shared task, each person responds, completion_rule decides: first_response, all_complete, consensus with min_responses, unanimous, custom — or task_rules, below); one resolved person is an ordinary individual task, a list of one team an ordinary team task, due_date_mode: "relative"|"absolute"|"none", due_offset_amount: 3 (or "{{variable}}"), due_offset_unit: "minutes"|"hours"|"days"|"weeks" (or "{{variable}}"), due_date: "{{form.deadline}}" (absolute), queue_behaviour: "rules"|"queue"|"add" (optional; default "rules" follows the assignee's queue rules, "queue" always waits for them to accept, "add" always goes straight to their tasks), fields: [{ key: "amount", label: "Amount", type: "number", required: true }, { key: "category", label: "Category", type: "choice", options: ["A","B"] }] }. FIELDS: when the assignee must capture data beyond an outcome, list it in fields (any field type below; choice / multi_choice need options; keys must be unique; optional default may use {{variables}}). Values are stored on the task as task.data.<key> and are available after the node as {{task_data.<key>}} (the LATEST completed User Task's values) and {{<prefix>_task_data.<key>}} (this task's, kept after later tasks; <prefix> = the node label in snake_case, e.g. "HR approval" → {{hr_approval_task_data.comment}}). Outcome: {{outcome}} / {{<prefix>_outcome}}; comment: {{outcome_notes}}; who completed it: {{completed_by}} (user id), {{completed_by_name}}, {{completed_by_email}}. Never reference a task field bare ({{comment}}): it is blank. PREFILL: field_values: { <field key>: "{{expression}}" } fills the task's form fields when the task is created (over each field's default; works for a linked form_id without changing the saved form). Read-only display fields (e.g. the request being approved) need a value from field_values or a field default, e.g. field_values: { full_name: "{{form.full_name}}", start_date: "{{form.start_date}}" }, or the assignee sees them blank. Complete via tasks_complete_workflow with values: { <key>: value }. Tasks that only need an outcome button can omit fields. TASK RULES (assignees_mode "everyone"; replaces completion_rule): task_rules: { groups: [{ id: "legal", label: "Legal", any_of: [{ type: "user"|"role"|"team"|"directory_group", id }, { type: "job_title", value: "Director", match: "equals"|"contains" }, { type: "starter_manager", level: 1, up_to: false }, { type: "people_manager" }, { type: "variable", value: "{{form.approvers}}" }], weight: 1 }], decisions: ordered, first that holds decides (a veto = listed first): [{ outcome: "Rejected", when: { type: "threshold", outcome: "Rejected", count: 1, group: "legal" } }, { outcome: "Approved", when: { type: "and"|"or", all|any: [conditions] } }]; conditions: { type: "threshold", outcome: "<outcome>" | "*" (any one outcome; decision outcome "$met"), count: N | percent: 60 | fraction: "majority"|"two_thirds"|"three_quarters"|"all", of: "eligible"|"votes", quorum: N, weighted: true, group: "<group id>" } | { type: "plurality", quorum: N|"all", strict: true } (decision outcome "$leading") | { type: "all_responded", group }; stages (optional, in order): [{ label, groups: [group ids], pass: condition }], stages_outcome: "Approved"; options: { decide: "when_met"|"when_certain"|"when_all_responded", abstain_outcomes: ["No opinion"], abstain_in_base: false, allow_change: true, overlap: "each_group"|"once", self_approval: "allow"|"not_counted"|"blocked", requester: "{{form.requester_email}}", redirects: "inherit"|"own", late_joiners: "count"|"ignore", departed: "keep_votes"|"drop_votes", on_impossible: { action: "wait"|"outcome", outcome, at_start: "warn"|"fail_step" }, on_tie: { action: "outcome_order"|"latest"|"outcome"|"wait", outcome }, deadline: { action: "none"|"outcome"|"best_effort"|"escalate", outcome, escalate_to: [qualifiers], escalation_decides: true } }. Group members are picked among the assignees (put them on the assignees list). After the step: {{rule_decision.condition}}, {{rule_decision.summary}}. See /docs/tasks/task-rules.
+  ${USER_TASK_FIELD_TYPES_DOC}
 - add_task_attachment: { file: "{{doc_file}}" (REQUIRED: file object, storage:// ref, URL or base64), name: "...", type: "Contract", description: "...", task_id: "{{user_task_id}}" (default: the run's task) } → {{attachment}}
-- create_subtask: { title: "..." (REQUIRED), description: "...", assignee_id: "user-id", priority: "medium" }
+- create_subtask: { title: "..." (REQUIRED), assignee: "user-id or {{variable}}", parent_task_id: "{{task_id}}" (default: the run's task) } → {{subtask_id}}
 - update_task: { field: "status" (REQUIRED), value: "in_progress" (REQUIRED) }
 - http_request: { url: "https://..." (REQUIRED), method: "GET"|"POST"|"PUT"|"DELETE" (REQUIRED), headers: {}, body: "{{json}}", content_type: "json"|"form", auth_type: "none"|"bearer"|"basic"|"api_key", auth_token: "...", output_var: "response" }
-- call_reference: { reference_id: "ref-id" (REQUIRED), input_mappings: { param: "{{value}}" }, output_mappings: { <output name>: { enabled: true, variableName: "customer_email" } } } → {{<prefix>_response}} (full response), {{<prefix>_status}}, each enabled output as its variableName (<prefix> = the node label in snake_case)
+- call_reference: { reference_id: "ref-id" (REQUIRED), input_mappings: { param: "{{value}}" }, output_mappings: { <output name>: { enabled: true, variableName: "customer_email", sensitive?: true } }, sensitive?: true (every mapped output), redact_paths?: ["key", "data.secret"] } → {{<prefix>_response}} (full response), {{<prefix>_status}}, each enabled output as its variableName (<prefix> = the node label in snake_case). Sensitive outputs / redact_paths (one-time secrets such as a created API key): the value stays in memory for later steps ({{api_key}} still resolves), but the step's stored output, response variables, run history, logs, timeline, event stream and exports show [sensitive] / { $sensitive: true }; the person who started the run can reveal it once within about 10 minutes (app button on_result reveal). Workflow user_variables take sensitive: true too
 - send_email: { to: "{{email}}" (REQUIRED), subject: "..." (REQUIRED), body: "..." }
+- loop_n_times: { count: 5 (REQUIRED; number or "{{expression}}"), index_var: "i" } → runs the loop body count times with {{i}} = 0..count-1 and {{i_total}}
 - delay: { duration: 24 (REQUIRED), unit: "seconds"|"minutes"|"hours"|"days" }
 - loop: { items: "{{some_array}}" (REQUIRED), item_var: "item", index_var: "index" }
 - math: { expression: "{{a}} + {{b}}" (REQUIRED), output_var: "result" }
-- modify_string: { operation: "uppercase"|"lowercase"|"trim"|"replace"|"slice"|"concat"|"split", input: "{{var}}", search: "old", replace_with: "new", output_var: "result" }
+- modify_string: { operation: "uppercase"|"lowercase"|"trim"|"trim_start"|"trim_end"|"replace"|"substring"|"pad_start"|"pad_end"|"reverse"|"slug"|"html_to_text", input: "{{var}}" (REQUIRED), search: "old" + replace_with: "new" + replace_all: true (replace), start: 0 + end: 10 (substring), length: 8 + pad_char: "0" (pad_start / pad_end), output_var: "result" (default modified_string) }. html_to_text turns HTML (ticket / email bodies) into readable plain text: script/style/head removed, blocks → line breaks, list items "- ", tags removed, entities decoded, blank lines collapsed; safe on untrusted HTML
 - text_template: { template: "Hello {{name}}", output_var: "message" }
 - format_date: { date: "{{submitted_at}}", format: "DD/MM/YYYY", output_var: "formatted" }
 - date_math: { date: "{{due_date}}", operation: "add"|"subtract", amount: 7, unit: "days", output_var: "new_date" } → {{new_date}}
 - regex: { input: "{{text}}", pattern: "\\\\d+", operation: "match"|"replace"|"test", replace_with: "", output_var: "result" }
 - json_build_object: { fields: [{ key: "name", value: "{{name}}" }] (REQUIRED), output_var: "obj", source_var: "existing_obj" }
+- json_build_array: { items: ["{{a}}", { value: "{{b}}" }] (values; JSON strings are parsed; null skipped), source_var: "existing_array" (append to a copy of it), output_var: "json_array" }
+- json_add_to_array: { array_var: "json_array" (REQUIRED: the variable to append to, created if missing), fields: [{ key: "name", value: "{{name}}" }] (adds one object) OR value: "{{item}}" (adds one value) }
 - json_get_value: { source: "{{response}}", path: "data.items[0].id", output_var: "item_id" }
 - collection_filter: { collection: "{{list}}" (REQUIRED), field: "status", operator: "equals", value: "active", output_var: "filtered" }
 - collection_sort: { collection: "{{list}}" (REQUIRED), field: "created_at", direction: "asc"|"desc", output_var: "sorted" }
+- collection_count: { collection: "{{list}}" (REQUIRED), output_var: "count" }
+- collection_get: { collection: "{{list}}" (REQUIRED), by: "index"|"last"|"key", index: 0 (by index), key_field: "id" + key: "{{wanted_id}}" (by key: first item whose key_field equals key), output_var: "item" }
+- collection_unique: { collection: "{{list}}" (REQUIRED), field: "email" (optional: dedupe objects by this field), output_var: "unique" }
+- collection_join: { collection: "{{list}}" (REQUIRED), separator: ", ", field: "name" (optional: join this field of each object), output_var: "joined" }
 - log: { message: "Processing: {{name}}" (REQUIRED), level: "info"|"warn"|"error" }
 - switch_case: { field: "{{status}}", cases: [{ value: "approved", label: "Approved" }] }
 - parallel: { mode: "parallel"|"sequential", branches: [{ label: "Branch 1" }, { label: "Branch 2" }] } (edges labelled with branch names; a step the branches meet at runs once, after all of them; an edge labelled "Done" runs once after every branch has finished)
 - end_workflow: {} for normal flows, or middleware response config such as { status_code: 200, headers: [{ key: "content-type", value: "application/json" }], body_mode: "json"|"text"|"file", json_body: { ok: true, order_id: "{{row_id}}" }, text_body: "done", file_url: "{{file.url}}", file_name: "report.pdf", file_content_type: "application/pdf" }
+- goto_activity: { target_node_id: "<node id>" (REQUIRED), target_node_label: "Review", input_overrides: { var_name: "{{expression}}" } (set before jumping) } jumps to another step on the canvas
+- server_event: { event_name: "payment_confirmed", outbound_action: "none"|"api_reference"|"data_table", reference_id + reference_input_mappings (api_reference), table_id (data_table), payload_mode: "variables"|"custom", send_variables: ["order_id"], custom_payload: { order_id: "{{order_id}}" } } sends {{event_id}} out (optional) and PAUSES until the event is completed (POST /api/v1/workflows/events/<event_id>/complete) → {{event_id}}, {{event_name}}
+- placeholder: { note: "TODO: call billing" } does nothing (a stand-in to swap later); section_group: {} is visual only
+- live_reference: { reference_id: "ref-id" (REQUIRED; read-only references only), binding_name: "customer", input_mappings: { param: "{{value}}" } } fetches now and on demand → {{live.<binding_name>}} / {{live_<binding_name>}} (the response data)
 - pause_until: { date: "{{resume_date}}" }
 - call_sub_workflow: { sub_workflow_id: "wf-id" (REQUIRED), input_mappings: { key: "{{value}}" } } → {{<prefix>_status}}, {{<prefix>_results}} (also {{sub_workflow_status}}, {{sub_workflow_results}}, {{sub_workflow_error}})
 - run_agent: { agent_id: "agent-id" (REQUIRED), user_message: "{{prompt}}" (REQUIRED), output_variable: "agent_response", max_iterations: 10, include_workflow_data: true (recommended: the agent also gets this run's data — trigger / form data, the row that started it, variables, earlier steps' outputs, ids, who started it; secrets and _internal keys left out, ~20 KB cap — so it acts on THIS item instead of searching for one; omitted = off), workflow_data_scope: "all"|"fields", workflow_data_fields: ["claim_id", "form.amount"] (with "fields") }
@@ -716,6 +810,9 @@ NODE TYPES AND CONFIGS:
 - read_file: { file_url: "{{file.url}}", output_var: "file_contents" }
 - read_csv / read_excel: { file_url: "{{file.url}}", output_var: "rows" }
 - add_user_to_role / remove_user_from_role: { user_id: "user-id", role_id: "role-id" } or role_name
+- doc_word / doc_powerpoint: { template_url: "{{template.url}}" (or source_mode: "table" + table_id + table_row_id + table_file_column), mode: "find_replace"|"create_table" (word)|"update_table" (powerpoint)|"update_list"|"insert_image", replacements: [{ find: "{{client}}", replace: "{{form.client}}" }] or json_body: { "<find>": "<replace>" } (find_replace), tables: [{ placeholder, data_var: "{{rows}}" }], lists, images, output_filename: "Contract.docx", output_var: "doc_file" } → {{doc_file}} (file reference)
+- doc_excel: { template_url (or source_mode "table" as above), mode: "find_replace"|"update_cell_text"|"update_cell_value"|"insert_data", cells: [{ cell: "B2", text: "{{name}}", value: "{{amount}}", sheet: "Sheet1" }], replacements, sheet: "Data", data_var: "{{rows}}" + include_headers: true (insert_data), output_filename: "Report.xlsx", output_var: "doc_file" } → {{doc_file}}
+- instance_admin: { mode: "read"|"action", dataset + params (read) | action + inputs (action) } instance admins only (actions need a person who is an instance admin to start the run) → {{instance_rows}}, {{instance_record}}, {{instance_total}} | {{instance_result}}, {{instance_outcome}}, {{instance_message}}
 - check_permission: { user_id: "user-id", permission_key: "tasks.view", output_var: "has_permission" }
 - doc_read: { source: "{{form.invoice}}" (REQUIRED: a file object / list / storage:// ref / URL / text), pages: "1-3", sheet: "Orders", range: "A1:F200", header_row: "auto"|"first"|"none", ocr: "off"|"auto"|"force", output_var: "document" } → {{document.text}}, {{document.metadata.*}}, {{document.structure.*}}, {{document_rows}}
 - doc_compare: { original: "{{v1}}" (REQUIRED), revised: "{{v2}}" (REQUIRED), mode: "auto"|"lines"|"words"|"characters"|"sentences"|"sheet"|"json", key_columns: "id", ignore_whitespace: true, redline: "none"|"docx"|"pdf"|"both", report: "none"|"html"|"pdf", output_var: "comparison" } → {{comparison.similarity}}, {{comparison_html}}, {{comparison_redline_docx}}
@@ -739,14 +836,16 @@ NODE TYPES AND CONFIGS:
     description: z.string().optional().describe('Workflow description'),
     trigger_type: z.string().optional().describe('Trigger type. Supported: task_created, task_received, task_submitted, task_updated, task_completed, task_rejected, workflow_error, workflow_sla, retention_policy_review, retention_policy_executed, data_table_event, form_submitted, middleware_received, schedule, webhook_received, esign_event, agent_error, manual. Default: task_created'),
     trigger_config: z.string().optional().describe('JSON string of trigger config. See tool description for examples.'),
-    nodes: z.string().optional().describe('JSON string array of workflow nodes. Each node: {"id":"unique_id","type":"node_type","label":"Human Label","position":{"x":300,"y":100},"config":{...}}. See tool description for node configs.'),
+    nodes: z.string().optional().describe('JSON string array of workflow nodes. Each node: {"id":"unique_id","type":"node_type","label":"Human Label","position":{"x":300,"y":100},"config":{...}} plus optional "onError":"stop"|"continue" and "executionMode":"sync"|"async". See tool description for node configs.'),
     edges: z.string().optional().describe('JSON string array of edges. Each edge: {"id":"edge-1","source":"node_a","target":"node_b","label":"optional_branch_label"}. Trigger nodes should connect to the first action node. user_task outcome edges should match outcome labels.'),
     user_variables: z.string().optional().describe('JSON string array of workflow-scoped variables. Each: {"id":"uuid","name":"variable_name","type":"string"|"number"|"boolean"|"object","defaultValue":"...","description":"...","required":false,"format":"text"|"date"|"datetime"|"email"|"url"|"select","options":"a,b"}. They are the workflow\'s start inputs (required/format/options optional)'),
     is_active: z.boolean().optional().describe('Set true to activate immediately. Default: false'),
+    layout: LAYOUT_ARG,
   }, async (args) => {
     if (scopedWorkflowIds.length > 0) return mcpErr('Creating workflows is not allowed for workflow-scoped API keys')
     const parsedNodes = parseJsonArg<any[]>(args.nodes, 'nodes')
     if (parsedNodes && 'error' in parsedNodes) return mcpErr(parsedNodes.error)
+    const unplacedNodeIds = unplacedNodeIds_(parsedNodes)
     const parsedEdges = parseJsonArg<any[]>(args.edges, 'edges')
     if (parsedEdges && 'error' in parsedEdges) return mcpErr(parsedEdges.error)
     const parsedTriggerConfig = parseJsonArg<any>(args.trigger_config, 'trigger_config')
@@ -804,19 +903,22 @@ NODE TYPES AND CONFIGS:
         edges,
         user_variables: userVariables,
         is_active: args.is_active ?? false,
-      })
+        layout: args.layout ?? null,
+      }, { unplacedNodeIds })
       return mcpOk({
         created: true,
         workflow: { id: created.workflow_id, name: created.name, is_active: created.is_active, trigger_type: triggerType },
         warnings: created.warnings,
-        ...(created.warnings.some((w) => w.severity !== 'info') ? { next_step: WARNINGS_NEXT_STEP } : {}),
+        ...(created.layout ? { layout: created.layout } : {}),
+        readability: created.readability,
+        ...withNextSteps(created),
       })
     } catch (error) {
       return mcpErr((error instanceof Error && error.message) || 'Failed to create workflow')
     }
   })
 
-  server.tool('workflows_update', 'Save draft changes to a workflow: trigger type/config, nodes, edges, user variables, metadata, and active status. Runs keep using the published version until workflows_publish (or publish: true). Pass `definition` (the output of workflows_get_definition, edited) to send the whole author payload; the individual JSON-string arguments override it. Fields equal to the stored value are not changes. Middleware workflows still cannot contain user_task nodes and should retain an end_workflow response node.', {
+  server.tool('workflows_update', 'Save draft changes to a workflow: trigger type/config, nodes, edges, user variables, metadata, and active status. Runs keep using the published version until workflows_publish (or publish: true). Pass `definition` (the output of workflows_get_definition, edited) to send the whole author payload; the individual JSON-string arguments override it. Fields equal to the stored value are not changes. Middleware workflows still cannot contain user_task nodes and should retain an end_workflow response node. ' + MCP_READABILITY_GUIDANCE.workflow, {
     workflow_id: z.string().describe('Workflow ID to update'),
     definition: z.union([z.string(), z.record(z.string(), z.any())]).optional().describe('Author payload (object or JSON string) as returned by workflows_get_definition, edited'),
     name: z.string().optional().describe('New workflow name'),
@@ -829,8 +931,9 @@ NODE TYPES AND CONFIGS:
     is_active: z.boolean().optional().describe('Set active/inactive'),
     publish: z.boolean().optional().describe('Publish the saved draft as a new version (needs workflows.activate)'),
     publish_notes: z.string().optional().describe('Notes for the published version'),
+    layout: LAYOUT_ARG,
   }, async (args) => {
-    if (!canAccessWorkflow({ ...ctx, success: true } as any, args.workflow_id)) return mcpErr('This API key is not allowed to access that workflow')
+    { const refused = await workflowRefusal(args.workflow_id); if (refused) return mcpErr(refused) }
     const { data: existing, error: existingError } = await supabase.from('workflows')
       .select('trigger_type, trigger_config, nodes, edges')
       .eq('id', args.workflow_id)
@@ -865,6 +968,7 @@ NODE TYPES AND CONFIGS:
       if (parsed && 'error' in parsed) return mcpErr(parsed.error)
       updates.nodes = parsed
     }
+    const unplacedNodeIds = unplacedNodeIds_(updates.nodes)
     if (args.edges) {
       const parsed = parseJsonArg<any[]>(args.edges, 'edges')
       if (parsed && 'error' in parsed) return mcpErr(parsed.error)
@@ -899,8 +1003,9 @@ NODE TYPES AND CONFIGS:
         ...(args.is_active !== undefined ? { is_active: args.is_active } : {}),
         publish: args.publish ?? false,
         publish_notes: args.publish_notes,
-      })
-      return mcpOk({ updated: true, ...result, ...(result.warnings.some((w) => w.severity !== 'info') ? { next_step: WARNINGS_NEXT_STEP } : {}) })
+        layout: args.layout ?? null,
+      }, { unplacedNodeIds })
+      return mcpOk({ updated: true, ...result, ...withNextSteps(result) })
     } catch (error) {
       return mcpErr((error instanceof Error && error.message) || 'Failed to update workflow')
     }
@@ -913,6 +1018,33 @@ NODE TYPES AND CONFIGS:
       return mcpOk({ workflow_id: args.workflow_id, definition: await workflowService.getWorkflowDefinition(fromMcpContext(ctx), args.workflow_id) })
     } catch (error) {
       return mcpErr((error instanceof Error && error.message) || 'Workflow not found')
+    }
+  })
+
+  // Layout and partial edits (lib/services/workflow-patch): small calls for workflows of any size.
+  server.tool('workflows_layout', MCP_CORE_TOOL_DESCRIPTIONS.workflows_layout, {
+    workflow_id: z.string().describe('Workflow ID'),
+    ...workflowLayoutBodyShape,
+  }, async (args) => {
+    { const refused = await workflowRefusal(args.workflow_id); if (refused) return mcpErr(refused) }
+    const { workflow_id: id, ...input } = args
+    try {
+      return mcpOk(await layoutWorkflowDraft(fromMcpContext(ctx), id, input))
+    } catch (error) {
+      return mcpErr((error instanceof Error && error.message) || 'Failed to change the layout')
+    }
+  })
+
+  server.tool('workflows_patch', MCP_CORE_TOOL_DESCRIPTIONS.workflows_patch, {
+    workflow_id: z.string().describe('Workflow ID'),
+    ...workflowPatchBodyShape,
+  }, async (args) => {
+    { const refused = await workflowRefusal(args.workflow_id); if (refused) return mcpErr(refused) }
+    const { workflow_id: id, ...input } = args
+    try {
+      return mcpOk(await patchWorkflowDraft(fromMcpContext(ctx), id, input as Parameters<typeof patchWorkflowDraft>[2]))
+    } catch (error) {
+      return mcpErr((error instanceof Error && error.message) || 'Failed to change the workflow')
     }
   })
 
@@ -968,17 +1100,25 @@ NODE TYPES AND CONFIGS:
     version_id: z.string().describe('Version ID (from workflows_versions_list)'),
   }, async (args) => serviceCall(async () => ({ version: await workflowService.getWorkflowVersion(workflowsReadCtx(), args.workflow_id, args.version_id) })))
 
-  server.tool('workflows_start', 'Start a workflow execution. Uses the published workflow version when available. Declared inputs (workflows_inputs_get) are validated and coerced: a missing required input or a wrong type is an error listing each field; other variables pass through. Async runs are enqueued with enqueue_workflow; sync runs execute immediately. Middleware workflows are normally invoked through their generated endpoint rather than this tool.', {
+  server.tool('workflows_start', 'Start a workflow execution. Uses the published workflow version when available. Declared inputs (workflows_inputs_get) are validated and coerced: a missing required input or a wrong type is an error listing each field; other variables pass through. By default the call waits for the run to finish or pause (sync) and returns its run_id, status and step results — fine for short runs. For anything that may take more than ~30 seconds (backfills, loops over many records, long API calls) pass async: true: the run is queued and the call returns at once with job_id (and run_id when a worker has already picked it up, within a few seconds); then poll workflows_run_get with run_id (or job_id) until status is completed / failed / waiting. A sync call that runs too long times out on the client even though the run carries on — find it with workflows_runs_list. Middleware workflows are normally invoked through their generated endpoint rather than this tool.', {
     workflow_id: z.string().describe('Workflow ID to execute'),
     variables: z.record(z.string(), z.any()).optional().describe('Input values keyed by input name (see workflows_inputs_get); available as {{name}} in the run'),
     task_id: z.string().optional().describe('Task ID to associate with the run'),
-    async: z.boolean().optional().describe('Queue for background execution. Default: false'),
+    async: z.boolean().optional().describe('Queue for background execution and return at once (job_id, run_id once picked up). Use for long runs. Default: false'),
     priority: z.number().optional().describe('Queue priority 0-100 for async starts. Default: 50'),
   }, async (args) => serviceCall(async () => {
     const result = await startWorkflow(workflowsWriteCtx(), {
       workflow_id: args.workflow_id, variables: args.variables, task_id: args.task_id, async: args.async ?? false, priority: args.priority,
     })
-    return result.mode === 'async' ? { queued: true, ...result } : result
+    if (result.mode !== 'async') return result
+    // Give the queue a moment so the caller usually gets the run id to poll.
+    let job: Awaited<ReturnType<typeof queuedRunId>> = null
+    for (let i = 0; i < 6 && !job?.run_id; i++) {
+      await new Promise((resolve) => setTimeout(resolve, i === 0 ? 250 : 500))
+      job = await queuedRunId(workflowsReadCtx(), result.job_id).catch(() => null)
+      if (!job) break
+    }
+    return { queued: true, ...result, run_id: job?.run_id ?? null, job_status: job?.status ?? 'pending', next: job?.run_id ? 'Poll workflows_run_get { run_id } until status is completed, failed or waiting.' : 'Poll workflows_run_get { job_id } for the run id and status.' }
   }))
 
   server.tool('workflows_inputs_get', 'Get the input parameters a workflow run accepts (same as GET /workflows/{id}/inputs): key, label, type (text, number, boolean, date, datetime, json, select, email, url), required, default, description and options, from the published version (the draft when never published). Pass values as workflows_start { variables }.', {
@@ -1000,7 +1140,7 @@ NODE TYPES AND CONFIGS:
       .order('started_at', { ascending: false })
       .limit(Math.min(args.limit ?? 20, 200))
     if (args.workflow_id) {
-      if (!canAccessWorkflow({ ...ctx, success: true } as any, args.workflow_id)) return mcpErr('This API key is not allowed to access that workflow')
+      { const refused = await workflowRefusal(args.workflow_id); if (refused) return mcpErr(refused) }
       query = query.eq('workflow_id', args.workflow_id)
     } else if (scopedWorkflowIds.length > 0) {
       query = query.in('workflow_id', scopedWorkflowIds)
@@ -1012,14 +1152,24 @@ NODE TYPES AND CONFIGS:
     return mcpOk({ runs: data, count: data?.length ?? 0 })
   })
 
-  server.tool('workflows_run_get', 'Get details of a workflow run including execution state and optionally step-by-step logs.', {
-    run_id: z.string().describe('Workflow run ID'),
+  server.tool('workflows_run_get', 'Get details of a workflow run including execution state and optionally step-by-step logs. Pass run_id, or the job_id from workflows_start { async: true } (before a worker picks the job up it returns { queued: true, job_status }).', {
+    run_id: z.string().optional().describe('Workflow run ID'),
+    job_id: z.string().optional().describe('Queue job id from an async workflows_start, instead of run_id'),
     include_logs: z.boolean().optional().describe('Include execution logs (step-by-step trace)'),
   }, async (args) => {
+    let runIdArg = args.run_id
+    if (!runIdArg && args.job_id) {
+      const job = await queuedRunId(workflowsReadCtx(), args.job_id).catch(() => null)
+      if (!job) return mcpErr('Job not found')
+      if (!job.run_id) return mcpOk({ queued: true, job_id: args.job_id, job_status: job.status, run_id: null })
+      runIdArg = job.run_id
+    }
+    if (!runIdArg) return mcpErr('Pass run_id or job_id')
+    args = { ...args, run_id: runIdArg }
     const { data: run, error } = await (supabase as any).from('workflow_runs')
       .select('*').eq('id', args.run_id).eq('tenant_id', tenantId).single()
     if (error) return mcpErr('Run not found')
-    if (!canAccessWorkflow({ ...ctx, success: true } as any, run.workflow_id)) return mcpErr('This API key is not allowed to access that workflow')
+    { const refused = await workflowRefusal(run.workflow_id); if (refused) return mcpErr(refused) }
     let tasks: unknown[] = []
     try {
       const runCtx = fromMcpContext(ctx)

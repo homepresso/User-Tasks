@@ -1,9 +1,13 @@
-import { AlarmClock, BellRing, CheckCheck, Eye, History, Inbox, ListFilter, MessageSquare, Paperclip, ShieldCheck, Smartphone, UserCog, Users } from "lucide-react"
-import { DocLinks, FaqList, FeatureCard, MarketingFooter, MarketingHeader, SectionHeading, Shot } from "@/components/marketing/marketing-ui"
+import { AlarmClock, CheckCheck, Eye, History, Inbox, Paperclip, Smartphone, UserCog, Users } from "lucide-react"
+import { CtaBand } from "@/components/site/cta-band"
+import { PAGE_CLOSES } from "@/lib/site-copy/closing"
+import { CheckList, DocLinks, FaqList, FeatureCard, MarketingFooter, MarketingHeader, SectionHeading, Shot } from "@/components/marketing/marketing-ui"
 import { ProductHero } from "@/components/marketing/product-hero"
 import { FormsTasksShowcase } from "@/components/marketing/forms-tasks-showcase"
 import { SCREENSHOTS } from "@/lib/docs/screenshots"
 import { TASKS_PAGE } from "@/lib/marketing-pages"
+import { CTA } from "@/lib/site-copy"
+import { GradientText, Section, SiteRoot, Split } from "@/components/site/primitives"
 
 /**
  * /tasks-and-approvals — the people side: the task list, approvals, team
@@ -45,68 +49,62 @@ export function TasksPage() {
   }
 
   return (
-    <div className="mkt relative min-h-screen bg-(color:--mkt-paper) text-(color:--mkt-ink)">
+    <SiteRoot>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <MarketingHeader tone="night" />
-      <main>
+      <main id="main">
         <ProductHero
           crumb="Tasks and approvals"
           eyebrow="Tasks and approvals"
           icon={Inbox}
-          title={<>Approvals that <span className="mkt-gradient-text">chase themselves.</span></>}
-          intro={<>Everything someone needs to do lands in <strong className="text-white">one task list</strong>: approvals, reviews, data to fill in. Open it, see where the request has been, decide with a comment, and the process moves on. Reminders and escalation do the chasing.</>}
+          title={<>Approvals that <GradientText>chase themselves.</GradientText></>}
+          intro={<>Everything someone needs to do lands in <strong className="text-(color:--site-dark-fg)">one task list</strong>: approvals, reviews, data to fill in. Open it, see where the request has been, decide with a comment, and the process moves on. Reminders and escalation do the chasing.</>}
           primary={{ href: "/docs/tasks", label: "Read the tasks guide" }}
-          secondary={{ href: "/start", label: "Start free (cloud beta)" }}
+          secondary={{ href: CTA.try.href, label: CTA.try.label }}
           scenes={["inbox", "task", "process", "timeline", "approve"]}
           demoLabel="Get work done: a purchase request from the task list to approved"
           bullets={["Approve, reject or request changes", "Team queues, SLAs and escalation", "A process view and timeline on every request"]}
         />
 
-        <section id="actions" className="scroll-mt-24">
-          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 sm:py-24">
-            <SectionHeading eyebrow="For the people doing the work" title="Everything a decision needs, on one screen.">
-              The form, its attachments, the path so far and the people involved. One click to decide, with the comment the next person needs.
-            </SectionHeading>
-            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {ACTIONS.map((action) => <FeatureCard key={action.title} icon={action.icon} title={action.title}>{action.body}</FeatureCard>)}
-            </div>
-            <DocLinks links={[{ href: "/docs/tasks/fields-and-outcomes", label: "Fields and outcomes" }, { href: "/docs/tasks/assignment-and-slas", label: "Assignment and SLAs" }, { href: "/docs/tasks/manager-view", label: "The manager view" }, { href: "/docs/tasks/api", label: "Tasks API" }]} />
+        <Section id="actions" label="For the people doing the work">
+          <SectionHeading eyebrow="For the people doing the work" title="Everything a decision needs, on one screen.">
+            The form, its attachments, the path so far and the people involved. One click to decide, with the comment the next person needs.
+          </SectionHeading>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {ACTIONS.map((action) => <FeatureCard key={action.title} icon={action.icon} title={action.title}>{action.body}</FeatureCard>)}
           </div>
-        </section>
+          <DocLinks links={[{ href: "/docs/tasks/fields-and-outcomes", label: "Fields and outcomes" }, { href: "/docs/tasks/assignment-and-slas", label: "Assignment and SLAs" }, { href: "/docs/tasks/manager-view", label: "The manager view" }, { href: "/docs/tasks/api", label: "Tasks API" }]} />
+        </Section>
 
-        <section className="border-y border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-white)/60">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[0.9fr_1.1fr]">
+        <Section tone="muted" label="Team queues">
+          <Split ratio="wide-right">
             <div>
               <SectionHeading eyebrow="Team queues" title="Work that picks itself up.">
                 Send work to a team rather than a person. Each member sees the queue, accepts what they take on and the rest stays visible until someone does. Queue rules decide who sees what, in which order.
               </SectionHeading>
-              <ul className="mt-6 space-y-2 text-[15px] text-(color:--mkt-ink-soft)">
-                {[["Accept, decline, hold, redirect or escalate", ListFilter], ["Reminders before a task is due", BellRing], ["Comments and mentions on the task", MessageSquare], ["Every action in the audit trail", ShieldCheck]].map(([text, Icon]) => {
-                  const I = Icon as typeof Inbox
-                  return <li key={text as string} className="flex items-center gap-3"><I size={16} className="text-(color:--mkt-bronze)" aria-hidden="true" />{text as string}</li>
-                })}
-              </ul>
+              <CheckList items={["Accept, decline, hold, redirect or escalate", "Reminders before a task is due", "Comments and mentions on the task", "Every action in the audit trail"]} />
             </div>
             <Shot name="tasks-queue" alt="The task queue with tasks waiting to be accepted by members of the team" sizes="(min-width: 1152px) 640px, 100vw" />
-          </div>
-        </section>
+          </Split>
+        </Section>
 
-        <section>
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[1.1fr_0.9fr]">
+        <Section label="Process view and timeline">
+          <Split ratio="wide-left">
             <Shot name="home-view-flow" alt="The process view of a request from the home page: the steps it has passed, the step it waits on and who has it" sizes="(min-width: 1152px) 640px, 100vw" />
             <div>
               <SectionHeading eyebrow="Process view and timeline" title="Nobody has to ask where it is.">
                 Requesters, assignees and managers see the same picture: the path the request took, the step it is on, who has it and how long it has waited.
               </SectionHeading>
             </div>
-          </div>
-        </section>
+          </Split>
+        </Section>
 
         <FormsTasksShowcase />
 
-        <div className="border-t border-(color:--mkt-ink)/[0.07] bg-(color:--mkt-sand)/50"><FaqList faqs={FAQS} /></div>
+        <FaqList faqs={FAQS} />
+        <CtaBand heading={PAGE_CLOSES.tasks.heading} intro={PAGE_CLOSES.tasks.intro} actions={[PAGE_CLOSES.tasks.primary, PAGE_CLOSES.tasks.secondary]} />
       </main>
       <MarketingFooter />
-    </div>
+    </SiteRoot>
   )
 }

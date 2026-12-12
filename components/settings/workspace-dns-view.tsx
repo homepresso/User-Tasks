@@ -353,7 +353,7 @@ export function WorkspaceDnsView({ initialReport }: { initialReport: WorkspaceDn
 
   const base = report.baseDomain
   return (
-    <div className="mx-auto max-w-5xl space-y-6" data-testid="workspace-dns-page">
+    <div className="space-y-6" data-testid="workspace-dns-page">
       <PageHeader
         title="Workspace DNS"
         breadcrumbs={[{ label: 'Settings', href: '/settings' }, { label: 'Workspace DNS' }]}

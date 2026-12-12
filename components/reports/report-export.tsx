@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { useJobs } from '@/components/jobs/jobs-provider'
 import { getReportValue } from '@/lib/report-sources'
+import { toCsvText } from '@/lib/csv-writer'
 
 interface ExportProps {
   data: any[]
@@ -19,19 +20,8 @@ function getValue(row: any, key: string) {
 }
 
 function exportCSV(data: any[], columns: { key: string; label: string }[], filename: string) {
-  // Formula injection: a cell starting with = + - @ tab or CR gets a leading quote.
-  const cell = (v: unknown) => {
-    const s = String(v)
-    return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`
-  }
-  const header = columns.map(c => cell(c.label)).join(',')
-  const rows = data.map(row =>
-    columns.map(c => {
-      const v = getValue(row, c.key)
-      return v == null ? '' : cell(v)
-    }).join(',')
-  )
-  const csv = [header, ...rows].join('\n')
+  // The guarded CSV writer (lib/csv-writer.ts: formula guard, every cell quoted).
+  const csv = toCsvText([columns.map(c => c.label), ...data.map(row => columns.map(c => getValue(row, c.key)))], { quoteAll: true, lineEnd: '\n' })
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

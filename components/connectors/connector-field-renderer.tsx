@@ -4,19 +4,28 @@ import { Input } from "@/components/ui/input"
 import { Eye, EyeOff } from "lucide-react"
 import { useId, useState } from "react"
 import type { ConnectorField } from "@/lib/connectors/registry"
-import { getConnectorFieldValidationError, getVisibleConnectorFields, isConnectorFieldRequired } from "@/lib/connectors/form-state"
+import { credentialFieldState, getConnectorFieldValidationError, getVisibleConnectorFields, isConnectorFieldRequired } from "@/lib/connectors/form-state"
+import { MASKED_SECRET } from "@/lib/secret-format"
 
 interface FieldRendererProps {
   fields: ConnectorField[]
   values: Record<string, any>
   onChange: (key: string, value: any) => void
+  /**
+   * Edit screen of a saved connector: stored secrets (masked by the server)
+   * show as "Set · Replace" and blank optional secrets as "Not set", each its
+   * own control, so one credential (e.g. a webhook secret) can be set or
+   * replaced without re-entering the others.
+   */
+  editing?: boolean
 }
 
-export function ConnectorFieldRenderer({ fields, values, onChange }: FieldRendererProps) {
+export function ConnectorFieldRenderer({ fields, values, onChange, editing = false }: FieldRendererProps) {
   const visibleFields = getVisibleConnectorFields(fields, values)
 
   return (
-    <div className="space-y-3">
+    // Two columns in the wide setup and detail dialogs; one on narrow screens.
+    <div className="grid items-start gap-3 md:grid-cols-2">
       {visibleFields.map(field => (
         <FieldInput
           key={field.key}
@@ -25,14 +34,24 @@ export function ConnectorFieldRenderer({ fields, values, onChange }: FieldRender
           required={isConnectorFieldRequired(field, values)}
           value={values[field.key] ?? field.defaultValue ?? ''}
           onChange={v => onChange(field.key, v)}
+          editing={editing}
         />
       ))}
     </div>
   )
 }
 
-function FieldInput({ field, values, required, value, onChange }: { field: ConnectorField; values: Record<string, any>; required: boolean; value: any; onChange: (v: any) => void }) {
+const isSecretField = (field: ConnectorField) => field.type === 'password' || field.type === 'textarea'
+
+function FieldInput({ field, values, required, value, onChange, editing }: { field: ConnectorField; values: Record<string, any>; required: boolean; value: any; onChange: (v: any) => void; editing: boolean }) {
   const [showPassword, setShowPassword] = useState(false)
+  // Replacing a stored secret: the field shows an empty input with "Keep current".
+  const [replacing, setReplacing] = useState(false)
+  const state = credentialFieldState(value)
+  const stored = editing && state === 'stored'
+  const secretStatus = editing && isSecretField(field)
+    ? (stored ? 'Set' : replacing ? 'Replacing' : state === 'empty' ? 'Not set' : null)
+    : null
   const error = getConnectorFieldValidationError(field, values)
   const hasError = Boolean(error)
   // Label, help and error wired to the control (they were visual only).
@@ -45,9 +64,37 @@ function FieldInput({ field, values, required, value, onChange }: { field: Conne
       <label htmlFor={id} className="block text-xs font-medium text-fg">
         {field.label}
         {required && <span className="text-danger ml-0.5" aria-hidden="true">*</span>}
+        {secretStatus && (
+          <span
+            data-testid={`credential-status-${field.key}`}
+            className={`ml-2 rounded-full px-1.5 py-px text-2xs font-medium ${secretStatus === 'Set' ? 'bg-success/10 text-success' : 'bg-bg text-fg-muted border border-border'}`}
+          >
+            {secretStatus}
+          </span>
+        )}
       </label>
 
-      {field.type === 'select' ? (
+      {stored ? (
+        <div className="flex items-center gap-2">
+          <span
+            {...a11y}
+            role="textbox"
+            aria-readonly="true"
+            aria-label={`${field.label} (stored)`}
+            className="flex h-9 flex-1 items-center rounded-lg border px-3 text-sm tracking-widest border-border text-fg-muted"
+          >
+            ••••••••
+          </span>
+          <button
+            type="button"
+            data-testid={`credential-replace-${field.key}`}
+            className="shrink-0 text-xs font-medium underline underline-offset-2 text-primary-text"
+            onClick={() => { setReplacing(true); onChange('') }}
+          >
+            Replace
+          </button>
+        </div>
+      ) : field.type === 'select' ? (
         <select
           {...a11y}
           value={value}
@@ -108,6 +155,16 @@ function FieldInput({ field, values, required, value, onChange }: { field: Conne
           className="!text-sm"
           style={hasError ? { borderColor: 'var(--theme-danger)' } : undefined}
         />
+      )}
+
+      {editing && replacing && !stored && (
+        <button
+          type="button"
+          className="text-2xs font-medium underline underline-offset-2 text-fg-muted"
+          onClick={() => { setReplacing(false); onChange(MASKED_SECRET) }}
+        >
+          Keep current value
+        </button>
       )}
 
       {field.helpText && (

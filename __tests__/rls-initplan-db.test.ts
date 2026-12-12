@@ -88,9 +88,16 @@ describe.skipIf(!DB_URL)('RLS initplan policies and SECURITY DEFINER hygiene (lo
     expect(rows.map((r) => r.policy)).toEqual([])
   })
 
-  it('workflow_logs INSERT is limited to member tenants (was WITH CHECK (true))', async () => {
-    const { rows } = await db.query(`SELECT with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'workflow_logs' AND policyname = 'wl_insert'`)
-    expect(rows[0].with_check).toContain('rls_member_tenant_ids')
+  it('workflow_logs: end users cannot write at all (was WITH CHECK (true), then member tenants; pen test F-9, 20270216100100)', async () => {
+    const { rows } = await db.query(`
+      SELECT has_table_privilege('authenticated', 'public.workflow_logs', 'INSERT') AS ins,
+             has_table_privilege('authenticated', 'public.workflow_logs', 'UPDATE') AS upd,
+             has_table_privilege('authenticated', 'public.workflow_logs', 'DELETE') AS del,
+             has_table_privilege('anon', 'public.workflow_logs', 'INSERT') AS anon_ins`)
+    expect(rows[0]).toEqual({ ins: false, upd: false, del: false, anon_ins: false })
+    // No permissive write policy is left behind for a later grant to re-open.
+    const policies = await db.query(`SELECT policyname, cmd FROM pg_policies WHERE schemaname = 'public' AND tablename = 'workflow_logs' AND cmd IN ('INSERT', 'UPDATE', 'DELETE', 'ALL')`)
+    expect(policies.rows).toEqual([])
   })
 
   it('every SECURITY DEFINER function in public pins search_path', async () => {

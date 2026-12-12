@@ -9,7 +9,7 @@
 export const ALWAYS_RUN_VARIABLES = [
   'task_id', 'tenant_id', 'workflow_id', 'workflow_name', 'workflow_started_at',
   'workflow_started_by', 'workflow_started_via', 'workflow_owner_id', 'workflow_initiator_user_id',
-  'trigger_type', '_trigger_type', '_workflow_inputs', 'run_id', 'app_url',
+  'trigger_type', '_trigger_type', '_workflow_inputs', 'run_id', 'workflow_run_id', 'app_url',
   // A step that failed with "continue on error".
   'has_error', 'last_error', 'last_error_node', 'last_error_node_id', 'last_error_node_type',
   // Live bindings (`{{live.<name>}}`).

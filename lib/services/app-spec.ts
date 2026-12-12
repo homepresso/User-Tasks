@@ -31,8 +31,12 @@
  * applying, with `publish_note` as the version note.
  */
 
-import { appReferenceIds, collectAppReferences, type AppDocument } from '@/lib/apps/references'
-import { APP_DESIGN_GUIDE, APP_SPEC_EXAMPLE, BUILTIN_ICON_NAMES, appSpecJsonSchema, compileAppSpec, summariseSpec, type CompiledSpec, type ExistingApp, type SpecSummary } from '@/lib/apps/spec'
+import { appReferenceIds, collectAppReferences, crossAppPageLinks, type AppDocument } from '@/lib/apps/references'
+import { widgetReference } from '@/lib/apps/reference-source'
+import { appBrandSpecSchema } from '@/lib/apps/brand'
+import { lucideIcons } from '@/lib/apps/icon-names'
+import { LUCIDE_VERSION } from '@/lib/apps/lucide-icon-names.generated'
+import { APP_DESIGN_GUIDE, APP_REFERENCE_EXAMPLE, APP_SPEC_EXAMPLE, BUILTIN_ICON_NAMES, appSpecJsonSchema, compileAppSpec, summariseSpec, type CompiledSpec, type ExistingApp, type SpecSummary } from '@/lib/apps/spec'
 import { WIDGET_CONFIG_SCHEMAS, isWidgetType, normalisePageLayout, type AppDetail, type AppPage, type PageLayout } from '@/lib/apps/schema'
 import { ruleActions, type AppRule } from '@/lib/apps/rules'
 import { layoutFormParams } from '@/lib/forms/form-params'
@@ -161,8 +165,9 @@ function cardRefs(doc: AppDocument): Map<string, { ref: string | null; allow: bo
   const out = new Map<string, { ref: string | null; allow: boolean; where: string }>()
   for (const p of doc.pages ?? []) {
     for (const w of ((p.layout as PageLayout | undefined)?.widgets ?? [])) {
-      if (w.type !== 'card_view' || (w.config as any).source !== 'reference') continue
-      out.set(`${p.slug}:${w.id}`, { ref: (w.config as any).reference_id ?? null, allow: (w.config as any).allow_viewers === true, where: `Page “${p.title}” › ${w.title || w.id}` })
+      const r = widgetReference(w)
+      if (!r) continue
+      out.set(`${p.slug}:${w.id}`, { ref: r.reference_id, allow: r.allow_viewers, where: `Page “${p.title}” › ${w.title || w.id}` })
     }
   }
   return out
@@ -267,6 +272,10 @@ async function prepare(ctx: ServiceContext, input: unknown): Promise<{ plan: App
   const { errors, names } = await governance(ctx, db, result.compiled, existing)
   if (errors.length) return fail([...new Set(errors)].slice(0, 40), result.compiled.mode, appRef)
   const summary = summariseSpec(result.compiled, { appName, name: (_k, id) => names.objects.get(id) ?? null, principal: (type, id) => names.principals.get(`${type}:${id}`) ?? null })
+  // Links to pages of other apps: the app and its page must exist; the planner's own access is only a warning.
+  const cross = await crossAppLinkProblems(ctx, db, result.compiled.doc as AppDocument, existing?.slug ?? null)
+  if (cross.errors.length) return fail([...new Set(cross.errors)].slice(0, 40), result.compiled.mode, appRef)
+  for (const w of cross.warnings) summary.warnings.push(w)
   // Buttons / rules that start a workflow which is not active: they fail until it is published and turned on.
   for (const w of await inactiveWorkflowStarts(db, ctx.tenantId, result.compiled.doc as AppDocument)) summary.warnings.push(w)
   const drafts = await appDraftsAvailable(db)
@@ -278,6 +287,37 @@ async function prepare(ctx: ServiceContext, input: unknown): Promise<{ plan: App
     plan: { valid: true, errors: [], warnings: result.compiled.warnings, mode: result.compiled.mode, app: appRef, summary, save_as: saveAs },
     prepared: { compiled: result.compiled, existing, summary, appName },
   }
+}
+
+/**
+ * Links to pages of OTHER apps ({ app, page_slug } on buttons, row actions,
+ * click rules, card actions, menu entries, rule navigate / open_target):
+ * the app must exist in the workspace and have that page (an error
+ * otherwise, naming its pages); if the person planning can't open that app
+ * it is a warning — viewers without access are told so when they follow it.
+ */
+export async function crossAppLinkProblems(ctx: ServiceContext, db: AnySupabaseClient, doc: AppDocument, selfSlug: string | null): Promise<{ errors: string[]; warnings: string[] }> {
+  const links = crossAppPageLinks(doc, selfSlug)
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (!links.length) return { errors, warnings }
+  const slugs = [...new Set(links.map((l) => l.app!))]
+  const { data: rows } = await (db as any).from('apps').select('id, slug, name').eq('tenant_id', ctx.tenantId).in('slug', slugs)
+  const bySlug = new Map(((rows ?? []) as any[]).map((r) => [String(r.slug), r]))
+  const ids = ((rows ?? []) as any[]).map((r) => String(r.id))
+  const { data: pageRows } = ids.length ? await (db as any).from('app_pages').select('app_id, slug').eq('tenant_id', ctx.tenantId).in('app_id', ids) : { data: [] }
+  const pagesOf = new Map<string, Set<string>>()
+  for (const p of (pageRows ?? []) as any[]) { const set = pagesOf.get(String(p.app_id)) ?? new Set<string>(); set.add(String(p.slug)); pagesOf.set(String(p.app_id), set) }
+  const access = new Map<string, boolean>()
+  for (const slug of slugs) if (bySlug.has(slug)) access.set(slug, !!(await apps.getAppAccess(ctx, slug).catch(() => null)))
+  for (const l of links) {
+    const app = bySlug.get(l.app!)
+    if (!app) { errors.push(`${l.where}: opens the app "${l.app}", which is not in this workspace — use the slug of an existing app`); continue }
+    const pages = pagesOf.get(String(app.id)) ?? new Set<string>()
+    if (!pages.has(l.id)) { errors.push(`${l.where}: opens the page "${l.id}" of the app "${app.name ?? l.app}", which it doesn't have — its pages: ${[...pages].join(', ') || 'none'}`); continue }
+    if (!access.get(l.app!)) warnings.push(`${l.where}: opens the app "${app.name ?? l.app}", which you can't open — people without access to it are told so when they follow the link`)
+  }
+  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] }
 }
 
 /**
@@ -480,9 +520,14 @@ export async function describeAppObject(ctx: ServiceContext, input: { kind: 'for
   if (error) throw dbError(error)
   if (!data) throw ServiceError.notFound('Workflow not found')
   const formId = data.trigger_config?.form_id ?? null
+  // Its User Task steps (outcomes, fields an action may fill) and inputs: what a task_action button / rule targets and maps.
+  const { workflowTaskSteps } = await import('./workflow-task-actions')
+  const tasks = await workflowTaskSteps(ctx, data.id).catch(() => ({ steps: [], variables: [] }))
   return {
     kind: 'workflow', id: data.id, name: data.name, trigger_type: data.trigger_type, active: data.is_active === true, start_form_id: formId,
-    note: data.trigger_type === 'form_submitted' && formId ? 'Started by submitting its form: a "New …" button should open that form (new_submission with start_form_id), not start_workflow.' : 'start_workflow buttons start it directly (manual / webhook triggers).',
+    inputs: tasks.variables,
+    task_steps: tasks.steps,
+    note: `${data.trigger_type === 'form_submitted' && formId ? 'Started by submitting its form: a "New …" button should open that form (new_submission with start_form_id), not start_workflow.' : 'start_workflow buttons start it directly (manual / webhook triggers).'}${tasks.steps.length ? ' To act on its waiting task from a record page (e.g. "Close ticket"), use a task_action button / rule: target { by: "record", workflow_id, step: <task_steps[].id>, variable: <the input that carries the record id>, value: "{{filter.<record filter>}}" }, outcome from task_steps[].outcomes, values keyed by task_steps[].fields[].key.' : ''}`,
   }
 }
 
@@ -499,10 +544,17 @@ export function appSpecReference(widgetTypes: readonly string[] = []): Record<st
     guide: APP_DESIGN_GUIDE,
     spec_schema: appSpecJsonSchema(),
     widgets: WIDGET_CATALOG.map((e) => `${e.type} (${e.group}, ${e.w}×${e.h}): ${e.description}`),
-    icons: { builtin: BUILTIN_ICON_NAMES, note: 'Every icon (app, page, button, tile, tab, menu entry, metric) must be one of these names, or an uploaded icon (svg:<id>) — anything else is rejected.' },
+    icons: { builtin: BUILTIN_ICON_NAMES, lucide_count: lucideIcons().size, lucide_version: LUCIDE_VERSION, note: 'Every icon (app, page, button, tile, tab, menu entry, metric) is a built-in name (listed here, drawn instantly), any other lucide icon by its PascalCase name (e.g. Trash2, RotateCcw, Undo2, Archive, UserX, Ban — checked against the installed lucide set, loaded on demand), or an uploaded icon (svg:<id>). Anything else is rejected with suggestions.' },
     templates: PAGE_TEMPLATES.map((t) => ({ id: t.id, title: t.title, description: t.description, filters: t.filters.map((f) => f.id), widgets: t.layout.widgets.map((w) => w.type) })),
     ...(widgetTypes.length ? { widget_config_schemas: schemas } : {}),
+    brand: {
+      schema: (() => { try { return z.toJSONSchema(appBrandSpecSchema, { io: 'input', unrepresentable: 'any' }) } catch { return null } })(),
+      note: 'app.brand sets the look in one place: accent = the app colour; secondary leads the charts after it and colours accent badges; header plain | tinted | band | colored | banner; density; radius. Colours are made legible per light / dark mode automatically. Use it when the person names brand colours.',
+      example: { accent: '#2D7D7D', secondary: '#E07850', header: 'band', density: 'comfortable', radius: 'lg' },
+    },
     example: APP_SPEC_EXAMPLE,
+    /** API references as data (Firestore): filters bound to inputs, counts, a record page. */
+    reference_example: APP_REFERENCE_EXAMPLE,
     note: 'Ids in the example are placeholders — look the real ones up with apps_search. Check with apps_plan, then apps_apply_spec.',
   }
 }

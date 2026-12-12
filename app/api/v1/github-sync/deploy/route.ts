@@ -55,6 +55,8 @@ export async function POST(request: NextRequest) {
         ref,
         commit_sha: commitSha,
         path_prefix: connection.pathPrefix,
+        // The credential's permissions cap what the deployment may write (lib/github-sync/deploy.ts deployerContext).
+        permission_ceiling: auth.permissions,
       },
       dry_run: dryRun,
       created_by: actingUserId ?? null,

@@ -18,6 +18,7 @@ import { validateApiKey, type ApiKeySuccessResult } from '@/lib/api-auth'
 import { prepareRoundTripBody, type EndpointDef, type MultipartOptions } from '@/lib/api-schemas/registry'
 import { fromApiAuth, isServiceError, requirePerm, type ServiceContext } from '@/lib/services/context'
 import { apiMaxBodyBytes, apiMaxPackageBodyBytes, bodyTooLargeMessage, formatBodyLimit, readCappedBody } from '@/lib/api/body-limit'
+import { DB_TIMEOUT_RETRY_AFTER_SECONDS, isDbTimeoutError } from '@/lib/providers/db/timeout-fetch'
 
 type Parsed<S> = S extends z.ZodType ? z.output<S> : Record<string, never>
 
@@ -51,6 +52,12 @@ export function apiError(message: string, status: number, code?: string, details
     },
     { status, ...((status === 429 || status === 503) && Number.isFinite(retryAfter) && retryAfter > 0 ? { headers: { 'Retry-After': String(Math.ceil(retryAfter)) } } : {}) },
   )
+}
+
+/** 503 + Retry-After for a database request that timed out (pen test SC-F3). */
+export function dbTimeoutResponse(endpoint?: Pick<EndpointDef, 'method' | 'path'>) {
+  console.warn(`[api] ${endpoint ? `${endpoint.method} ${endpoint.path}` : 'request'}: database request timed out`)
+  return apiError('Service temporarily unavailable; retry shortly', 503, 'unavailable', { retry_after: DB_TIMEOUT_RETRY_AFTER_SECONDS })
 }
 
 export function validationError(where: string, error: z.ZodError) {
@@ -219,6 +226,8 @@ export function apiRoute<
       // A malformed id in the path or body (Postgres 22P02 on a uuid column)
       // can't match anything: 404, not a 500 with a stack trace in the logs.
       if (isMalformedUuidError(error)) return apiError('Not found (malformed id)', 404, 'not_found')
+      // The database did not answer in time (lib/providers/db/timeout-fetch): retryable, not a 500.
+      if (isDbTimeoutError(error)) return dbTimeoutResponse(endpoint)
       console.error(`[api] ${endpoint.method} ${endpoint.path} failed:`, error)
       return apiError('Internal server error', 500, 'internal')
     }

@@ -71,7 +71,7 @@ function fakeServer(opts: { packages?: any[]; failInstall?: boolean } = {}) {
 const BUILDER = ['workflows.view', 'workflows.create', 'workflows.edit', 'forms.view', 'forms.create', 'forms.edit', 'data.view', 'data.create', 'data.edit_schema', 'reports.view', 'reports.create', 'reports.edit_own']
 const PACKAGER = [...BUILDER, 'packages.view', 'packages.manage', 'packages.install']
 const tool = (tools: AssistantToolDef[], name: string) => tools.find((t) => t.name === name)!
-const names: AssignmentDeps['names'] = async () => ({ users: new Map([[ME, 'Andy Hayes']]), teams: new Map() })
+const names: AssignmentDeps['names'] = async () => ({ users: new Map([[ME, 'Sam Taylor']]), teams: new Map() })
 
 describe('the Solution blueprint', () => {
   it('is in the builder instructions (parent / child, config, admin forms, reports, packaging question), not for read-only people', () => {
@@ -227,7 +227,7 @@ describe('packaging a solution', () => {
     const tools = designerTools({ server, permissions: new Set(PACKAGER), allTools: true, galleryShare: share })
     const t = tool(tools, 'package_share_to_gallery')
     expect(designerTools({ server, permissions: new Set(PACKAGER), allTools: true }).some((x) => x.name === 'package_share_to_gallery')).toBe(false)
-    const listing = { title: 'Purchase requests', summary: 'Purchase requests with line items, approval thresholds and reports.', description: 'A complete purchase request solution: the request form with a line-items grid, manager and finance approval, a categories admin form, thresholds and reports with charts.', category: 'finance', tags: ['purchasing', 'approvals'], author_name: 'Andy Hayes' }
+    const listing = { title: 'Purchase requests', summary: 'Purchase requests with line items, approval thresholds and reports.', description: 'A complete purchase request solution: the request form with a line-items grid, manager and finance approval, a categories admin form, thresholds and reports with charts.', category: 'finance', tags: ['purchasing', 'approvals'], author_name: 'Sam Taylor' }
     expect(t.mode).toBe('write')
     await expect(t.confirm!({ package_id: uuid(900), listing: { ...listing, summary: 'short' } })).rejects.toThrow(/Fix the listing/)
     const card = await t.confirm!({ package_id: uuid(900), listing })
@@ -259,8 +259,8 @@ describe('redirect on Agent-built User Tasks', () => {
     const t = withAssignmentHelp(inner, { meId: ME, names })
     const args = wf([{ id: 't', type: 'manual', config: {} }, { id: 'a', type: 'user_task', label: 'Approve', config: { task_title: 'A', assignee_id: '@me' } }, { id: 'b', type: 'user_task', label: 'Check', config: { task_title: 'B', assignee_id: '@me', allow_redirect: false } }])
     const card = await t.confirm!(args)
-    expect(card.lines).toContain('Assignee of “Approve”: you (Andy Hayes), for testing · redirect allowed')
-    expect(card.lines).toContain('Assignee of “Check”: you (Andy Hayes), for testing')
+    expect(card.lines).toContain('Assignee of “Approve”: you (Sam Taylor), for testing · redirect allowed')
+    expect(card.lines).toContain('Assignee of “Check”: you (Sam Taylor), for testing')
     await t.run(args, env())
     const saved = (inner.run as any).mock.calls[0][0]
     expect(saved.nodes[1].config.allow_redirect).toBe(true)

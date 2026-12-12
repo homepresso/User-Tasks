@@ -33,7 +33,7 @@ import { BLOCKING_PREFIX, draftFromArgs, formatIntegrityWarning, workflowWarning
 import type { WiringWarning } from '@/lib/workflow-wiring'
 import { buildPlanTools, CREATE_TOOL, formSelfCheck } from './build-plan'
 import { packageItemsTool, packageSolutionTool, shareToGalleryTool, type PackagingAccess, type SolutionPackageDeps } from './solution-package'
-import { compactRead, COMPACT_READ_TOOLS, DETAIL_PARAM, NODE_IDS_PARAM } from './compact-reads'
+import { compactRead, COMPACT_READ_TOOLS, DETAIL_PARAM, NODE_IDS_PARAM, OUTLINE_PARAM, OUTLINE_READ_TOOLS } from './compact-reads'
 import { ITEM_REFERENCE, NODE_REFERENCE_TOOL, nodeReferenceTool, referenceKindOf } from './node-reference'
 import { themeChanges, themeChangesPreview, themeCheckError, themeReferenceTool } from './theme-reference'
 import { hasAnimatedSuccessPage, withDefaultSuccessPage } from '@/lib/forms/success-defaults'
@@ -41,13 +41,16 @@ import { APP_WRITE_TOOLS, appWriteResult, describeAppWrite } from './apps'
 import { hostsOf, linksIn, newLinks, textDiff } from '../card-diff'
 import type { CardTextDiff } from '../types'
 import { removalChecks } from './removal-checks'
+import { applyWorkflowLayout, applyWorkflowPatch } from '@/lib/workflow-patch'
+import { applyFormPatch } from '@/lib/forms/patch'
 import { buildReport, renderBuildReport, type BuiltItem } from './build-report'
 import { goLiveTools } from './go-live'
 import { agentTestRun, dryRunFormSubmission } from '@/lib/services/workflow-agent-test'
 import type { ServiceContext } from '@/lib/services/context'
+import type { DesignGrantKind } from '@/lib/services/design-access'
 
 /** Writes whose saved result is read back and reported. */
-const REPORTED_WRITES = new Set(['forms_create', 'forms_update', 'workflows_create', 'workflows_update', 'data_tables_create', 'data_tables_update_schema', 'decision_tables_create', 'decision_tables_update', 'agents_create'])
+const REPORTED_WRITES = new Set(['forms_create', 'forms_update', 'forms_patch', 'workflows_create', 'workflows_update', 'workflows_patch', 'data_tables_create', 'data_tables_update_schema', 'decision_tables_create', 'decision_tables_update', 'agents_create'])
 /** What the model does with a build report. */
 export const REPORT_NOTE = 'Relay report_text to the person as it is (What I built / What needs your attention / Not live yet) — do not write your own summary. Fix what needs attention first when you can; offer the "Not live yet" steps (workflows_publish, forms_access_grant, agents_activate) only when the person wants it live.'
 
@@ -55,9 +58,12 @@ export const REPORT_NOTE = 'Relay report_text to the person as it is (What I bui
 
 /** Arguments the model may never send, per tool (publish / activate / enable / grant / fetch-from-URL). */
 export const FORBIDDEN_ARGS: Record<string, readonly string[]> = {
-  workflows_create: ['is_active', 'publish', 'publish_notes'],
-  workflows_update: ['is_active', 'publish', 'publish_notes'],
-  forms_update: ['save_to'],
+  // layout / auto_layout: the Agent keeps the server default (tidy a missing layout, arrange a flat form; deliberate layouts kept).
+  workflows_create: ['is_active', 'publish', 'publish_notes', 'layout'],
+  workflows_update: ['is_active', 'publish', 'publish_notes', 'layout'],
+  forms_create: ['auto_layout'],
+  forms_update: ['save_to', 'auto_layout'],
+  forms_patch: ['save_to', 'expected_version'],
   workflow_activities_create: ['status'],
   workflow_activities_update: ['status', 'enabled', 'approved_hosts', 'data_grants'],
   form_controls_create: ['url', 'manifest_url', 'package_base64'],
@@ -74,6 +80,7 @@ const FORCED_ARGS: Record<string, Record<string, unknown>> = {
   workflows_create: { is_active: false },
   // Form edits go to the form's working draft (lib/services/form-design-drafts); forms_publish publishes it.
   forms_update: { save_to: 'draft' },
+  forms_patch: { save_to: 'draft' },
   workflow_activities_create: { status: 'draft' },
   // A new workflow agent starts inactive (an admin turns it on after testing it in the playground).
   agents_create: { is_active: false },
@@ -95,11 +102,30 @@ export function draftOnlyArgs(tool: string, args: Record<string, any>): Record<s
   return out
 }
 
-/** The designer tools this person's permissions allow (names). */
-export function allowedDesignerToolNames(permissions: ReadonlySet<string>): string[] {
+/**
+ * Write tools a per-object grant opens without the role permission (the
+ * MCP gate checks the grant on the object each call names —
+ * lib/mcp/authz OBJECT_GRANT_TOOLS — and the services again): an Edit grant
+ * on a workflow or form, being an app's editor.
+ */
+export const GRANT_DESIGN_TOOLS: Readonly<Record<string, DesignGrantKind>> = {
+  workflows_update: 'workflow',
+  workflows_layout: 'workflow',
+  workflows_patch: 'workflow',
+  forms_update: 'form',
+  forms_patch: 'form',
+  apps_apply_spec: 'app', apps_publish: 'app', apps_draft_discard: 'app', apps_version_restore: 'app',
+}
+
+/**
+ * The designer tools this person's permissions allow (names) — and, with
+ * `grants` (the kinds they hold an Edit grant on: designGrantKinds), the edit
+ * tools for those items, so the Agent can do what they can in the app.
+ */
+export function allowedDesignerToolNames(permissions: ReadonlySet<string>, grants: ReadonlySet<DesignGrantKind> = new Set()): string[] {
   const has = (p: string | undefined) => Boolean(p) && holdsPermission(permissions, p!)
   return [...DESIGNER_READ_TOOLS, ...DESIGNER_WRITE_TOOLS].filter((name) => {
-    if (!has(requiredToolPermission(name))) return false
+    if (!has(requiredToolPermission(name))) return Boolean(GRANT_DESIGN_TOOLS[name] && grants.has(GRANT_DESIGN_TOOLS[name]))
     // A new control is disabled right after it is created: that needs edit too.
     if (name === 'form_controls_create') return has('extensibility.edit')
     return true
@@ -170,12 +196,13 @@ function schemaFor(name: string, inputSchema: any): Record<string, unknown> {
   if (COMPACT_READ_TOOLS.has(name)) {
     schema.properties.detail = DETAIL_PARAM
     if (name.startsWith('workflows_get')) schema.properties.node_ids = NODE_IDS_PARAM
+    if (OUTLINE_READ_TOOLS.has(name)) schema.properties.outline = OUTLINE_PARAM[name.startsWith('forms') ? 'form' : 'workflow']
   }
   return schema
 }
 
 /** Arguments only the Agent's wrapper understands (removed before the MCP call). */
-const WRAPPER_ARGS = ['detail', 'node_ids']
+const WRAPPER_ARGS = ['detail', 'node_ids', 'outline']
 
 /** A list call's arguments for the MCP tool (`query` mapped to its own `search`, or applied afterwards). */
 function listArgs(inputSchema: any, args: Record<string, any>): { args: Record<string, any>; filter: string | null } {
@@ -281,7 +308,10 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
   if (!creating) {
     const getter: Record<string, [string, Record<string, any>]> = {
       workflows_update: ['workflows_get_definition', { workflow_id: args.workflow_id }],
+      workflows_layout: ['workflows_get_definition', { workflow_id: args.workflow_id }],
+      workflows_patch: ['workflows_get_definition', { workflow_id: args.workflow_id }],
       forms_update: ['forms_get', { form_id: args.form_id, version: 'draft' }],
+      forms_patch: ['forms_get', { form_id: args.form_id, version: 'draft' }],
       forms_publish: ['forms_get', { form_id: args.form_id }],
       data_tables_update_schema: ['data_tables_get', { table_id: args.table_id }],
       decision_tables_update: ['decision_tables_get', { decision_table_id: args.decision_table_id }],
@@ -331,6 +361,50 @@ async function describeWrite(tool: string, args: Record<string, any>, read: (nam
       }
       if (!creating && (args.trigger_type || def.trigger_type) && (args.trigger_type ?? def.trigger_type) !== current?.trigger_type) lines.push(`Change the trigger to ${args.trigger_type ?? def.trigger_type}`)
       lines.push(creating ? 'Saved as an inactive draft — nothing runs until you publish and turn it on' : 'Saved to the draft — runs keep using the published version until you publish')
+      break
+    }
+    case 'workflows_layout':
+    case 'workflows_patch': {
+      // The change applied to the current draft here, as the server will (lib/workflow-patch): the card lists exactly what it does, and a bad op is an error before any card.
+      const draft = { name: String(current?.name ?? ''), description: current?.description ?? null, trigger_type: String(current?.trigger_type ?? ''), nodes: list(current?.nodes), edges: list(current?.edges), swimlanes: list(current?.swimlanes) }
+      try {
+        if (tool === 'workflows_layout') {
+          const laid = applyWorkflowLayout(draft, { ...args, positions: list(args.positions), sections: list(args.sections), swimlanes: list(args.swimlanes) })
+          lines.push(...laid.summary.changes)
+          lines.push(`${laid.summary.moved} of ${laid.summary.nodes} steps move — steps, settings and connections stay exactly as they are`)
+        } else {
+          const ops = list(args.ops)
+          const patched = applyWorkflowPatch(draft, ops)
+          lines.push(...patched.applied.slice(0, 12))
+          if (patched.applied.length > 12) lines.push(`… and ${patched.applied.length - 12} more changes`)
+          if (args.tidy) lines.push('Then tidy the layout')
+          // Settings changes: before → after, per step.
+          const before = new Map(draft.nodes.map((n: any) => [String(n?.id), n]))
+          const changedSteps = patched.nodes.filter((n: any) => before.has(String(n?.id)) && JSON.stringify(before.get(String(n?.id))?.config ?? {}) !== JSON.stringify(n?.config ?? {}))
+          if (changedSteps.length) addDiff(textDiff('Step settings', changedSteps.map((n: any) => `${n.label}:\n${pretty(before.get(String(n.id))?.config ?? {})}`).join('\n'), changedSteps.map((n: any) => `${n.label}:\n${pretty(n.config ?? {})}`).join('\n')))
+          const removed = draft.nodes.length - patched.nodes.filter((n: any) => before.has(String(n?.id))).length
+          if (removed > 0) warnings.push(`Removes ${removed} step${removed === 1 ? '' : 's'}`)
+        }
+      } catch (error) {
+        throw new Error(`Can't apply that change: ${(error as Error).message}`)
+      }
+      lines.push('Saved to the draft — runs keep using the published version until you publish')
+      break
+    }
+    case 'forms_patch': {
+      try {
+        const patched = applyFormPatch({ fields: list(current?.fields), layout: current?.layout ?? null, theme: current?.theme ?? { source: 'workspace' }, buttons: current?.buttons ?? null, header: current?.header ?? null }, list(args.ops))
+        lines.push(...patched.applied.slice(0, 12))
+        if (patched.applied.length > 12) lines.push(`… and ${patched.applied.length - 12} more changes`)
+        if (patched.content.theme !== undefined) {
+          const changes = themeChanges(current?.theme ?? { source: 'workspace' }, patched.content.theme, { form: true })
+          if (changes.length) preview = themeChangesPreview(changes)
+        }
+      } catch (error) {
+        throw new Error(`Can't apply that change: ${(error as Error).message}`)
+      }
+      if (args.save_to === 'draft') lines.push('Saved to the form’s draft — people keep seeing the published version until you publish it')
+      else warnings.push('People filling this form see the new version (published workflows stay on theirs)')
       break
     }
     case 'forms_create':
@@ -654,6 +728,7 @@ export const TOOL_GROUPS: Record<string, { label: string; match: RegExp; areas: 
   agents: { label: 'AI agents', match: /^agents_/, areas: ['agent'] },
   integrations: { label: 'integrations and connectors (and testing a connection)', match: /^(integrations_|connectors_)/, areas: ['integration'] },
   reports: { label: 'report previews and report sources', match: /^reports_(preview|sources_list|source_get)$/, areas: ['report'] },
+  edits: { label: 'tidy workflows; edit big workflows / form design in small steps', match: /^(workflows_layout|workflows_patch|forms_patch)$/, areas: ['workflow', 'form'] },
   apps: { label: 'apps: build or change a whole app in one confirmed step (pages, widgets, buttons, filters, menu, rules, audience), find objects to show, access checks and grants, packaging', match: /^apps_/, areas: ['app'] },
 }
 
@@ -667,6 +742,7 @@ export function toolGroupOf(name: string): string | null {
 function loadToolsTool(groups: string[]): AssistantToolDef {
   return {
     name: LOAD_TOOLS,
+    requires: { none: 'offers more of the tools the person already has' },
     description: `Offer more tools from the next step on. Groups: ${groups.map((g) => `${g} (${TOOL_GROUPS[g].label})`).join('; ')}. Load a group only when the request needs it.`,
     parameters: { type: 'object', properties: { groups: { type: 'array', items: { type: 'string', enum: groups } } }, required: ['groups'] },
     mode: 'read',
@@ -683,6 +759,8 @@ export interface DesignerToolsParams {
   /** The person's MCP-bound tool server (createMcpServer with a user context). */
   server: McpToolServer
   permissions: ReadonlySet<string>
+  /** The kinds of item the person edits through a grant alone (designGrantKinds): their edit tools are offered. */
+  grants?: ReadonlySet<DesignGrantKind>
   /** The builder open on screen (its area's tool group is offered from the start). */
   area?: string | null
   /** Test seam: offer every tool from the start (no deferred groups). */
@@ -756,7 +834,7 @@ const defaultWorkflowCheck = async (args: Record<string, any>, read: (name: stri
 /** Correction rounds a workflow write gets while its warning count keeps falling (blocking problems: always). */
 export const MAX_SELF_CHECK_ROUNDS = 3
 
-export function designerTools({ server, permissions, area = null, allTools = false, checkWorkflow = defaultWorkflowCheck, galleryShare, svc }: DesignerToolsParams): AssistantToolDef[] {
+export function designerTools({ server, permissions, grants = new Set(), area = null, allTools = false, checkWorkflow = defaultWorkflowCheck, galleryShare, svc }: DesignerToolsParams): AssistantToolDef[] {
   const catalog = getMcpToolCatalog()
   const byName = new Map(catalog.tools.map((t) => [t.name, t]))
   const call = async (name: string, rawArgs: Record<string, any>) => {
@@ -780,7 +858,7 @@ export function designerTools({ server, permissions, area = null, allTools = fal
   // Failed theme checks per tool (theme-reference.ts): an invalid theme never reaches a card.
   const themeFails = new Map<string, number>()
 
-  const allowed = allowedDesignerToolNames(permissions)
+  const allowed = allowedDesignerToolNames(permissions, grants)
   // The solution builder: for people who can create at least one kind of item.
   const createTools = new Set([...allowed, ...(holdsPermission(permissions, requiredToolPermission('reports_create') ?? 'reports.create') ? ['reports_create'] : [])].filter((n) => Object.values(CREATE_TOOL).includes(n)))
   // Packaging a solution (solution-package.ts): the package tools' own permissions.
@@ -820,7 +898,7 @@ export function designerTools({ server, permissions, area = null, allTools = fal
     },
   })] : []
   // The theme reference: for people who can create or change forms.
-  if (allowed.includes('forms_update') || allowed.includes('forms_create')) referenceTools.push(themeReferenceTool())
+  if (allowed.includes('forms_update') || allowed.includes('forms_create') || allowed.includes('forms_patch')) referenceTools.push(themeReferenceTool())
 
   const out: AssistantToolDef[] = [...allowed.flatMap((name): AssistantToolDef[] => {
     const def = byName.get(name)
@@ -830,6 +908,8 @@ export function designerTools({ server, permissions, area = null, allTools = fal
     const refKind = canReference ? referenceKindOf(name) : null
     return [{
       name,
+      // The MCP tool's own permission (lib/mcp/authz — its gate checks it again), or the item's grant.
+      requires: { anyOf: [requiredToolPermission(name) ?? 'settings.edit'], ...(GRANT_DESIGN_TOOLS[name] ? { grant: GRANT_DESIGN_TOOLS[name] } : {}) },
       description: refKind ? shorten(String(def.description ?? name), TOOL_DESCRIPTION_MAX, refKind) : String(def.description ?? name),
       parameters: trimSchema(refKind && /_update(_schema)?$/.test(name) && byName.has(ITEM_REFERENCE[refKind]) ? collapseUpdateItems(schemaFor(name, def.inputSchema), ITEM_REFERENCE[refKind]) : schemaFor(name, def.inputSchema), refKind),
       mode: write ? 'write' : 'read',

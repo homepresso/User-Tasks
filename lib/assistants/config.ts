@@ -52,7 +52,7 @@
  */
 import { normalizeThinkingLevel, type ThinkingGroup, type ThinkingLevel } from '@/lib/agents/reasoning'
 import {
-  NO_ASSISTANTS, PROVIDER_PRESETS, isAssistantProvider,
+  NO_ASSISTANTS, PROVIDER_PRESETS, isAssistantProvider, normalizeApiReferencesMode,
   type AgentSettings, type AssistantAvailability, type AssistantCapability, type AssistantLimits, type AssistantProvider,
   type AgentToolGroup, type CapabilityAccess, type FormAssistantSetting,
 } from './types'
@@ -78,7 +78,7 @@ function access(raw: unknown): CapabilityAccess {
   return { enabled: r.enabled === true, roles: ids(r.roles), teams: ids(r.teams) }
 }
 
-export const DEFAULT_AGENT_SETTINGS: AgentSettings = { enabled: false, roles: [], teams: [], tools: { form: true, task: true, designer: true, admin: true }, all_forms: true, task_actions: true, import_ai: false, profiles: [], thinking_level: 'default', thinking_levels: {}, dictation: { ...DEFAULT_DICTATION } }
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = { enabled: false, roles: [], teams: [], tools: { form: true, task: true, designer: true, admin: true }, all_forms: true, task_actions: true, api_references: 'off', import_ai: false, profiles: [], thinking_level: 'default', thinking_levels: {}, dictation: { ...DEFAULT_DICTATION } }
 
 /** Is a stored value the first release's per-capability shape? */
 export function isLegacyCapabilities(raw: unknown): boolean {
@@ -99,7 +99,7 @@ export function legacyToAgentSettings(raw: unknown): AgentSettings {
   const tools = enabled
     ? { form: caps.form.enabled, task: caps.task.enabled, designer: caps.designer.enabled, admin: caps.designer.enabled }
     : { ...DEFAULT_AGENT_SETTINGS.tools }
-  return { enabled, roles, teams, tools, all_forms: obj(r.form).all_forms !== false, task_actions: true, import_ai: false, profiles: [], thinking_level: 'default', thinking_levels: {}, dictation: normalizeDictation(r.dictation) }
+  return { enabled, roles, teams, tools, all_forms: obj(r.form).all_forms !== false, task_actions: true, api_references: 'off', import_ai: false, profiles: [], thinking_level: 'default', thinking_levels: {}, dictation: normalizeDictation(r.dictation) }
 }
 
 /** The stored value (either version) as the Agent's settings. */
@@ -113,6 +113,8 @@ export function normalizeAgentSettings(raw: unknown): AgentSettings {
     all_forms: r.all_forms !== false,
     // Absent (settings saved before task actions) = on.
     task_actions: r.task_actions !== false,
+    // Absent (or unknown) = off: calling API references is opt-in per workspace.
+    api_references: normalizeApiReferencesMode(r.api_references),
     // Absent = off: the PDF importer's AI assist is opt-in per workspace.
     import_ai: r.import_ai === true,
     // Version 3: profiles. Version 2: model rules read as model-only profiles (no data loss).
@@ -161,6 +163,8 @@ export const MAX_MONTHLY_COST = 1_000_000
 /** Token limit per request (Settings → Agent → Limits): at least this when set; 0 / blank = unlimited. */
 export const MIN_REQUEST_TOKENS = 10_000
 export const MAX_REQUEST_TOKENS = 100_000_000
+/** The hard ceiling on steps per Agent request, whatever the setting says (a loop guard). */
+export const SAFETY_MAX_REQUEST_STEPS = 200
 
 export function normalizeLimits(raw: unknown): AssistantLimits {
   const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
@@ -175,6 +179,8 @@ export function normalizeLimits(raw: unknown): AssistantLimits {
     monthly_cost_cap: n(r.monthly_cost_cap, MAX_MONTHLY_COST, true),
     // Rows saved before this setting existed have none: unlimited.
     max_request_tokens: (() => { const v = n(r.max_request_tokens, MAX_REQUEST_TOKENS); return v ? Math.max(MIN_REQUEST_TOKENS, v) : 0 })(),
+    // 0 / unset: no step limit (bounded by SAFETY_MAX_REQUEST_STEPS, the timeout and the token budget).
+    max_request_steps: n(r.max_request_steps, SAFETY_MAX_REQUEST_STEPS),
     cost_currency: /^[A-Z]{3}$/.test(currency) ? currency : 'USD',
   }
 }

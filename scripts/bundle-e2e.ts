@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { lockedRef, tagOf } from './image-pins'
 
 const DIND_IMAGE = 'docker:28-dind'
 const NAME = 'usertasks-airgap-host'
@@ -62,13 +63,22 @@ async function main() {
   host('mkdir -p /opt && tar -xf /bundle.tar -C /opt && rm /bundle.tar && ls /opt')
   const dir = `/opt/${path.basename(tarball).replace(/\.tar$/, '')}`
   // docker:dind is Alpine: sha256sum and OpenSSL 3 are there; no Node.js.
-  record('bundle.sh verify (checksums, signature, fingerprint)', host(`cd ${dir} && ./bundle.sh verify ${values.fingerprint ? `--fingerprint ${values.fingerprint}` : ''}`, { allowFail: true }).status === 0)
-  const tampered = host(`cd ${dir} && cp README.md /tmp/r && echo x >> README.md && ./bundle.sh verify; s=$?; cp /tmp/r README.md; exit $s`, { allowFail: true })
+  // The fingerprint published with the bundle; without --fingerprint, the test bundle's own (a gate run on a fresh key).
+  let fp = values.fingerprint ?? ''
+  if (!fp) {
+    fp = host(`cd ${dir} && ./bundle.sh fingerprint`).out.trim()
+    console.warn(`(no --fingerprint: using the bundle's own key, ${fp}; pass the published one for a release)`)
+  }
+  record('bundle.sh load and verify refuse without a passed verify / a fingerprint', host(`cd ${dir} && ./bundle.sh load`, { allowFail: true }).status !== 0
+    && host(`cd ${dir} && ./bundle.sh verify`, { allowFail: true }).status !== 0)
+  const tampered = host(`cd ${dir} && cp README.md /tmp/r && echo x >> README.md && ./bundle.sh verify --fingerprint ${fp}; s=$?; cp /tmp/r README.md; exit $s`, { allowFail: true })
   record('bundle.sh verify rejects a changed file', tampered.status !== 0)
-  record('bundle.sh load', host(`cd ${dir} && ./bundle.sh load`, { allowFail: true }).status === 0)
+  record('bundle.sh verify rejects another fingerprint', host(`cd ${dir} && ./bundle.sh verify --fingerprint ${'00:'.repeat(15)}00`, { allowFail: true }).status !== 0)
+  record('bundle.sh verify (checksums, signature, fingerprint)', host(`cd ${dir} && ./bundle.sh verify --fingerprint ${fp}`, { allowFail: true }).status === 0)
+  record('bundle.sh load (every image checked against its signed digests)', host(`cd ${dir} && ./bundle.sh load`, { allowFail: true }).status === 0)
   record('bundle.sh up (on-premises Compose profile, OpenBao KMS)', host(`cd ${dir} && ./bundle.sh up`, { allowFail: true }).status === 0)
   record('bundle.sh smoke', host(`cd ${dir} && ./bundle.sh smoke`, { allowFail: true }).status === 0)
-  const cli = host(`docker run --rm --network none -v ${dir}/npm:/npm:ro node:22-alpine sh -c 'npm install -g --offline --no-audit --no-fund /npm/user-tasks-cli-*.tgz >/dev/null && usertasks --version'`, { allowFail: true })
+  const cli = host(`docker run --rm --network none -v ${dir}/npm:/npm:ro ${tagOf(lockedRef('node'))} sh -c 'npm install -g --offline --no-audit --no-fund /npm/user-tasks-cli-*.tgz >/dev/null && usertasks --version'`, { allowFail: true })
   record('CLI installs from npm/ with no network (npm install -g)', cli.status === 0)
 }
 

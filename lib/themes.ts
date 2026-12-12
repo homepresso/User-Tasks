@@ -1055,6 +1055,9 @@ export const THEMES: Theme[] = [
     id: "onyx",
     name: "Onyx",
     description: "True black and soft grey — high contrast, stark, and precise",
+    // The default for new workspaces (seed_workspace_theme): starts in light mode; switch to
+    // "Follow each member's setting" in the theme designer to use its dark palette too.
+    mode: "light",
     colors: {
       primary: "#374151",
       primaryHover: "#1F2937",
@@ -1985,5 +1988,10 @@ export const THEME_PRESETS: { name: string; description: string; category: strin
   },
 ]
 
-/** Platform default theme id (Gallery): the base CSS and the fallback when a workspace has no theme. New workspaces are seeded with Onyx (seed_workspace_theme). */
-export const PLATFORM_DEFAULT_THEME_ID = "basecamp"
+/**
+ * Platform default theme id: the UserTasks website look (lib/theme/presets.ts
+ * USERTASKS_SITE_PRESET_ID, a native preset rather than one of THEMES): the
+ * base CSS, the fallback when a workspace has no theme, and what new
+ * workspaces are seeded with (seed_workspace_theme).
+ */
+export const PLATFORM_DEFAULT_THEME_ID = "usertasks-site"

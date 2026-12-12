@@ -80,8 +80,8 @@ export const EXTENSIONS: Extension[] = [
     freeInCore: 'The SharePoint scanner and readiness report, and the InfoPath (.xsn) and Nintex importers for UserTasks forms and workflows.',
     price: { amount: SHAREPOINT_PRICE.amount, value: SHAREPOINT_PRICE.value, currency: 'USD', unit: SHAREPOINT_PRICE.unit, unitText: 'SharePoint farm per year' },
     deployment: [
-      { label: 'Self-hosted', detail: 'Next to the farm with Docker or Kubernetes, or air-gapped. Production-ready.' },
-      { label: 'UserTasks Cloud', detail: 'Through an outbound-only gateway. In beta.' },
+      { label: 'Self-hosted', detail: 'Next to the farm with Docker or Kubernetes, or air-gapped.' },
+      { label: 'Another network', detail: 'Through an outbound-only gateway.' },
     ],
     page: { title: '', metaTitle: '', description: '', keywords: [] },
   },
@@ -112,7 +112,7 @@ export const EXTENSIONS: Extension[] = [
     ],
     page: {
       title: 'Infrastructure add-on: run each UserTasks service on infrastructure you choose',
-      metaTitle: 'Infrastructure Add-on: Your Own Database, Storage, Sign-in and Email | UserTasks',
+      metaTitle: 'Infrastructure add-on: your own database, storage, sign-in and email | UserTasks',
       description: 'A paid add-on for self-hosted UserTasks that moves the database, sign-in, file storage (S3, Azure Blob, GCS), email APIs, secrets, cache and the scheduler onto your own infrastructure, with a tested plan, verified data copy, switch log and rollback. $9,000 USD per deployment per year, in the Enterprise edition.',
       keywords: ['UserTasks infrastructure add-on', 'self-hosted workflow separate database', 'workflow engine SAML OIDC AD FS', 'workflow S3 Azure Blob storage', 'air-gapped workflow infrastructure'],
     },
@@ -144,7 +144,7 @@ export const EXTENSIONS: Extension[] = [
     ],
     page: {
       title: 'Processing add-on: remote workers on separate servers, for scale and processing sovereignty',
-      metaTitle: 'Processing Add-on: Remote Workers for Scale and Sovereignty | UserTasks',
+      metaTitle: 'Processing add-on: remote workers for scale and sovereignty | UserTasks',
       description: 'A paid add-on for self-hosted UserTasks that runs workflow, agent and media processing on remote workers on separate servers: scale out by adding servers, and keep processing in the network, region or country your data must stay in. Wake-ups, backpressure, graceful drain, health checks and Prometheus metrics. $2,500 USD per deployment per year, in the Enterprise edition.',
       keywords: ['UserTasks processing add-on', 'remote workflow workers', 'scalable workflow workers', 'data processing sovereignty', 'workflow engine workers Kubernetes'],
     },
@@ -162,7 +162,7 @@ export const EXTENSIONS_PAGE = {
   path: '/extensions',
   eyebrow: 'Extensions',
   title: 'Extensions: paid add-ons, integrations and support for UserTasks',
-  metaTitle: 'Extensions: SharePoint, Infrastructure, Processing, Support and Consulting | UserTasks',
+  metaTitle: 'Extensions: SharePoint, Infrastructure, Processing, support and consulting | UserTasks',
   description: 'UserTasks is open source (Apache-2.0). Paid extensions add what some organizations need on top: SharePoint Server integration ($7,500 USD per farm per year), Infrastructure ($9,000 USD per deployment per year) and Processing ($2,500 USD per deployment per year) for self-hosted installs, support plans from $850 USD per month and consulting from $250 USD per hour.',
   definition: 'UserTasks extensions are paid add-ons to the open-source UserTasks core. The core, licensed Apache-2.0, is complete on its own; an extension adds a capability some organizations need, such as SharePoint Server integration, separated infrastructure or remote processing workers on separate servers. Each is licensed with a signed licence file that is checked offline, so extensions work on air-gapped networks.',
 }

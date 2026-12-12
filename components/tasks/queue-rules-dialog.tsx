@@ -83,7 +83,7 @@ export function QueueRulesDialog({ open, onOpenChange, mobile }: { open: boolean
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" title="Queue rules" description={description}>
+      <DialogContent size="wide" title="Queue rules" description={description}>
         <DialogBody className="max-h-[70vh] overflow-y-auto">{body}</DialogBody>
         {footer}
       </DialogContent>

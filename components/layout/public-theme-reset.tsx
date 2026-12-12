@@ -15,7 +15,7 @@ export function PublicThemeReset({ headings = "sans" }: { headings?: "display" |
   useEffect(() => {
     const root = document.documentElement
     for (const name of Array.from(root.style)) if (name.startsWith("--")) root.style.removeProperty(name)
-    root.setAttribute("data-theme", "basecamp")
+    root.setAttribute("data-theme", "usertasks-site")
     root.setAttribute("data-theme-mode", "light")
     root.setAttribute("data-theme-headings", headings)
   }, [headings])

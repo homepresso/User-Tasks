@@ -358,21 +358,27 @@ export function dismissKey(userId: string, tenantId: string): string {
 
 /* ── The welcome (the first screen) ── */
 
-export interface WelcomeCopy { heading: string; body: string | null; beta: boolean }
+export interface WelcomeCopy { heading: string; body: string | null; deploy: { label: string; href: string } | null }
 
-/** The opening welcome: with the beta lines while USERTASKS_BETA is on (lib/onboarding/beta.ts). */
-export function welcomeCopy(beta: boolean, audience: OnboardingAudience): WelcomeCopy {
-  if (beta) {
+/** Where the sandbox welcome sends people who are ready to run UserTasks themselves. */
+export const SANDBOX_DEPLOY_LINK = { label: 'Read the install guide', href: '/install' } as const
+
+/**
+ * The opening welcome. `sandbox` (the hosted Try UserTasks site, cloud mode):
+ * frame the workspace as an evaluation with a path to self-hosting.
+ */
+export function welcomeCopy(sandbox: boolean, audience: OnboardingAudience): WelcomeCopy {
+  if (sandbox) {
     return {
-      heading: 'Welcome to UserTasks, and thank you for joining the beta',
-      body: 'We’re close to general release, and your feedback will shape it.',
-      beta: true,
+      heading: 'Welcome to your UserTasks sandbox',
+      body: 'This workspace is for evaluation, so keep production and confidential data out of it. When you are ready, deploy UserTasks yourself and bring your apps with you.',
+      deploy: SANDBOX_DEPLOY_LINK,
     }
   }
   return {
     heading: 'Welcome to UserTasks',
     body: audience === 'admin' ? 'Here’s how to get your workspace ready.' : 'Here’s how to find your way around.',
-    beta: false,
+    deploy: null,
   }
 }
 

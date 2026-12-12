@@ -13,6 +13,7 @@
  */
 
 import { isSensitiveKey } from '@/lib/secret-keys'
+import { referenceRowLimit } from './row-limits'
 import {
   CUSTOM_LIMITS,
   INPUT_TOKEN_RE,
@@ -88,6 +89,19 @@ export function coerceInputValue(type: CustomInputType | string | undefined, val
       }
       throw new CustomReferenceError(`Input "${name}" must be an object`)
     }
+    case 'json': {
+      // Any JSON value as it is; JSON text is parsed (a list, object, number,
+      // true / false / null, or a quoted string), other text stays text.
+      if (typeof value !== 'string') {
+        if (JSON.stringify(value).length > 1_000_000) throw new CustomReferenceError(`Input "${name}" is too large`)
+        return value
+      }
+      const s = value.trim()
+      if (/^(?:[[{"]|-?\d|true$|false$|null$)/.test(s)) {
+        try { return JSON.parse(s) } catch { if (/^[[{]/.test(s)) throw new CustomReferenceError(`Input "${name}" must be valid JSON`) }
+      }
+      return value
+    }
     default: {
       const s = typeof value === 'object' ? JSON.stringify(value) : String(value)
       if (s.length > 10000) throw new CustomReferenceError(`Input "${name}" is too long`)
@@ -145,9 +159,23 @@ export function resolveCustomInputs(
   return { values, sensitive }
 }
 
+/**
+ * The config's row limit: max_rows (default 1,000), at most the largest a
+ * config may store. The runtime (run.ts) replaces max_rows with the
+ * EFFECTIVE limit — within the workspace ceiling and the caller's own limit
+ * (lib/custom-references/row-limits) — before anything reads it.
+ */
 export function maxRowsOf(config: Pick<CustomReferenceConfig, 'max_rows'>): number {
-  const n = Number(config.max_rows)
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), CUSTOM_LIMITS.maxRows) : CUSTOM_LIMITS.maxRows
+  return referenceRowLimit(config.max_rows, CUSTOM_LIMITS.maxRows)
+}
+
+/**
+ * Rows a list read returns at most (callers without paging inputs): every
+ * page up to the row limit when pages are followed, else one page
+ * (page_size, at most the row limit).
+ */
+export function returnLimitOf(config: Pick<CustomReferenceConfig, 'page_size' | 'max_rows' | 'follow_pages'>): number {
+  return config.follow_pages ? maxRowsOf(config) : pageSizeOf(config)
 }
 
 export function pageSizeOf(config: Pick<CustomReferenceConfig, 'page_size' | 'max_rows'>): number {
@@ -158,18 +186,44 @@ export function pageSizeOf(config: Pick<CustomReferenceConfig, 'page_size' | 'ma
 
 /**
  * A template value (operation parameter, filter value): a whole `{{input.x}}`
- * token gives the input's typed value; tokens inside text become text;
- * anything else is a constant.
+ * token gives the input's typed value; tokens inside text become text
+ * (`|json` → a JSON literal, `|json_inner` → JSON-escaped text without the
+ * quotes); anything else is a constant.
+ *
+ * A template that is a JSON document (starts with { or [ — a callable's
+ * `data`, a JSON body param) is filled JSON-safely: a token INSIDE a string
+ * literal gets its value JSON-escaped (quotes, backslashes, new lines,
+ * control characters), so typed text can never break or extend the JSON.
+ * Tokens outside string literals keep their behaviour (numbers, pre-encoded
+ * *_json inputs, |json).
  */
 export function renderTemplateValue(template: unknown, values: Record<string, unknown>): unknown {
   const whole = wholeInputToken(template)
   if (whole) return values[whole]
   if (typeof template !== 'string') return template
-  return template.replace(INPUT_TOKEN_RE, (_m, name: string) => {
+  const fill = (name: string, filter: string | undefined, inString: boolean) => {
     const v = values[name]
+    if (filter === 'json') return v === undefined ? 'null' : JSON.stringify(v)
     if (v === undefined || v === null) return ''
-    return typeof v === 'object' ? JSON.stringify(v) : String(v)
-  })
+    const text = typeof v === 'object' ? JSON.stringify(v) : String(v)
+    return filter === 'json_inner' || inString ? JSON.stringify(text).slice(1, -1) : text
+  }
+  if (!/^\s*[[{]/.test(template)) return template.replace(INPUT_TOKEN_RE, (_m, name: string, filter?: string) => fill(name, filter, false))
+  // JSON document: track whether each token sits inside a string literal of the TEMPLATE.
+  let out = ''
+  let inString = false
+  let at = 0
+  const re = new RegExp(INPUT_TOKEN_RE.source, 'g')
+  for (let m = re.exec(template); m; m = re.exec(template)) {
+    for (let i = at; i < m.index; i++) {
+      const ch = template[i]
+      if (inString && ch === '\\') { i++; continue }
+      if (ch === '"') inString = !inString
+    }
+    out += template.slice(at, m.index) + fill(m[1], m[2], inString && m[2] !== 'json')
+    at = m.index + m[0].length
+  }
+  return out + template.slice(at)
 }
 
 /** Names of inputs a template mentions. */

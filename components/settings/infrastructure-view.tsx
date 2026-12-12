@@ -98,7 +98,7 @@ export function InfrastructureView({ view, aiPrices = [], egress, processing }: 
   const muted = { color: 'var(--theme-muted-text)' }
   const card = { backgroundColor: 'var(--theme-card-bg)', borderColor: 'var(--theme-surface-border)' }
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="space-y-6">
       <div>
         <Link href="/settings" className="inline-flex items-center gap-1 text-sm mb-2" style={muted}><ArrowLeft size={14} /> Settings</Link>
         <h1 className="text-2xl font-semibold">Infrastructure</h1>
@@ -108,7 +108,7 @@ export function InfrastructureView({ view, aiPrices = [], egress, processing }: 
           {view.addon.state === 'ready'
             ? <>Change providers with the Infrastructure add-on (checks, backups, switch log and rollback), here or with <code>usertasks-admin switch</code>.</>
             : view.addon.cloud
-              ? <>Provider changes are not offered on UserTasks Cloud: the Infrastructure add-on is for self-hosted installs.</>
+              ? <>Provider changes are not offered in the hosted sandbox: the Infrastructure add-on is for self-hosted installs.</>
               : <>Moving a service off the standard stack is the <Link href="#infrastructure-addon" className="underline">Infrastructure add-on</Link>.</>}
         </p>
       </div>

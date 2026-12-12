@@ -25,7 +25,7 @@ import { agentProviderKind } from '@/lib/agents/provider'
 import { AssistantTrialNotice } from './assistant-trial'
 import { removeAssistantKeyAction, testAssistantConnectionAction, updateAssistantSettingsAction } from '@/app/actions/assistants'
 import {
-  AGENT_TOOL_GROUPS, ASSISTANT_PROVIDERS, PROVIDER_PRESETS, TOOL_GROUP_LABELS,
+  AGENT_TOOL_GROUPS, API_REFERENCE_OPTIONS, ASSISTANT_PROVIDERS, PROVIDER_PRESETS, TOOL_GROUP_LABELS,
   type AgentSettings, type AgentToolGroup, type AssistantProvider, type AssistantSettingsView,
 } from '@/lib/assistants/types'
 import { DICTATION_ENGINES, DICTATION_ENGINE_LABELS, DICTATION_LANGUAGES, type DictationEngine, type DictationSettings } from '@/lib/assistants/dictation'
@@ -94,6 +94,7 @@ export function AssistantsSettings() {
   const [costCap, setCostCap] = useState('')
   const [currency, setCurrency] = useState('USD')
   const [requestTokens, setRequestTokens] = useState('')
+  const [requestSteps, setRequestSteps] = useState('')
   const [busy, setBusy] = useState<null | 'save' | 'test' | 'remove'>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
@@ -114,6 +115,7 @@ export function AssistantsSettings() {
     setCostCap(data.limits.monthly_cost_cap ? String(data.limits.monthly_cost_cap) : '')
     setCurrency(data.limits.cost_currency || 'USD')
     setRequestTokens(data.limits.max_request_tokens ? String(data.limits.max_request_tokens) : '')
+    setRequestSteps((data.limits as { max_request_steps?: number }).max_request_steps ? String((data.limits as { max_request_steps?: number }).max_request_steps) : '')
   }, [data])
 
   // Self-hosted model servers (Ollama, OpenAI-compatible): the models the server lists, as suggestions.
@@ -134,7 +136,7 @@ export function AssistantsSettings() {
   const teamOptions = useMemo(() => (teams as Array<{ id: string; name: string }>).map((t) => ({ value: t.id, label: t.name })), [teams])
 
   if (!canManage) {
-    return <div className="max-w-3xl"><InlineNotice tone="warning" message="You need the Manage the Agent permission to see this page." /></div>
+    return <div className="max-w-[72ch]"><InlineNotice tone="warning" message="You need the Manage the Agent permission to see this page." /></div>
   }
   if (isLoading || !data || !agent) return <PageSkeleton variant="settings" />
 
@@ -164,7 +166,7 @@ export function AssistantsSettings() {
         model: model.trim(),
         ...(keySource === 'key' && key.trim() ? { api_key: key.trim() } : {}),
         agent: { ...agent!, profiles: profilesDraft },
-        limits: { messages_per_user_per_day: Number(perDay) || 0, monthly_cost_cap: Number(costCap) || 0, cost_currency: currency.trim().toUpperCase() || 'USD', max_request_tokens: Number(requestTokens) || 0 },
+        limits: { messages_per_user_per_day: Number(perDay) || 0, monthly_cost_cap: Number(costCap) || 0, cost_currency: currency.trim().toUpperCase() || 'USD', max_request_tokens: Number(requestTokens) || 0, max_request_steps: Number(requestSteps) || 0 },
       })
       if (!res.ok) { setNotice({ tone: 'error', message: res.error }); return }
       setKey('')
@@ -201,10 +203,10 @@ export function AssistantsSettings() {
   const patchAgent = (patch: Partial<AgentSettings>) => setAgent((a) => (a ? { ...a, ...patch } : a))
 
   return (
-    <div className="max-w-3xl space-y-6" data-testid="assistants-settings">
+    <div className="space-y-6" data-testid="assistants-settings">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><Sparkles size={22} /> Agent</h1>
-        <p className="text-sm mt-1" style={muted}>
+        <p className="text-sm mt-1 max-w-[72ch]" style={muted}>
           Agent is your AI assistant: one chat on every screen that keeps its conversation as people move between tasks, forms and the builders. It helps fill forms and action tasks, and helps builders create workflows, forms and tables — from a description or an attached file. Bring your own AI provider key. (Not the same as the workflow AI agents under Agents.){' '}
           <Link href="/docs/ai-assistants" className="underline underline-offset-2">Docs</Link>
         </p>
@@ -218,13 +220,15 @@ export function AssistantsSettings() {
           />}
       {notice && <InlineNotice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} />}
 
+      {/* Wide screens: the cards in two columns. */}
+      <div className="grid items-start gap-6 2xl:grid-cols-2">
       {/* ── Connection ── */}
       <Card className="p-5 space-y-5" data-tour="agent-provider">
         <h2 className="text-base font-semibold">Provider (default model)</h2>
         <div className="space-y-1">
           <label htmlFor="assistants-provider" className="block text-sm font-medium">AI provider</label>
           <Select id="assistants-provider" data-testid="assistants-provider" value={provider} disabled={disabled}
-            onChange={(e) => { setProvider(e.target.value as AssistantProvider); setReplacing(false); setKey('') }} className="max-w-72">
+            onChange={(e) => { setProvider(e.target.value as AssistantProvider); setReplacing(false); setKey('') }} wrapperClassName="max-w-72">
             {ASSISTANT_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_PRESETS[p].label}</option>)}
           </Select>
           <p className="text-xs" style={muted}>{preset.help}</p>
@@ -247,7 +251,7 @@ export function AssistantsSettings() {
         {keySource === 'integration' ? (
           <div className="space-y-1">
             <label htmlFor="assistants-integration" className="block text-sm font-medium">Connection</label>
-            <Select id="assistants-integration" data-testid="assistants-integration" value={integrationId} disabled={disabled} onChange={(e) => setIntegrationId(e.target.value)} className="max-w-72">
+            <Select id="assistants-integration" data-testid="assistants-integration" value={integrationId} disabled={disabled} onChange={(e) => setIntegrationId(e.target.value)} wrapperClassName="max-w-72">
               <option value="">Choose a connection…</option>
               {data.integrations.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.type})</option>)}
             </Select>
@@ -349,8 +353,8 @@ export function AssistantsSettings() {
       <AgentProfiles profiles={profilesDraft} onChange={setProfilesDraft} disabled={disabled} saved={data.agent.profiles} tenantId={tenantId}
         defaults={{
           modelLabel: `${PROVIDER_PRESETS[data.provider].label}${data.model || PROVIDER_PRESETS[data.provider].defaultModel ? ` · ${data.model || PROVIDER_PRESETS[data.provider].defaultModel}` : ''}`,
-          thinking: agent.thinking_level, tools: agent.tools, taskActions: agent.task_actions !== false,
-          limits: { messages_per_user_per_day: Number(perDay) || 0, monthly_cost_cap: Number(costCap) || 0, cost_currency: currency.trim().toUpperCase() || 'USD', max_request_tokens: Number(requestTokens) || 0 },
+          thinking: agent.thinking_level, tools: agent.tools, taskActions: agent.task_actions !== false, apiReferences: agent.api_references ?? 'off',
+          limits: { messages_per_user_per_day: Number(perDay) || 0, monthly_cost_cap: Number(costCap) || 0, cost_currency: currency.trim().toUpperCase() || 'USD', max_request_tokens: Number(requestTokens) || 0, max_request_steps: Number(requestSteps) || 0 },
         }}
         roleOptions={roleOptions} teamOptions={teamOptions} userOptions={userOptions} integrations={data.integrations} defaultProvider={provider} defaultModel={model.trim() || preset.defaultModel} />
 
@@ -378,6 +382,11 @@ export function AssistantsSettings() {
             <label htmlFor="assistants-request-tokens" className="block text-sm font-medium">Token limit per request</label>
             <Input id="assistants-request-tokens" data-testid="assistants-request-tokens" type="number" min={0} step={1000} value={requestTokens} onChange={(e) => setRequestTokens(e.target.value)} disabled={disabled} placeholder="Unlimited" className="max-w-40" />
             <p className="text-xs" style={muted}>All the model calls of one Agent request together (cached input counts a tenth). Empty or 0: unlimited — the monthly cost cap is the guard. When set (at least 10,000), the Agent stops before it would pass the limit and says so; the person can say &ldquo;continue&rdquo;.</p>
+          </div>
+          <div className="mt-3 space-y-1">
+            <label htmlFor="assistants-request-steps" className="block text-sm font-medium">Step limit per request</label>
+            <Input id="assistants-request-steps" data-testid="assistants-request-steps" type="number" min={0} max={200} step={1} value={requestSteps} onChange={(e) => setRequestSteps(e.target.value)} disabled={disabled} placeholder="No limit" className="max-w-40" />
+            <p className="text-xs" style={muted}>How many steps (model calls) one Agent request may take. Empty or 0: no step limit — the Agent keeps going until it&apos;s done, within the request timeout, the token limit above and a 200-step safety ceiling. When it does stop, the person can say &ldquo;continue&rdquo;.</p>
           </div>
         </details>
         {data.unpriced_models && data.unpriced_models.length > 0 && (
@@ -408,6 +417,7 @@ export function AssistantsSettings() {
           (or on the device). With a transcription provider, the recording goes from this server to that provider only — it is held in memory for the call and never stored.
         </p>
       </Card>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={!connectionReady || disabled} onClick={() => void save()} data-testid="assistants-save">
@@ -506,6 +516,18 @@ function AgentCard({ value, disabled, roleOptions, teamOptions, onChange }: {
                   <Switch checked={value.task_actions !== false} onCheckedChange={(on) => onChange({ task_actions: on })} disabled={disabled} aria-label="Let the Agent complete tasks (with confirmation)" data-testid="assistants-task-actions" />
                 </div>
               )}
+              <fieldset disabled={disabled} className="space-y-1.5 border-t pt-3" style={fieldStyle} data-testid="assistants-api-references">
+                <legend className="text-sm font-medium mb-1">API references</legend>
+                <p className="text-xs" style={muted}>
+                  Let the Agent call this workspace&apos;s integration references for the person — only references they can run themselves (Test integrations and the integration&apos;s Execute access). A profile can choose its own.
+                </p>
+                {API_REFERENCE_OPTIONS.map((o) => (
+                  <label key={o.value} className="flex items-start gap-2 text-sm">
+                    <input type="radio" name="assistants-api-references" className="mt-1" checked={(value.api_references ?? 'off') === o.value} onChange={() => onChange({ api_references: o.value })} style={{ accentColor: 'var(--theme-primary)' }} data-testid={`assistants-api-references-${o.value}`} />
+                    <span><span className="font-medium">{o.label}</span><span className="block text-xs" style={muted}>{o.hint}</span></span>
+                  </label>
+                ))}
+              </fieldset>
               {value.tools.form && (
                 <fieldset disabled={disabled} className="space-y-1.5">
                   <legend className="text-xs font-medium mb-1">Form help on</legend>
@@ -568,7 +590,7 @@ function DictationCard({ value, disabled, integrations, agentTranscribes, onChan
             <div className="space-y-1">
               <label htmlFor="assistants-dictation-provider" className="block text-sm font-medium">Transcription provider</label>
               <Select id="assistants-dictation-provider" data-testid="assistants-dictation-provider" value={value.integration_id ?? ''} disabled={disabled}
-                onChange={(e) => onChange({ integration_id: e.target.value || null })} className="max-w-80">
+                onChange={(e) => onChange({ integration_id: e.target.value || null })} wrapperClassName="max-w-80">
                 <option value="">{agentTranscribes ? 'The Agent\'s own OpenAI connection (Whisper)' : 'Choose a media connection…'}</option>
                 {integrations.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.type})</option>)}
               </Select>
@@ -578,7 +600,7 @@ function DictationCard({ value, disabled, integrations, agentTranscribes, onChan
           )}
           <div className="space-y-1">
             <label htmlFor="assistants-dictation-language" className="block text-sm font-medium">Language</label>
-            <Select id="assistants-dictation-language" data-testid="assistants-dictation-language" value={value.language} disabled={disabled} onChange={(e) => onChange({ language: e.target.value })} className="max-w-80">
+            <Select id="assistants-dictation-language" data-testid="assistants-dictation-language" value={value.language} disabled={disabled} onChange={(e) => onChange({ language: e.target.value })} wrapperClassName="max-w-80">
               {!knownLanguage && <option value={value.language}>{value.language}</option>}
               {DICTATION_LANGUAGES.map(([code, label]) => <option key={code || 'auto'} value={code}>{label}</option>)}
             </Select>

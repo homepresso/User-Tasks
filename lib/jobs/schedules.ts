@@ -15,26 +15,58 @@ import { chunked, keysetPages } from './keyset-pages'
  * schedule granularity users actually get equals this cron's frequency.
  */
 
-/** Published nodes of a page of workflows: one read per chunk of versions (it was one per workflow, every minute). */
-async function loadVersionNodes(supabase: any, workflows: Array<{ published_version_id?: string | null }>): Promise<Map<string, unknown[]>> {
-  const nodesByVersion = new Map<string, unknown[]>()
-  const versionIds = [...new Set(workflows.map((workflow) => workflow.published_version_id).filter((id): id is string => !!id))]
-  await Promise.all(chunked(versionIds, 100).map(async (ids) => {
+/**
+ * Schedule trigger configs of published versions, by version id. Versions are
+ * immutable once published, so a warm process reads each version's nodes
+ * once instead of every workflow's nodes every minute (pen test SC-F9).
+ * Bounded; the oldest entries go first.
+ */
+const versionConfigs = new Map<string, unknown>()
+const VERSION_CONFIG_CACHE_MAX = 5_000
+
+/** Test hook. */
+export function resetScheduleConfigCacheForTests(): void {
+  versionConfigs.clear()
+}
+
+function scheduleTriggerConfig(nodes: unknown): unknown {
+  if (!Array.isArray(nodes)) return undefined
+  const trigger = nodes.find((node: any) => node && typeof node === 'object' && node.type === 'schedule') as { config?: unknown } | undefined
+  return trigger?.config
+}
+
+/**
+ * The schedule trigger config of each workflow on a page: its published
+ * version's (cached per version id; one read per chunk of uncached versions)
+ * or, for a workflow without a usable published version, its draft nodes'
+ * (one read per chunk of those workflows). Workflows are listed without
+ * `nodes`, so the sweep no longer reads every draft each minute.
+ */
+async function loadScheduleConfigs(supabase: any, workflows: Array<{ id: string; published_version_id?: string | null }>): Promise<Map<string, unknown>> {
+  const configs = new Map<string, unknown>()
+  const missing = [...new Set(workflows.map((w) => w.published_version_id).filter((id): id is string => !!id && !versionConfigs.has(id)))]
+  await Promise.all(chunked(missing, 100).map(async (ids) => {
     const { data } = await supabase.from('workflow_versions').select('id, nodes').in('id', ids)
     for (const version of (data ?? []) as Array<{ id: string; nodes?: unknown }>) {
-      if (Array.isArray(version.nodes)) nodesByVersion.set(version.id, version.nodes)
+      if (!Array.isArray(version.nodes)) continue
+      versionConfigs.set(version.id, scheduleTriggerConfig(version.nodes) ?? null)
+      while (versionConfigs.size > VERSION_CONFIG_CACHE_MAX) versionConfigs.delete(versionConfigs.keys().next().value as string)
     }
   }))
-  return nodesByVersion
+  const drafts: string[] = []
+  for (const workflow of workflows) {
+    const versionId = workflow.published_version_id
+    if (versionId && versionConfigs.has(versionId)) configs.set(workflow.id, versionConfigs.get(versionId) ?? undefined)
+    else drafts.push(workflow.id)
+  }
+  await Promise.all(chunked(drafts, 100).map(async (ids) => {
+    const { data } = await supabase.from('workflows').select('id, nodes').in('id', ids)
+    for (const row of (data ?? []) as Array<{ id: string; nodes?: unknown }>) configs.set(row.id, scheduleTriggerConfig(row.nodes))
+  }))
+  return configs
 }
 
-function resolveNodes(nodesByVersion: Map<string, unknown[]>, workflow: { nodes?: unknown; published_version_id?: string | null }): unknown[] {
-  const versionNodes = workflow.published_version_id ? nodesByVersion.get(workflow.published_version_id) : undefined
-  if (versionNodes) return versionNodes
-  return Array.isArray(workflow.nodes) ? (workflow.nodes as unknown[]) : []
-}
-
-/** Workflows per page (each row carries its draft `nodes`, so pages are kept small). */
+/** Workflows per page. */
 const SCHEDULE_PAGE_SIZE = 200
 
 /** One schedule sweep. Throws when the workflow list cannot be read. */
@@ -47,7 +79,7 @@ export async function processScheduledWorkflows(options: { supabase?: SupabaseCl
   // cut never fired.
   const pages = keysetPages<any>(() => (supabase as any)
     .from('workflows')
-    .select('id, tenant_id, name, nodes, published_version_id, schedule_last_fired_at')
+    .select('id, tenant_id, name, published_version_id, schedule_last_fired_at')
     .eq('trigger_type', 'schedule')
     .eq('is_active', true), SCHEDULE_PAGE_SIZE)
 
@@ -59,12 +91,10 @@ export async function processScheduledWorkflows(options: { supabase?: SupabaseCl
 
   for await (const workflows of pages) {
   checked += workflows.length
-  const nodesByVersion = await loadVersionNodes(supabase, workflows)
+  const triggerConfigs = await loadScheduleConfigs(supabase, workflows)
   for (const workflow of workflows) {
     try {
-      const nodes = resolveNodes(nodesByVersion, workflow)
-      const triggerNode = nodes.find((node: any) => node && typeof node === 'object' && node.type === 'schedule') as { config?: unknown } | undefined
-      const config = normalizeScheduleConfig(triggerNode?.config)
+      const config = normalizeScheduleConfig(triggerConfigs.get(workflow.id))
       if (!config) { skipped++; continue }
 
       const due = getDueOccurrence(config, now, workflow.schedule_last_fired_at)

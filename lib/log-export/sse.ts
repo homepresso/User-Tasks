@@ -39,6 +39,8 @@ export interface EventStreamOptions {
   /** How often a paused stream checks whether the client caught up (default 25 ms). */
   drainPollMs?: number
   onError?: (error: unknown) => void
+  /** Called once when the stream ends (client gone, cancelled, time limit or read failure). */
+  onClose?: () => void
 }
 
 const encoder = new TextEncoder()
@@ -75,6 +77,13 @@ export function createEventStream(options: EventStreamOptions): ReadableStream<U
   const drainPollMs = options.drainPollMs ?? 25
   // Stop on either a request abort or the consumer cancelling the stream.
   const stop = new AbortController()
+  let closed = false
+  const finished = () => {
+    if (closed) return
+    closed = true
+    try { options.onClose?.() } catch { /* never let a hook break the stream */ }
+  }
+  stop.signal.addEventListener('abort', finished, { once: true })
   if (options.signal) {
     if (options.signal.aborted) stop.abort()
     else options.signal.addEventListener('abort', () => stop.abort(), { once: true })

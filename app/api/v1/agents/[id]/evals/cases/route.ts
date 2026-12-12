@@ -7,4 +7,4 @@ export const GET = apiRoute(listAgentEvalCasesEndpoint, async ({ ctx, params }) 
 
 /** POST /api/v1/agents/{id}/evals/cases — add a test case. */
 export const POST = apiRoute(createAgentEvalCaseEndpoint, async ({ ctx, params, body }) =>
-  saveEvalCase(ctx, params.id, { name: body.name, input_message: body.input_message, expected: body.expected, is_active: body.is_active }))
+  saveEvalCase(ctx, params.id, { name: body.name, input_message: body.input_message, expected: body.expected, is_active: body.is_active, parameters: body.parameters }))

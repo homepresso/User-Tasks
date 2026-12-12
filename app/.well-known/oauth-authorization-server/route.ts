@@ -47,7 +47,7 @@ export async function GET(_request: NextRequest) {
       ...(cliId ? { usertasks_cli_client_id: cliId } : {}),
       // Cloud edition only: where a new user creates an account (the CLI's
       // login hint). Self-hosted sign-in is invite-only, so no field there.
-      ...(isCloud() ? { usertasks_signup_url: `${base}/start` } : {}),
+      ...(isCloud() ? { usertasks_signup_url: `${base}/try` } : {}),
     },
     { headers: { ...OAUTH_CORS_HEADERS, 'Cache-Control': 'public, max-age=3600' } },
   )

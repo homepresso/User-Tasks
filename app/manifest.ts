@@ -4,13 +4,14 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'UserTasks',
     short_name: 'UserTasks',
-    description: 'The open source process platform.',
+    description: 'Open source business apps you can run anywhere, even offline.',
     id: '/home',
     start_url: '/home',
     scope: '/',
     display: 'standalone',
-    background_color: '#FAF8F3',
-    theme_color: '#17150F',
+    // The default theme (UserTasks): its page colour behind the splash, its near-black top bar as the title bar.
+    background_color: '#F6F7F9',
+    theme_color: '#0B0E13',
     // Long-press the home-screen icon (Android) / app shortcuts: the core phone jobs.
     shortcuts: [
       { name: 'My tasks', short_name: 'Tasks', url: '/tasks', icons: [{ src: '/brand/mark-192.png', sizes: '192x192' }] },

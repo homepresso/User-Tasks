@@ -115,7 +115,7 @@ export function LicenceView({ initialStatus }: { initialStatus: LicenceStatusVie
   }
 
   return (
-    <div className="mx-auto max-w-[1080px] space-y-6">
+    <div className="space-y-6">
       <PageHeader title="Licence" description="Licences for paid extensions on this installation. Licensed extensions stop 24 hours after their licence expires." />
 
       {status.warnings.map((w, i) => (

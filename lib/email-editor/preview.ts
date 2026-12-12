@@ -23,7 +23,7 @@ export interface PreviewOptions {
   /** Load https images (default true). */
   remoteImages?: boolean
   /** Inbox-style header with subject / preheader above the body. */
-  envelope?: { subject: string; preheader?: string; from?: string } | null
+  envelope?: { subject: string; preheader?: string; from?: string; to?: string } | null
 }
 
 export function previewCsp(remoteImages: boolean): string {
@@ -75,7 +75,7 @@ function envelopeHtml(envelope: NonNullable<PreviewOptions['envelope']>, dark: b
   const border = dark ? '#3c3c3c' : '#e5e5e5'
   return `<div data-preview-envelope style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:${bg};color:${fg};padding:14px 18px;border-bottom:1px solid ${border}">`
     + `<div style="font-size:17px;font-weight:600;line-height:1.35">${escapeHtml(envelope.subject || '(no subject)')}</div>`
-    + `<div style="font-size:12px;color:${muted};margin-top:4px">${escapeHtml(envelope.from || 'UserTasks')} · to me</div>`
+    + `<div style="font-size:12px;color:${muted};margin-top:4px">${escapeHtml(envelope.from || 'UserTasks')} · to ${escapeHtml(envelope.to || 'me')}</div>`
     + (envelope.preheader ? `<div style="font-size:12px;color:${muted};margin-top:6px"><span style="font-weight:600">Inbox preview:</span> ${escapeHtml(envelope.preheader)}</div>` : '')
     + `</div>`
 }
